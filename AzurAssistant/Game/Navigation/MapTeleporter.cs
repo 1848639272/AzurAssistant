@@ -9,7 +9,7 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
     private Task<NavigationObservation> WaitAsync(Func<NavigationObservation, bool> accept, string step,
         CancellationToken token, double timeoutSeconds = 12, double stableMilliseconds = 500,
         NavigationStability stability = NavigationStability.Target) =>
-        session.WaitAsync(accept, step, token, timeoutSeconds, stableMilliseconds, stability, teleportOnly: true);
+        session.WaitAsync(accept, step, token, timeoutSeconds, stableMilliseconds, stability, teleportOnly: true, observationOnly: true);
 
     private Task ActAsync(NavigationObservation source, Func<NavigationObservation, bool> accept,
         Func<NavigationObservation, CancellationToken, Task> action, string step, CancellationToken token,
@@ -35,12 +35,16 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
             var expectedLocalMap = previousMap;
             if (current.Page == NavigationPage.World)
             {
-                await ActAsync(current, o => o.Page == NavigationPage.World,
-                    (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Map, ct), "打开当前地图", token);
+                await session.ActAsync(current, o => o.Page == NavigationPage.World,
+                    (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Map, ct), "打开当前地图", token,
+                    stability: NavigationStability.Page, stableMilliseconds: 500, observeForInput: recognizer.ObserveWorldPageAsync);
             }
             else if (current.Page == NavigationPage.WorldMap)
             {
                 expectedLocalMap = mapId;
+                if (current.WorldRegion is null)
+                    current = await WaitAsync(o => o.Page == NavigationPage.WorldMap && o.WorldRegion is not null,
+                        $"等待世界地图上的{map.Name}入口", token);
                 await ActAsync(current, o => o.Page == NavigationPage.WorldMap && o.WorldRegion is not null,
                     (o, ct) => context.Input.ClickAsync(o.Frame, o.WorldRegion!.Value, ct), "切换至" + map.Name, token);
             }
@@ -133,13 +137,20 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
             MapImageMatch? beforeDrag = null;
             var generation = context.Execution.Generation;
             await ActAsync(current, o => o.Page == NavigationPage.LocalMap && correctMap(o) && o.Registration is not null,
-                (o, ct) =>
+                async (o, ct) =>
                 {
                     var fresh = MapDragPlanner.Plan(o.Registration!, target.X, target.Y, origin)
                         ?? throw new NavigationException("拖动前目标位置已变化，请重新确认。");
                     beforeDrag = o.Registration;
                     context.Log($"寻找{target.Name}：第 {drag + 1} 次拖动，起点 {origin + 1} ({fresh.From.X},{fresh.From.Y}) → ({fresh.To.X},{fresh.To.Y})");
-                    return context.Input.DragAsync(o.Frame, fresh.From, fresh.To, ct);
+                    try { await context.Input.DragAsync(o.Frame, fresh.From, fresh.To, ct); }
+                    catch (InterruptedDragException ex) when (ex.InnerException is InputUnavailableException
+                        and not ForegroundLostException && !NavigationSession.Fresh(o.Frame, 1000))
+                    {
+                        // Some of the drag may already have moved the map. Re-register before planning another gesture.
+                        ct.ThrowIfCancellationRequested();
+                        context.Log("地图拖动期间观察帧到期，鼠标已松开，重新确认实际视口");
+                    }
                 }, "向目标移动地图视口", token, NavigationStability.Registration);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token);
             current = await WaitAsync(o => o.Page == NavigationPage.LocalMap && correctMap(o) && o.Registration is not null,

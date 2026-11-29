@@ -4,7 +4,8 @@ using AzurAssistant.Game.Ui;
 namespace AzurAssistant.Features.HomeCenter;
 
 public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatietyReader dining, DailyUiTiming? timing = null,
-    bool keepMenuOpen = false, bool cakesOnly = false) : IGameTask
+    bool keepMenuOpen = false, bool cakesOnly = false, bool collectHatched = false, bool startHatching = false,
+    CombatMenuRecovery? combat = null) : IGameTask
 {
     public string Id => "home-center";
     public string Name => "家园中枢";
@@ -12,7 +13,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
         var delays = timing ?? DailyUiTiming.Default;
-        var navigator = new UiNavigator(context, recognizer, delays);
+        var navigator = new UiNavigator(context, recognizer, delays, combat);
         var pendingClaim = "";
         var diningDiagnostic = "";
         var collectionOutcomes = new List<string>();
@@ -46,8 +47,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
         }
         try
         {
-            var menu = await navigator.OpenMenuAsync(token);
-            var center = await navigator.TransitionAsync(menu, "menu-home", "进入家园中枢", token, "home-dining", pages: [DailyPage.HomeCenter]);
+            var center = await navigator.EnterFromMenuAsync("menu-home", "进入家园中枢", token, "home-dining", pages: [DailyPage.HomeCenter]);
             DiningSatiety? previous = null;
             DiningSatiety? baseline = null;
             var diningGeneration = context.Execution.Generation;
@@ -111,6 +111,12 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             var buildings = await navigator.TransitionAsync(center, "home-buildings", "打开建筑管理", token, "buildings-claim-label", pages: [DailyPage.Buildings]);
             // The fixed claim label sits 98 px above the chest's click area in the supported 1080p layout.
             buildings = await CollectAsync(buildings, "buildings-claim-label", "建筑", offsetY: 98);
+            if (collectHatched || startHatching)
+            {
+                var hatchery = new HatcheryWorkflow(navigator, collectHatched, startHatching);
+                buildings = await hatchery.RunAsync(buildings, token);
+                collectionOutcomes.Add($"孵化桩已处理 {hatchery.Piles} 个，收取 {hatchery.Collected}，开始孵化 {hatchery.Started}");
+            }
             center = await navigator.TransitionAsync(buildings, "buildings-back", "返回家园中枢", token, "home-ranch", pages: [DailyPage.HomeCenter]);
             if (center.Ui.Has("home-ranch-locked"))
             {

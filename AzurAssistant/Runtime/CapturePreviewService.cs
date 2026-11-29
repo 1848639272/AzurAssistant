@@ -19,6 +19,9 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
     /// <summary>Last structurally valid captured frame, including black loading frames; for evidence only, never input.</summary>
     public FrameSnapshot? DiagnosticFrame { get { lock (_gate) return _diagnosticFrame; } }
     public bool IsRunning { get { lock (_gate) return !_run.IsCompleted; } }
+    // The active input owner observes captures before a frame can reach its task. The UI still gets the original frame.
+    internal event Func<FrameSnapshot, bool, CancellationToken, Task>? PublishingFrame;
+    internal event Action<PreviewSnapshot>? CaptureEnded;
 
     public bool Start(TimeSpan? frameInterval = null)
     {
@@ -88,7 +91,10 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
                 lastId = frame.Id;
                 lastTimestamp = frame.SystemTimestamp;
                 lock (_gate) _diagnosticFrame = frame;
-                if (IsBlack(frame.Pixels.Span))
+                var black = IsBlack(frame.Pixels.Span);
+                if (PublishingFrame is { } observe)
+                    await observe(frame, black, cancellationToken).ConfigureAwait(false);
+                if (black)
                 {
                     lock (_gate)
                     {
@@ -120,11 +126,13 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
         }
         finally
         {
+            PreviewSnapshot stopped;
             lock (_gate)
             {
-                _current = cancellationToken.IsCancellationRequested ? new(PreviewState.Idle, "画面预览已停止") : terminal;
+                stopped = _current = cancellationToken.IsCancellationRequested ? new(PreviewState.Idle, "画面预览已停止") : terminal;
                 log?.Invoke(_current.Message);
             }
+            CaptureEnded?.Invoke(stopped);
         }
     }
 

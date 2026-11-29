@@ -11,7 +11,7 @@
         "Width": 155,
         "Height": 100
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "51891FDB983974E5CA0C1889B1372DBB99385AB5158E122730A941D269FBC121",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {
@@ -30,7 +30,7 @@
         "Width": 125,
         "Height": 70
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "A5A0496E2BE6F0FEB1FE9844AACF6C601C1D5370EDC7A1C162B829076B52323B",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {
@@ -49,7 +49,7 @@
         "Width": 95,
         "Height": 83
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "032A27E788481BBAD485AFEFA38379FA90446BDCB32178BC3E6611068A87DB81",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {
@@ -68,7 +68,7 @@
         "Width": 1710,
         "Height": 60
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "F070AF4C83021762B884ADE76EF52F76C11033381B75634E288F4D99D02B0340",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {
@@ -87,7 +87,7 @@
         "Width": 1710,
         "Height": 60
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "178BBAA20E2FB69041C51D2E33DE85A456657D241A6F01F43C1A0E9B6E2859C5",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {
@@ -106,7 +106,7 @@
         "Width": 1236,
         "Height": 52
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "4964987125479D147501101C6DB07AA4FD2489101D99C24B2B143A65BD3723E8",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {
@@ -125,16 +125,16 @@
         "Width": 1236,
         "Height": 34
       },
-      "Threshold": 0.88,
-      "Sha256": "E02AAEA604CE9435000F606DE9B71B553A5CE2BBF09CF8F5879E8DE004B8D219",
+      "Threshold": 0.85,
+      "Sha256": "906D909FFF88786B712149683E321A6B4DDCC760EA46E4183B7EBBE58A1EE65F",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {
         "X": 1454,
-        "Y": 166,
+        "Y": 164,
         "Width": 21,
-        "Height": 15
+        "Height": 11
       },
-      "Version": "2026.11.28"
+      "Version": "2026.11.29"
     },
     "gift-title": {
       "File": "gift-title.png",
@@ -144,7 +144,7 @@
         "Width": 308,
         "Height": 84
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "D0E58164D80F7A2C6B7549EF1A054793FEBC6A446A76FD3608B0FC24B5E61D87",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {
@@ -163,7 +163,7 @@
         "Width": 242,
         "Height": 64
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "54F79FFD65D048DE6B085D3B96DFBA74F0E2272FCB612C9E5A56BFEAF909354A",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {
@@ -182,7 +182,7 @@
         "Width": 129,
         "Height": 52
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "440A9FFB62CE45A5B90E8CCE1DDFFA09613443BA5647C10661AD93F6638BEDD2",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {
@@ -201,7 +201,7 @@
         "Width": 314,
         "Height": 86
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "7C41F04EA9A0FEE6820D220968ECD54ADA7AD0BEA16B3F7FF08CBF9925B1C3D4",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {
@@ -220,7 +220,7 @@
         "Width": 221,
         "Height": 86
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "E299525AB89CD58F05CBA82FFBD7FBED2B0AF77BCABE7BAD8D0ADC2C39676984",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {
@@ -239,7 +239,7 @@
         "Width": 171,
         "Height": 107
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "543B2534EA129937353E30D0A52AF2AB2474921AB59761B4336D3F8EA64E19B5",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {
@@ -258,7 +258,7 @@
         "Width": 313,
         "Height": 97
       },
-      "Threshold": 0.88,
+      "Threshold": 0.9,
       "Sha256": "086131B6881F98E0E3975F73C3B0F0B14AE4190864BE26096F6D022F59ECCFE2",
       "Source": "游戏界面 · 公测",
       "SourceCrop": {

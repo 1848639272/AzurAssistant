@@ -11,6 +11,7 @@ namespace AzurAssistant.UI;
 public sealed record SavedRoute(string Path, RouteDefinition Route)
 {
     public string Name => Route.Name;
+    public bool DefaultsToPickup => Route.AutoPickup == true;
 }
 public sealed class RoutePointDraft(RoutePoint point, string mapName, string? destinationName, int number) : INotifyPropertyChanged
 {
@@ -48,6 +49,7 @@ public sealed partial class MainViewModel
     public bool CanRemovePoint => IsRouteDraftOpen ? CanChangeDraft : CanRunRoute;
     private string _routeName = "";
     private bool _routeAutoPickup;
+    private bool _draftPickup;
     private SavedRoute? _selectedRoute;
     public ObservableCollection<SavedRoute> SavedRoutes { get; } = [];
     public ObservableCollection<RoutePointDraft> RecordedPoints { get; } = [];
@@ -55,12 +57,15 @@ public sealed partial class MainViewModel
     public string RouteMessage { get; private set; } = "选择路线运行，或开始录制。";
     public string RouteName { get => _routeName; set { _routeName = value; Notify(); Notify(nameof(CanSaveRoute)); } }
     public bool RouteAutoPickup { get => _routeAutoPickup; set { _routeAutoPickup = value; Notify(); } }
+    public bool DraftPickup { get => _draftPickup; set { _draftPickup = value; Notify(); } }
     public SavedRoute? SelectedRoute
     {
         get => _selectedRoute;
         set
         {
             if (_selectedRoute == value) return;
+            if (_selectedRoute?.Path != value?.Path || _selectedRoute?.DefaultsToPickup != value?.DefaultsToPickup)
+                RouteAutoPickup = value?.DefaultsToPickup == true;
             _selectedRoute = value;
             SelectedRoutePoints = value is null ? [] : Routes.ForSaving(value.Route).Points
                 .Select((point, i) => MakeDraft(point, value.Route.Map, i + 1)).ToArray();
@@ -85,7 +90,7 @@ public sealed partial class MainViewModel
     public void AddDailyRoute()
     {
         if (!CanConfigure || SelectedRoute is not { } selected) return;
-        SaveSettings(Settings with { DailyRoutes = new([.. Settings.DailyRoutes, new DailyRouteChoice(Path.GetFileName(selected.Path), selected.Name, false)]) });
+        SaveSettings(Settings with { DailyRoutes = new([.. Settings.DailyRoutes, new DailyRouteChoice(Path.GetFileName(selected.Path), selected.Name, selected.DefaultsToPickup)]) });
     }
     public void SetDailyRoutePickup(int index, bool enabled)
     {
@@ -110,7 +115,8 @@ public sealed partial class MainViewModel
     public void LoadRoutes()
     {
         if (IsRouteDraftOpen || _capturingPoint) return;
-        var selected = SelectedRoute?.Path;
+        var previous = SelectedRoute;
+        var pickupForThisRun = RouteAutoPickup;
         SavedRoutes.Clear();
         Notify(nameof(DailyRouteHint));
         if (!Directory.Exists(Routes.DirectoryPath)) { SelectedRoute = null; return; }
@@ -124,7 +130,9 @@ public sealed partial class MainViewModel
             try { SavedRoutes.Add(new(path, Routes.Read(path))); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException) { invalid++; Report("路线读取失败：" + Path.GetFileName(path) + "；" + ex.Message); }
         }
-        SelectedRoute = SavedRoutes.FirstOrDefault(r => r.Path == selected) ?? SavedRoutes.FirstOrDefault();
+        SelectedRoute = SavedRoutes.FirstOrDefault(r => r.Path == previous?.Path) ?? SavedRoutes.FirstOrDefault();
+        if (previous is not null && SelectedRoute?.Path == previous.Path && SelectedRoute.DefaultsToPickup == previous.DefaultsToPickup)
+            RouteAutoPickup = pickupForThisRun;
         Notify(nameof(DailyRouteHint)); Notify(nameof(DailyRouteRows));
         if (invalid > 0) SetRouteMessage($"有 {invalid} 个无效路线文件，已跳过并保留原文件，详见日志。");
     }
@@ -132,7 +140,7 @@ public sealed partial class MainViewModel
     {
         if (!CanBeginRoute) return;
         if (automation?.StartRecording() != true) { SetRouteMessage("无法开始定位，请检查助手与游戏连接。"); return; }
-        RecordedPoints.Clear(); RouteName = "";
+        RecordedPoints.Clear(); RouteName = ""; DraftPickup = false;
         IsRecordingRoute = true; DraftChanged();
         SetRouteMessage("移动角色到点位后点击“记录当前点”，再编辑该点名称；完成后命名并保存整条路线。"); RefreshRouteState();
     }
@@ -144,6 +152,7 @@ public sealed partial class MainViewModel
         foreach (var row in SelectedRoutePoints)
             RecordedPoints.Add(MakeDraft(row.Point, selected.Route.Map, row.Number));
         RouteName = selected.Name;
+        DraftPickup = selected.DefaultsToPickup;
         DraftChanged();
         SetRouteMessage(selected.Route.SchemaVersion == 1 ? "旧版单地图路线支持追加同图步行点，保存时保留原格式。" : "编辑完成后保存，取消可还原此次修改。");
     }
@@ -198,8 +207,10 @@ public sealed partial class MainViewModel
         try
         {
             var original = _editing?.Route;
-            var route = new RouteDefinition(original?.SchemaVersion == 1 ? 1 : RouteDefinition.CurrentSchema, RouteName.Trim(),
-                RecordedPoints[0].Point.Map ?? original!.Map, original?.AutoPickup,
+            var legacy = original?.SchemaVersion == 1;
+            var schema = legacy ? 1 : DraftPickup ? RouteDefinition.CurrentSchema : RouteDefinition.LandingSchema;
+            var route = new RouteDefinition(schema, RouteName.Trim(),
+                RecordedPoints[0].Point.Map ?? original!.Map, legacy || DraftPickup ? DraftPickup : null,
                 RecordedPoints.Select(p => p.Point with { Name = p.Name.Trim() }).ToArray());
             string path;
             if (_editing is { } editing) { path = editing.Path; Routes.Update(path, editing.Route, route); }

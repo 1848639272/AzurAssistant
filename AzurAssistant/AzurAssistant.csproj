@@ -10,8 +10,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\branding\app.ico</ApplicationIcon>
-    <Version>1.0.0-rc2.20261127</Version>
-    <InformationalVersion>1.0.0_rc2_20261127</InformationalVersion>
+    <Version>1.0.0-rc3.20261129</Version>
+    <InformationalVersion>1.0.0_rc3_20261129</InformationalVersion>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <PlatformTarget>x64</PlatformTarget>
@@ -38,4 +38,18 @@
     <Content Include="models\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="licenses\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- The optional Windows host starts the same assembly and keeps the normal host's CET protection intact. -->
+  <Target Name="BuildCompatibilityHost" AfterTargets="Build" DependsOnTargets="_GetAppHostPaths"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(UseAppHost)' == 'true'"
+          Inputs="$(AppHostSourcePath);@(IntermediateAssembly);$(MSBuildProjectFullPath)" Outputs="$(TargetDir)AzurAssistant-compat.exe">
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)" AppHostDestinationPath="$(TargetDir)AzurAssistant-compat.exe"
+                   AppBinaryName="$(AssemblyName)$(TargetExt)" IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   WindowsGraphicalUserInterface="true" DisableCetCompat="true" />
+    <ItemGroup><FileWrites Include="$(TargetDir)AzurAssistant-compat.exe" /></ItemGroup>
+  </Target>
+  <Target Name="PublishCompatibilityHost" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="BuildCompatibilityHost">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(TargetDir)AzurAssistant-compat.exe" RelativePath="AzurAssistant-compat.exe" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>

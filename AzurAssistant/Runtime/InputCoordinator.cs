@@ -111,24 +111,30 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             => ActAsync(frame, () => backend.MovePointerRelativeAsync(frame, horizontal, vertical, token), token);
         public async Task<IContinuousKeyHold> BeginKeyHoldAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
         {
+            var generation = _execution.Generation;
             IContinuousKeyHold? hold = null;
             await ActAsync(frame, async () => hold = await backend.BeginKeyHoldAsync(frame, key, token), token);
-            return new ContinuousLease(this, hold!);
+            return new ContinuousLease(this, hold!, generation);
         }
-        private sealed class ContinuousLease(Lease owner, IContinuousKeyHold backendHold) : IContinuousKeyHold
+        private sealed class ContinuousLease(Lease owner, IContinuousKeyHold backendHold, int generation) : IContinuousKeyHold
         {
             private bool _disposed;
+            public Task JumpAsync(FrameSnapshot frame, CancellationToken token)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                return owner.ActAsync(frame, () => backendHold.JumpAsync(frame, token), token, holdGeneration: generation);
+            }
             public Task RefreshAsync(FrameSnapshot frame, CancellationToken token)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                return owner.ActAsync(frame, () => backendHold.RefreshAsync(frame, token), token, newInteraction: false);
+                return owner.ActAsync(frame, () => backendHold.RefreshAsync(frame, token), token, newInteraction: false, holdGeneration: generation);
             }
             public void Dispose() { if (_disposed) return; _disposed = true; backendHold.Dispose(); }
         }
-        private async Task ActAsync(FrameSnapshot frame, Func<Task> action, CancellationToken token, bool newInteraction = true)
+        private async Task ActAsync(FrameSnapshot frame, Func<Task> action, CancellationToken token, bool newInteraction = true, int? holdGeneration = null)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            var generation = _execution.Generation;
+            var generation = holdGeneration ?? _execution.Generation;
             if (newInteraction && _interactionDelay is not null)
             {
                 await _execution.DelayAsync(TimeSpan.FromMilliseconds(_interactionDelay()), token);
@@ -141,6 +147,7 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             if (generation != _execution.Generation || !_execution.IsObservationCurrent(frame))
                 throw new ObservationInvalidatedException();
             if (_focus is not null && await _focus.ReobserveIfChangedAsync(frame, token)) throw new ObservationInvalidatedException();
+            if (!_execution.IsObservationCurrent(frame)) throw new ObservationInvalidatedException();
             try { await action(); _focus?.InputCompleted(); }
             catch (InputUnavailableException error) when (_focus is not null)
             {

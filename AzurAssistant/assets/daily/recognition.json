@@ -31,7 +31,7 @@
         "Width": 85,
         "Height": 45
       },
-      "Threshold": 0.83,
+      "Threshold": 0.85,
       "Sha256": "4E350283EB0DF9F777A98D47B08FFA468A6619CFDAA35E032F4CBB46CF99B67B",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -50,7 +50,7 @@
         "Width": 74,
         "Height": 56
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "A60427E3A9BA55FB3D6F5BEE1954428B374302B56B501B1E95DF90A8366260B8",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -69,7 +69,7 @@
         "Width": 300,
         "Height": 67
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "B6DC429C95A1567F3A332CC8844519DD411E705F7349315FAF9E7A6F8CF441F2",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -88,7 +88,7 @@
         "Width": 119,
         "Height": 60
       },
-      "Threshold": 0.89,
+      "Threshold": 0.85,
       "Sha256": "7EE90F9E5B4EAC1113F6C47A7E9EAD86A01F2CFB8337A5A992E39E0FE2A093E3",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -107,7 +107,7 @@
         "Width": 154,
         "Height": 65
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "4028F324957D6C73620BF168913CE3E855E5D36F4AF887CBD242EED8ABA4155C",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -126,7 +126,7 @@
         "Width": 69,
         "Height": 68
       },
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Sha256": "D799A6B9280D5169D50FDB81424E98C313CE6087FC24A4E17F022F6F598C94BB",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -145,7 +145,7 @@
         "Width": 120,
         "Height": 70
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "06DD3F160BBAB3CE2D3CF96DEC2647C93A928E02F99FC0AC5CD3CD077D746467",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -164,7 +164,7 @@
         "Width": 242,
         "Height": 70
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "1B5A81CC63810E2ACD5B96B2B78735DBF82FF7CF09D668901F77EBC276FD9726",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -183,7 +183,7 @@
         "Width": 154,
         "Height": 64
       },
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Sha256": "233CE1013A420128C17D623C1421B5E73D9C0DE126D3A348D485D0C59864ADE6",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -202,7 +202,7 @@
         "Width": 140,
         "Height": 64
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "442C00C34293D87D150C89F9AFA5BD96188D771A94220338A941B594A6DAD59D",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -221,7 +221,7 @@
         "Width": 136,
         "Height": 64
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "E082B2B10777007D190717BA2C1C551CC72181AD3C72C2B3C596525C45E687F8",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -240,7 +240,7 @@
         "Width": 154,
         "Height": 64
       },
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Sha256": "4B72D82D3C63C0D15D6F3676EDF13257903E9C5BADC9D09493710BED47EA3580",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -259,7 +259,7 @@
         "Width": 120,
         "Height": 45
       },
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Sha256": "453DE45F67F234B285139DEB808AE00CF5F0A2A82C9E73E2B6EB0D5937F92E47",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -278,7 +278,7 @@
         "Width": 135,
         "Height": 130
       },
-      "Threshold": 0.84,
+      "Threshold": 0.85,
       "Sha256": "2EDCB4C44C710C6AC4EB797F1623F1593B8210E1A5D2F66D3BC65DBB8EBE24C1",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -297,7 +297,7 @@
         "Width": 145,
         "Height": 60
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "B3D025C89412D4ACBB9975C55C9AE07936014A5122F91D9C2E7F05546FADCF13",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -316,7 +316,7 @@
         "Width": 80,
         "Height": 82
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "57299FA6337CB330187589490116EBE52FF9A3626D3C4E90DB10465E4D9EED57",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -335,7 +335,7 @@
         "Width": 285,
         "Height": 62
       },
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Sha256": "8084F40F38D38D2BC8F0F135A4C51107F409F638F6BA5B0AB939120647CE177A",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -373,7 +373,7 @@
         "Width": 135,
         "Height": 64
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "8771CE959E79482DC1A4FD0DE370D77F70FA81197DC752D815148FD35E6C3F10",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -392,7 +392,7 @@
         "Width": 160,
         "Height": 70
       },
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Sha256": "AB4D712A6FA694CF32526F101A60C3726FE04D79752D0041AF9BDC4D1DEB006E",
       "Source": "奇波餐桌 · 补充前",
       "SourceCrop": {
@@ -411,7 +411,7 @@
         "Width": 90,
         "Height": 35
       },
-      "Threshold": 0.87,
+      "Threshold": 0.85,
       "Sha256": "88C46EFDD67D1C46906A1C97B29F8D2ED43A76F60E67B407F278E3C825FCE631",
       "Source": "奇波餐桌 · 补充前",
       "SourceCrop": {
@@ -449,7 +449,7 @@
         "Width": 95,
         "Height": 90
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "15521DB87563EEDBA7ED2C96FC0EB2395162A2DCCA294780474DDAA0C0E1FF72",
       "Source": "奇波餐桌 · 补充前",
       "SourceCrop": {
@@ -468,7 +468,7 @@
         "Width": 150,
         "Height": 75
       },
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Sha256": "CA6CADEB7EBFF1759CFC82EBAF8C3C8DCC8DD2E202860A920EFDEED9AFE8989E",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -487,7 +487,7 @@
         "Width": 143,
         "Height": 70
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "CF4AE27A86297DB750B513766B9BB799DC5F134155EC4BA433963F7D7B6C5D68",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -507,7 +507,7 @@
         "Width": 220,
         "Height": 65
       },
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Sha256": "6E889DF1C319C473E29D76BF319EEE07AD58BF6D272E11B7D6A897080529910A",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -527,7 +527,7 @@
         "Width": 134,
         "Height": 65
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "1EAF0C28B4E3D89589423974EF537E5EF1FEAB5392F0D84A8B5B349FB1B98D77",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -547,7 +547,7 @@
         "Width": 135,
         "Height": 130
       },
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Sha256": "5BA58E2156A6EFCB9CEBB127A5148ECC1EFCF89FF5A756B49CF3B409BA5C6100",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -561,7 +561,7 @@
     },
     "menu-party": {
       "File": "menu-party.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "79CF5D5479E05B4897BDD3A22BDB63AB2D4323D4707AA9BE8A4F105E2296EB6A",
@@ -580,7 +580,7 @@
     },
     "extra-return": {
       "File": "extra-return.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "825A1C0384F86FCC9A6B33C38E5629E44B086295171EFF13761131608DDF4499",
@@ -599,7 +599,7 @@
     },
     "extra-change": {
       "File": "extra-change.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "F870A95B173F6536384B5C3F30DBE1F317EA86E6793F17C19C2A226B081D0D7B",
@@ -618,7 +618,7 @@
     },
     "extra-equip": {
       "File": "extra-equip.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "CCD9B9A4889AC3A27037200DF50990F365AE9EF18055FE8BBA1D998D337E4855",
@@ -637,7 +637,7 @@
     },
     "mail-empty-banner": {
       "File": "mail-empty-banner.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "D08EC9EE469F774BFBB2E5C1E46BE27E66A8D891960C9ABC413C52BA8A8B534D",
@@ -656,7 +656,7 @@
     },
     "reward-dismiss-faint": {
       "File": "reward-dismiss-faint.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "CE6112DBD8356575D8FF81F07C3232B2A6B372B5A186B02860E694CEF095AAF9",
@@ -675,7 +675,7 @@
     },
     "home-ranch-locked": {
       "File": "home-ranch-locked.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "7C185223A6C74905D608562DD4D8137A30A4F118D2EC78837AE96EE846CDAD09",
@@ -694,7 +694,7 @@
     },
     "buildings-back": {
       "File": "buildings-back.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "611082DE535C08DFB4CE576B41FC5C8199C8BBDCCD8A9EE14E5ACD863D800D5E",
@@ -713,7 +713,7 @@
     },
     "ranch-management": {
       "File": "ranch-management.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "22FC67799DF936E8B256D8D740E35E42DF6D5D53F5DE83C826461A36B29B1B16",
@@ -751,7 +751,7 @@
     },
     "dining-cake-one": {
       "File": "dining-cake-one.png",
-      "Threshold": 0.84,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.28",
       "Sha256": "A50E41681414D77A430E45785D4D1D40BCFEE806963BE859C92F9EBE96F615DC",
@@ -770,15 +770,15 @@
     },
     "dining-cake-two": {
       "File": "dining-cake-two.png",
-      "Threshold": 0.84,
+      "Threshold": 0.9,
       "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.28",
-      "Sha256": "694FF1D292980A850E839BB8281F0F82FC9BBF20BA2300D6124575B9B7B596E0",
+      "Version": "2026.11.29",
+      "Sha256": "486EA71E275CDB8AE1ADDEB63DDA49B922672BCBFFEB1314FB51E4DA8840691E",
       "Crop": {
-        "X": 513,
-        "Y": 901,
-        "Width": 67,
-        "Height": 94
+        "X": 489,
+        "Y": 943,
+        "Width": 110,
+        "Height": 56
       },
       "Search": {
         "X": 339,
@@ -786,7 +786,64 @@
         "Width": 1201,
         "Height": 104
       }
+    },
+    "special-dungeon-notice-timer": {
+      "File": "special-dungeon-notice-timer.png",
+      "Threshold": 0.8,
+      "Source": "蓝色星原：旅谣 · 危机讨伐限时提醒",
+      "Version": "2026.11.29",
+      "Sha256": "89A47DAB69DEBA9FA795164192B89AEB887AD13E04B5BCF4738B71326D96ADFE",
+      "Crop": {
+        "X": 138,
+        "Y": 591,
+        "Width": 19,
+        "Height": 19
+      },
+      "Search": {
+        "X": 28,
+        "Y": 565,
+        "Width": 144,
+        "Height": 70
+      }
+    },
+    "special-dungeon-notice-badge": {
+      "File": "special-dungeon-notice-badge.png",
+      "Threshold": 0.8,
+      "Source": "蓝色星原：旅谣 · 危机讨伐限时提醒",
+      "Version": "2026.11.29",
+      "Sha256": "B6AF3F89DCB919667DF1A233EFE899AF7D7FC84A078B2CC2E1511DB274FF1484",
+      "Crop": {
+        "X": 155,
+        "Y": 518,
+        "Width": 54,
+        "Height": 22
+      },
+      "Search": {
+        "X": 45,
+        "Y": 492,
+        "Width": 178,
+        "Height": 73
+      }
+    },
+    "special-dungeon-notice-prompt": {
+      "File": "special-dungeon-notice-prompt.png",
+      "Threshold": 0.8,
+      "Source": "蓝色星原：旅谣 · 危机讨伐限时提醒",
+      "Version": "2026.11.29",
+      "Sha256": "354D72849EE24313DCC86A6EF37CC833119454B6F6C4AE252385276C4CA2E9FD",
+      "Crop": {
+        "X": 139,
+        "Y": 633,
+        "Width": 33,
+        "Height": 16
+      },
+      "Search": {
+        "X": 29,
+        "Y": 607,
+        "Width": 158,
+        "Height": 67
+      }
     }
   },
-  "AssetVersion": "2026.11.28"
+  "AssetVersion": "2026.11.29"
 }

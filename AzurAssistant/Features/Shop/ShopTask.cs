@@ -3,20 +3,17 @@ using AzurAssistant.Game.Ui;
 
 namespace AzurAssistant.Features.Shop;
 
-public sealed class ShopTask(IDailyUiRecognizer recognizer, DailyUiTiming timing, bool keepMenuOpen) : IGameTask
+public sealed class ShopTask(IDailyUiRecognizer recognizer, DailyUiTiming timing, bool keepMenuOpen, CombatMenuRecovery? combat = null) : IGameTask
 {
     public string Id => "shop";
     public string Name => "商城";
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        var nav = new UiNavigator(context, recognizer, timing);
+        var nav = new UiNavigator(context, recognizer, timing, combat);
         try
         {
-            var menu = await nav.OpenMenuAsync(token);
-            if (!menu.Ui.Has("menu-shop"))
-                menu = await nav.WaitAsync("确认主菜单商城入口", token, "menu-shop", DailyPage.Menu);
-            var page = await nav.TransitionAsync(menu, "menu-shop", "打开商城", token,
+            var page = await nav.EnterFromMenuAsync("menu-shop", "打开商城", token,
                 pages: [DailyPage.Shop, DailyPage.ShopFeatured, DailyPage.ShopLimited]);
             if (page.Ui.Page == DailyPage.Shop)
             {
@@ -40,10 +37,10 @@ public sealed class ShopTask(IDailyUiRecognizer recognizer, DailyUiTiming timing
                 var detail = await nav.TransitionAsync(page, "gift-free", "打开每日惊喜盒子", token, "detail-free",
                     pages: [DailyPage.ShopGiftDetail]);
                 var reward = await nav.TransitionAsync(detail, "detail-free", "确认免费领取", token, allowRetry: false,
-                    accept: (seen, _) => Task.FromResult(seen.Ui.Page == DailyPage.ShopReward || seen.Ui.Has("price-yuan")),
-                    pages: [DailyPage.ShopReward, DailyPage.ShopLimited]);
-                if (reward.Ui.Page == DailyPage.ShopReward)
-                    page = await nav.TransitionAsync(reward, "reward-dismiss", "关闭商城奖励", token,
+                    accept: (seen, _) => Task.FromResult(seen.Ui.Page is DailyPage.ShopReward or DailyPage.MailReward || seen.Ui.Has("price-yuan")),
+                    pages: [DailyPage.ShopReward, DailyPage.MailReward, DailyPage.ShopLimited]);
+                if (reward.Ui.Page is DailyPage.ShopReward or DailyPage.MailReward)
+                    page = await nav.DismissRewardLayersAsync(reward, "关闭商城奖励", token, allowRetry: true,
                         pages: [DailyPage.Shop, DailyPage.ShopFeatured, DailyPage.ShopLimited]);
                 else page = reward;
                 claimed = true;

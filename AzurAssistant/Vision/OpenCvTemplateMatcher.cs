@@ -10,7 +10,7 @@ public sealed record TemplateMatch(double Score, ClientPoint Center);
 
 public static class OpenCvTemplateMatcher
 {
-    public const double DefaultUiThreshold = 0.80;
+    public const double DefaultUiThreshold = 0.85;
 
     public static ImageTemplate Create(int width, int height, ReadOnlySpan<byte> bgra, TemplateChannel channel = TemplateChannel.Gray)
     {

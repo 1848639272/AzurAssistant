@@ -6,6 +6,7 @@ using AzurAssistant.Vision;
 using System.IO;
 using AzurAssistant.Features.Commissions;
 using AzurAssistant.Contracts;
+using AzurAssistant.Game.Interaction;
 using System.Net.Http;
 using System.Text.Json;
 
@@ -17,15 +18,15 @@ public static class Bootstrapper
         bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true)
     {
         var log = startupLog ?? new DailyLogStore(Path.Combine(DataRoot(), "logs"));
-        log.Write("蔚蓝助手 v1.0.0_rc2_20261127 已就绪");
+        log.Write("蔚蓝助手 v1.0.0_rc3_20261129 已就绪");
         var preview = new CapturePreviewService(
             () => new ReferenceSpaceFrameSource(new WindowsGraphicsFrameSource(GameWindow.Find("AzurPromilia"))), log.Write);
         var launcher = new LauncherPreparation();
         var nativeInput = new WindowsGameInput(launcher.InputWindow);
         var input = new InputCoordinator(nativeInput, timing => nativeInput.SetActivationTiming(
             timing.Scale(TimeSpan.FromSeconds(3)), timing.Scale(TimeSpan.FromMilliseconds(200)), timing.Scale(TimeSpan.FromMilliseconds(40))));
-        var runner = new TaskRunner(preview, input, log);
-        var settings = new SettingsStore(settingsPath ?? Path.Combine(DataRoot(), "settings.json"));
+        var settings = new SettingsStore(settingsPath ?? Path.Combine(DataRoot(), "settings.json"),
+            preferences => PickupAllowlistCatalog.Default.Normalize(preferences));
         var dataDirectory = Path.GetDirectoryName(settingsPath ?? Path.Combine(DataRoot(), "settings.json"))!;
         var commissionSettings = new CommissionSettingsStore(Path.Combine(dataDirectory, "commissions.json"));
         var weekly = new WeeklyProgressStore(Path.Combine(dataDirectory, "weekly-progress.json"));
@@ -47,7 +48,9 @@ public static class Bootstrapper
             var timing = ResponseTiming.FromLowPerformanceMode(options.LowPerformanceMode);
             await launcher.RunAsync(path, context.Log, context.Execution, context.Input, StartJourneyTask.RestartTimeout,
                 timing.Scale(TimeSpan.FromMilliseconds(250)), token);
-        }).ReconnectAsync, routesDirectory);
+        }).ReconnectAsync, routesDirectory, pickupPreferences: () => settings.Current.PickupAllowlist);
+        var runner = new TaskRunner(preview, input, log, frameInterruption: new FrameInterruptionPolicy(
+            features.IsSpecialDungeonNoticeVisible, TimeSpan.FromSeconds(15), "检测到特殊副本提醒，至少等待 15 秒，确认横幅消失后继续"));
         MainWindow? window = null;
         var commandLineExit = exitAfterDaily && runDailyFromCommandLine && enableStartupActions;
         var automation = new AutomationController(preview, runner, settings, log,
@@ -84,7 +87,9 @@ public static class Bootstrapper
             var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
             var client = new GitHubReleaseClient(http, source);
             var updates = new AssistantUpdate(source, release, client.CheckAsync, Path.Combine(dataDirectory, "update-state.json"), log.Write);
-            window.AttachUpdates(updates, client, http, source.IsConfigured
+            var packages = new UpdatePackageStore(settingsPath is null ? null : Path.Combine(dataDirectory, "update-packages"),
+                installDirectory: DataRoot());
+            window.AttachUpdates(updates, client, packages, release, http, source.IsConfigured
                 ? $"GitHub · 当前构建 {release.BuildNumber}" : "GitHub 更新仓库尚未配置");
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidDataException or NullReferenceException)

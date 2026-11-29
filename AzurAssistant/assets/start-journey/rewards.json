@@ -30,7 +30,7 @@
         "Width": 70,
         "Height": 70
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "652410BB4ECFF3A44EF576DEDBE63ADD827E2C065B9DF06ECEA792F235EB92D4",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -49,7 +49,7 @@
         "Width": 748,
         "Height": 43
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "EA8ECEE4123311C5DDF004B1D7D899539C6CBA92F8F299E1A6D7E36BF8BEEE19",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -68,7 +68,7 @@
         "Width": 812,
         "Height": 25
       },
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Sha256": "9CFE5D6B0B164868D8D8736307E7401F880B6FE1F355BDF2865C7804F3AB2921",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -106,7 +106,7 @@
         "Width": 812,
         "Height": 98
       },
-      "Threshold": 0.94,
+      "Threshold": 0.85,
       "Sha256": "5C6C732CA9B70D57A80BB32996CDCB6995676E2D559C7DAC9967DFE4F4B28621",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -125,7 +125,7 @@
         "Width": 812,
         "Height": 98
       },
-      "Threshold": 0.94,
+      "Threshold": 0.85,
       "Sha256": "0F3453B46BE616F1C7A1CC3388AD91402D2CCB3D6A26CEAC9CEE06C4BED03496",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -144,7 +144,7 @@
         "Width": 330,
         "Height": 70
       },
-      "Threshold": 0.87,
+      "Threshold": 0.85,
       "Sha256": "DB8FAB6A9D5F2ED51F8AAE440CD28DAB4288917344D4A2362910712FA9E98B05",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -163,7 +163,7 @@
         "Width": 330,
         "Height": 65
       },
-      "Threshold": 0.87,
+      "Threshold": 0.85,
       "Sha256": "A65EE172BFA84D167D66C2F29A0A4DCD1259AE859274D76A5BFD5861CE815D03",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -220,7 +220,7 @@
         "Width": 812,
         "Y": 906
       },
-      "Threshold": 0.94,
+      "Threshold": 0.85,
       "Sha256": "E682ADAA28F555D8F25270C609AB4BDEB325254C4CA70E1813EA85AFEACA0BA1",
       "Source": "游戏界面 · 公测 3217420",
       "SourceCrop": {
@@ -239,7 +239,7 @@
         "Width": 812,
         "Y": 906
       },
-      "Threshold": 0.94,
+      "Threshold": 0.9,
       "Sha256": "21169D1666A09107749CD46BF1FF8DDD61181DC32D57981455E9E34CA91A9618",
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "SourceCrop": {
@@ -252,7 +252,7 @@
     },
     "reward-dismiss-faint": {
       "File": "reward-dismiss-faint.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "0E3A90558ECF0732EDA7FA16242808F4EBC4BCB6C84F93C8044D5EA47C06E50F",
@@ -271,7 +271,7 @@
     },
     "future-card-edge-4": {
       "File": "login-card-edge-future-variant-4.png",
-      "Threshold": 0.94,
+      "Threshold": 0.9,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "C62616A398377E64498C2D154B39D74B3164F0A4FB6838112EF681B7F42CEC34",
@@ -290,7 +290,7 @@
     },
     "future-card-edge-5": {
       "File": "login-card-edge-future-variant-5.png",
-      "Threshold": 0.94,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "E4FBCB10967072E2B52362B65805318460E240EE7EDBA222334F390F83ECA08D",
@@ -309,7 +309,7 @@
     },
     "future-card-edge-6": {
       "File": "login-card-edge-future-variant-6.png",
-      "Threshold": 0.94,
+      "Threshold": 0.9,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "6435286EA9703E9B47AF4B43B75F3003356942C6558CCC1E78FE227B8A402FAA",
@@ -328,7 +328,7 @@
     },
     "future-card-edge-7": {
       "File": "login-card-edge-future-variant-7.png",
-      "Threshold": 0.94,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.27",
       "Sha256": "CDC6E0E40FB8EE736E174C64694B273CF43E9567159B56FF40748243DBDFC8A2",
@@ -347,7 +347,7 @@
     },
     "future-card-edge-8": {
       "File": "login-card-edge-future-variant-8.png",
-      "Threshold": 0.94,
+      "Threshold": 0.9,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.27",
       "Sha256": "F37C99872C0D8E42EA4BA9AAA9D22C38C5A3967CAC927E4BBEC39865F3858307",

@@ -18,6 +18,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             if (autoPickup && pickup is null) throw new NavigationException("自动拾取能力未装配，路线未启动。");
             var collector = autoPickup ? new NavigationPickup(context, session, pickup!) : null;
             CoordinateMover? mover = null;
+            MapPosition? finalArrival = null;
             for (var i = 0; i < route.Points.Count; i++)
             {
                 var point = route.Points[i];
@@ -27,6 +28,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 {
                     await session.TeleportAsync(map.Id, id, token);
                     mover = null;
+                    finalArrival = null;
                     if (collector is not null)
                     {
                         var landed = await session.LocateMinimapAsync("确认采集点落地位置", token);
@@ -36,21 +38,17 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 }
                 if (mover is null)
                 {
-                    await session.PrepareRouteAsync(token, map.Id);
-                    mover = new CoordinateMover(context, session);
+                    var start = await session.PrepareRouteAsync(token, map.Id);
+                    mover = new CoordinateMover(context, session, start);
                 }
                 using var deadline = context.Execution.CreateDeadline(token);
                 deadline.CancelAfter(TimeSpan.FromMinutes(3));
                 var target = map.Position(point.X!.Value, point.Y!.Value);
-                await mover.MoveAsync(target, deadline.Token, maximumDistance: double.PositiveInfinity);
-                if (collector is not null) await collector.CollectAsync(target, deadline.Token);
+                finalArrival = await mover.MoveAsync(target, deadline.Token, maximumDistance: double.PositiveInfinity,
+                    confirmBlockedArrival: collector is null ? null : collector.ConfirmBlockedArrivalAsync);
+                if (collector is not null) await collector.CollectAsync(finalArrival, deadline.Token);
             }
-            var last = route.Points[^1];
-            if (last.TeleportId is null)
-            {
-                var lastMap = last.Map is { } owner ? recognizer.Maps.Single(m => m.Id == owner.Id) : firstMap;
-                await session.ConfirmArrivalAsync(lastMap.Position(last.X!.Value, last.Y!.Value), token);
-            }
+            if (finalArrival is not null) await mover!.ConfirmArrivalAsync(finalArrival, token);
             return new(true, $"路线“{route.Name}”的 {route.Points.Count} 个点位已完成");
         }
         catch (NavigationException ex) { return new(false, ex.Message); }

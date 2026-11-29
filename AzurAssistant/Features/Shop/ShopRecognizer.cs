@@ -24,7 +24,12 @@ public sealed class ShopRecognizer(IDailyUiRecognizer daily, TemplateCatalog tem
             if (Match("detail-free")) return Result(DailyPage.ShopGiftDetail);
             return Result(DailyPage.Unknown);
         }
-        if (Match("reward-title") && Match("reward-dismiss")) return Result(DailyPage.ShopReward);
+        if (Match("reward-title"))
+        {
+            if (Match("reward-dismiss")) return Result(DailyPage.ShopReward);
+            var reward = await daily.ObserveAsync(frame, token);
+            return reward.Page == DailyPage.MailReward ? reward : Result(DailyPage.Unknown);
+        }
         targets.Clear();
         if (Match("title") && Match("close"))
         {

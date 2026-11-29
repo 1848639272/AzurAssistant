@@ -11,7 +11,8 @@ public sealed record NavigationTeleport(string Id, string Name, double X, double
 public sealed record NavigationMap(string Id, string Name, int Floor, string CoordinateVersion, int Width, int Height,
     string FeatureFile, string FeatureSha256, double LocalMapScale,
     double MovementScale, string WorldTemplate, IReadOnlyList<NavigationTeleport> Teleports,
-    string? LandingFeatureFile = null, string? LandingFeatureSha256 = null)
+    string? LandingFeatureFile = null, string? LandingFeatureSha256 = null,
+    string? TerrainDetailFile = null, string? TerrainDetailSha256 = null)
 {
     public MapPosition Position(double x, double y)
     {
@@ -49,6 +50,9 @@ public sealed record NavigationMapCatalog(int SchemaVersion, string Version, IRe
                 || catalog.SchemaVersion == 2 && map.LandingFeatureFile is null)
                 throw new InvalidDataException("落点地形索引定义不完整：" + map.Id);
             if (map.LandingFeatureFile is { } landingFeatures) files.Add((landingFeatures, map.LandingFeatureSha256!));
+            if ((map.TerrainDetailFile is null) != (map.TerrainDetailSha256 is null))
+                throw new InvalidDataException("地形细节索引定义不完整：" + map.Id);
+            if (map.TerrainDetailFile is { } detail) files.Add((detail,map.TerrainDetailSha256!));
             foreach (var (file, hash) in files)
             {
                 if (string.IsNullOrWhiteSpace(file) || Path.GetFileName(file) != file || !file.EndsWith(".bin", StringComparison.OrdinalIgnoreCase)

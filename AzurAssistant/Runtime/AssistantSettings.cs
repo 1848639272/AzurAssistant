@@ -59,6 +59,8 @@ public sealed record AssistantSettings
     public bool ClaimMail { get; init; }
     public bool Shop { get; init; }
     public bool HomeCakesOnly { get; init; }
+    public bool HomeCollectHatched { get; init; }
+    public bool HomeStartHatching { get; init; }
     public bool HomeCenter { get; init; }
     public bool ClaimActivity { get; init; }
     public bool ClaimBattlePass { get; init; }
@@ -69,12 +71,15 @@ public sealed record AssistantSettings
     public string DailyTaskOrder { get; init; } = "";
     public bool AutoSkipDialogue { get; init; }
     public bool AutoPickup { get; init; }
+    public PickupPreferences PickupAllowlist { get; init; } = PickupPreferences.AllEnabled;
     public bool AutoMining { get; init; }
     public bool AutoLogging { get; init; }
+    public bool RealtimeFastMode { get; init; }
+    public bool AutoTeleport { get; init; }
     public bool HideUid { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasRealtimeSelection => HasRealtimeActions || HideUid;
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool HasRealtimeActions => AutoSkipDialogue || AutoPickup || AutoMining || AutoLogging;
+    public bool HasRealtimeActions => AutoSkipDialogue || AutoPickup || AutoMining || AutoLogging || AutoTeleport;
 }

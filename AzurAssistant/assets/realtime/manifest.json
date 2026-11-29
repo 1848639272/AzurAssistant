@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 2,
-  "Version": "1.4",
+  "Version": "1.8",
   "Width": 1920,
   "Height": 1080,
   "Algorithm": "OpenCV CCoeffNormed grayscale",
@@ -24,7 +24,7 @@
       "Id": "dialogue-auto",
       "File": "dialogue-auto.png",
       "Sha256": "BD9D74E961B5AF39B393A5FD1DB49BFA4E247321D4D7D0421EEC4AB4E57689A0",
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Search": {
         "X": 1650,
         "Y": 20,
@@ -43,11 +43,11 @@
       "Id": "dialogue-skip",
       "File": "dialogue-skip.png",
       "Sha256": "9461089C1A898EABD2D9E09D8B0DF25052E511D831C31D240500B87D1F7D2124",
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Search": {
         "X": 1765,
         "Y": 15,
-        "Width": 100,
+        "Width": 130,
         "Height": 65
       },
       "Source": "蓝色星原：旅谣 · 游戏界面",
@@ -62,7 +62,7 @@
       "Id": "pickup-icon",
       "File": "pickup-icon.png",
       "Sha256": "BEAD2D1915203EECE7CE34F10CB1A05806F67C47CC9F5744587427394E72B407",
-      "Threshold": 0.82,
+      "Threshold": 0.85,
       "Search": {
         "X": 1150,
         "Y": 540,
@@ -100,7 +100,7 @@
       "Id": "talk-icon",
       "File": "talk-icon.png",
       "Sha256": "6C8089DAB9C49FAFC17C6E1962A4895E9DC1F1D00AAFB68F2129A2807DF1C109",
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Search": {
         "X": 1150,
         "Y": 540,
@@ -159,7 +159,7 @@
       "Id": "dialogue-summary-title",
       "File": "dialogue-summary-title.png",
       "Sha256": "EFC34E9C630FC552318C65FC1A1C009014F2DFEF03C0DDC9A4E989CE732F8EA2",
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Search": {
         "X": 870,
         "Y": 320,
@@ -178,7 +178,7 @@
       "Id": "dialogue-summary-confirm",
       "File": "dialogue-summary-confirm.png",
       "Sha256": "15AB7DFC149BE05C481B4F1BCAD55384BA5568D2CB85A6A1834839FA0E7CC7B6",
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Search": {
         "X": 1220,
         "Y": 765,
@@ -197,7 +197,7 @@
       "Id": "dialogue-prompt-question",
       "File": "dialogue-prompt-question.png",
       "Sha256": "F927978ABE262F297BA6B64573D793B4B8F6627FB1F3815C972250EC30783D8A",
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Search": {
         "X": 975,
         "Y": 488,
@@ -217,7 +217,7 @@
       "Id": "dialogue-prompt-confirm",
       "File": "dialogue-prompt-confirm.png",
       "Sha256": "C954A82B589475292705CB7A0724616E5F1360576B25DE9DEE2474F7EF6152CA",
-      "Threshold": 0.9,
+      "Threshold": 0.85,
       "Search": {
         "X": 1200,
         "Y": 630,
@@ -235,7 +235,7 @@
     },
     {
       "File": "mining-icon.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Id": "mining-icon",
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
@@ -255,7 +255,7 @@
     },
     {
       "File": "logging-icon.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Id": "logging-icon",
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
@@ -275,7 +275,7 @@
     },
     {
       "File": "dialogue-prompt-confirm-hover.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Id": "dialogue-prompt-confirm-hover",
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
@@ -294,68 +294,8 @@
       }
     },
     {
-      "File": "blocked-logging-camp.png",
-      "Threshold": 0.88,
-      "Id": "blocked-logging-camp",
-      "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.26",
-      "Sha256": "06D826C7C04D1C5EA033F134DF2F51C12A7D9C6A70E1F44535A5074798BF03C7",
-      "Crop": {
-        "X": 1206,
-        "Y": 559,
-        "Width": 55,
-        "Height": 17
-      },
-      "Search": {
-        "X": 1195,
-        "Y": 545,
-        "Width": 295,
-        "Height": 328
-      }
-    },
-    {
-      "File": "blocked-element-altar.png",
-      "Threshold": 0.88,
-      "Id": "blocked-element-altar",
-      "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.26",
-      "Sha256": "7B7E7282DA3E5C82E6DD0A7B64602AC9852AF0254A317D354EE1DF89CEABF0D4",
-      "Crop": {
-        "X": 1206,
-        "Y": 559,
-        "Width": 71,
-        "Height": 17
-      },
-      "Search": {
-        "X": 1195,
-        "Y": 545,
-        "Width": 295,
-        "Height": 328
-      }
-    },
-    {
-      "File": "blocked-hidden-shadow.png",
-      "Threshold": 0.88,
-      "Id": "blocked-hidden-shadow",
-      "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.26",
-      "Sha256": "40395E5450A5F0621EAD7C1CCC2F876E50A8D020F7D653DB8370DB162B30EFED",
-      "Crop": {
-        "X": 1206,
-        "Y": 559,
-        "Width": 71,
-        "Height": 17
-      },
-      "Search": {
-        "X": 1195,
-        "Y": 545,
-        "Width": 295,
-        "Height": 328
-      }
-    },
-    {
       "File": "dialogue-summary-continue.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Id": "dialogue-summary-continue",
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
@@ -375,7 +315,7 @@
     },
     {
       "File": "dialogue-summary-skip-edge.png",
-      "Threshold": 0.88,
+      "Threshold": 0.9,
       "Id": "dialogue-summary-skip-edge",
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
@@ -395,7 +335,7 @@
     },
     {
       "File": "dialogue-prompt-cancel.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Id": "dialogue-prompt-cancel",
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
@@ -415,7 +355,7 @@
     },
     {
       "File": "dialogue-prompt-confirm-edge.png",
-      "Threshold": 0.88,
+      "Threshold": 0.9,
       "Id": "dialogue-prompt-confirm-edge",
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
@@ -435,7 +375,7 @@
     },
     {
       "File": "home-leave-label.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Id": "home-leave-label",
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
@@ -454,219 +394,244 @@
       }
     },
     {
-      "File": "blocked-repair.png",
-      "Threshold": 0.88,
-      "Id": "blocked-repair",
+      "File": "interact-key-bright.png",
+      "Threshold": 0.85,
+      "Id": "interact-key-bright",
       "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.27",
-      "Sha256": "75AA7419AB0C5E7F0A0432AE9AF9CBE3B2F87CF13F5B43305303F38E8B40344E",
+      "Version": "2026.11.29",
+      "Sha256": "8BF7159E20D91A3E66F2A3BCD509BAFD82921B3C4FF1419316E34070D8C7E968",
       "Crop": {
-        "X": 1206,
-        "Y": 559,
-        "Width": 40,
-        "Height": 19
+        "X": 1087,
+        "Y": 563,
+        "Width": 12,
+        "Height": 17
       },
       "Search": {
-        "X": 1195,
+        "X": 1084,
         "Y": 545,
-        "Width": 295,
-        "Height": 328
+        "Width": 19,
+        "Height": 335
       }
     },
     {
-      "File": "blocked-mount-challenge.png",
-      "Threshold": 0.88,
-      "Id": "blocked-mount-challenge",
+      "File": "world-chat-hud.png",
+      "Threshold": 0.85,
+      "Id": "world-chat-hud",
       "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.27",
-      "Sha256": "F0AE81D5B06CF709FE90ED0037E7545AC347DDDCB276DB1398ED9BA0A4B0659B",
+      "Version": "2026.11.29",
+      "Sha256": "2D342BAAF9F420B7D8871735279B349F37C158A62CECC504D980D939505B3BC6",
       "Crop": {
-        "X": 1206,
-        "Y": 559,
+        "X": 57,
+        "Y": 978,
+        "Width": 32,
+        "Height": 27
+      },
+      "Search": {
+        "X": 45,
+        "Y": 965,
+        "Width": 60,
+        "Height": 47
+      }
+    },
+    {
+      "File": "dungeon-exit-hud.png",
+      "Threshold": 0.85,
+      "Id": "dungeon-exit-hud",
+      "Source": "游戏界面 · 公测 3217420",
+      "Version": "2026.11.29",
+      "Sha256": "F4A2B33CF85D5F963E38896AA48107707654601F1EF96FC0A155C8B0F4D0B015",
+      "Crop": {
+        "X": 40,
+        "Y": 36,
+        "Width": 37,
+        "Height": 32
+      },
+      "Search": {
+        "X": 30,
+        "Y": 25,
+        "Width": 58,
+        "Height": 54
+      }
+    },
+    {
+      "File": "teleport-star-header.png",
+      "Threshold": 0.85,
+      "Id": "teleport-star-header",
+      "Source": "游戏界面 · 公测 3217420",
+      "Version": "2026.11.29",
+      "Sha256": "A00AEFC54C3FB4A60EC49A5F9CAFC250CDC71E0936B93AE098FE5BA4967ECD40",
+      "Crop": {
+        "X": 1461,
+        "Y": 42,
+        "Width": 34,
+        "Height": 49
+      },
+      "Search": {
+        "X": 1451,
+        "Y": 33,
+        "Width": 57,
+        "Height": 67
+      }
+    },
+    {
+      "File": "teleport-basic-header.png",
+      "Threshold": 0.85,
+      "Id": "teleport-basic-header",
+      "Source": "游戏界面 · 公测 3217420",
+      "Version": "2026.11.29",
+      "Sha256": "770432E8BAD1596E686FA6BDFCE22390CD024D8206E252A0961D6537CC6C98FA",
+      "Crop": {
+        "X": 1464,
+        "Y": 44,
+        "Width": 29,
+        "Height": 49
+      },
+      "Search": {
+        "X": 1451,
+        "Y": 33,
+        "Width": 57,
+        "Height": 67
+      }
+    },
+    {
+      "File": "teleport-ruin-header.png",
+      "Threshold": 0.85,
+      "Id": "teleport-ruin-header",
+      "Source": "游戏界面 · 公测 3217420",
+      "Version": "2026.11.29",
+      "Sha256": "140D5F17A5D3A780A30783A3D87BE9B05A938E5AD50F4942ED5D244313C16FDA",
+      "Crop": {
+        "X": 1455,
+        "Y": 43,
+        "Width": 48,
+        "Height": 45
+      },
+      "Search": {
+        "X": 1448,
+        "Y": 33,
+        "Width": 66,
+        "Height": 67
+      }
+    },
+    {
+      "File": "weave-interaction-icon.png",
+      "Threshold": 0.85,
+      "Id": "weave-interaction-icon",
+      "Source": "游戏界面 · 公测 3217420",
+      "Version": "2026.11.29",
+      "Sha256": "3E93962B43D6B7DD9FFCE0690AF54C238571D17A4981266321E30D9D3EE94163",
+      "Crop": {
+        "X": 1153,
+        "Y": 554,
+        "Width": 31,
+        "Height": 30
+      },
+      "Search": {
+        "X": 1146,
+        "Y": 539,
+        "Width": 49,
+        "Height": 338
+      }
+    },
+    {
+      "File": "dialogue-auto-label.png",
+      "Threshold": 0.85,
+      "Id": "dialogue-auto-label",
+      "Source": "蓝色星原：旅谣 · 剧情交互界面",
+      "Version": "2026.11.29",
+      "Sha256": "3FA34CC13F5325BC7F667AE2C78214570B2C9BE25A3AA5F95762B60FE26BC5D5",
+      "Crop": {
+        "X": 1685,
+        "Y": 34,
+        "Width": 57,
+        "Height": 23
+      },
+      "Search": {
+        "X": 1668,
+        "Y": 25,
+        "Width": 100,
+        "Height": 40
+      }
+    },
+    {
+      "File": "dialogue-skip-label.png",
+      "Threshold": 0.85,
+      "Id": "dialogue-skip-label",
+      "Source": "蓝色星原：旅谣 · 剧情交互界面",
+      "Version": "2026.11.29",
+      "Sha256": "A7EC585D573C1E30E89A6FFA51742F4F69616DF0164216B37B416507C4B7357C",
+      "Crop": {
+        "X": 1787,
+        "Y": 32,
         "Width": 72,
-        "Height": 19
+        "Height": 26
       },
       "Search": {
-        "X": 1195,
-        "Y": 545,
-        "Width": 295,
-        "Height": 328
+        "X": 1765,
+        "Y": 20,
+        "Width": 119,
+        "Height": 54
       }
     },
     {
-      "File": "blocked-transformation.png",
-      "Threshold": 0.88,
-      "Id": "blocked-transformation",
-      "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.27",
-      "Sha256": "4278BC7CC81A43C665C1763529DD7EB733365F56D1F6EEC5FCD3E600F11D08A7",
+      "File": "dialogue-login-reminder-label.png",
+      "Threshold": 0.85,
+      "Id": "dialogue-login-reminder-label",
+      "Source": "蓝色星原：旅谣 · 剧情交互界面",
+      "Version": "2026.11.29",
+      "Sha256": "9B6FB87AEF4E623199EE1C8A676B419B5D7935E1A75383C728EDCF45234D94CC",
       "Crop": {
-        "X": 1206,
-        "Y": 559,
-        "Width": 72,
-        "Height": 19
+        "X": 908,
+        "Y": 545,
+        "Width": 119,
+        "Height": 21
       },
       "Search": {
-        "X": 1195,
-        "Y": 545,
-        "Width": 295,
-        "Height": 328
+        "X": 890,
+        "Y": 535,
+        "Width": 155,
+        "Height": 60
       }
     },
     {
-      "File": "blocked-construction.png",
-      "Threshold": 0.88,
-      "Id": "blocked-construction",
-      "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.27",
-      "Sha256": "922EE9515E073A0FF85E53664DD5AD48A54945E033968265687403CA9E2600C1",
+      "File": "dialogue-login-reminder-unselected.png",
+      "Threshold": 0.85,
+      "Id": "dialogue-login-reminder-unselected",
+      "Source": "蓝色星原：旅谣 · 剧情交互界面",
+      "Version": "2026.11.29",
+      "Sha256": "3F7D9C34E97643A3A9FF94E597B8964EA530664B923BA20A659E70D6CE684C46",
       "Crop": {
-        "X": 1206,
-        "Y": 559,
-        "Width": 38,
-        "Height": 19
+        "X": 878,
+        "Y": 544,
+        "Width": 22,
+        "Height": 22
       },
       "Search": {
-        "X": 1195,
-        "Y": 545,
-        "Width": 295,
-        "Height": 328
+        "X": 869,
+        "Y": 536,
+        "Width": 39,
+        "Height": 57
       }
     },
     {
-      "File": "blocked-starlight-mine.png",
-      "Threshold": 0.88,
-      "Id": "blocked-starlight-mine",
-      "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.27",
-      "Sha256": "1CB6DCBB606F7D38DB6271F21693E4610A57F668EF0A7FF09E8E2892E1B1B7F6",
+      "File": "dialogue-login-reminder-selected.png",
+      "Threshold": 0.85,
+      "Id": "dialogue-login-reminder-selected",
+      "Source": "蓝色星原：旅谣 · 剧情交互界面",
+      "Version": "2026.11.29",
+      "Sha256": "A164B8D6BCC1F008E7590CFB21CA3D64B51DD4470BBCBD26BDD418DA78BACCFF",
       "Crop": {
-        "X": 1206,
-        "Y": 559,
-        "Width": 72,
-        "Height": 19
+        "X": 878,
+        "Y": 544,
+        "Width": 22,
+        "Height": 22
       },
       "Search": {
-        "X": 1195,
-        "Y": 545,
-        "Width": 295,
-        "Height": 328
-      }
-    },
-    {
-      "File": "blocked-quarry.png",
-      "Threshold": 0.88,
-      "Id": "blocked-quarry",
-      "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.27",
-      "Sha256": "EF1FFBCB2264E55237B978B96DEF264FCEE8F9A88826C602C5D255ABDA283F3F",
-      "Crop": {
-        "X": 1206,
-        "Y": 559,
-        "Width": 55,
-        "Height": 19
-      },
-      "Search": {
-        "X": 1195,
-        "Y": 545,
-        "Width": 295,
-        "Height": 328
-      }
-    },
-    {
-      "File": "blocked-gathering-hut.png",
-      "Threshold": 0.88,
-      "Id": "blocked-gathering-hut",
-      "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.27",
-      "Sha256": "27B456289F3FFDCA12BC307D5C1504A85956E1DD763142CA625B6787CCDDE4A2",
-      "Crop": {
-        "X": 1206,
-        "Y": 559,
-        "Width": 72,
-        "Height": 19
-      },
-      "Search": {
-        "X": 1195,
-        "Y": 545,
-        "Width": 295,
-        "Height": 328
-      }
-    },
-    {
-      "File": "blocked-investigate.png",
-      "Threshold": 0.88,
-      "Id": "blocked-investigate",
-      "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.27",
-      "Sha256": "D275F5B3B34BB7FCFD449C46E6414A71202D87F092FBDEF8A4F62B737872A423",
-      "Crop": {
-        "X": 1206,
-        "Y": 559,
-        "Width": 38,
-        "Height": 19
-      },
-      "Search": {
-        "X": 1195,
-        "Y": 545,
-        "Width": 295,
-        "Height": 328
-      }
-    },
-    {
-      "File": "blocked-town-shop.png",
-      "Threshold": 0.88,
-      "Id": "blocked-town-shop",
-      "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.28",
-      "Sha256": "99003A8D57A89F7C4A96777CDAF972EA8CA6D67A7AE4A5568877C807E257251E",
-      "Crop": {
-        "X": 1206,
-        "Y": 559,
-        "Width": 74,
-        "Height": 19
-      },
-      "Search": {
-        "X": 1195,
-        "Y": 545,
-        "Width": 295,
-        "Height": 328
-      }
-    },
-    {
-      "File": "blocked-read.png",
-      "Threshold": 0.88,
-      "Id": "blocked-read",
-      "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.28",
-      "Sha256": "CBEA24A5673BC509D7D20B41C2842FE9A68E7EFDC65FB231CC13241D7EBB3834",
-      "Crop": {
-        "X": 1206,
-        "Y": 559,
-        "Width": 38,
-        "Height": 19
-      },
-      "Search": {
-        "X": 1195,
-        "Y": 545,
-        "Width": 295,
-        "Height": 328
+        "X": 869,
+        "Y": 536,
+        "Width": 39,
+        "Height": 57
       }
     }
-  ],
-  "BlockedNameTemplates": {
-    "伐木场": "blocked-logging-camp",
-    "元素祭坛": "blocked-element-altar",
-    "寻觅潜影": "blocked-hidden-shadow",
-    "修复": "blocked-repair",
-    "坐骑挑战": "blocked-mount-challenge",
-    "奇波变身": "blocked-transformation",
-    "建造": "blocked-construction",
-    "星辉矿场": "blocked-starlight-mine",
-    "采石场": "blocked-quarry",
-    "采集小屋": "blocked-gathering-hut",
-    "调查": "blocked-investigate",
-    "城镇商店": "blocked-town-shop",
-    "阅读": "blocked-read"
-  }
+  ]
 }

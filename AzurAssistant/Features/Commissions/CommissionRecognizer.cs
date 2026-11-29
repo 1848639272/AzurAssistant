@@ -54,7 +54,7 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
 
     internal static bool IsAutoBattleShortcut(IReadOnlyList<TextRegion> words, PixelRegion region)
         => words.Count == 1 && words[0] is var word && word.Text.Trim() == "F1"
-            && double.IsFinite(word.Confidence) && word.Confidence is >= .90 and <= 1
+            && double.IsFinite(word.Confidence) && word.Confidence is >= .85 and <= 1
             && word.Width > 0 && word.Height > 0 && word.X > region.X && word.Y > region.Y
             && word.X + word.Width < region.X + region.Width && word.Y + word.Height < region.Y + region.Height;
 
@@ -104,9 +104,10 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
             if (found is null) return false;
             targets[target ?? id] = found.Center; return true;
         }
+        bool InvestigationVisible() => Match("dungeon-exit-icon") && Match("investigate-objective");
         void ObserveReturnButton(bool hub = false)
         {
-            if (layout.Points.TryGetValue("back", out var legacyBack)) targets["back"] = legacyBack;
+            if (read != CommissionRead.WeeklyExit && layout.Points.TryGetValue("back", out var legacyBack)) targets["back"] = legacyBack;
             else if (hub) Match("hub-close", "back");
             else if (!Match("catalog-back", "back") && !Match("catalog-back-light", "back")) Match("catalog-back-story", "back");
         }
@@ -234,7 +235,7 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
                 var tier = value switch { "V" => 5, "VI" => 6, _ => 0 };
                 var x = (int)(word.X + word.Width / 2);
                 var y = (int)(word.Y + word.Height / 2);
-                if (tier == 0 || word.Confidence < .88 || Math.Abs(x - 97) > 9 || word.Height is < 20 or > 50
+                if (tier == 0 || word.Confidence < .85 || Math.Abs(x - 97) > 9 || word.Height is < 20 or > 50
                     || word.Y <= column.Y || word.Y + word.Height >= column.Y + column.Height) continue;
                 if (Enumerable.Range(1, 4).Any(n => targets.TryGetValue($"tier-{n}", out var other)
                     && Math.Abs(other.Y - y) < 28)) continue;
@@ -245,7 +246,7 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
             {
                 var glyph = new PixelRegion(59, selectedY - 24, 77, 48);
                 var words = await Text("selected-crisis-numeral", 3, glyph);
-                if (words.Count == 1 && words[0].Confidence >= .88)
+                if (words.Count == 1 && words[0].Confidence >= .85)
                 {
                     var value = words[0].Text.Trim().Normalize(System.Text.NormalizationForm.FormKC);
                     selectedTier = value switch { "V" => 5, "VI" => 6, _ => null };
@@ -290,7 +291,7 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
         var claim = Match("reward-claim", "claim") || reward && Match("reward-claim-and-settle", "claim");
         if (reward || claim)
         {
-            if (!reward || !claim) return Result(CommissionPage.Unknown);
+            if (read == CommissionRead.WeeklyExit || !reward || !claim) return Result(CommissionPage.Unknown);
             if (!Match("reward-skip", "skip")) Match("reward-skip-and-settle", "skip");
             Match("reward-cancel", "cancel");
             var open = Match("multiplier-open");
@@ -325,6 +326,7 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
         if (Match("crisis-lobby") && Match("crisis-launch", "launch")) return Result(CommissionPage.Lobby);
         if (Match("prepare-start", "start") && (Match("team-list", "teams") || Match("team-list-hover", "teams")))
         {
+            if (read == CommissionRead.WeeklyExit) return Result(CommissionPage.Unknown);
             if (Match("team-title"))
             {
                 if (read == CommissionRead.Navigation) return Result(CommissionPage.Teams);
@@ -347,6 +349,25 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
                     Cost = story ? Integer(await Line("prepare-cost")) : null, Resource = story ? RewardResource.Stamina : RewardResource.Unknown };
         }
         targets.Clear();
+        if (read == CommissionRead.WeeklyExit)
+        {
+            // Only the page and its visible return control authorize navigation after settlement.
+            var isWeekly = Match("weekly-title-public") || Match("weekly-title");
+            var isHub = !isWeekly && Match("hub-title");
+            targets.Clear();
+            if (isWeekly || isHub)
+            {
+                ObserveReturnButton(hub: isHub);
+                return Result(isWeekly ? CommissionPage.Weekly : CommissionPage.Hub);
+            }
+            var boundary = await shared.ObserveAsync(frame, token);
+            return Result(boundary.Page switch
+            {
+                DailyPage.World => CommissionPage.World,
+                DailyPage.Menu => CommissionPage.Menu,
+                _ => CommissionPage.Unknown
+            });
+        }
         if (Match("story-title"))
         {
             var fourChapters = Enumerable.Range(1, 4).Select(n => layout.Points[$"chapter-{n}"].X).ToArray();
@@ -458,7 +479,7 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
             var keyWords = await Text("auto-key", 3, keyRegion, keepLowConfidence: true);
             var shortcut = IsAutoBattleShortcut(keyWords, keyRegion);
             diagnostic.Add("auto-key-confirmed=" + shortcut);
-            if (shortcut || Match("dungeon-goal") || Match("dungeon-goal-crisis") || Match("dungeon-goal-story"))
+            if (shortcut || Match("dungeon-goal") || Match("dungeon-goal-crisis") || Match("dungeon-goal-story") || InvestigationVisible())
             {
                 // F1 is a key action. Evidence-source changes must not reset otherwise stable battle observations.
                 targets.Clear();
@@ -466,6 +487,11 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
             }
         }
         targets.Clear();
+        if (InvestigationVisible())
+        {
+            targets.Clear();
+            return Result(CommissionPage.Investigation);
+        }
         var common = await shared.ObserveAsync(frame, token);
         if (common.Page == DailyPage.Menu)
         {

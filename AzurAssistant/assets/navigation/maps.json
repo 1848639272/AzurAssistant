@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 2,
-  "Version": "3.1.0",
+  "Version": "3.2.0",
   "Maps": [
     {
       "Id": "200000",
@@ -32,7 +32,9 @@
         }
       ],
       "LandingFeatureFile": "village-landing-features.bin",
-      "LandingFeatureSha256": "a0fe27bb26c4b50a6fb7124e46207d6dfec1ad0e10ad5885929993824ecbb876"
+      "LandingFeatureSha256": "a0fe27bb26c4b50a6fb7124e46207d6dfec1ad0e10ad5885929993824ecbb876",
+      "TerrainDetailFile": "village-terrain-detail.bin",
+      "TerrainDetailSha256": "e3575af27610923dd4ae9bfaaf3e6f51d2790c340fcf012b51ca221b1045124c"
     },
     {
       "Id": "100000",
@@ -42,7 +44,7 @@
       "Width": 8192,
       "Height": 8192,
       "FeatureFile": "valley-features.bin",
-      "FeatureSha256": "4cb3e24c7f4f9f37c68c9c772aca532428eb4397b7b957c069c612fed93f53ab",
+      "FeatureSha256": "152dbd1b82225617768ee629f9958f1b2ab3809814f7fdaa1b222ece7d733f60",
       "LocalMapScale": 1.3052,
       "MovementScale": 1.4019334049409236,
       "WorldTemplate": "world-valley",
@@ -58,7 +60,7 @@
           "IconTemplate": "map-node-icon",
           "ArrivalMapId": "100000",
           "ArrivalRadius": 35,
-          "LandingX": 3194.58,
+          "LandingX": 3193.28,
           "LandingY": 6313.54,
           "Source": "蓝色星原：旅谣 · 公测游戏界面"
         },
@@ -97,8 +99,8 @@
           "IconTemplate": "map-node-icon",
           "ArrivalMapId": "100000",
           "ArrivalRadius": 35,
-          "LandingX": 2695.11,
-          "LandingY": 5262.03,
+          "LandingX": 2697.72,
+          "LandingY": 5265.95,
           "Source": "蓝色星原：旅谣 · 公测游戏界面"
         },
         {
@@ -240,13 +242,15 @@
           "IconTemplate": "map-node-icon",
           "ArrivalMapId": "101000",
           "ArrivalRadius": 35,
-          "LandingX": 1306.56,
-          "LandingY": 2662.77,
+          "LandingX": 1308.81,
+          "LandingY": 2666.14,
           "Source": "蓝色星原：旅谣 · 公测游戏界面"
         }
       ],
       "LandingFeatureFile": "valley-landing-features.bin",
-      "LandingFeatureSha256": "804daa0060485f8045baa8295bbcf03de5d6ccd3f2894542530ea6fb00b23588"
+      "LandingFeatureSha256": "e422fd16189d895bac4a3557047991d9a9edee510d9f98273af4ee5d389d8b2c",
+      "TerrainDetailFile": "valley-terrain-detail.bin",
+      "TerrainDetailSha256": "a3faf69685c02760e1d40ee39e86b480e88c903ca145481012b985c2338f397d"
     },
     {
       "Id": "101000",
@@ -256,7 +260,7 @@
       "Width": 8192,
       "Height": 8192,
       "FeatureFile": "city-features.bin",
-      "FeatureSha256": "d1b983409a75ca6a9ad0ce31260ee4173c881ae7785a8e00b269668c448f295a",
+      "FeatureSha256": "dec49edc45b46f705db0f7114b2ab4a563754f509df9b472efc5bf85e49dc7fa",
       "LocalMapScale": 1.1238,
       "MovementScale": 1.2070891514500535,
       "WorldTemplate": "world-city",
@@ -364,8 +368,8 @@
           "IconTemplate": "map-node-icon",
           "ArrivalMapId": "101000",
           "ArrivalRadius": 35,
-          "LandingX": 4225.54,
-          "LandingY": 5796.05,
+          "LandingX": 4228.91,
+          "LandingY": 5799.42,
           "Source": "蓝色星原：旅谣 · 公测游戏界面"
         },
         {
@@ -390,8 +394,8 @@
           "IconTemplate": "map-node-icon",
           "ArrivalMapId": "101000",
           "ArrivalRadius": 35,
-          "LandingX": 3327.46,
-          "LandingY": 6553.24,
+          "LandingX": 3326.34,
+          "LandingY": 6559.98,
           "Source": "蓝色星原：旅谣 · 公测游戏界面"
         },
         {
@@ -435,7 +439,9 @@
         }
       ],
       "LandingFeatureFile": "city-landing-features.bin",
-      "LandingFeatureSha256": "f47899de3e34c4c4d139e68cf13baf1710d037b7de1232f3f76b80f452a69340"
+      "LandingFeatureSha256": "52c9a5ae0abd9a7af891322167ee4ed3f0cebd4e7e8c17ef4ffeae52e843823c",
+      "TerrainDetailFile": "city-terrain-detail.bin",
+      "TerrainDetailSha256": "d71c6eab44b032901081b979a010b4e301da0659091d76efba650763b1f87e41"
     }
   ]
 }

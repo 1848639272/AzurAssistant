@@ -14,6 +14,7 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
     private long _activeSince = Stopwatch.GetTimestamp();
     private TimeSpan _observationBoundary = TimeSpan.MinValue;
     private bool _recoveringFocus;
+    private bool _frameInterrupted;
     private bool _pauseRequested, _paused, _finishing, _ended;
     private int _generation;
 
@@ -21,7 +22,30 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
     public override TimeSpan Elapsed { get { lock (_gate) return ElapsedLocked(); } }
     public override int Generation { get { lock (_gate) return _generation; } }
     public override bool IsObservationCurrent(FrameSnapshot observation)
-    { lock (_gate) return !_ended && observation.SystemTimestamp > _observationBoundary; }
+    { lock (_gate) return !_ended && !_frameInterrupted && observation.SystemTimestamp > _observationBoundary; }
+
+    internal bool SetFrameInterruption(bool active)
+    {
+        lock (_gate)
+        {
+            if (_ended || _finishing || active == _frameInterrupted) return false;
+            _activeTime = ElapsedLocked();
+            _activeSince = Stopwatch.GetTimestamp();
+            _observationBoundary = Stopwatch.GetElapsedTime(0);
+            _frameInterrupted = active;
+            if (!active) _generation++;
+            PulseLocked();
+            return true;
+        }
+    }
+
+    internal async Task ReleaseForInterruptionAsync(Action releaseInput, CancellationToken token)
+    {
+        // Allow an already dispatched short gesture to finish. Never repeat a partially applied action.
+        await _action.WaitAsync(token).ConfigureAwait(false);
+        try { releaseInput(); }
+        finally { _action.Release(); }
+    }
 
     internal void SetFocusRecovery(bool active)
     {
@@ -52,7 +76,7 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
             {
                 token.ThrowIfCancellationRequested();
                 ThrowIfEnded(token);
-                if (!_pauseRequested) return;
+                if (!_pauseRequested && !_frameInterrupted) return;
                 changed = _changed.Task;
             }
             await changed.WaitAsync(token).ConfigureAwait(false);
@@ -74,7 +98,7 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
             {
                 token.ThrowIfCancellationRequested();
                 ThrowIfEnded(token);
-                if (_pauseRequested) continue;
+                if (_pauseRequested || _frameInterrupted) continue;
                 remaining = due - ElapsedLocked();
                 if (remaining <= TimeSpan.Zero) return;
                 if (_recoveringFocus) remaining = Timeout.InfiniteTimeSpan;
@@ -103,7 +127,7 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
                 {
                     token.ThrowIfCancellationRequested();
                     ThrowIfEnded(token);
-                    if (!_pauseRequested && !_finishing) return new ActionLease(_action);
+                    if (!_pauseRequested && !_frameInterrupted && !_finishing) return new ActionLease(_action);
                     if (_finishing) throw new OperationCanceledException("当前功能已进入收尾，不能发送新动作。", token);
                 }
             }
@@ -171,7 +195,7 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
             lock (_gate)
             {
                 token.ThrowIfCancellationRequested();
-                if (_pauseRequested) continue;
+                if (_pauseRequested || _frameInterrupted) continue;
                 _finishing = true;
                 return;
             }
@@ -195,7 +219,7 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
         _action.Release();
     }
 
-    private TimeSpan ElapsedLocked() => _pauseRequested || _recoveringFocus || _ended
+    private TimeSpan ElapsedLocked() => _pauseRequested || _recoveringFocus || _frameInterrupted || _ended
         ? _activeTime : _activeTime + Stopwatch.GetElapsedTime(_activeSince);
     private void ThrowIfEnded(CancellationToken token)
     { if (_ended) throw new OperationCanceledException("当前功能已结束。", token); }

@@ -48,11 +48,14 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
         var lastPage = JourneyPage.Unknown;
         var startClicked = false;
         int? selectedCard = null;
+        IReadOnlyList<int>? batch = null;
         FrameSnapshot? giftPanel = null;
         TimeSpan? cardVerifiedAt = null;
         var giftDismissed = false;
+        var confirmedGiftDisplay = false;
+        var incompleteBatchPanel = false;
         var blankTried = false;
-        var dismissedCurrentPopup = false;
+        FrameSnapshot? dismissedPopup = null, changedPopup = null;
         var loginClosed = false;
         var monthlyObserved = false;
         var monthlyRewardObserved = false;
@@ -104,10 +107,13 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                     var waitingForMonthlyReward = monthlyObserved && !monthlyRewardObserved;
                     if (viewport is not null && ExtraRewardTask.ObservedAfter(context, viewport))
                     { previous = null; canRetry = false; }
+                    if (dismissedPopup is not null && ExtraRewardTask.ReturnedAfter(context, dismissedPopup))
+                        dismissedPopup = changedPopup = null;
                     // A return receipt belongs to the showcase handled between these two observations.
                     if (!waitingForMonthlyReward && giftPanel is not null && viewport is not null && ExtraRewardTask.ReturnedAfter(context, viewport))
                     {
-                        giftDismissed = true;
+                        giftDismissed = confirmedGiftDisplay = true;
+                        incompleteBatchPanel = false;
                         loginClosed = canRetry = false;
                         previous = null;
                         readyAt = context.Execution.Elapsed + pace.ActionSettle;
@@ -162,6 +168,9 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                         deadline.CancelAfter(entryBudget);
                     }
     
+                    var newItems = observed.Page == JourneyPage.Reward && dismissedPopup is not null
+                        && RewardLayers.ItemCardsChanged(dismissedPopup, frame);
+                    if (newItems) canRetry = false;
                     if (canRetry && context.Execution.Elapsed - actionAt >= pace.RetryDelay)
                     {
                         context.Log($"{actionName}：页面仍未切换，重试 1/1");
@@ -169,14 +178,16 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                         continue;
                     }
     
-                    if (observed.Page != JourneyPage.Reward) dismissedCurrentPopup = false;
+                    if (observed.Page != JourneyPage.Reward) dismissedPopup = null;
+                    if (!newItems) changedPopup = null;
                     if (observed.Page != JourneyPage.Menu) menuDismissed = false;
     
                     switch (observed.Page)
                     {
                         case JourneyPage.InGame:
                         case JourneyPage.Menu:
-                            if (selectedCard is not null && (cardVerifiedAt is null || !giftDismissed)) continue;
+                            if (selectedCard is not null && (!giftDismissed || incompleteBatchPanel ||
+                                cardVerifiedAt is null && (batch is null || !confirmedGiftDisplay))) continue;
                             if (waitingForMonthlyReward) continue;
                             giftPanel = null;
                             if (observed.Page == JourneyPage.Menu)
@@ -203,13 +214,16 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                             break;
                         case JourneyPage.LoginReward:
                             if (loginClosed) break;
-                            var sameCardChecked = selectedCard is int cardIndex && observed.ClaimedCards?.Contains(cardIndex) == true;
-                            if (sameCardChecked && cardVerifiedAt is null)
+                            var claimVerified = selectedCard is int cardIndex && observed.ClaimedCards is { } checks &&
+                                (batch is null ? checks.Contains(cardIndex) : observed.LoginRewardComplete && batch.All(checks.Contains));
+                            if (batch is not null && giftDismissed) incompleteBatchPanel = !claimVerified;
+                            if (claimVerified && cardVerifiedAt is null)
                             {
                                 cardVerifiedAt = context.Execution.Elapsed;
-                                context.Log($"已确认第 {selectedCard + 1} 张登录奖励卡片的领取勾选");
+                                context.Log(batch is null ? $"已确认第 {selectedCard + 1} 张登录奖励卡片的领取勾选"
+                                    : $"已确认本批 {batch.Count} 张登录奖励卡片全部勾选");
                             }
-                            if ((sameCardChecked && giftDismissed && cardVerifiedAt is { } checkedAt
+                            if ((claimVerified && giftDismissed && cardVerifiedAt is { } checkedAt
                                  && context.Execution.Elapsed - checkedAt >= pace.ActionSettle)
                                 || (selectedCard is null && observed.LoginRewardComplete && observed.ClaimPoint is null))
                             {
@@ -220,10 +234,15 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                             else if (selectedCard is null && observed.ClaimPoint is { } claim && observed.ClaimCardIndex is { } card && card >= 0
                                 && observed.ClaimedCards?.Contains(card) != true)
                             {
-                                await ClickAsync(claim, $"领取第 {card + 1} 张登录奖励卡片");
+                                await ClickAsync(claim, observed.BatchCards is { } batchCards
+                                    ? $"点击第 {card + 1} 张卡片，一次领取本批 {batchCards.Count} 份登录奖励"
+                                    : $"领取第 {card + 1} 张登录奖励卡片");
+                                batch = observed.BatchCards;
+                                if (batch is not null) canRetry = false;
                                 selectedCard = card;
                                 giftPanel = frame;
-                                context.Log("已点击登录奖励卡片，等待奖励展示与同卡勾选");
+                                context.Log(batch is null ? "已点击登录奖励卡片，等待奖励展示与同卡勾选"
+                                    : "已发起批量领取，等待奖励展示与领取结果");
                             }
                             break;
                         case JourneyPage.MonthlyPending:
@@ -235,13 +254,27 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                             monthlyObserved = true;
                             break;
                         case JourneyPage.Reward:
-                            if (dismissedCurrentPopup || observed.ClosePoint is not { } dismiss) break;
+                            if (observed.ClosePoint is not { } dismiss) break;
+                            if (dismissedPopup is not null)
+                            {
+                                if (!newItems) break;
+                                var confirmed = changedPopup is not null && changedPopup.SameViewport(frame)
+                                    && !RewardLayers.ItemCardsChanged(changedPopup, frame);
+                                changedPopup = frame;
+                                if (!confirmed) break;
+                            }
                             await ClickAsync(dismiss, "关闭已确认的获得弹窗");
-                            dismissedCurrentPopup = rewardClosed = true;
+                            dismissedPopup = frame;
+                            changedPopup = null;
+                            rewardClosed = true;
                             if (monthlyObserved && !monthlyRewardObserved) monthlyRewardObserved = true;
                             else
                             {
-                                if (selectedCard is not null) giftDismissed = true;
+                                if (selectedCard is not null)
+                                {
+                                    giftDismissed = confirmedGiftDisplay = true;
+                                    incompleteBatchPanel = false;
+                                }
                                 loginClosed = false;
                             }
                             break;
@@ -286,6 +319,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
             context.Log($"进入游戏识别诊断：新帧 {observations}，初始页命中 {initialHits}，适龄标识最高分 {bestInitialScore?.ToString("F3") ?? "无"}，最后页面 {lastPage}");
             var reason = waitingUpdate && restartConfirmed ? "重启后未确认新的游戏窗口和开始旅程页面"
                 : waitingUpdate ? "资源更新后未确认开始旅程页面"
+                : batch is not null && cardVerifiedAt is null ? "批量登录奖励未确认全部勾选或展示结束后返回稳定大世界"
                 : selectedCard is not null && cardVerifiedAt is null ? "登录奖励未确认同一卡片勾选"
                 : selectedCard is not null && !giftDismissed ? "已确认卡片勾选，未等到登录奖励展示，已保留当前面板"
                 : selectedCard is not null && !loginClosed ? "登录奖励关闭后未确认礼赠面板或游戏界面"
@@ -302,6 +336,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
         && Near(left.ClosePoint, right.ClosePoint) && left.ClaimCardIndex == right.ClaimCardIndex
         && Near(left.ConfirmPoint, right.ConfirmPoint)
         && left.LoginRewardComplete == right.LoginRewardComplete
+        && (left.BatchCards ?? []).SequenceEqual(right.BatchCards ?? [])
         && (left.ClaimedCards ?? []).Order().SequenceEqual((right.ClaimedCards ?? []).Order());
 
     private static bool Near(ClientPoint? left, ClientPoint? right) => left is null || right is null

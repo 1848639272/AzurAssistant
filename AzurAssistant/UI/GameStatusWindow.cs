@@ -7,7 +7,7 @@ using AzurAssistant.Platform;
 
 namespace AzurAssistant.UI;
 
-internal enum GameStatusColor { Idle, Active, Error }
+public enum GameStatusColor { Idle, Active, Error }
 
 /// <summary>Displays assistant state independently from the game's capture and input sessions.</summary>
 internal sealed class GameStatusWindow : IDisposable

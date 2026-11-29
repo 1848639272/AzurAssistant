@@ -10,7 +10,7 @@ public sealed class LauncherButtonRecognizer(PpOcrReader reader)
         var area = new PixelRegion(frame.Width * 68 / 100, frame.Height * 80 / 100,
             frame.Width * 24 / 100, frame.Height * 15 / 100);
         var lines = await reader.ReadAsync(frame, token, area, frame.Width < 1600 ? 2 : 1);
-        var matches = lines.Where(line => line.Confidence >= 0.9
+        var matches = lines.Where(line => line.Confidence >= 0.85
             && string.Concat(line.Text.Where(c => !char.IsWhiteSpace(c))) == "启动游戏").ToArray();
         if (matches.Length != 1) return null;
         var label = matches[0];

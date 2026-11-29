@@ -7,7 +7,7 @@ public enum JourneyPage { Unknown, Start, InGame, LoginReward, MonthlyPending, R
 public sealed record JourneyObservation(JourneyPage Page, ClientPoint? StartPoint = null,
     ClientPoint? ClaimPoint = null, int? ClaimCardIndex = null, IReadOnlyList<int>? ClaimedCards = null,
     bool LoginRewardComplete = false, ClientPoint? ClosePoint = null, ClientPoint? ConfirmPoint = null,
-    double? InitialPageScore = null);
+    double? InitialPageScore = null, IReadOnlyList<int>? BatchCards = null);
 public interface IJourneyRecognizer
 {
     Task<JourneyObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, FrameSnapshot? giftPanel = null);

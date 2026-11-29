@@ -29,7 +29,7 @@
       "Width": 85,
       "Height": 45
     },
-    "MinimumConfidence": 0.9,
+    "MinimumConfidence": 0.85,
     "Scales": [
       3,
       2

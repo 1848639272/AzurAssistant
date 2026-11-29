@@ -11,6 +11,7 @@ using AzurAssistant.Composition;
 using AzurAssistant.Features.Commissions;
 using AzurAssistant.Features.NavigationTest;
 using AzurAssistant.Game.Navigation;
+using AzurAssistant.Platform;
 
 namespace AzurAssistant.UI;
 
@@ -21,7 +22,10 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     private FrameSnapshot? _displayedFrame;
     private PreviewSnapshot? _lastSnapshot;
     private long _lastLog;
+    private static readonly TimeSpan ErrorIndicatorDuration = TimeSpan.FromSeconds(10);
     private DateTimeOffset _overlayErrorUntil;
+    private DateTimeOffset _dailyErrorUntil;
+    private DateTimeOffset _realtimeErrorUntil;
     private string? _lastLogError;
     private bool _initialized;
     private string _selectedPage = "home";
@@ -74,6 +78,30 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool CanConfigure => !IsBusy && !IsRestarting && !IsUpdateBusy;
     public bool IsUpdateBusy { get; private set; }
     public string UpdateStatus { get; private set; } = "GitHub 更新仓库尚未配置";
+    public string? PendingUpdateVersion { get; private set; }
+    public bool HasPendingUpdate => PendingUpdateVersion is not null;
+    public string PendingUpdateLabel => $"安装更新 v{PendingUpdateVersion}";
+    public double DownloadPercent { get; private set; }
+    public bool IsDownloading { get; private set; }
+    internal void SetPendingVersion(string? version)
+    {
+        PendingUpdateVersion = version;
+        Notify(nameof(HasPendingUpdate)); Notify(nameof(PendingUpdateLabel));
+    }
+    internal void SetDownloadProgress(UpdateDownloadProgress? value)
+    {
+        IsDownloading = value is not null;
+        if (value is { } progress)
+        {
+            const double mb = 1024 * 1024;
+            DownloadPercent = 100d * progress.BytesReceived / Math.Max(1L, progress.TotalBytes);
+            var speed = progress.BytesPerSecond >= mb ? $"{progress.BytesPerSecond / mb:0.#} MB/s"
+                : $"{progress.BytesPerSecond / 1024d:0.#} KB/s";
+            UpdateStatus = $"正在下载安装包　{progress.BytesReceived / mb:0.#} MB / {progress.TotalBytes / mb:0.#} MB　{speed}";
+            Notify(nameof(UpdateStatus)); Notify(nameof(DownloadPercent));
+        }
+        Notify(nameof(IsDownloading));
+    }
     public bool CanCheckUpdates => !IsUpdateBusy && !IsRestarting;
     public void SetUpdateStatus(bool busy, string status)
     { IsUpdateBusy = busy; UpdateStatus = status; Notify(string.Empty); }
@@ -82,6 +110,8 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         && (!CustomRoutes || Settings.DailyRoutes.Count > 0)
         && (CustomRoutes || LaunchGame || EnterGame || ExitGame || DailyFeatureOrder.Choices.Any(c => c.Selected(Settings)));
     public bool CanStartRealtime => automation is not null && CanConfigure && Settings.HasRealtimeSelection;
+    public GameStatusColor DailyRunStatus { get; private set; }
+    public GameStatusColor RealtimeRunStatus { get; private set; }
     public bool CanStartNavigation => automation is not null && CanConfigure && !HasSettingsError;
     private string _navigationX = "";
     private string _navigationY = "";
@@ -310,7 +340,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         .Concat(OrderedDailyTasks.Select(c => (c.IsSelected, c.Name))).Append((CustomRoutes, "自定义路线")).Append((ExitGame, "关闭游戏")).ToArray());
     public string RealtimeSelectionText => RealtimeNames(Settings);
     private static string RealtimeNames(AssistantSettings s) => SelectionText([(s.AutoSkipDialogue, "自动跳过对话"), (s.AutoPickup, "自动拾取采集物"),
-        (s.AutoMining, "自动挖矿"), (s.AutoLogging, "自动砍树"), (s.HideUid, "隐藏 UID")]);
+        (s.AutoMining, "自动挖矿"), (s.AutoLogging, "自动砍树"), (s.AutoTeleport, "自动点击传送"), (s.HideUid, "隐藏 UID")]);
     public bool ShowGameStatusBorder { get => Settings.ShowGameStatusBorder; set => SaveSettings(Settings with { ShowGameStatusBorder = value }); }
     public bool ShowGameStatusLog { get => Settings.ShowGameStatusLog; set => SaveSettings(Settings with { ShowGameStatusLog = value }); }
     public int GameStatusLogScalePercent
@@ -319,8 +349,18 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         set { if (value != Settings.GameStatusLogScalePercent && value is >= 50 and <= 200) SaveSettings(Settings with { GameStatusLogScalePercent = value }); }
     }
     public bool CloseToTray { get => Settings.CloseToTray; set => SaveSettings(Settings with { CloseToTray = value }); }
-    internal GameStatusColor OverlayColor(DateTimeOffset now) => now < _overlayErrorUntil ? GameStatusColor.Error
-        : IsBusy ? GameStatusColor.Active : GameStatusColor.Idle;
+    private static GameStatusColor IndicatorColor(DateTimeOffset now, DateTimeOffset errorUntil, bool active) =>
+        now < errorUntil ? GameStatusColor.Error : active ? GameStatusColor.Active : GameStatusColor.Idle;
+
+    internal GameStatusColor OverlayColor(DateTimeOffset now) => IndicatorColor(now, _overlayErrorUntil, IsBusy);
+
+    private void RecordStatusError(DateTimeOffset time, string? source)
+    {
+        var until = time + ErrorIndicatorDuration;
+        if (until > _overlayErrorUntil) _overlayErrorUntil = until;
+        if (source == AutomationController.DailyRunSource && until > _dailyErrorUntil) _dailyErrorUntil = until;
+        if (source == AutomationController.RealtimeRunSource && until > _realtimeErrorUntil) _realtimeErrorUntil = until;
+    }
     internal string RunningRealtimeNames => automation?.RunningRealtimeSelection is { } started ? RealtimeNames(started) : "";
     internal FrameSnapshot? OverlayFrame => preview.Current.Frame;
     public string GameExecutablePath { get => Settings.GameExecutablePath; set => SaveSettings(Settings with { GameExecutablePath = value }); }
@@ -343,12 +383,14 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         RestartRequested = true;
         IsRestarting = true;
         Notify(string.Empty);
+        var started = false;
         try
         {
             await StopAsync();
-            return launchInstaller();
+            started = launchInstaller();
+            return started;
         }
-        finally { IsRestarting = false; Notify(string.Empty); }
+        finally { RestartRequested = started; IsRestarting = false; Notify(string.Empty); }
     }
     public bool EffectiveDarkMode => Settings.DarkMode;
     public string PauseHotkeyText => _pauseHotkeyText ?? Settings.PauseHotkey;
@@ -428,6 +470,8 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool EnterGame { get => Settings.EnterGame; set => SaveSettings(Settings with { EnterGame = value }); }
     public bool ClaimMail { get => Settings.ClaimMail; set => SaveSettings(Settings with { ClaimMail = value }); }
     public bool HomeCakesOnly { get => Settings.HomeCakesOnly; set => SaveSettings(Settings with { HomeCakesOnly = value }); }
+    public bool HomeCollectHatched { get => Settings.HomeCollectHatched; set => SaveSettings(Settings with { HomeCollectHatched = value }); }
+    public bool HomeStartHatching { get => Settings.HomeStartHatching; set => SaveSettings(Settings with { HomeStartHatching = value }); }
     public bool HomeCenter { get => Settings.HomeCenter; set => SaveSettings(Settings with { HomeCenter = value }); }
     public bool ClaimActivity { get => Settings.ClaimActivity; set => SaveSettings(Settings with { ClaimActivity = value }); }
     public bool ClaimBattlePass { get => Settings.ClaimBattlePass; set => SaveSettings(Settings with { ClaimBattlePass = value }); }
@@ -443,8 +487,12 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     }
     public bool AutoSkipDialogue { get => Settings.AutoSkipDialogue; set => SaveSettings(Settings with { AutoSkipDialogue = value }); }
     public bool AutoPickup { get => Settings.AutoPickup; set => SaveSettings(Settings with { AutoPickup = value }); }
+    internal PickupPreferences PickupAllowlist => Settings.PickupAllowlist;
+    internal bool SavePickupAllowlist(PickupPreferences value) => SaveSettings(Settings with { PickupAllowlist = value });
     public bool AutoMining { get => Settings.AutoMining; set => SaveSettings(Settings with { AutoMining = value }); }
     public bool HideUid { get => Settings.HideUid; set => SaveSettings(Settings with { HideUid = value }); }
+    public int RealtimeModeIndex { get => Settings.RealtimeFastMode ? 1 : 0; set { if (value is 0 or 1) SaveSettings(Settings with { RealtimeFastMode = value == 1 }); } }
+    public bool AutoTeleport { get => Settings.AutoTeleport; set => SaveSettings(Settings with { AutoTeleport = value }); }
     public bool AutoLogging { get => Settings.AutoLogging; set => SaveSettings(Settings with { AutoLogging = value }); }
     public string? SettingsError => automation?.SettingsError;
     public bool HasSettingsError => !string.IsNullOrWhiteSpace(SettingsError);
@@ -519,7 +567,9 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         catch (Exception ex) { log.Write($"无法打开日志文件夹：{ex.Message}"); }
     }
 
-    public void Refresh()
+    public void Refresh() => Refresh(DateTimeOffset.UtcNow);
+
+    internal void Refresh(DateTimeOffset statusTime)
     {
         if (_displayedDailyOrder != Settings.DailyTaskOrder)
         {
@@ -575,8 +625,8 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             {
                 Logs.Insert(0, entry.ToString());
                 _lastLog = entry.Id;
-                if (entry.Level == LogLevel.Error && !entry.IsUserCancellation && entry.Time.AddSeconds(10) > _overlayErrorUntil)
-                    _overlayErrorUntil = entry.Time.AddSeconds(10);
+                if (entry.Level == LogLevel.Error && !entry.IsUserCancellation)
+                    RecordStatusError(entry.Time, entry.TaskSource);
             }
             while (Logs.Count > 200) Logs.RemoveAt(Logs.Count - 1);
         }
@@ -585,9 +635,17 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             Logs.Insert(0, $"{DateTime.Now:HH:mm:ss}   {current.Message}");
             if (Logs.Count > 80) Logs.RemoveAt(Logs.Count - 1);
         }
-        if (current.State == PreviewState.Faulted && (_lastSnapshot?.State != current.State || _lastSnapshot.Message != current.Message)
-            || LogError is not null && _lastLogError != LogError)
-            _overlayErrorUntil = DateTimeOffset.UtcNow.AddSeconds(10);
+        var dailyRunning = automation?.IsDailyRunning == true;
+        var realtimeRunning = automation?.RunningRealtimeSelection is not null;
+        if (current.State == PreviewState.Faulted && (_lastSnapshot?.State != current.State || _lastSnapshot.Message != current.Message))
+            RecordStatusError(statusTime, dailyRunning ? AutomationController.DailyRunSource
+                : realtimeRunning ? AutomationController.RealtimeRunSource : null);
+        if (LogError is not null && _lastLogError != LogError)
+            RecordStatusError(statusTime, null);
+        var dailyStatus = IndicatorColor(statusTime, _dailyErrorUntil, dailyRunning);
+        var realtimeStatus = IndicatorColor(statusTime, _realtimeErrorUntil, realtimeRunning);
+        if (DailyRunStatus != dailyStatus) { DailyRunStatus = dailyStatus; Notify(nameof(DailyRunStatus)); }
+        if (RealtimeRunStatus != realtimeStatus) { RealtimeRunStatus = realtimeStatus; Notify(nameof(RealtimeRunStatus)); }
         _lastSnapshot = current;
         _lastLogError = LogError;
         // IME composition defers text source updates; polling must not push old editable values back into controls.

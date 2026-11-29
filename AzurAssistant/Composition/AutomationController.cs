@@ -23,10 +23,13 @@ public sealed class AutomationController(
     Func<Action<NavigationStatus>, IRouteRecordingTask>? createRouteRecording = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null)
 {
+    internal const string DailyRunSource = "daily-sequence";
+    internal const string RealtimeRunSource = "realtime-assist";
     private readonly object _completionGate = new();
     private bool _dailyCompletionPending;
     private Task<TaskResult>? _realtimeRun;
     private AssistantSettings? _realtimeSelection;
+    internal bool IsDailyRunning { get { lock (_completionGate) return _dailyCompletionPending; } }
     public AssistantSettings? RunningRealtimeSelection
     {
         get { lock (_completionGate) return _realtimeRun is { IsCompleted: false } ? _realtimeSelection : null; }
@@ -73,7 +76,7 @@ public sealed class AutomationController(
         if (_initialized) return;
         _initialized = true;
         if (!enableStartupActions) return;
-        if (runDailyFromCommandLine || _runDailyOnStartup) StartupCompletion = RunConfiguredDailyAsync();
+        if (runDailyFromCommandLine || _runDailyOnStartup) StartupCompletion = log.WithTaskSource(DailyRunSource, RunConfiguredDailyAsync);
         else if (SettingsError is { } error) log.Write(error, LogLevel.Error);
         else if (_connectOnStartup) preview.Start();
     }
@@ -107,7 +110,7 @@ public sealed class AutomationController(
 
     public bool StartDaily()
     {
-        lock (_completionGate) return StartDailyCore();
+        lock (_completionGate) return log.WithTaskSource(DailyRunSource, StartDailyCore);
     }
 
     private bool StartDailyCore()
@@ -146,7 +149,7 @@ public sealed class AutomationController(
 
     public bool StartRealtime()
     {
-        lock (_completionGate) return StartRealtimeCore();
+        lock (_completionGate) return log.WithTaskSource(RealtimeRunSource, StartRealtimeCore);
     }
 
     private bool StartRealtimeCore()
@@ -157,7 +160,7 @@ public sealed class AutomationController(
         { log.Write("请先在实时辅助页面选择功能。"); return false; }
         var response = ResponseTiming.FromLowPerformanceMode(snapshot.LowPerformanceMode);
         if (!Start(() => createRealtime(snapshot), new TaskRunOptions(null, ResponseTiming: response,
-            CaptureInterval: snapshot.HasRealtimeActions ? response.Scale(RealtimeTiming.Default.PollInterval) : null))) return false;
+            CaptureInterval: snapshot.HasRealtimeActions ? response.Scale(RealtimeTiming.ForMode(snapshot.RealtimeFastMode).PollInterval) : null))) return false;
         _realtimeRun = runner.Completion;
         _realtimeSelection = snapshot;
         return true;
@@ -189,7 +192,7 @@ public sealed class AutomationController(
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在定位"));
             return Start(() => createNavigation(request, status => Volatile.Write(ref _navigationStatus, status)),
                 new TaskRunOptions(request.Mode == NavigationTestMode.Observe ? null
-                    : TimeSpan.FromMinutes(request.Mode == NavigationTestMode.Teleport ? 5 : 3),
+                    : TimeSpan.FromMinutes(request.Mode == NavigationTestMode.Teleport ? 5 : 3), RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
         }
     }
@@ -211,7 +214,7 @@ public sealed class AutomationController(
             if (createRoute is null) return RejectStart("路线功能未装配。");
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在启动路线"));
             return Start(() => createRoute(route, autoPickup, status => Volatile.Write(ref _navigationStatus, status)),
-                new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, route.Points.Sum(p => p.TeleportId is null ? 3 : 5) + 1)),
+                new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, route.Points.Sum(p => p.TeleportId is null ? 3 : 5) + 1)), RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
         }
     }

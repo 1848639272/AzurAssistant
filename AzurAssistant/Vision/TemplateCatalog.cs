@@ -65,6 +65,14 @@ public sealed class TemplateCatalog
     public TemplateMatch? Match(FrameSnapshot frame, string id, PixelRegion? search = null)
         => Match(frame, id, out _, search);
 
+    public PixelRegion SearchRegion(string id) => _manifest.Templates[id].Search;
+
+    public PixelRegion GetMatchBounds(string id, TemplateMatch match)
+    {
+        var image = _images[id];
+        return new(match.Center.X - image.Width / 2, match.Center.Y - image.Height / 2, image.Width, image.Height);
+    }
+
     public TemplateMatch? Match(FrameSnapshot frame, string id, out double score, PixelRegion? search = null)
     {
         ValidateFrame(frame);

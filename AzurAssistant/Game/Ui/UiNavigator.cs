@@ -15,10 +15,13 @@ public sealed record DailyUiTiming(TimeSpan StepTimeout, TimeSpan PollInterval, 
 internal sealed record ObservedUi(FrameSnapshot Frame, DailyUiObservation Ui);
 internal sealed class UiStepException(string message) : Exception(message);
 
-internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recognizer, DailyUiTiming timing)
+internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recognizer, DailyUiTiming timing,
+    CombatMenuRecovery? combat = null)
 {
     private TimeSpan _after = Now;
     private long _lastId;
+    internal bool ReturnedFromShowcaseSince(FrameSnapshot frame) => ExtraRewardTask.ReturnedAfter(context, frame);
+    private TimeSpan _sentAt;
     private readonly HashSet<(DailyPage Page, string? Target)> _failedActions = [];
     private static TimeSpan Now => TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
     private static bool Fresh(FrameSnapshot frame) => Now - frame.SystemTimestamp is var age && age >= TimeSpan.Zero && age < TimeSpan.FromSeconds(1);
@@ -62,20 +65,22 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         Func<ObservedUi, CancellationToken, Task<bool>>? accept = null, params DailyPage[] pages)
     {
         if (_failedActions.Contains((source.Ui.Page, actionTarget))) throw new UiStepException($"{step}：此前操作未完成");
+        var watch = combat is not null && (source.Ui.Page == DailyPage.Menu && actionTarget is not null
+            || source.Ui.Page == DailyPage.World && actionTarget is null && pages.Contains(DailyPage.Menu));
         source = await SendAsync(source, actionTarget, step, token, offsetY);
-        try { return await WaitCoreAsync(step, token, resultTarget, pages, source, actionTarget, offsetY, allowRetry, accept); }
+        try { return await WaitCoreAsync(step, token, resultTarget, pages, source, actionTarget, offsetY, allowRetry, accept, watch); }
         catch (UiStepException) { _failedActions.Add((source.Ui.Page, actionTarget)); throw; }
     }
 
     private async Task<ObservedUi> WaitCoreAsync(string step, CancellationToken token, string? target, DailyPage[] pages,
         ObservedUi? origin = null, string? actionTarget = null, int offsetY = 0, bool allowRetry = true,
-        Func<ObservedUi, CancellationToken, Task<bool>>? accept = null)
+        Func<ObservedUi, CancellationToken, Task<bool>>? accept = null, bool watchCombat = false)
     {
         using var deadline = context.Execution.CreateDeadline(token);
         deadline.CancelAfter(timing.StepTimeout);
         ObservedUi? previous = null;
         var stableSince = TimeSpan.Zero;
-        var actionAt = context.Execution.Elapsed;
+        var actionAt = origin is null ? context.Execution.Elapsed : _sentAt;
         var readyAt = origin is null ? actionAt : actionAt + timing.ActionSettle;
         var generation = context.Execution.Generation;
         var canRetry = origin is not null && allowRetry;
@@ -86,13 +91,16 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         {
             while (true)
             {
-                var frame = await context.Frames.ReadAfterAsync(_after, deadline.Token);
+                var early = watchCombat && context.Execution.Elapsed < readyAt;
+                var frame = early ? await context.Frames.ReadForInputCheckAsync(_after, deadline.Token) : null;
+                frame ??= await context.Frames.ReadAfterAsync(_after, deadline.Token);
                 await context.Execution.WaitAsync(deadline.Token);
                 if (generation != context.Execution.Generation)
                 {
                     generation = context.Execution.Generation;
                     previous = null;
                     canRetry = false;
+                    watchCombat = false;
                     retryReason = "暂停后重新观察，不补发暂停前的动作";
                 }
                 if (frame.SystemTimestamp <= _after || frame.Id <= _lastId || !Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
@@ -106,11 +114,17 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                 if (frame.SystemTimestamp - _after > TimeSpan.FromSeconds(1)) { canRetry = false; previous = null; retryReason = "取帧中断超过1秒，不补点"; }
                 _after = frame.SystemTimestamp;
                 _lastId = frame.Id;
+                var checkRefusal = watchCombat && origin is not null && origin.Frame.SameViewport(frame)
+                    && context.Execution.IsObservationCurrent(origin.Frame);
+                if (checkRefusal && early) await combat!.CheckFrameAsync(context, frame, deadline.Token);
                 var ui = await recognizer.ObserveAsync(frame, deadline.Token);
                 deadline.Token.ThrowIfCancellationRequested();
                 await context.Execution.WaitAsync(deadline.Token);
                 if (!context.Execution.IsObservationCurrent(frame)) { previous = null; canRetry = false; continue; }
                 var current = new ObservedUi(frame, ui);
+                if (checkRefusal && !early &&
+                    ui.Page is DailyPage.World or DailyPage.Menu && !pages.Contains(ui.Page))
+                    await combat!.CheckFrameAsync(context, frame, deadline.Token);
                 lastPage = ui.Page;
                 lastDiagnostic = ui.Diagnostic;
                 var unchanged = origin is not null && Same(origin, current);
@@ -142,13 +156,14 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                             context.Log($"{step}：页面仍未切换，重试 1/1");
                             try { await SendAsync(current, actionTarget, step, deadline.Token, offsetY, permitRefresh: false); }
                             catch (ObservationInvalidatedException) { retryReason = "暂停打断补点，取消重试并重新观察结果"; }
-                            readyAt = context.Execution.Elapsed + timing.ActionSettle;
+                            readyAt = _sentAt + timing.ActionSettle;
                             previous = null;
                         }
                     }
                 }
                 else previous = null;
-                await context.Execution.DelayAsync(timing.PollInterval, deadline.Token);
+                var delay = early && timing.PollInterval > TimeSpan.FromMilliseconds(60) ? TimeSpan.FromMilliseconds(60) : timing.PollInterval;
+                await context.Execution.DelayAsync(delay, deadline.Token);
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
@@ -187,10 +202,11 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                     context.Log(action);
                     await context.Input.ClickAsync(source.Frame, point, token);
                 }
-                _after = Now;
-                return source;
             }
-            catch (ObservationInvalidatedException) when (permitRefresh) { /* No input was sent; reacquire matching evidence. */ }
+            catch (ObservationInvalidatedException) when (permitRefresh) { continue; }
+            _after = Now;
+            _sentAt = context.Execution.Elapsed;
+            return source;
         }
     }
 
@@ -199,6 +215,19 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         var current = await WaitAsync("确认大世界或主菜单", token, null, DailyPage.World, DailyPage.Menu);
         if (current.Ui.Page == DailyPage.Menu) return current;
         return await TransitionAsync(current, null, "打开主菜单", token, pages: [DailyPage.Menu]);
+    }
+
+    public Task<ObservedUi> EnterFromMenuAsync(string target, string step, CancellationToken token,
+        string? resultTarget = null, Func<ObservedUi, CancellationToken, Task<bool>>? accept = null, params DailyPage[] pages)
+    {
+        async Task<ObservedUi> Enter()
+        {
+            var menu = await OpenMenuAsync(token);
+            if (!menu.Ui.Has(target))
+                menu = await WaitAsync(step + "前确认主菜单入口", token, target, DailyPage.Menu);
+            return await TransitionAsync(menu, target, step, token, resultTarget, accept: accept, pages: pages);
+        }
+        return combat is null ? Enter() : combat.EnterAsync(context, Enter, token);
     }
 
     // The supported 1080p level-up panel has blank space 480 px below its title center.
@@ -224,7 +253,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                     await TransitionAsync(current, "mail-close", "关闭邮箱", token, pages: [DailyPage.Menu]);
                     break;
                 case DailyPage.MailReward:
-                    await TransitionAsync(current, "mail-dismiss", "关闭邮件奖励", token, offsetY: 80, pages: [DailyPage.Mail]);
+                    await this.DismissRewardLayersAsync(current, "关闭邮件奖励", token, allowRetry: true, pages: [DailyPage.Mail]);
                     break;
                 case DailyPage.Buildings:
                     await TransitionAsync(current, "buildings-back", "返回家园中枢", token, pages: [DailyPage.HomeCenter]);

@@ -5,7 +5,10 @@ using AzurAssistant.Game.Ui;
 namespace AzurAssistant.Features.Commissions;
 
 internal sealed record CommissionFrame(FrameSnapshot Frame, CommissionObservation Ui, CommissionRead Read = CommissionRead.Details);
-internal sealed class CommissionStepException(string message) : Exception(message);
+internal sealed class CommissionStepException(string message, bool allowPageRecovery = true) : Exception(message)
+{
+    public bool AllowPageRecovery { get; } = allowPageRecovery;
+}
 
 /// <summary>Bounded observations and actions within the runner's existing frame feed and input lease.</summary>
 internal sealed class CommissionSession(TaskContext context, ICommissionRecognizer recognizer, CommissionLayout layout, DailyUiTiming timing)
@@ -20,7 +23,7 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
 
     public async Task<CommissionFrame> WaitAsync(string step, Func<CommissionObservation, bool> accept, CancellationToken token,
         CommissionRead read = CommissionRead.Details, TimeSpan? timeout = null, TimeSpan? maxFrameAge = null,
-        TimeSpan? autoBattlePollInterval = null)
+        TimeSpan? autoBattlePollInterval = null, Func<CommissionFrame, CancellationToken, Task>? observeEntry = null)
     {
         using var deadline = context.Execution.CreateDeadline(token);
         deadline.CancelAfter(timeout ?? timing.StepTimeout);
@@ -47,6 +50,7 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
                 if (!context.Execution.IsObservationCurrent(frame)) { previous = null; continue; }
                 last = $"{ui.Page}；识别耗时 {(Now - recognitionStarted).TotalMilliseconds:F0}ms；帧龄 {(Now - frame.SystemTimestamp).TotalMilliseconds:F0}ms；{ui.EvidenceKey}；{ui.Diagnostic}";
                 var current = new CommissionFrame(frame, ui, read);
+                if (observeEntry is not null) await observeEntry(current, deadline.Token);
                 if (Fresh(frame, maxFrameAge) && ui.Page != CommissionPage.Unknown && accept(ui))
                 {
                     if (previous is null || !Same(previous.Ui, ui)) { previous = current; stableAt = frame.SystemTimestamp; }
@@ -80,6 +84,23 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
     public Task<CommissionFrame> PageAsync(string step, CancellationToken token, params CommissionPage[] pages)
         => WaitAsync(step, u => pages.Contains(u.Page), token);
 
+    internal Task<CommissionFrame> EnterHubAsync(CommissionFrame initial, CombatMenuRecovery? recovery, CancellationToken token)
+    {
+        CommissionFrame? observed = initial;
+        async Task<CommissionFrame> Enter()
+        {
+            var current = observed ?? await PageAsync("确认委托的主菜单入口", token, CommissionPage.World, CommissionPage.Menu, CommissionPage.Hub);
+            observed = null;
+            if (current.Ui.Page == CommissionPage.Hub) return current;
+            if (current.Ui.Page == CommissionPage.World)
+            {
+                current = await OpenEntryAsync(current, null, "打开主菜单", "确认主菜单", CommissionPage.Menu, recovery, token);
+            }
+            return await OpenEntryAsync(current, "entry", "打开委托", "等待委托入口页", CommissionPage.Hub, recovery, token);
+        }
+        return recovery is null ? Enter() : recovery.EnterAsync(context, Enter, token);
+    }
+
     public async Task<CommissionFrame> DelayAndObserveAsync(string step, TimeSpan delay,
         Func<CommissionObservation, bool> accept, CancellationToken token)
     {
@@ -88,13 +109,35 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
         return await WaitAsync(step, accept, token);
     }
 
+    private async Task<CommissionFrame> OpenEntryAsync(CommissionFrame source, string? target, string step, string confirm,
+        CommissionPage destination, CombatMenuRecovery? recovery, CancellationToken token)
+    {
+        var sent = await PerformAsync(source, step, token, current => target is null
+            ? context.Input.PressKeyAsync(current.Frame, GameKey.Escape, token)
+            : ClickTargetAsync(current, target, step, token));
+        if (recovery is null || sent.Generation != context.Execution.Generation)
+        {
+            await SettleAsync(token);
+            return await PageAsync(confirm, token, destination);
+        }
+
+        await recovery.ObserveAfterInputAsync(context, sent.Source.Frame, timing.ActionSettle, token);
+        _after = Now;
+        return await WaitAsync(confirm, ui => ui.Page == destination, token, observeEntry: (current, ct) =>
+            current.Ui.Page == sent.Source.Ui.Page && sent.Generation == context.Execution.Generation
+                && current.Frame.SameViewport(sent.Source.Frame)
+                ? recovery.CheckFrameAsync(context, current.Frame, ct) : Task.CompletedTask);
+    }
+
+    private Task ClickTargetAsync(CommissionFrame source, string target, string step, CancellationToken token)
+    {
+        if (!source.Ui.Targets.TryGetValue(target, out var point)) throw new CommissionStepException(step + "：按钮缺失");
+        return context.Input.ClickAsync(source.Frame, point, token);
+    }
+
     public async Task ClickAsync(CommissionFrame source, string target, string step, CancellationToken token, TimeSpan? settleDelay = null)
     {
-        await PerformAsync(source, step, token, async current =>
-        {
-            if (!current.Ui.Targets.TryGetValue(target, out var point)) throw new CommissionStepException(step + "：按钮缺失");
-            await context.Input.ClickAsync(current.Frame, point, token);
-        });
+        await PerformAsync(source, step, token, current => ClickTargetAsync(current, target, step, token));
         await SettleAsync(token, settleDelay);
     }
     public async Task KeyAsync(CommissionFrame source, GameKey key, string step, CancellationToken token)
@@ -123,7 +166,7 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
             current => context.Input.DragAsync(current.Frame, layout.Points[path + "-from"], layout.Points[path + "-to"], token), dragFrameAge);
         await SettleAsync(token);
     }
-    private async Task PerformAsync(CommissionFrame source, string step, CancellationToken token, Func<CommissionFrame, Task> action,
+    private async Task<(CommissionFrame Source, long Generation)> PerformAsync(CommissionFrame source, string step, CancellationToken token, Func<CommissionFrame, Task> action,
         TimeSpan? maximumAge = null)
     {
         while (true)
@@ -132,12 +175,14 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
             if (!context.Execution.IsObservationCurrent(source.Frame))
             {
                 var expected = source.Ui;
-                source = await WaitAsync(step + "：继续前复核副本、资源和按钮", ui => Same(expected, ui), token, source.Read,
+                var check = source.Read == CommissionRead.WeeklyExit ? "：继续前确认页面及返回按钮" : "：继续前复核副本、资源和按钮";
+                source = await WaitAsync(step + check, ui => Same(expected, ui), token, source.Read,
                     maxFrameAge: maximumAge);
             }
             CheckIdentity(source.Frame);
             if (!Fresh(source.Frame, maximumAge)) throw new CommissionStepException(step + "：观察过期");
-            try { context.Log(step); await action(source); return; }
+            var generation = context.Execution.Generation;
+            try { context.Log(step); await action(source); return (source, generation); }
             catch (ObservationInvalidatedException) { /* Re-observe only when the input gate confirms nothing was sent. */ }
         }
     }

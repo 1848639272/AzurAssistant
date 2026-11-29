@@ -12,8 +12,10 @@ internal sealed class InteractionAssets
 {
     public int SchemaVersion { get; set; }
     public string Version { get; set; } = "";
-    public bool HasDialogueEdges => Version is "1.3" or "1.4";
-    public bool HasHomeHud => Version == "1.4";
+    public bool HasDialogueEdges => Version == "1.3" || HasHomeHud;
+    public bool HasHomeHud => Version == "1.4" || HasAdditionalHud;
+    public bool HasAdditionalHud => Version is "1.5" or "1.6" or "1.7" || HasLoginReminder;
+    public bool HasLoginReminder => Version == "1.8";
     public int Width { get; set; }
     public int Height { get; set; }
     public PixelRegion DialogueTextRegion { get; set; }
@@ -26,16 +28,19 @@ internal sealed class InteractionAssets
     public int FirstRowY { get; set; }
     public int RowSpacing { get; set; }
     public int MaxVisibleRows { get; set; }
-    public Dictionary<string, string> BlockedNameTemplates { get; set; } = [];
     public Asset[] Templates { get; set; } = [];
     private readonly Dictionary<string, (Asset Asset, ImageTemplate Template)> _templates = [];
+    private ImageTemplate? _interactKeyStrokes;
 
     public static InteractionAssets Load(string directory)
     {
         var assets = JsonSerializer.Deserialize<InteractionAssets>(File.ReadAllText(Path.Combine(directory, "manifest.json")))
             ?? throw new InvalidOperationException("实时辅助素材清单为空。");
-        var templateCount = assets.Version switch { "1.1" => 11, "1.2" => 14 + assets.BlockedNameTemplates.Count,
-            "1.3" => 18 + assets.BlockedNameTemplates.Count, "1.4" => 19 + assets.BlockedNameTemplates.Count, _ => -1 };
+        // Older bundled manifests also listed name-exclusion images. They have no role in recognition.
+        if (assets.Version is "1.2" or "1.3" or "1.4" or "1.5" or "1.6")
+            assets.Templates = assets.Templates.Where(template => !template.Id.StartsWith("blocked-", StringComparison.Ordinal)).ToArray();
+        var templateCount = assets.Version switch { "1.1" => 11, "1.2" => 14, "1.3" => 18, "1.4" => 19,
+            "1.5" or "1.6" or "1.7" => 26, "1.8" => 31, _ => -1 };
         if (assets.SchemaVersion != 2 || assets.Width != 1920 || assets.Height != 1080
             || assets.Templates.Length != templateCount || assets.RowHeight < 32 || assets.RowHeight > 50
             || assets.MaxRowDistance is < 1 or > 10 || assets.MaxVisibleRows is < 1 or > 6
@@ -58,21 +63,62 @@ internal sealed class InteractionAssets
             var image = new FormatConvertedBitmap(decoder.Frames[0], PixelFormats.Bgra32, null, 0);
             var pixels = new byte[checked(image.PixelWidth * image.PixelHeight * 4)];
             image.CopyPixels(pixels, image.PixelWidth * 4, 0);
-            assets._templates.Add(item.Id, (item, OpenCvTemplateMatcher.Create(image.PixelWidth, image.PixelHeight, pixels)));
+            var template = OpenCvTemplateMatcher.Create(image.PixelWidth, image.PixelHeight, pixels);
+            assets._templates.Add(item.Id, (item, template));
+            if (item.Id == "interact-key" && assets.HasAdditionalHud && template is { Width: 12, Height: 17 })
+            {
+                // All strokes of F occupy the middle eight columns. The two columns on each side show the scene.
+                var strokes = new byte[8 * template.Height];
+                for (var y = 0; y < template.Height; y++)
+                    template.ChannelPixels.AsSpan(y * template.Width + 2, 8).CopyTo(strokes.AsSpan(y * 8, 8));
+                assets._interactKeyStrokes = new(8, template.Height, strokes);
+            }
         }
-        if (assets.Version != "1.1" && (assets.BlockedNameTemplates.Count == 0 || assets.BlockedNameTemplates.Any(item => string.IsNullOrWhiteSpace(item.Key) || !assets._templates.ContainsKey(item.Value))
-            || !assets._templates.ContainsKey("dialogue-prompt-confirm-hover") || !assets._templates.ContainsKey("mining-icon") || !assets._templates.ContainsKey("logging-icon")))
-            throw new InvalidDataException("采集图标或屏蔽名称配置不完整。");
+        if (assets.Version != "1.1" && (!assets._templates.ContainsKey("dialogue-prompt-confirm-hover")
+            || !assets._templates.ContainsKey("mining-icon") || !assets._templates.ContainsKey("logging-icon")))
+            throw new InvalidDataException("实时辅助交互图标配置不完整。");
         foreach (var id in new[] { "dialogue-auto", "dialogue-skip", "world-menu", "world-hud", "interact-key", "pickup-icon", "talk-icon",
                      "dialogue-summary-title", "dialogue-summary-confirm", "dialogue-prompt-question", "dialogue-prompt-confirm" })
             if (!assets._templates.ContainsKey(id)) throw new InvalidOperationException($"缺少实时辅助模板：{id}");
+        if (assets.HasAdditionalHud)
+        {
+            foreach (var id in new[] { "interact-key-bright", "world-chat-hud", "dungeon-exit-hud", "weave-interaction-icon", "teleport-star-header", "teleport-basic-header", "teleport-ruin-header" })
+                if (!assets._templates.ContainsKey(id)) throw new InvalidDataException($"缺少实时辅助模板：{id}");
+        }
         if (assets.HasHomeHud && !assets._templates.ContainsKey("home-leave-label"))
             throw new InvalidDataException("缺少家园场景的离开家园标志。");
         if (assets.HasDialogueEdges)
             foreach (var id in new[] { "dialogue-summary-continue", "dialogue-summary-skip-edge", "dialogue-prompt-cancel", "dialogue-prompt-confirm-edge" })
                 if (!assets._templates.ContainsKey(id)) throw new InvalidDataException($"缺少剧情按钮模板：{id}");
+        if (assets.HasLoginReminder)
+            foreach (var id in new[] { "dialogue-auto-label", "dialogue-skip-label", "dialogue-login-reminder-label",
+                         "dialogue-login-reminder-unselected", "dialogue-login-reminder-selected" })
+                if (!assets._templates.ContainsKey(id)) throw new InvalidDataException($"缺少剧情控件模板：{id}");
         return assets;
     }
+
+    public TemplateMatch? FindInteractKey(FrameSnapshot frame)
+    {
+        var (key, template) = _templates["interact-key"];
+        var whole = OpenCvTemplateMatcher.Match(frame, template, key.Search);
+        if (whole.Score >= key.Threshold) return whole;
+        if (!HasAdditionalHud) return null;
+        if (Find(frame, "interact-key-bright") is { } bright) return bright;
+        if (_interactKeyStrokes is not { } strokes || whole.Score < .76) return null;
+
+        // Highlights behind the translucent button can disturb its margins. Check the exact same glyph
+        // position and retain both the outer-shape support and the existing fixed key column.
+        var column = _templates["interact-key-bright"].Asset.Search;
+        var x = whole.Center.X - strokes.Width / 2;
+        var y = whole.Center.Y - strokes.Height / 2;
+        if (x < column.X || x + strokes.Width > column.X + column.Width) return null;
+        var inner = OpenCvTemplateMatcher.Match(frame, strokes, new(x, y, strokes.Width, strokes.Height));
+        return inner.Score >= OpenCvTemplateMatcher.DefaultUiThreshold ? inner : null;
+    }
+
+    public bool HasTeleportHeader(FrameSnapshot frame) => HasAdditionalHud &&
+        (Find(frame, "teleport-star-header") is not null || Find(frame, "teleport-basic-header") is not null
+            || Find(frame, "teleport-ruin-header") is not null);
 
     public TemplateMatch? Find(FrameSnapshot frame, string id, PixelRegion? region = null, bool allowInvertedContrast = false)
     {

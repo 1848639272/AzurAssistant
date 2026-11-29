@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -14,7 +15,7 @@ public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
     private HttpRequestMessage Request(Uri uri)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.UserAgent.ParseAdd("AzurAssistant/1.0.0_rc2_20261127");
+        request.Headers.UserAgent.ParseAdd("AzurAssistant/1.0.0_rc3_20261129");
         if (uri.Host == "api.github.com")
         {
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
@@ -66,7 +67,7 @@ public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
     {
         var uri = new Uri(asset.GetProperty("browser_download_url").GetString()!, UriKind.Absolute);
         var expected = $"/{source.GitHubRepository}/releases/download/{Uri.EscapeDataString(tag)}/{Uri.EscapeDataString(asset.GetProperty("name").GetString()!)}";
-        if (uri.Scheme != "https" || uri.Host != "github.com" || uri.AbsolutePath != expected || !string.IsNullOrEmpty(uri.Query)
+        if (uri.Scheme != "https" || uri.Host != "github.com" || !uri.IsDefaultPort || uri.AbsolutePath != expected || !string.IsNullOrEmpty(uri.Query)
             || !string.IsNullOrEmpty(uri.Fragment) || !string.IsNullOrEmpty(uri.UserInfo))
             throw new InvalidDataException("发布文件地址不属于已配置的 GitHub 仓库。");
         return uri;
@@ -87,16 +88,22 @@ public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
         return output.ToArray();
     }
 
-    public async Task<string> DownloadAsync(AvailableUpdate update, string directory, IProgress<double>? progress, CancellationToken token)
+    public Task<string> DownloadAsync(AvailableUpdate update, string directory, IProgress<double>? progress, CancellationToken token)
+        => DownloadFileAsync(update, directory, value => progress?.Report(100d * value.BytesReceived / value.TotalBytes), token);
+
+    internal async Task<string> DownloadFileAsync(AvailableUpdate update, string directory, Action<UpdateDownloadProgress>? progress, CancellationToken token)
     {
+        source.Validate();
+        if (!source.IsConfigured) throw new InvalidDataException("尚未配置更新仓库。");
         update.Release.Validate(installer: true);
         var expectedPath = $"/{source.GitHubRepository}/releases/download/{Uri.EscapeDataString(update.Release.ReleaseId)}/{Uri.EscapeDataString(update.Release.InstallerFile)}";
-        if (update.DownloadUri.Scheme != "https" || update.DownloadUri.Host != "github.com" || update.DownloadUri.AbsolutePath != expectedPath
+        if (update.DownloadUri.Scheme != "https" || update.DownloadUri.Host != "github.com" || !update.DownloadUri.IsDefaultPort || update.DownloadUri.AbsolutePath != expectedPath
             || !string.IsNullOrEmpty(update.DownloadUri.UserInfo) || !string.IsNullOrEmpty(update.DownloadUri.Query) || !string.IsNullOrEmpty(update.DownloadUri.Fragment))
             throw new InvalidDataException("安装包地址不属于已配置的 GitHub 仓库。");
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, update.Release.InstallerFile);
         var partial = path + ".part";
+        var ownedPartial = false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(30));
         try
@@ -110,8 +117,24 @@ public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
             await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131_072, true))
             using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
+                ownedPartial = true;
                 var buffer = new byte[131_072];
                 long downloaded = 0;
+                long lastBytes = 0;
+                var clock = Stopwatch.StartNew();
+                var lastTime = TimeSpan.Zero;
+                var speed = 0d;
+                void Report(bool complete)
+                {
+                    var now = clock.Elapsed;
+                    var seconds = (now - lastTime).TotalSeconds;
+                    if (!complete && seconds < .25) return;
+                    if (downloaded > lastBytes) speed = (downloaded - lastBytes) / Math.Max(.001, seconds);
+                    progress?.Invoke(new(downloaded, update.Release.InstallerSize, speed));
+                    lastTime = now;
+                    lastBytes = downloaded;
+                }
+                progress?.Invoke(new(0, update.Release.InstallerSize, 0));
                 while (true)
                 {
                     using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
@@ -122,15 +145,20 @@ public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
                     if (downloaded > update.Release.InstallerSize) throw new InvalidDataException("安装包下载大小不匹配。");
                     hash.AppendData(buffer, 0, count);
                     await output.WriteAsync(buffer.AsMemory(0, count), timeout.Token);
-                    progress?.Report(100.0 * downloaded / update.Release.InstallerSize);
+                    if (downloaded < update.Release.InstallerSize) Report(false);
                 }
                 if (downloaded != update.Release.InstallerSize || !Convert.ToHexString(hash.GetHashAndReset())
                     .Equals(update.Release.InstallerSha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("安装包校验失败，请重新检查更新。");
+                await output.FlushAsync(timeout.Token);
+                output.Flush(flushToDisk: true);
+                Report(true);
             }
+            timeout.Token.ThrowIfCancellationRequested();
             File.Move(partial, path);
+            ownedPartial = false;
             return path;
         }
-        finally { if (File.Exists(partial)) File.Delete(partial); }
+        finally { if (ownedPartial) File.Delete(partial); }
     }
 }

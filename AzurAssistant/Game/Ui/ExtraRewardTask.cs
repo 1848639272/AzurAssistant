@@ -6,17 +6,40 @@ namespace AzurAssistant.Game.Ui;
 
 /// <summary>Handles item showcases within the active task's input lease, then resumes observation on a newer frame.</summary>
 internal sealed class ExtraRewardTask(IGameTask task, TemplateCatalog templates, TimeSpan? poll = null,
-    TimeSpan stableDuration = default, TimeSpan afterClick = default) : IGameTask
+    TimeSpan stableDuration = default, TimeSpan afterClick = default, bool singleObservation = false) : IGameTask
 {
     public string Id => task.Id;
     public string Name => task.Name;
 
     public Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
-        => task.ExecuteAsync(context with { Frames = new RewardFrames(context, templates, poll ?? TimeSpan.FromMilliseconds(160), stableDuration, afterClick) }, token);
+        => task.ExecuteAsync(context with { Frames = new RewardFrames(context, templates, poll ?? TimeSpan.FromMilliseconds(160), stableDuration, afterClick, singleObservation) }, token);
 
     internal static ClientPoint? FindReturn(TemplateCatalog templates, FrameSnapshot frame) => Inspect(templates, frame)?.Point;
 
     private sealed record Showcase(ClientPoint Point, bool Equip);
+    private static bool TitleChanged(FrameSnapshot first, FrameSnapshot next)
+    {
+        if (!first.SameViewport(next)) return false;
+        // Only the bright strokes of the item title identify the showcase. The illustrated background can animate.
+        var a = first.Pixels.Span;
+        var b = next.Pixels.Span;
+        var oldInk = 0; var newInk = 0; var difference = 0;
+        for (var y = 147; y <= 185; y += 2)
+        for (var x = 156; x < 590; x += 2)
+        {
+            var i = y * first.Stride + x * 4;
+            var before = TitleInk(a, i); var after = TitleInk(b, i);
+            if (before) oldInk++;
+            if (after) newInk++;
+            if (before != after) difference++;
+        }
+        return oldInk >= 40 && newInk >= 40 && difference > (oldInk + newInk) * .24;
+    }
+
+    private static bool TitleInk(ReadOnlySpan<byte> pixels, int i) =>
+        Math.Min(pixels[i], Math.Min(pixels[i + 1], pixels[i + 2])) >= 172
+        && Math.Abs(pixels[i + 2] - pixels[i]) <= 58;
+
     private static Showcase? Inspect(TemplateCatalog templates, FrameSnapshot frame)
     {
         var back = templates.Match(frame, "extra-return");
@@ -40,7 +63,7 @@ internal sealed class ExtraRewardTask(IGameTask task, TemplateCatalog templates,
     private sealed record ReturnReceipt(TimeSpan ClickedAt, nint Window, int Process, int Generation);
 
     private sealed class RewardFrames(TaskContext context, TemplateCatalog templates, TimeSpan pollInterval,
-        TimeSpan stableDuration, TimeSpan afterClick) : IFrameFeed
+        TimeSpan stableDuration, TimeSpan afterClick, bool singleObservation) : IFrameFeed
     {
         public ReturnReceipt? LastReturn { get; private set; }
         public TimeSpan LastShowcaseAt { get; private set; }
@@ -54,7 +77,8 @@ internal sealed class ExtraRewardTask(IGameTask task, TemplateCatalog templates,
         public async Task<FrameSnapshot> ReadAfterAsync(TimeSpan timestamp, CancellationToken token)
         {
             var first = await context.Frames.ReadAfterAsync(timestamp, token);
-            if (first.Width != 1920 || first.Height != 1080 || Inspect(templates, first) is not { } initial) return first;
+            if (first.SystemTimestamp <= timestamp || first.Width != 1920 || first.Height != 1080
+                || Inspect(templates, first) is not { } initial) return first;
             LastShowcaseAt = first.SystemTimestamp;
             context.Input.ReleaseAll();
             using var deadline = context.Execution.CreateDeadline(token);
@@ -68,8 +92,11 @@ internal sealed class ExtraRewardTask(IGameTask task, TemplateCatalog templates,
             var generation = context.Execution.Generation;
             ReturnReceipt? clicked = null;
             bool? clickedEquip = null;
+            FrameSnapshot? clickedFrame = null;
+            var dismissals = 0;
             try
             {
+                if (singleObservation && lastPanel is not null) await ClickReturnAsync(first, lastPanel);
                 while (true)
                 {
                     await context.Execution.DelayAsync(pollInterval, deadline.Token);
@@ -80,6 +107,7 @@ internal sealed class ExtraRewardTask(IGameTask task, TemplateCatalog templates,
                         throw new InvalidOperationException("特殊奖励展示期间游戏窗口已更换。");
                     var currentGeneration = context.Execution.Generation;
                     var stable = currentGeneration == generation && previous.SameViewport(frame);
+                    var preceding = previous;
                     previous = frame;
                     generation = currentGeneration;
                     if (frame.Width != 1920 || frame.Height != 1080 || !Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
@@ -90,7 +118,8 @@ internal sealed class ExtraRewardTask(IGameTask task, TemplateCatalog templates,
                     }
                     var next = Inspect(templates, frame);
                     var samePanel = stable && next is not null && lastPanel is not null && next.Equip == lastPanel.Equip
-                        && Math.Abs(lastPanel.Point.X - next.Point.X) <= 4 && Math.Abs(lastPanel.Point.Y - next.Point.Y) <= 4;
+                        && Math.Abs(lastPanel.Point.X - next.Point.X) <= 4 && Math.Abs(lastPanel.Point.Y - next.Point.Y) <= 4
+                        && !TitleChanged(preceding, frame);
                     if (!samePanel) stableSince = frame.SystemTimestamp;
                     if (next is null)
                     {
@@ -102,19 +131,11 @@ internal sealed class ExtraRewardTask(IGameTask task, TemplateCatalog templates,
                             return frame;
                         }
                     }
-                    else if (samePanel && clickedEquip != next.Equip && frame.SystemTimestamp - stableSince >= stableDuration
+                    else if ((samePanel || singleObservation && stable) && (clickedEquip != next.Equip || clickedFrame is not null && TitleChanged(clickedFrame, frame))
+                        && frame.SystemTimestamp - stableSince >= stableDuration
                         && context.Execution.Elapsed >= readyAt)
                     {
-                        try
-                        {
-                            await context.Input.ClickAsync(frame, next.Point, deadline.Token);
-                            after = Stopwatch.GetElapsedTime(0);
-                            clicked = new(after, frame.WindowHandle, frame.ProcessId, generation);
-                            clickedEquip = next.Equip;
-                            readyAt = context.Execution.Elapsed + afterClick;
-                            context.Log("已点击特殊奖励的返回按钮，等待奖励展示关闭");
-                        }
-                        catch (ObservationInvalidatedException) { lastPanel = null; continue; }
+                        if (!await ClickReturnAsync(frame, next)) continue;
                     }
                     sawClear = next is null;
                     lastPanel = next;
@@ -122,6 +143,22 @@ internal sealed class ExtraRewardTask(IGameTask task, TemplateCatalog templates,
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested && deadline.Token.IsCancellationRequested)
             { throw new InvalidOperationException("特殊奖励展示未确认关闭，停止本次操作。"); }
+
+            async Task<bool> ClickReturnAsync(FrameSnapshot frame, Showcase panel)
+            {
+                if (dismissals >= 12) throw new InvalidOperationException("已连续关闭 12 次特殊奖励展示，仍未返回。");
+                try { await context.Input.ClickAsync(frame, panel.Point, deadline.Token); }
+                catch (ObservationInvalidatedException) { lastPanel = null; return false; }
+                after = Stopwatch.GetElapsedTime(0);
+                clicked = new(after, frame.WindowHandle, frame.ProcessId, generation);
+                clickedEquip = panel.Equip;
+                clickedFrame = frame;
+                dismissals++;
+                deadline.CancelAfter(TimeSpan.FromSeconds(5) + afterClick * 2);
+                readyAt = context.Execution.Elapsed + afterClick;
+                context.Log("已点击特殊奖励的返回按钮，等待奖励展示关闭");
+                return true;
+            }
         }
 
         private static bool Fresh(FrameSnapshot frame) => Stopwatch.GetElapsedTime(0) - frame.SystemTimestamp is var age &&

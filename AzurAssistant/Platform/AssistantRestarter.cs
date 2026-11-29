@@ -13,8 +13,10 @@ public static class AssistantRestarter
         try
         {
             var directory = Path.GetFullPath(baseDirectory ?? AppContext.BaseDirectory);
-            var executable = Path.Combine(directory, "AzurAssistant.exe");
-            if (!File.Exists(executable)) throw new FileNotFoundException("找不到当前目录中的 AzurAssistant.exe。", executable);
+            var name = string.Equals(Path.GetFileName(Environment.ProcessPath), "AzurAssistant-compat.exe", StringComparison.OrdinalIgnoreCase)
+                ? "AzurAssistant-compat.exe" : "AzurAssistant.exe";
+            var executable = Path.Combine(directory, name);
+            if (!File.Exists(executable)) throw new FileNotFoundException($"找不到当前目录中的 {name}。", executable);
             var previous = previousProcessId ?? Environment.ProcessId;
             if (previous <= 0) throw new ArgumentOutOfRangeException(nameof(previousProcessId));
             var request = new ProcessStartInfo(executable) { UseShellExecute = true, WorkingDirectory = directory };

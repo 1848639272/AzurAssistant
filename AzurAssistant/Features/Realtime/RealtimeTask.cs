@@ -7,28 +7,37 @@ namespace AzurAssistant.Features.Realtime;
 public sealed record RealtimeTiming(TimeSpan PollInterval, TimeSpan DialogueCooldown,
     TimeSpan PickupCooldown, TimeSpan ResultTimeout)
 {
+    public int RequiredObservations { get; init; } = 2;
     public static TimeSpan DoubleClickGap { get; } = TimeSpan.FromMilliseconds(30);
     public TimeSpan ConfirmationSettle { get; init; } = TimeSpan.FromMilliseconds(500);
+    public TimeSpan TeleportRetryInterval { get; init; } = TimeSpan.FromSeconds(1);
+    public TimeSpan LongActionRetryInterval { get; init; } = TimeSpan.FromSeconds(10);
     public static RealtimeTiming Default { get; } = new(TimeSpan.FromMilliseconds(100),
         TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(8));
+    private static RealtimeTiming Fast { get; } = new(TimeSpan.FromMilliseconds(50),
+        TimeSpan.FromMilliseconds(150), TimeSpan.FromMilliseconds(100), Default.ResultTimeout) { RequiredObservations = 1 };
+    public static RealtimeTiming ForMode(bool fast) => fast ? Fast : Default;
 }
 
 public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialogue, bool autoPickup,
-    RealtimeTiming? timing = null, bool autoMining = false, bool autoLogging = false) : IGameTask
+    RealtimeTiming? timing = null, bool autoMining = false, bool autoLogging = false, bool autoTeleport = false) : IGameTask
 {
     public string Id => "realtime-assist";
     public string Name => "实时辅助";
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        if (!skipDialogue && !autoPickup && !autoMining && !autoLogging) return new(false, "请至少选择一项实时辅助功能");
+        if (!skipDialogue && !autoPickup && !autoMining && !autoLogging && !autoTeleport) return new(false, "请至少选择一项实时辅助功能");
         var delays = timing ?? RealtimeTiming.Default;
         if (delays.PollInterval <= TimeSpan.Zero || delays.DialogueCooldown <= TimeSpan.Zero
             || delays.PickupCooldown <= TimeSpan.Zero || delays.ResultTimeout <= TimeSpan.Zero
-            || delays.ConfirmationSettle <= TimeSpan.Zero)
+            || delays.ConfirmationSettle <= TimeSpan.Zero || delays.TeleportRetryInterval <= TimeSpan.Zero || delays.LongActionRetryInterval <= TimeSpan.Zero
+            || delays.RequiredObservations is < 1 or > 2)
             throw new ArgumentOutOfRangeException(nameof(timing));
         var after = Now;
         var nextAction = TimeSpan.Zero;
+        var skipArrowAllowedAfter = TimeSpan.Zero;
+        var longActionDeadlines = new Dictionary<(PickupKind Kind, string Name), TimeSpan>();
         var previousKey = "";
         var stable = 0;
         var absent = 0;
@@ -36,11 +45,16 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
         TimeSpan pendingAt = default;
         var timeoutReported = false;
         var dialogueRetryReported = false;
+        TimeSpan? reminderRetryAfter = null;
+        const int maxTeleportAttempts = 3;
+        var teleportAttempts = 0;
+        string? pendingTeleportTarget = null;
+        string? previousTeleportTarget = null;
         var viewportNotice = false;
         string? inputWaitReason = null;
         FrameSnapshot? previousFrame = null;
         var generation = context.Execution.Generation;
-        context.Log("实时辅助已启动，等待剧情或当前选中的采集物；可使用已设置的快捷键暂停、继续或停止");
+        context.Log($"实时辅助已启动（{(delays.RequiredObservations == 1 ? "急速模式" : "普通模式")}）");
         while (true)
         {
             token.ThrowIfCancellationRequested();
@@ -61,25 +75,57 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                     ResetObservation();
                     if (!viewportNotice) context.Log("游戏窗口位置或尺寸变化，等待新画面稳定后继续");
                     viewportNotice = true;
+                    previousFrame = frame;
+                    await context.Execution.DelayAsync(delays.PollInterval, token);
+                    continue;
                 }
             }
             previousFrame = frame;
-            var observation = await recognizer.ObserveAsync(frame, token);
+            var observation = await recognizer.ObserveAsync(frame, token, autoTeleport,
+                readDialogueText: skipDialogue && delays.RequiredObservations > 1, readPickup: autoPickup || autoMining || autoLogging);
             await context.Execution.WaitAsync(token);
             if (!Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
             { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
 
-            var key = ActionKey(observation);
+            // A fading top-right control can overlap the world HUD. It cannot count as a stable skip frame.
+            if (observation is { Page: RealtimePage.Dialogue, Action: DialogueAction.SkipArrow }
+                && frame.SystemTimestamp < skipArrowAllowedAfter)
+                observation = new(RealtimePage.Unknown);
+
+            // Once the option has appeared, a missing row on the same prompt cannot confirm the toggle.
+            if (observation.Page == RealtimePage.Dialogue && observation.Action == DialogueAction.CheckLoginReminder)
+                reminderRetryAfter ??= TimeSpan.Zero;
+            else if (observation.Page is not (RealtimePage.Dialogue or RealtimePage.Unknown)
+                || observation is { Page: RealtimePage.Dialogue, Action: DialogueAction.SkipArrow or DialogueAction.ConfirmSummary })
+                reminderRetryAfter = null;
+            var reminderReady = observation.Action switch
+            {
+                DialogueAction.CheckLoginReminder => frame.SystemTimestamp >= reminderRetryAfter.GetValueOrDefault(),
+                DialogueAction.ConfirmPrompt => reminderRetryAfter is null || observation.LoginReminderChecked,
+                _ => true
+            };
+            var pickup = SelectedPickup(observation);
+            var key = ActionKey(observation, pickup);
+            var teleportTarget = key == "teleport" ? observation.TeleportTarget : null;
+            if (teleportTarget is not null && previousTeleportTarget != teleportTarget) stable = 0;
             stable = key.Length > 0 && SamePrompt(key, previousKey) ? stable + 1 : key.Length > 0 ? 1 : 0;
             previousKey = key;
+            var actionConfirmed = pickup is not null || stable >= delays.RequiredObservations;
+            if (pending == "teleport") pendingTeleportTarget ??= teleportTarget;
+            var differentNode = pending == "teleport" && pendingTeleportTarget is not null
+                && teleportTarget is not null && teleportTarget != pendingTeleportTarget;
+            var confirmedNodeChange = differentNode && previousTeleportTarget == teleportTarget;
+            previousTeleportTarget = teleportTarget;
             if (stable >= 2) viewportNotice = false;
             if (pending is not null)
             {
-                absent = observation.Page != RealtimePage.Unknown && !observation.PickupBlocked && key.Length == 0 ? absent + 1 : 0;
-                if (absent >= 2 || stable >= 2 && !SamePrompt(key, pending))
+                absent = observation.Page is not (RealtimePage.Unknown or RealtimePage.TeleportDetail)
+                    && !observation.PickupBlocked && key.Length == 0 ? absent + 1 : 0;
+                if (confirmedNodeChange || absent >= 2 || actionConfirmed && !SamePrompt(key, pending))
                 {
-                    context.Log(pending.StartsWith("dialogue:", StringComparison.Ordinal)
-                        ? "已观察到剧情画面变化" : "采集提示已变化，继续观察附近采集物");
+                    if (confirmedNodeChange) context.Log("已选中另一传送点");
+                    else context.Log(pending.StartsWith("dialogue:", StringComparison.Ordinal)
+                        ? "已观察到剧情画面变化" : pending == "teleport" ? "已离开传送点详情" : "采集提示已变化，继续观察附近采集物");
                     pending = null;
                     timeoutReported = false;
                 }
@@ -87,14 +133,29 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 {
                     context.Log(pending.StartsWith("dialogue:", StringComparison.Ordinal)
                         ? "剧情按钮仍未变化，将在重新确认可见且冷却结束后继续尝试"
-                        : "等待操作后的提示更新");
+                        : pending == "teleport" && teleportAttempts == maxTeleportAttempts
+                            ? "当前传送点已点击 3 次，等待离开详情或选择另一传送点"
+                            : "等待操作后的提示更新");
                     timeoutReported = true;
                 }
             }
             // Visible story controls may precede their game-side click handlers becoming ready.
             var retryDialogue = observation.Page == RealtimePage.Dialogue && pending is not null
                 && pending.StartsWith("dialogue:", StringComparison.Ordinal) && SamePrompt(key, pending);
-            if ((pending is null || retryDialogue) && stable >= 2 && context.Execution.Elapsed >= nextAction)
+            var confirming = observation.Page == RealtimePage.Dialogue
+                && observation.Action is DialogueAction.ConfirmSummary or DialogueAction.ConfirmPrompt;
+            var fastConfirmation = confirming && delays.RequiredObservations == 1;
+            var retryTeleport = pending == "teleport" && key == pending
+                && (pendingTeleportTarget is null || pendingTeleportTarget == teleportTarget)
+                && teleportAttempts < maxTeleportAttempts && context.Execution.Elapsed - pendingAt >= delays.TeleportRetryInterval;
+            var longAction = pickup is { Kind: PickupKind.Mining or PickupKind.Logging } ? pickup : null;
+            var retryLongAction = longAction is not null && key == pending;
+            // F can disappear or move during an active mining or logging animation.
+            var longActionReady = longAction is null || !longActionDeadlines.TryGetValue((longAction.Kind, longAction.Name), out var deadline)
+                || frame.SystemTimestamp >= deadline;
+            if ((pending is null || retryDialogue || retryTeleport || retryLongAction) && reminderReady
+                && longActionReady && actionConfirmed
+                && (context.Execution.Elapsed >= nextAction || fastConfirmation && retryDialogue))
             {
                 try
                 {
@@ -103,6 +164,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                         await context.Input.ClickAsync(frame, point, token);
                         if (!retryDialogue) context.Log(observation.Action switch
                         {
+                            DialogueAction.CheckLoginReminder => "已点击「本次登录不再提示」，等待勾选生效",
                             DialogueAction.ConfirmSummary => "已点击剧情梗概的跳过按钮，等待新画面",
                             DialogueAction.ConfirmPrompt => "已点击本段剧情的确认按钮，等待新画面",
                             _ => "已点击剧情跳过箭头，等待新画面"
@@ -113,19 +175,42 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                             dialogueRetryReported = true;
                         }
                         pending ??= key;
-                        await TrySecondClickAsync(frame, point, observation.Action, generation);
-                        if (observation.Action is DialogueAction.ConfirmSummary or DialogueAction.ConfirmPrompt)
-                            await context.Execution.DelayAsync(delays.ConfirmationSettle, token);
+                        if (observation.Action == DialogueAction.CheckLoginReminder)
+                            reminderRetryAfter = Now + delays.ConfirmationSettle;
+                        else
+                            await TrySecondClickAsync(frame, point, observation, generation);
+                        if (confirming)
+                            skipArrowAllowedAfter = Now + delays.ConfirmationSettle;
                         nextAction = context.Execution.Elapsed + delays.DialogueCooldown;
                         after = Now;
                         ResetObservation();
                     }
-                    else if (SelectedPickup(observation) is { } pickup)
+                    else if (autoTeleport && observation.Page == RealtimePage.TeleportDetail && observation.TeleportButton is { } teleport)
+                    {
+                        await context.Input.ClickAsync(frame, teleport, token);
+                        teleportAttempts = retryTeleport ? teleportAttempts + 1 : 1;
+                        if (!retryTeleport) pendingTeleportTarget = teleportTarget;
+                        context.Log($"已点击当前传送点的传送按钮（{teleportAttempts}/{maxTeleportAttempts}）");
+                        nextAction = context.Execution.Elapsed + delays.DialogueCooldown;
+                        pending = key;
+                        after = Now;
+                        ResetObservation();
+                    }
+                    else if (pickup is not null && recognizer.AllowsPickup(pickup.Name))
                     {
                         await context.Input.PressKeyAsync(frame, GameKey.Interact, token);
-                        context.Log($"尝试拾取：{(string.IsNullOrWhiteSpace(pickup.Name) ? "名称未识别" : pickup.Name)}");
+                        var message = retryLongAction ? "采集提示仍可交互，再次尝试" : "尝试拾取";
+                        context.Log($"{message}：{(string.IsNullOrWhiteSpace(pickup.Name) ? "名称未识别" : pickup.Name)}");
                         nextAction = context.Execution.Elapsed + delays.PickupCooldown;
-                        pending = key;
+                        // Adjacent gatherables can take over the selected row without any visual change.
+                        pending = pickup.Kind == PickupKind.Gather ? null : key;
+                        after = Now;
+                        if (longAction is not null)
+                        {
+                            foreach (var expired in longActionDeadlines.Where(entry => entry.Value <= after).ToArray())
+                                longActionDeadlines.Remove(expired.Key);
+                            longActionDeadlines[(longAction.Kind, longAction.Name)] = after + delays.LongActionRetryInterval;
+                        }
                     }
                     if (pending is not null)
                     {
@@ -134,9 +219,9 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                             pendingAt = context.Execution.Elapsed; absent = 0; timeoutReported = false;
                             dialogueRetryReported = false;
                         }
-                        if (inputWaitReason is not null) context.Log("游戏输入条件已恢复，继续实时辅助");
-                        inputWaitReason = null;
                     }
+                    if (inputWaitReason is not null) context.Log("游戏输入条件已恢复，继续实时辅助");
+                    inputWaitReason = null;
                 }
                 catch (InputUnavailableException error)
                 {
@@ -149,7 +234,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             await context.Execution.DelayAsync(delays.PollInterval, token);
         }
 
-        async Task TrySecondClickAsync(FrameSnapshot first, ClientPoint point, DialogueAction action, int firstGeneration)
+        async Task TrySecondClickAsync(FrameSnapshot first, ClientPoint point, RealtimeObservation firstControl, int firstGeneration)
         {
             var released = Now;
             using var check = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -161,10 +246,17 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 if (fresh is null || fresh.Id <= first.Id || fresh.SystemTimestamp <= released || !Fresh(fresh)
                     || !first.SameViewport(fresh) || !context.Execution.IsObservationCurrent(fresh)) return;
                 var next = await recognizer.ObserveDialogueControlAsync(fresh, check.Token);
-                if (next.Page != RealtimePage.Dialogue || next.Action != action || next.SkipPoint is not { } button
+                if (next.Page != RealtimePage.Dialogue || next.Action != firstControl.Action || next.SkipPoint is not { } button
+                    || firstControl.LoginReminderChecked && !next.LoginReminderChecked
                     || Math.Abs(button.X - point.X) > 6 || Math.Abs(button.Y - point.Y) > 6) return;
-                var wait = RealtimeTiming.DoubleClickGap - (Now - released);
-                if (wait > TimeSpan.Zero) await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(Math.Ceiling(wait.TotalMilliseconds)), check.Token);
+                var earliestClick = released + RealtimeTiming.DoubleClickGap;
+                // Windows timers can wake slightly early. Verify the gap against the same clock as the captured frames.
+                var remaining = earliestClick - Now;
+                while (remaining > TimeSpan.Zero)
+                {
+                    await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(Math.Ceiling(remaining.TotalMilliseconds)), check.Token);
+                    remaining = earliestClick - Now;
+                }
                 check.Token.ThrowIfCancellationRequested();
                 if (context.Execution.Generation != firstGeneration || !context.Execution.IsObservationCurrent(fresh)) return;
                 // The verification deadline only limits the start. Once pressed, use the normal key-up and cancellation rules.
@@ -177,13 +269,14 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             }
         }
 
-        void ResetObservation() { stable = 0; previousKey = ""; absent = 0; }
+        void ResetObservation() { stable = 0; previousKey = ""; absent = 0; previousTeleportTarget = null; }
     }
 
-    private string ActionKey(RealtimeObservation observation) => observation.Page switch
+    private string ActionKey(RealtimeObservation observation, PickupItem? pickup) => observation.Page switch
     {
         RealtimePage.Dialogue when skipDialogue && observation.SkipPoint is not null => $"dialogue:{observation.Action}:" + observation.DialogueText,
-        RealtimePage.World when SelectedPickup(observation) is { } pickup => $"pickup:{pickup.Key}",
+        RealtimePage.TeleportDetail when autoTeleport && observation.TeleportButton is not null => "teleport",
+        RealtimePage.World when pickup is not null => $"pickup:{pickup.Key}",
         _ => ""
     };
 

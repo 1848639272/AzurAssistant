@@ -12,7 +12,7 @@ $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (!$PSBoundParameters.ContainsKey('GitHubRepository')) {
     $GitHubRepository = (Get-Content -LiteralPath (Join-Path $projectRoot 'AzurAssistant/update-source.json') -Raw | ConvertFrom-Json).GitHubRepository
 }
-if (!$OutputDirectory) { $OutputDirectory = Join-Path $projectRoot 'out/v1.0.0_rc2_20261127' }
+if (!$OutputDirectory) { $OutputDirectory = Join-Path $projectRoot 'out/v1.0.0_rc3_20261129' }
 if (!$CompilerPath) { $CompilerPath = Join-Path $projectRoot '.tools/installer/inno/ISCC.exe' }
 if (!$VCRedistPath) { $VCRedistPath = Join-Path $projectRoot '.tools/installer/vc_redist.x64.exe' }
 if (!$PackageCacheDirectory) { $PackageCacheDirectory = Join-Path $projectRoot '.packages' }
@@ -48,8 +48,8 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination $source
     $buildSource = Join-Path $source 'AzurAssistant'
     @{ SchemaVersion = 1; GitHubRepository = $GitHubRepository } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $buildSource 'update-source.json') -Encoding utf8
-$releaseId = "v1.0.0_rc2_20261127.$BuildNumber"
-$metadata = [ordered]@{ SchemaVersion=1; Product='AzurAssistant'; ProductVersion='1.0.0_rc2_20261127'; BuildNumber=$BuildNumber; ReleaseId=$releaseId; Architecture='win-x64' }
+$releaseId = "v1.0.0_rc3_20261129.$BuildNumber"
+$metadata = [ordered]@{ SchemaVersion=1; Product='AzurAssistant'; ProductVersion='1.0.0_rc3_20261129'; BuildNumber=$BuildNumber; ReleaseId=$releaseId; Architecture='win-x64' }
 $metadata | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $buildSource 'release.json') -Encoding utf8
 $cache = [IO.Path]::GetFullPath($PackageCacheDirectory)
 & dotnet publish (Join-Path $buildSource 'AzurAssistant.csproj') -c Release -r win-x64 --self-contained true -o $program '-p:DebugType=None' "-p:RestorePackagesPath=$cache" "-p:RestoreConfigFile=$(Join-Path $projectRoot 'NuGet.config')"
@@ -60,10 +60,11 @@ foreach ($file in Get-ChildItem -LiteralPath $program -Recurse -File) {
 }
 $updateSourceDescription = if ($GitHubRepository) { "更新仓库：$GitHubRepository（GitHub Releases）。" } else { '当前仓库尚未配置。' }
 $programReadme = @'
-蔚蓝助手 v1.0.0_rc2_20261127
+蔚蓝助手 v1.0.0_rc3_20261129
 蓝色星原：旅谣自动化辅助
 
 Windows 10 2004+ x64。启动 AzurAssistant.exe 时允许管理员权限；首次使用建议运行完整 EXE 安装包，以安装必要的 Visual C++ 依赖。.NET 运行环境已经内置。
+安装器会先测试普通入口，失败时再测试兼容入口，并将快捷方式和安装后首次启动指向通过检测的入口。两个入口共用同一程序、配置和路线。两个入口都失败时可查看检测结果并继续安装。
 在设置中选择官方启动器 launcher.exe，并勾选需要的功能。暂停或继续默认使用 F9，停止默认使用 F10。设置自动保存，修改快捷键后即可使用。
 开启自动更新后，助手每天首次启动时检查更新。也可在设置中点击「检查更新」，或点击旁边的「版本说明」查看使用说明。__UPDATE_SOURCE__
 手动更新：关闭助手，运行最新完整 EXE。安装器会读取相同安装模式下登记的旧版目录。便携副本可手动选择原目录。保留用户配置、委托记录、周本记录、routes 和 logs。
@@ -78,8 +79,23 @@ $programReadme = $programReadme.Replace('__UPDATE_SOURCE__', $updateSourceDescri
 [IO.File]::WriteAllText((Join-Path $program 'README.txt'), $programReadme)
 $managedFiles = Get-ChildItem -LiteralPath $program -Recurse -File | ForEach-Object { [IO.Path]::GetRelativePath($program, $_.FullName) } | Sort-Object
 $managedFiles | Set-Content -LiteralPath (Join-Path $program 'payload-files.txt') -Encoding utf8
-$installerName = "AzurAssistant-1.0.0_rc2_20261127.$BuildNumber-win-x64-setup"
-& $CompilerPath "/DPayloadDir=$program" "/DReleaseOutput=$releaseDirectory" "/DBuildNumber=$BuildNumber" "/DInstallerName=$installerName" "/DVCRedist=$([IO.Path]::GetFullPath($VCRedistPath))" (Join-Path $projectRoot 'installer/AzurAssistant.iss')
+$installerName = "AzurAssistant-1.0.0_rc3_20261129.$BuildNumber-win-x64-setup"
+$probe = Join-Path $stage 'runtime-check'
+$probeProject = Join-Path $projectRoot 'installer/RuntimeCheck/RuntimeCheck.csproj'
+& dotnet publish $probeProject -c Release --artifacts-path (Join-Path $stage 'probe-build') -o $probe '-p:DebugType=None' "-p:RestorePackagesPath=$cache" "-p:RestoreConfigFile=$(Join-Path $projectRoot 'NuGet.config')"
+if ($LASTEXITCODE -ne 0) { throw 'Installer runtime check build failed.' }
+# Reference the same payload paths so Inno Setup stores each shared runtime file only once.
+$probeFiles = foreach ($file in Get-ChildItem -LiteralPath $probe -File) {
+    if ($file.Name -like 'RuntimeCheck*') { $path = $file.FullName }
+    else {
+        $path = Join-Path $program $file.Name
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Runtime file missing from program: $($file.Name)" }
+    }
+    'Source: "{0}"; DestDir: "{{tmp}}\runtime-check"; Flags: dontcopy noencryption' -f $path
+}
+$probeList = Join-Path $stage 'runtime-check-files.iss'
+[IO.File]::WriteAllLines($probeList, [string[]]$probeFiles, [Text.UTF8Encoding]::new($true))
+& $CompilerPath "/DPayloadDir=$program" "/DRuntimeCheckFiles=$probeList" "/DReleaseOutput=$releaseDirectory" "/DBuildNumber=$BuildNumber" "/DInstallerName=$installerName" "/DVCRedist=$([IO.Path]::GetFullPath($VCRedistPath))" (Join-Path $projectRoot 'installer/AzurAssistant.iss')
 if ($LASTEXITCODE -ne 0) { throw 'EXE installer compilation failed.' }
 $exe = Get-Item -LiteralPath (Join-Path $releaseDirectory "$installerName.exe")
 $metadata.InstallerFile = $exe.Name
@@ -88,7 +104,7 @@ $metadata.InstallerSize = $exe.Length
 $metadata | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $releaseDirectory 'release-manifest.json') -Encoding utf8
 "$($metadata.InstallerSha256)  $($exe.Name)" | Set-Content -LiteralPath (Join-Path $releaseDirectory 'SHA256SUMS.txt') -Encoding utf8
 @"
-蔚蓝助手 v1.0.0_rc2_20261127 · 构建 $BuildNumber
+蔚蓝助手 v1.0.0_rc3_20261129 · 构建 $BuildNumber
 program/：自包含完整程序；识别资源、地图与模型为运行必需。
 release/：完整 EXE 安装包、GitHub 发布清单和 SHA256。
 GitHub Release 标签：$releaseId。上传 release 中 EXE 和 release-manifest.json。

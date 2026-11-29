@@ -108,16 +108,34 @@ public sealed class JourneyRewardRecognizer
             else if ((marker is not null || bottom is not null || highlight is not null || check is not null)
                 && (!active || check is not null)) ambiguous = true;
         }
-        if (available.Count == 1 && !ambiguous)
+        // An arrow on its own is sufficient for a single day. When several are lit,
+        // each must also have a gold date on its own card, not the green date of a future card.
+        if (!ambiguous && (available.Count == 1 || available.Count > 1 &&
+            available.All(i => HasGoldDate(frame, _layout.CardCenters[i]))))
         {
             var index = available[0];
             return new(JourneyPage.LoginReward, ClaimPoint: new ClientPoint(_layout.CardCenters[index], _layout.CardClickY),
-                ClaimCardIndex: index, ClaimedCards: claimed, ClosePoint: close);
+                ClaimCardIndex: index, ClaimedCards: claimed, ClosePoint: close,
+                BatchCards: available.Count > 1 ? available.ToArray() : null);
         }
         // A completed row requires positive evidence for every claimed or future card.
         return new(JourneyPage.LoginReward, ClaimedCards: claimed,
             LoginRewardComplete: available.Count == 0 && !ambiguous && idleCards == 7 && claimed.Count > 0,
             ClosePoint: close);
+    }
+
+    private static bool HasGoldDate(FrameSnapshot frame, int center)
+    {
+        var ink = 0;
+        var pixels = frame.Pixels.Span;
+        for (var y = 890; y <= 908; y++)
+        for (var x = center - 12; x <= center + 12; x++)
+        {
+            var i = y * frame.Stride + x * 4;
+            var b = pixels[i]; var g = pixels[i + 1]; var r = pixels[i + 2];
+            if (g is >= 120 and < 210 && r - g is > 10 and < 55 && g - b is > 10 and < 55) ink++;
+        }
+        return ink >= 60;
     }
 
     private ClientPoint? FindBrightTriangle(FrameSnapshot frame, int center)

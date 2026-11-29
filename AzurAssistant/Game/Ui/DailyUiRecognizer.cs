@@ -5,7 +5,7 @@ namespace AzurAssistant.Game.Ui;
 
 public enum DailyPage { Unknown, World, Menu, Mail, MailReward, HomeCenter, Buildings, Ranch, HomeReward, MailEmpty, DiningTable, HomeLevelUp,
     ActivityDay, ActivityWeek, PassTasks, PassRewards, PassLevelUp, PassReward, PassSpecialReward,
-    Shop, ShopFeatured, ShopLimited, ShopGiftDetail, ShopReward }
+    Shop, ShopFeatured, ShopLimited, ShopGiftDetail, ShopReward, Hatchery, HatchConfirmation, HatchedPet }
 
 public record DailyUiObservation(DailyPage Page, IReadOnlyDictionary<string, ClientPoint> Targets)
 {
@@ -17,11 +17,15 @@ public record DailyUiObservation(DailyPage Page, IReadOnlyDictionary<string, Cli
 public interface IDailyUiRecognizer
 {
     Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token);
+    Task<DailyUiObservation> ObserveWithCompactWorldEscAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
 }
 
 public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader hudReader) : IDailyUiRecognizer
 {
-    public async Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
+    public Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, false);
+    public Task<DailyUiObservation> ObserveWithCompactWorldEscAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, true);
+
+    private async Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, bool compactEscFallback)
     {
         token.ThrowIfCancellationRequested();
         var observed = ObserveTemplates(frame, out var worldCandidate);
@@ -29,6 +33,8 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
         if (!worldCandidate) return observed;
         var esc = await hudReader.ReadEscAsync(frame, token);
         var enter = await hudReader.ReadEnterAsync(frame, token);
+        if (compactEscFallback && enter.Point is not null && esc.Point is null)
+            esc = await hudReader.RetryCompactEscAsync(frame, esc, token);
         token.ThrowIfCancellationRequested();
         return observed with
         {

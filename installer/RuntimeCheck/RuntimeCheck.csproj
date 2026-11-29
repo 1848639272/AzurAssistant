@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseWPF>true</UseWPF>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+  <Target Name="PublishCompatibilityHost" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="_GetAppHostPaths">
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)" AppHostDestinationPath="$(IntermediateOutputPath)RuntimeCheck-compat.exe"
+                   AppBinaryName="RuntimeCheck.dll" IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   WindowsGraphicalUserInterface="false" DisableCetCompat="true" />
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(IntermediateOutputPath)RuntimeCheck-compat.exe" RelativePath="RuntimeCheck-compat.exe" CopyToPublishDirectory="Always" />
+    </ItemGroup>
+  </Target>
+</Project>

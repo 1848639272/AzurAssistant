@@ -7,19 +7,23 @@ public sealed class SettingsStore
 {
     private readonly string _path;
     private readonly object _gate = new();
-    public AssistantSettings Current { get; private set; } = new();
+    private readonly Func<PickupPreferences, PickupPreferences>? _normalizePickup;
+    private volatile AssistantSettings _current = new();
+    public AssistantSettings Current => _current;
     public string? Error { get; private set; }
 
-    public SettingsStore(string path)
+    public SettingsStore(string path, Func<PickupPreferences, PickupPreferences>? normalizePickup = null)
     {
         _path = Path.GetFullPath(path);
+        _normalizePickup = normalizePickup;
         try
         {
             if (!File.Exists(_path)) return;
             var value = JsonSerializer.Deserialize<AssistantSettings>(File.ReadAllText(_path))
                 ?? throw new InvalidDataException("配置内容为空。");
             Validate(value);
-            Current = NormalizeHotkeys(value);
+            _current = Normalize(value);
+            if (!_current.PickupAllowlist.Equals(value.PickupAllowlist)) Save(_current);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException)
         { Error = $"设置读取失败，已使用默认值且未自动运行：{ex.Message}"; }
@@ -33,11 +37,11 @@ public sealed class SettingsStore
             try
             {
                 Validate(settings);
-                settings = NormalizeHotkeys(settings);
+                settings = Normalize(settings);
                 Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
                 File.WriteAllText(temporary, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
                 File.Move(temporary, _path, true);
-                Current = settings;
+                _current = settings;
                 Error = null;
                 return true;
             }
@@ -55,6 +59,7 @@ public sealed class SettingsStore
     private static void Validate(AssistantSettings value)
     {
         if (value.SchemaVersion != 1) throw new InvalidDataException("设置版本不受支持。");
+        if (value.PickupAllowlist is null) throw new InvalidDataException("采集物白名单设置为空。");
         if (value.GameExecutablePath is null) throw new InvalidDataException("游戏路径不能为空值。");
         if (value.DailyTaskOrder is null || value.DailyTaskOrder.Length > 2048)
             throw new InvalidDataException("一条龙任务顺序格式无效。");
@@ -68,9 +73,10 @@ public sealed class SettingsStore
             throw new InvalidDataException(error);
     }
 
-    private static AssistantSettings NormalizeHotkeys(AssistantSettings value)
+    private AssistantSettings Normalize(AssistantSettings value)
     {
         HotkeyBinding.TryParsePair(value.PauseHotkey, value.StopHotkey, out var pause, out var stop, out _);
-        return value with { PauseHotkey = pause.Text, StopHotkey = stop.Text };
+        return value with { PauseHotkey = pause.Text, StopHotkey = stop.Text,
+            PickupAllowlist = _normalizePickup?.Invoke(value.PickupAllowlist) ?? value.PickupAllowlist };
     }
 }

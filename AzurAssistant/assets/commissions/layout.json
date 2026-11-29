@@ -398,7 +398,7 @@
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "Version": "1.4.5",
       "RequiredPage": "No higher-priority dialog or result; inactive auto-icon matched, and neither enabled marker matched",
-      "Description": "Three-times OCR of the full F1 shortcut, confidence at least 0.90 and an unclipped box; F1 itself is present in both enabled and disabled states."
+      "Description": "Three-times OCR of the full F1 shortcut, confidence at least 0.85 and an unclipped box; F1 itself is present in both enabled and disabled states."
     }
   },
   "AlternateChapterCenters": [

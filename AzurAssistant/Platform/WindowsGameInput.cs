@@ -462,6 +462,38 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         private bool _stopped;
         private Exception? _fault;
         public void Start() => _ = Task.Run(WatchAsync);
+        public async Task JumpAsync(FrameSnapshot observation, CancellationToken cancellation)
+        {
+            var scan = checked((ushort)MapVirtualKey((uint)GameKey.Jump, 0));
+            lock (owner._holdGate)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                if (_stopped || owner._continuous != this || !_frame.SameViewport(observation))
+                    throw new ObservationInvalidatedException();
+                owner.ValidateHoldFrame(observation);
+                if (scan == 0 || owner._heldScans.Contains(scan)
+                    || SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
+                    throw new InvalidOperationException("Windows拒绝向前跳跃。");
+                owner._heldScans.Add(scan);
+            }
+            try { await Task.Delay(60, cancellation); }
+            finally
+            {
+                lock (owner._holdGate)
+                {
+                    if (owner._continuous == this && owner._heldScans.Contains(scan))
+                    {
+                        if (SendInput(1, [KeyboardEvent(scan, true)], Marshal.SizeOf<Input>()) != 1)
+                        {
+                            owner.ReleaseAll();
+                            throw new InvalidOperationException("跳跃按键释放失败。");
+                        }
+                        owner._heldScans.Remove(scan);
+                    }
+                }
+            }
+        }
         public Task RefreshAsync(FrameSnapshot observation, CancellationToken cancellation)
         {
             lock (owner._holdGate)

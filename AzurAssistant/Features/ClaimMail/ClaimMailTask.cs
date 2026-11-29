@@ -3,22 +3,22 @@ using AzurAssistant.Game.Ui;
 
 namespace AzurAssistant.Features.ClaimMail;
 
-public sealed class ClaimMailTask(IDailyUiRecognizer recognizer, DailyUiTiming? timing = null, bool keepMenuOpen = false) : IGameTask
+public sealed class ClaimMailTask(IDailyUiRecognizer recognizer, DailyUiTiming? timing = null, bool keepMenuOpen = false,
+    CombatMenuRecovery? combat = null) : IGameTask
 {
     public string Id => "claim-mail";
     public string Name => "领取邮件";
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        var navigator = new UiNavigator(context, new InboxResultRecognizer(recognizer, context.Execution), timing ?? DailyUiTiming.Default);
+        var navigator = new UiNavigator(context, new InboxResultRecognizer(recognizer, context.Execution), timing ?? DailyUiTiming.Default, combat);
         var claimed = false;
         var emptyDialogObserved = false;
         try
         {
             var initial = await navigator.WaitAsync("确认邮件任务起点", token, null, DailyPage.World, DailyPage.Menu, DailyPage.MailEmpty);
             if (initial.Ui.Page == DailyPage.MailEmpty) return await CompleteEmptyAsync(initial);
-            var menu = await navigator.OpenMenuAsync(token);
-            var mail = await navigator.TransitionAsync(menu, "menu-mail", "打开邮箱", token,
+            var mail = await navigator.EnterFromMenuAsync("menu-mail", "打开邮箱", token,
                 accept: (next, _) => Task.FromResult(next.Ui.Page == DailyPage.MailEmpty || next.Ui.Has("mail-claim")),
                 pages: [DailyPage.Mail, DailyPage.MailEmpty]);
             if (mail.Ui.Page == DailyPage.MailEmpty) return await CompleteEmptyAsync(mail);
@@ -31,7 +31,7 @@ public sealed class ClaimMailTask(IDailyUiRecognizer recognizer, DailyUiTiming? 
             {
                 var reward = await navigator.WaitAsync("确认邮件奖励关闭位置", token, "mail-dismiss", DailyPage.MailReward);
                 context.Log("已确认邮件奖励弹窗");
-                var inbox = await navigator.TransitionAsync(reward, "mail-dismiss", "关闭邮件奖励", token, offsetY: 80,
+                var inbox = await navigator.DismissRewardLayersAsync(reward, "关闭邮件奖励", token, allowRetry: true,
                     pages: [DailyPage.Mail, DailyPage.MailEmpty]);
                 if (inbox.Ui.Page == DailyPage.MailEmpty) return await CompleteEmptyAsync(inbox);
             }

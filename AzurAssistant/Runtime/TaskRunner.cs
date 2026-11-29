@@ -9,7 +9,7 @@ public sealed record TaskRunOptions(TimeSpan? Timeout, Func<CancellationToken, T
     TimeSpan? MinimumClickInterval = null, TimeSpan? CaptureInterval = null, bool RandomInteractionDelay = false);
 
 public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator input, DailyLogStore log,
-    IFailureScreenshotStore? failureScreenshots = null)
+    IFailureScreenshotStore? failureScreenshots = null, FrameInterruptionPolicy? frameInterruption = null)
 {
     private readonly object _gate = new();
     private readonly IFailureScreenshotStore _failureScreenshots = failureScreenshots ?? new FailureScreenshotStore(log);
@@ -107,6 +107,7 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
         var token = runCancellation.Token;
         session.RunToken = token;
         var failures = new FailureDiagnosticSession(preview, _failureScreenshots, log, task.Id, task.Name);
+        FrameInterruption? interruption = null;
         TaskResult? taskResult = null;
         Exception? taskError = null;
         TaskResult completedResult;
@@ -119,6 +120,21 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
                 if (options.MinimumClickInterval is { } interval) session.Lease.SetClickInterval(execution, interval);
                 if (options.RecoverForeground) session.Lease.EnableForegroundRecovery(execution, message => log.Write(message));
                 await preview.StopAsync();
+                if (frameInterruption is not null)
+                {
+                    interruption = new FrameInterruption(frameInterruption, execution, session.Lease.ReleaseAll,
+                        message => log.Write(message), reason =>
+                        {
+                            lock (_gate)
+                            {
+                                if (!_running || _session != session || token.IsCancellationRequested) return;
+                                session.InterruptionFailure = reason;
+                                session.Cancellation.Cancel();
+                            }
+                        });
+                    preview.PublishingFrame += interruption.ObserveAsync;
+                    preview.CaptureEnded += interruption.CaptureEnded;
+                }
                 await execution.WaitAsync(token);
                 if (options.PrepareWithExecutionAsync is { } controlledPrepare)
                 {
@@ -162,14 +178,15 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
         {
             LastResult = CancellationResult();
             await ReleaseBeforeDiagnosticsAsync();
-            SetStatus(LastResult.Message, session.PauseFailure is not null || deadline.Token.IsCancellationRequested ? LogLevel.Error : LogLevel.Warning);
+            SetStatus(LastResult.Message, session.PauseFailure is not null || session.InterruptionFailure is not null
+                || deadline.Token.IsCancellationRequested ? LogLevel.Error : LogLevel.Warning);
             if (session.PauseFailure is { } pauseFailure)
             {
                 RequiresElevation = pauseFailure is ElevationRequiredException;
                 log.Write($"异常详情：{pauseFailure}", LogLevel.Error);
                 await failures.ReportAsync(LastResult.Message, pauseFailure);
             }
-            else if (deadline.Token.IsCancellationRequested) await failures.ReportAsync(LastResult.Message);
+            else if (deadline.Token.IsCancellationRequested || session.InterruptionFailure is not null) await failures.ReportAsync(LastResult.Message);
         }
         catch (Exception ex)
         {
@@ -183,6 +200,11 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
         finally
         {
             execution.End();
+            if (interruption is not null)
+            {
+                preview.PublishingFrame -= interruption.ObserveAsync;
+                preview.CaptureEnded -= interruption.CaptureEnded;
+            }
             // Resume activation runs outside the feature body; finish its bounded action before returning input ownership.
             await execution.DrainActionsAsync();
             try { session.Lease?.Dispose(); }
@@ -197,7 +219,8 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
                 completedResult = LastResult ?? new TaskResult(false, "未取得任务结果");
                 log.Write($"最终结果：{(completedResult.Success ? "成功" : "失败")}；任务={task.Name} ({task.Id})；{completedResult.Message}",
                     completedResult.Success ? LogLevel.Info : LogLevel.Error,
-                    isUserCancellation: session.Cancellation.IsCancellationRequested && !deadline.Token.IsCancellationRequested && session.PauseFailure is null);
+                    isUserCancellation: session.Cancellation.IsCancellationRequested && !deadline.Token.IsCancellationRequested
+                        && session.PauseFailure is null && session.InterruptionFailure is null);
                 _running = false;
             }
         }
@@ -205,7 +228,7 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
 
         TaskResult CancellationResult() => new(false, session.PauseFailure is { } pauseFailure
             ? $"功能停止：暂停/继续失败：{pauseFailure.Message}"
-            : deadline.Token.IsCancellationRequested ? "功能已达到运行时限" : "功能已取消");
+            : session.InterruptionFailure ?? (deadline.Token.IsCancellationRequested ? "功能已达到运行时限" : "功能已取消"));
 
         async Task ReleaseBeforeDiagnosticsAsync()
         {
@@ -231,6 +254,7 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
         public volatile bool HasStartedPreview;
         public CancellationToken RunToken;
         public Exception? PauseFailure;
+        public string? InterruptionFailure;
     }
 
     private sealed class ExecutionFrameFeed(CapturePreviewService frames, TaskExecution execution) : IFrameFeed

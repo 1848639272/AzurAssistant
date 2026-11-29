@@ -67,6 +67,7 @@ public partial class MainWindow : Window
         ShowFirstInstallNotice();
         if (_requestBorderAccessOnLoad) await RequestCaptureBorderPermissionAsync();
         if (_closing || _closedCleanly) return;
+        await RestoreDownloadedUpdateAsync();
         await CheckUpdatesAsync(automatic: true);
         if (!_closing && !_updateLaunched && !ViewModel.RestartRequested) ViewModel.Initialize();
     }
@@ -76,6 +77,12 @@ public partial class MainWindow : Window
     private void OnSaveCommissions(object sender, RoutedEventArgs e) => ViewModel.SaveCommissionSettings();
     private void OnResetWeekly(object sender, RoutedEventArgs e) => ViewModel.ResetWeeklyProgress();
     private void OnStartRealtime(object sender, RoutedEventArgs e) => ViewModel.StartRealtime();
+    private void OnOpenPickupAllowlist(object sender, RoutedEventArgs e)
+    {
+        var window = new PickupAllowlistWindow(ViewModel, (sender as Button)?.Tag as string) { Owner = this };
+        ThemePalette.Apply(window, ViewModel.EffectiveDarkMode);
+        window.ShowDialog();
+    }
     private void OnNavigationObserve(object sender, RoutedEventArgs e) => ViewModel.StartNavigation(NavigationTestMode.Observe);
     private void OnNavigationTeleport(object sender, RoutedEventArgs e) => ViewModel.StartNavigation(NavigationTestMode.Teleport);
     private void OnNavigationMove(object sender, RoutedEventArgs e) => ViewModel.StartNavigation(NavigationTestMode.Move);
@@ -385,6 +392,7 @@ public partial class MainWindow : Window
         _refresh.Stop();
         _gameStatus?.Dispose();
         DisposeTray();
+        if (_updateOperation is { IsCompleted: false } operation) await operation;
         await ViewModel.StopAsync();
         _closedCleanly = true;
         // A stopped session may complete synchronously; never reenter Window.Close from its Closing event.

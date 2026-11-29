@@ -35,6 +35,15 @@ public sealed class WorldHudReader
 
     public Task<WorldHudEvidence> ReadEscAsync(FrameSnapshot frame, CancellationToken token) => ReadAsync(frame, _settings.Esc, "Esc", token);
     public Task<WorldHudEvidence> ReadEnterAsync(FrameSnapshot frame, CancellationToken token) => ReadAsync(frame, _settings.Enter, "Enter", token);
+
+    // A bright terrain edge beside the translucent Esc label can join its OCR text box.
+    internal Task<WorldHudEvidence> RetryCompactEscAsync(FrameSnapshot frame, WorldHudEvidence previous, CancellationToken token)
+    {
+        if (_settings.Esc.Region900 is not { } compact || frame.ContentWidth == 1600 && frame.ContentHeight == 900)
+            return Task.FromResult(previous);
+        return ReadAsync(frame, _settings.Esc with { Region = compact, Region900 = null }, "Esc", token);
+    }
+
     private async Task<WorldHudEvidence> ReadAsync(FrameSnapshot frame, Label label, string expected, CancellationToken token)
     {
         if (frame.Width != _settings.Width || frame.Height != _settings.Height)

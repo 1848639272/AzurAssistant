@@ -8,7 +8,8 @@ internal sealed record CommissionPreparation(CommissionFrame? Ready, int UnitCos
 
 public sealed class CommissionTask(CommissionKind kind, CommissionOptions options, ICommissionRecognizer recognizer,
     CommissionLayout layout, WeeklyProgressStore weekly, DailyUiTiming? timing = null, TimeSpan? battleTimeout = null,
-    TimeSpan? loadingTimeout = null, CommissionActionTiming? actionTiming = null, bool keepMenuOpen = false) : IGameTask
+    TimeSpan? loadingTimeout = null, CommissionActionTiming? actionTiming = null, bool keepMenuOpen = false,
+    CombatMenuRecovery? combat = null) : IGameTask
 {
     public string Id => kind switch { CommissionKind.Daily => "daily-commissions", CommissionKind.Weekly => "weekly-echoes",
         CommissionKind.Story => "story-commissions", _ => "crisis-raids" };
@@ -43,7 +44,10 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         {
             return kind == CommissionKind.Crisis ? await RunCrisisAsync(session, context, token) : await RunSoloAsync(session, context, token);
         }
-        catch (CommissionStepException error) { return new(false, Name + "未完成：" + error.Message); }
+        catch (CommissionStepException error)
+        {
+            return new(false, Name + "未完成：" + error.Message) { AllowPageRecovery = error.AllowPageRecovery };
+        }
     }
 
     private async Task<TaskResult> RunSoloAsync(CommissionSession s, TaskContext context, CancellationToken token)
@@ -59,8 +63,10 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         int? lastWeeklyRemaining = null;
         for (var run = 0; run < 40; run++)
         {
-            await FightAsync(s, token);
-            var reward = await RewardAsync(s, RewardResource.Stamina, isWeekly, token);
+            var reward = await FightAsync(s, token);
+            if (reward.Ui.Page == CommissionPage.Reward)
+                reward = await RewardAsync(s, RewardResource.Stamina, isWeekly, token);
+            if (IsDirectDailyResult(reward.Ui)) return await FinishDirectDailyResultAsync(s, reward, claims, token);
             if (reward.Ui.Cost / reward.Ui.Multiplier != cost)
                 throw new CommissionStepException("宝箱单次消耗与所选副本不一致，未领取");
             if (lastRemainingStamina is { } previous && reward.Ui.Stamina > previous + 2)
@@ -73,14 +79,16 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             if (multiplier == 0)
             {
                 reward = await s.DelayAndObserveAsync("确认不领取页面已稳定", ActionTiming.ResultDelay,
-                    u => u.Page == CommissionPage.Reward && u.Has("skip"), token);
+                    u => IsDirectDailyResult(u) || u.Page == CommissionPage.Reward && u.Has("skip"), token);
+                if (IsDirectDailyResult(reward.Ui)) return await FinishDirectDailyResultAsync(s, reward, claims, token);
                 await s.ClickAsync(reward, "skip", "资源不足或达到领取上限，不领取并结算", token);
                 var noClaim = await ResultReadyAsync(s, "等待不领取结算", token, CommissionPage.Result);
                 await s.ClickAsync(noClaim, "return", "返回委托菜单", token);
-                await FinishAtBoundaryAsync(s, token);
+                await FinishAtBoundaryAsync(s, token, afterWeeklyResult: isWeekly);
                 return new(true, $"{Name}完成，已领取 {claims} 次；剩余资源不足");
             }
             reward = await SelectMultiplierAsync(s, reward, multiplier, cost, RewardResource.Stamina, isWeekly, token);
+            if (IsDirectDailyResult(reward.Ui)) return await FinishDirectDailyResultAsync(s, reward, claims, token);
             var remaining = reward.Ui.Stamina!.Value - cost * multiplier;
             var weeklyLeft = isWeekly ? reward.Ui.WeeklyRemaining!.Value - 1 : 0;
             await s.ClickAsync(reward, "claim", $"领取并结算（{multiplier} 倍，消耗 {cost * multiplier} 体力）", token);
@@ -94,7 +102,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             if (remaining < cost || isWeekly && weeklyLeft == 0 || SoloClaimLimit is { } maximum && claims >= maximum)
             {
                 await s.ClickAsync(result, "return", "返回委托菜单", token);
-                var endpoint = await FinishAtBoundaryAsync(s, token);
+                var endpoint = await FinishAtBoundaryAsync(s, token, afterWeeklyResult: isWeekly);
                 return new(true, $"{Name}完成，已确认领取 {claims} 次，{endpoint}");
             }
             await s.ClickAsync(result, "again", "剩余资源可领取，继续挑战", token);
@@ -354,39 +362,69 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             && u.Difficulty == options.CrisisDifficulty, token);
     }
 
-    private async Task FightAsync(CommissionSession s, CancellationToken token)
+    private bool IsDirectDailyResult(CommissionObservation ui) =>
+        kind == CommissionKind.Daily && ui.Page == CommissionPage.Result && ui.Has("return") && ui.Has("again");
+
+    private async Task<TaskResult> FinishDirectDailyResultAsync(CommissionSession s, CommissionFrame result, int previousClaims, CancellationToken token)
+    {
+        s.Log("日常委托已直接进入结算，本场领取份数和体力消耗未核实，结束本项挑战");
+        result = await ResultReadyAsync(s, "确认直接结算的返回按钮", token, CommissionPage.Result, initial: result);
+        await s.ClickAsync(result, "return", "返回委托菜单", token);
+        var endpoint = await FinishAtBoundaryAsync(s, token);
+        return new(true, $"日常委托已结算并结束，本场领取未核实，此前已确认领取 {previousClaims} 份，{endpoint}");
+    }
+
+    private async Task<CommissionFrame> FightAsync(CommissionSession s, CancellationToken token)
     {
         s.Log("等待副本加载并确认自动战斗状态");
-        var battle = await s.WaitAsync("等待副本加载与自动战斗按钮", u => u.Page is CommissionPage.Battle or CommissionPage.Reward or CommissionPage.LeaveParty,
+        static bool InDungeon(CommissionObservation ui) => ui.Page is CommissionPage.Battle or CommissionPage.Reward or CommissionPage.Investigation;
+        bool EndOfBattle(CommissionObservation ui) => ui.Page == CommissionPage.Reward || IsDirectDailyResult(ui);
+        var battle = await s.WaitAsync("等待副本加载与自动战斗按钮", u => InDungeon(u) || u.Page == CommissionPage.LeaveParty,
             token, timeout: loadingTimeout ?? TimeSpan.FromSeconds(90));
         if (battle.Ui.Page == CommissionPage.LeaveParty)
         {
             await s.ClickAsync(battle, "confirm", "确认退出当前队伍并进入所选关卡", token);
-            battle = await s.WaitAsync("等待单人副本加载", u => u.Page is CommissionPage.Battle or CommissionPage.Reward,
+            battle = await s.WaitAsync("等待单人副本加载", InDungeon,
                 token, timeout: loadingTimeout ?? TimeSpan.FromSeconds(90));
         }
-        if (battle.Ui.Page == CommissionPage.Reward) return;
+        if (battle.Ui.Page == CommissionPage.Investigation)
+        {
+            s.Log("已进入副本，挑战目标为「前往调查」。正在等待 F1 自动战斗入口。");
+            try
+            {
+                battle = await s.WaitAsync("等待调查阶段的自动战斗入口", u => u.Page == CommissionPage.Battle || EndOfBattle(u),
+                    token, timeout: loadingTimeout ?? TimeSpan.FromSeconds(15));
+            }
+            catch (CommissionStepException)
+            {
+                battle = await s.WaitAsync("重新核对副本挑战目标", u => InDungeon(u) || IsDirectDailyResult(u), token);
+                if (battle.Ui.Page == CommissionPage.Investigation)
+                    throw new CommissionStepException("当前目标仍为「前往调查 0/1」，未出现 F1 自动战斗入口。请确认所选难度已解锁自动战斗，或手动继续。", allowPageRecovery: false);
+            }
+        }
+        if (EndOfBattle(battle.Ui)) return battle;
         if (battle.Ui.AutoRunning)
             s.Log("已确认游戏内自动战斗正在运行，继续等待结算");
         else
         {
             battle = await s.DelayAndObserveAsync("等待自动战斗按钮可操作", ActionTiming.AutoBattleDelay,
-                u => u.Page is CommissionPage.Battle or CommissionPage.Reward, token);
-            if (battle.Ui.Page == CommissionPage.Reward) return;
+                u => u.Page == CommissionPage.Battle || EndOfBattle(u), token);
+            if (EndOfBattle(battle.Ui)) return battle;
             if (!battle.Ui.AutoRunning)
             {
                 await s.KeyAsync(battle, GameKey.AutoBattle, "按 F1 启用游戏内自动战斗", token);
-                await s.WaitAsync("确认自动战斗已启用（需该难度三星通关）", u => u.Page == CommissionPage.Reward
+                battle = await s.WaitAsync("确认自动战斗已启用（需该难度三星通关）", u => EndOfBattle(u)
                     || u.Page == CommissionPage.Battle && u.AutoRunning, token);
+                if (EndOfBattle(battle.Ui)) return battle;
             }
             else s.Log("已确认游戏内自动战斗正在运行，继续等待结算");
         }
-        await s.WaitAsync("等待游戏自动战斗与宝箱", u => u.Page == CommissionPage.Reward, token,
+        return await s.WaitAsync("等待游戏自动战斗结束", EndOfBattle, token,
             timeout: battleTimeout ?? TimeSpan.FromMinutes(10), autoBattlePollInterval: ActionTiming.AutoBattlePollInterval);
     }
 
-    private static Task<CommissionFrame> RewardAsync(CommissionSession s, RewardResource resource, bool weekly, CancellationToken token)
-        => s.WaitAsync("核对宝箱消耗与可用资源", u => u.Page == CommissionPage.Reward && u.Resource == resource
+    private Task<CommissionFrame> RewardAsync(CommissionSession s, RewardResource resource, bool weekly, CancellationToken token)
+        => s.WaitAsync("核对宝箱消耗与可用资源", u => IsDirectDailyResult(u) || u.Page == CommissionPage.Reward && u.Resource == resource
             && u.Cost is > 0 && u.Multiplier is >= 1 and <= 3 && u.Cost % u.Multiplier == 0
             && (resource == RewardResource.Stamina ? u.Stamina is not null : u.BlueKeys is not null && u.YellowKeys is not null)
             && (!weekly || u.WeeklyRemaining is not null && u.Multiplier == 1), token);
@@ -397,15 +435,18 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         if (reward.Ui.Multiplier != multiplier)
         {
             await s.ClickAsync(reward, "multiplier", "打开领取倍数", token);
-            var dropdown = await s.PageAsync("确认倍数列表", token, CommissionPage.Multiplier);
+            var dropdown = await s.WaitAsync("确认倍数列表", u => IsDirectDailyResult(u) || u.Page == CommissionPage.Multiplier, token);
+            if (IsDirectDailyResult(dropdown.Ui)) return dropdown;
             await s.ClickAsync(dropdown, $"multiplier-{multiplier}", $"选择 {multiplier} 倍领取", token);
         }
         reward = await RewardAsync(s, resource, weekly, token);
+        if (IsDirectDailyResult(reward.Ui)) return reward;
         var before = Available(reward.Ui, resource);
         var weeklyBefore = reward.Ui.WeeklyRemaining;
         reward = await s.DelayAndObserveAsync("等待领取按钮稳定并重新核对资源", ActionTiming.ResultDelay,
-            u => u.Page == CommissionPage.Reward && u.Resource == resource && u.Multiplier == multiplier
+            u => IsDirectDailyResult(u) || u.Page == CommissionPage.Reward && u.Resource == resource && u.Multiplier == multiplier
                 && u.Cost == unitCost * multiplier && (!weekly || u.WeeklyRemaining == weeklyBefore), token);
+        if (IsDirectDailyResult(reward.Ui)) return reward;
         var available = resource switch { RewardResource.Stamina => reward.Ui.Stamina, RewardResource.BlueKey => reward.Ui.BlueKeys, _ => reward.Ui.YellowKeys };
         if (reward.Ui.Multiplier != multiplier || reward.Ui.Cost != unitCost * multiplier || available is null
             || available < reward.Ui.Cost || before is null || available < before || available > before + (resource == RewardResource.Stamina ? 2 : 0))
@@ -414,12 +455,12 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
     }
 
     private async Task<CommissionFrame> ResultReadyAsync(CommissionSession s, string step, CancellationToken token, CommissionPage page,
-        bool allowSoloResult = false)
+        bool allowSoloResult = false, CommissionFrame? initial = null)
     {
         bool IsResult(CommissionObservation ui) => ui.Page == page || allowSoloResult && ui.Page == CommissionPage.Result;
         bool IsSettlement(CommissionObservation ui) => IsResult(ui) || ui.Page == CommissionPage.BondLevelUp
             || page == CommissionPage.CrisisResult && ui.Page == CommissionPage.Mvp;
-        var current = await s.WaitAsync(step, IsSettlement, token);
+        var current = initial ?? await s.WaitAsync(step, IsSettlement, token);
         var bondDismissals = 0;
         var mvpDismissed = false;
         // A new stable observation is required after each overlay; never re-enter reward claiming here.
@@ -488,19 +529,13 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         return (await s.PageAsync("返回委托准备页面", token, CommissionPage.Prepare), false);
     }
 
-    private static async Task OpenCatalogAsync(CommissionSession s, CommissionPage page, CancellationToken token)
+    private async Task OpenCatalogAsync(CommissionSession s, CommissionPage page, CancellationToken token)
     {
         var current = await s.PageAsync("确认委托入口起点", token, CommissionPage.World, CommissionPage.Menu, CommissionPage.Hub, page);
         if (current.Ui.Page == page) return;
-        if (current.Ui.Page == CommissionPage.World)
+        if (current.Ui.Page is CommissionPage.World or CommissionPage.Menu)
         {
-            await s.KeyAsync(current, GameKey.Escape, "打开主菜单", token);
-            current = await s.PageAsync("确认主菜单", token, CommissionPage.Menu);
-        }
-        if (current.Ui.Page == CommissionPage.Menu)
-        {
-            await s.ClickAsync(current, "entry", "打开委托", token);
-            current = await s.PageAsync("等待委托入口页", token, CommissionPage.Hub);
+            current = await s.EnterHubAsync(current, combat, token);
         }
         var name = page switch { CommissionPage.Daily => "日常委托", CommissionPage.Weekly => "往厄残影",
             CommissionPage.Story => "主线委托", _ => "危机讨伐" };
@@ -585,13 +620,20 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
     private static string ListKey(IReadOnlyDictionary<string, ClientPoint> names) => string.Join("|", names
         .OrderBy(t => t.Key).Select(t => $"{t.Key}:{t.Value.X / 10}:{t.Value.Y / 10}"));
 
-    private async Task<string> FinishAtBoundaryAsync(CommissionSession s, CancellationToken token)
+    private async Task<string> FinishAtBoundaryAsync(CommissionSession s, CancellationToken token, bool afterWeeklyResult = false)
     {
+        bool CanFinish(CommissionObservation ui) => ui.Page switch
+        {
+            CommissionPage.World or CommissionPage.Menu => true,
+            CommissionPage.Weekly or CommissionPage.Hub => ui.Has("back"),
+            CommissionPage.Crisis or CommissionPage.Daily or CommissionPage.Story => !afterWeeklyResult && ui.Has("back"),
+            _ => false
+        };
         for (var step = 0; step < 5; step++)
         {
-            var current = await s.WaitAsync("确认收尾页面及返回按钮", u => u.Page is CommissionPage.World or CommissionPage.Menu
-                || (u.Page is CommissionPage.Hub or CommissionPage.Daily or CommissionPage.Weekly or CommissionPage.Crisis or CommissionPage.Story)
-                    && u.Has("back"), token);
+            var current = await s.WaitAsync("确认收尾页面及返回按钮", CanFinish, token,
+                read: afterWeeklyResult ? CommissionRead.WeeklyExit : CommissionRead.Details,
+                timeout: afterWeeklyResult && step == 0 ? loadingTimeout ?? TimeSpan.FromSeconds(90) : null);
             if (current.Ui.Page == CommissionPage.World) return "已返回大世界";
             if (current.Ui.Page == CommissionPage.Menu && keepMenuOpen) return "已保留主菜单";
             if (current.Ui.Page == CommissionPage.Menu) await s.KeyAsync(current, GameKey.Escape, "关闭主菜单", token);

@@ -10,6 +10,8 @@ namespace AzurAssistant.Vision;
 public sealed record MapImageMatch(double A, double B, double Tx, double Ty, int Inliers, int Matches,
     double MedianError, double Coverage)
 {
+    public bool UsesTerrainBlocks { get; init; }
+    public bool UsesTerrainRegions { get; init; }
     public double Scale => Math.Sqrt(A * A + B * B);
     public Point2d Project(double x, double y) => new(A * x - B * y + Tx, B * x + A * y + Ty);
     public Point2d Unproject(double x, double y)
@@ -78,7 +80,8 @@ public sealed class MapImageMatcher : IDisposable
         {
             mask.SetTo(Scalar.All(0));
             var center = new Point(query.Width / 2, query.Height / 2 - 1);
-            Cv2.Circle(mask, center, (int)((detailedMinimap ? 80 : 67) * resize), Scalar.All(255), -1);
+            var radius = detailedMinimap ? Math.Min(89, Math.Min(region.Width, region.Height) / 2) : 67;
+            Cv2.Circle(mask, center, (int)(radius * resize), Scalar.All(255), -1);
             Cv2.Circle(mask, center, (int)(14 * resize), Scalar.All(0), -1);
         }
         if (excludedCenter is { } excluded && excludedRadius > 0)
@@ -154,6 +157,38 @@ public sealed class MapImageMatcher : IDisposable
         return new(a * resize * _referenceFactor, b * resize * _referenceFactor,
             tx * _referenceFactor + (_referenceFactor - 1) / 2, ty * _referenceFactor + (_referenceFactor - 1) / 2,
             accepted.Length, matches.Length, errors[errors.Length / 2] * _referenceFactor, coverage);
+    }
+
+    internal Point2d? ProposeNorthUpPatch(MapQueryFeatures query, ClientPoint center, double mapScale, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (query.Descriptors.Rows < 6) return null;
+        // North-up and scale are fixed by the HUD. Each distinct atlas feature votes for the map centre
+        // implied by its screen location. Votes select a patch only; a separate affine fit authorizes the position.
+        var votes = new Dictionary<(int X, int Y), Dictionary<int, Point2d>>();
+        foreach (var pair in _index.KnnMatch(query.Descriptors, 2))
+        {
+            if (pair.Length != 2 || pair[0].Distance >= .85 * pair[1].Distance) continue;
+            var match = pair[0];
+            var observed = query.Points[match.QueryIdx].Pt;
+            var reference = _keypoints[match.TrainIdx].Pt;
+            var x = reference.X * _referenceFactor + (_referenceFactor-1)/2
+                - ((observed.X + .5)/query.Resize - .5 + query.Region.X - center.X) * mapScale;
+            var y = reference.Y * _referenceFactor + (_referenceFactor-1)/2
+                - ((observed.Y + .5)/query.Resize - .5 + query.Region.Y - center.Y) * mapScale;
+            // Overlapping 8 px windows prevent bin boundaries from separating otherwise agreeing votes.
+            var cellX = (int)Math.Floor(x / 4);
+            var cellY = (int)Math.Floor(y / 4);
+            for (var dx = 0; dx <= 1; dx++)
+            for (var dy = 0; dy <= 1; dy++)
+            {
+                var cell = (cellX - dx, cellY - dy);
+                if (!votes.TryGetValue(cell, out var cluster)) votes[cell] = cluster = new();
+                cluster.TryAdd(match.TrainIdx, new(x,y));
+            }
+        }
+        var best = votes.Values.MaxBy(v => v.Count);
+        return best is {Count: >= 6} ? new(best.Values.Average(p => p.X), best.Values.Average(p => p.Y)) : null;
     }
 
     public static Mat ReadRegion(FrameSnapshot frame, PixelRegion region)

@@ -1,0 +1,900 @@
+{
+  "SchemaVersion": 1,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "building-no": {
+      "File": "building-no.png",
+      "Search": {
+        "X": 205,
+        "Y": 145,
+        "Width": 1175,
+        "Height": 790
+      },
+      "Threshold": 0.85,
+      "Sha256": "32f4cc8fc4265894ef129a355c4f2827bf01fd915838174e3314a1f7333c748b",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 219,
+        "Y": 190,
+        "Width": 49,
+        "Height": 24
+      },
+      "Version": "2026.11.29"
+    },
+    "building-yield-edge": {
+      "File": "building-yield-edge.png",
+      "Search": {
+        "X": 180,
+        "Y": 145,
+        "Width": 1195,
+        "Height": 790
+      },
+      "Threshold": 0.85,
+      "Sha256": "3c88f6681597c27566c247b9007c8bd8e1fb9ad91669d865dc5b8e3fa33af791",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 210,
+        "Y": 590,
+        "Width": 34,
+        "Height": 37
+      },
+      "Version": "2026.11.29"
+    },
+    "pile-name": {
+      "File": "pile-name.png",
+      "Search": {
+        "X": 205,
+        "Y": 145,
+        "Width": 1175,
+        "Height": 790
+      },
+      "Threshold": 0.85,
+      "Sha256": "d2af32e9d5a3c9522e7b47a4c25e4ecafe3724d13ea406f4c7af869784686080",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 565,
+        "Y": 639,
+        "Width": 53,
+        "Height": 18
+      },
+      "Version": "2026.11.29"
+    },
+    "pile-basket": {
+      "File": "pile-basket.png",
+      "Search": {
+        "X": 160,
+        "Y": 146,
+        "Width": 1370,
+        "Height": 760
+      },
+      "Threshold": 0.77,
+      "Sha256": "c1eaee4e383f5fba1d5ab42aa1e5b2b9f84c378496ec1d54308648940116778b",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 621,
+        "Y": 751,
+        "Width": 59,
+        "Height": 23
+      },
+      "Version": "2026.11.29"
+    },
+    "pile-ready": {
+      "File": "pile-ready.png",
+      "Search": {
+        "X": 180,
+        "Y": 144,
+        "Width": 1320,
+        "Height": 800
+      },
+      "Threshold": 0.85,
+      "Sha256": "5f964de7379f280659875f62aa12b89f6b05a43c6607e800235446c5ed707388",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 650,
+        "Y": 787,
+        "Width": 54,
+        "Height": 26
+      },
+      "Version": "2026.11.29"
+    },
+    "pile-idle": {
+      "File": "pile-idle.png",
+      "Search": {
+        "X": 180,
+        "Y": 144,
+        "Width": 1320,
+        "Height": 800
+      },
+      "Threshold": 0.85,
+      "Sha256": "c024bf63d7d181eede30e73d247963b1fbb29e1c2b0e10a20f3d26c05f2721b1",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 1322,
+        "Y": 480,
+        "Width": 57,
+        "Height": 28
+      },
+      "Version": "2026.11.29"
+    },
+    "pile-working": {
+      "File": "pile-working.png",
+      "Search": {
+        "X": 180,
+        "Y": 144,
+        "Width": 1320,
+        "Height": 800
+      },
+      "Threshold": 0.85,
+      "Sha256": "1c516246b7960ee6f4c270f7e7d76a8df9cd096d6aec4f343a6183cf2299f1bd",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 652,
+        "Y": 788,
+        "Width": 52,
+        "Height": 27
+      },
+      "Version": "2026.11.29"
+    },
+    "title": {
+      "File": "title.png",
+      "Search": {
+        "X": 86,
+        "Y": 158,
+        "Width": 128,
+        "Height": 67
+      },
+      "Threshold": 0.85,
+      "Sha256": "8f5eb6b504e624584fcff26a7ebda0de40a82a9a55d4fa3d5b385b4fc1c41501",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 103,
+        "Y": 174,
+        "Width": 90,
+        "Height": 35
+      },
+      "Version": "2026.11.29"
+    },
+    "panel-level": {
+      "File": "panel-level.png",
+      "Search": {
+        "X": 149,
+        "Y": 467,
+        "Width": 190,
+        "Height": 73
+      },
+      "Threshold": 0.8,
+      "Sha256": "c78c189321ecd34ad88f950dc218dffb26469a7618ab1bfb46258964b8624c84",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 176,
+        "Y": 492,
+        "Width": 96,
+        "Height": 23
+      },
+      "Version": "2026.11.29"
+    },
+    "close": {
+      "File": "close.png",
+      "Search": {
+        "X": 1828,
+        "Y": 12,
+        "Width": 84,
+        "Height": 70
+      },
+      "Threshold": 0.85,
+      "Sha256": "f021eb01d0f797f053636f87c6269755a7039a159629d7f999cdbca8916b487d",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 1848,
+        "Y": 25,
+        "Width": 39,
+        "Height": 37
+      },
+      "Version": "2026.11.29"
+    },
+    "slot-ready": {
+      "File": "slot-ready.png",
+      "Search": {
+        "X": 282,
+        "Y": 551,
+        "Width": 144,
+        "Height": 390
+      },
+      "Threshold": 0.85,
+      "Sha256": "26A831CB45382C45E9AB22A8D06958CFCAF3BD27E98046FB9A7116E4D4C91525",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 306,
+        "Y": 796,
+        "Width": 117,
+        "Height": 32
+      },
+      "Version": "2026.11.29"
+    },
+    "slot-idle": {
+      "File": "slot-idle.png",
+      "Search": {
+        "X": 282,
+        "Y": 551,
+        "Width": 144,
+        "Height": 390
+      },
+      "Threshold": 0.85,
+      "Sha256": "234d80af8ff36ae174ae26aa1c743b2505a544c2f7f34665763a70c7ceecd65f",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 301,
+        "Y": 581,
+        "Width": 73,
+        "Height": 29
+      },
+      "Version": "2026.11.29"
+    },
+    "slot-occupied": {
+      "File": "slot-occupied.png",
+      "Search": {
+        "X": 282,
+        "Y": 551,
+        "Width": 144,
+        "Height": 390
+      },
+      "Threshold": 0.85,
+      "Sha256": "3611287ec743f41719a4a0e4b74a57eb10b1a42dbb4dc1f3d69ab0692ed9cb32",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 298,
+        "Y": 571,
+        "Width": 36,
+        "Height": 26
+      },
+      "Version": "2026.11.29"
+    },
+    "egg-nest": {
+      "File": "egg-nest.png",
+      "Search": {
+        "X": 495,
+        "Y": 170,
+        "Width": 711,
+        "Height": 746
+      },
+      "Threshold": 0.79,
+      "Sha256": "9f578a0338934f1434265e7739ffe84423cbd729f724f090625dbedcf301a31c",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 546,
+        "Y": 282,
+        "Width": 66,
+        "Height": 15
+      },
+      "Version": "2026.11.29"
+    },
+    "egg-ready": {
+      "File": "egg-ready.png",
+      "Search": {
+        "X": 495,
+        "Y": 170,
+        "Width": 711,
+        "Height": 720
+      },
+      "Threshold": 0.8,
+      "Sha256": "405f63f51f9851454f8b5fd5f2f4000e8fa6ec35982899539c70e221533065e7",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 537,
+        "Y": 191,
+        "Width": 33,
+        "Height": 30
+      },
+      "Version": "2026.11.29"
+    },
+    "egg-running": {
+      "File": "egg-running.png",
+      "Search": {
+        "X": 495,
+        "Y": 170,
+        "Width": 711,
+        "Height": 730
+      },
+      "Threshold": 0.85,
+      "Sha256": "c9dd889522ca6afd8d08fc7043aecb15643be858fb4d417575a2d37c280d3ced",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 556,
+        "Y": 263,
+        "Width": 61,
+        "Height": 24
+      },
+      "Version": "2026.11.29"
+    },
+    "egg-queued": {
+      "File": "egg-queued.png",
+      "Search": {
+        "X": 495,
+        "Y": 170,
+        "Width": 711,
+        "Height": 730
+      },
+      "Threshold": 0.85,
+      "Sha256": "373a183d28772d8108621a054c848a5937995d8b4ac37191739036f6b919027e",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 685,
+        "Y": 263,
+        "Width": 58,
+        "Height": 24
+      },
+      "Version": "2026.11.29"
+    },
+    "finish": {
+      "File": "finish.png",
+      "Search": {
+        "X": 1350,
+        "Y": 870,
+        "Width": 206,
+        "Height": 63
+      },
+      "Threshold": 0.85,
+      "Sha256": "13b33e4e16fbd3c1c7302d6b309ed0e0606311a68b249d973f1f22c4e36cbe36",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 1415,
+        "Y": 890,
+        "Width": 107,
+        "Height": 31
+      },
+      "Version": "2026.11.29"
+    },
+    "start": {
+      "File": "start.png",
+      "Search": {
+        "X": 1509,
+        "Y": 867,
+        "Width": 157,
+        "Height": 68
+      },
+      "Threshold": 0.85,
+      "Sha256": "2527ecbfaf6dd2fc6ae8af23d960836b5bc853ce8ec2f966815241eac9ba3148",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 1530,
+        "Y": 890,
+        "Width": 107,
+        "Height": 31
+      },
+      "Version": "2026.11.29"
+    },
+    "cancel-egg": {
+      "File": "cancel-egg.png",
+      "Search": {
+        "X": 1509,
+        "Y": 867,
+        "Width": 157,
+        "Height": 68
+      },
+      "Threshold": 0.85,
+      "Sha256": "2417ede790474fa762b157434779dddcb02cbb18e95a123e17e0ed84d90ffc98",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 1530,
+        "Y": 890,
+        "Width": 107,
+        "Height": 31
+      },
+      "Version": "2026.11.29"
+    },
+    "confirm-cost": {
+      "File": "confirm-cost.png",
+      "Search": {
+        "X": 699,
+        "Y": 480,
+        "Width": 211,
+        "Height": 75
+      },
+      "Threshold": 0.85,
+      "Sha256": "67e040e13843c4403d04bc2de66fb086d513636b0b32fd61186ebdfb90d934a6",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 729,
+        "Y": 506,
+        "Width": 137,
+        "Height": 27
+      },
+      "Version": "2026.11.29"
+    },
+    "confirm-question": {
+      "File": "confirm-question.png",
+      "Search": {
+        "X": 1000,
+        "Y": 479,
+        "Width": 246,
+        "Height": 75
+      },
+      "Threshold": 0.85,
+      "Sha256": "d7447403f826d4340183f129c49c62ede5322611c9dd5ccdb37003f46db788ad",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 1054,
+        "Y": 506,
+        "Width": 130,
+        "Height": 27
+      },
+      "Version": "2026.11.29"
+    },
+    "confirm": {
+      "File": "confirm.png",
+      "Search": {
+        "X": 1179,
+        "Y": 626,
+        "Width": 156,
+        "Height": 77
+      },
+      "Threshold": 0.85,
+      "Sha256": "285fed9c76070031cec54b3dbe8067d183bc40b3966dcbb22a15e8cda184ffa1",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 1229,
+        "Y": 648,
+        "Width": 62,
+        "Height": 32
+      },
+      "Version": "2026.11.29"
+    },
+    "pet-actions": {
+      "File": "pet-actions.png",
+      "Search": {
+        "X": 858,
+        "Y": 895,
+        "Width": 199,
+        "Height": 73
+      },
+      "Threshold": 0.85,
+      "Sha256": "bb94d0a70241fcc15d05f367e90b28656ba070591bd369fc73cd7f4c974afd98",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 911,
+        "Y": 919,
+        "Width": 106,
+        "Height": 29
+      },
+      "Version": "2026.11.29"
+    },
+    "pet-close": {
+      "File": "pet-close.png",
+      "Search": {
+        "X": 839,
+        "Y": 961,
+        "Width": 243,
+        "Height": 80
+      },
+      "Threshold": 0.85,
+      "Sha256": "8933a2dee5e5dae717ac54104267f462c7086e19bf1dc0f8df66a181cd510263",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 888,
+        "Y": 992,
+        "Width": 142,
+        "Height": 26
+      },
+      "Version": "2026.11.29"
+    },
+    "building-digit-0": {
+      "File": "building-digit-0.png",
+      "Search": {
+        "X": 205,
+        "Y": 145,
+        "Width": 1175,
+        "Height": 790
+      },
+      "Threshold": 0.85,
+      "Sha256": "7b411e737acebf80290320d55ef675005585056a921b5524c8d5b4269e4da628",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 630,
+        "Y": 609,
+        "Width": 16,
+        "Height": 24
+      },
+      "Version": "2026.11.29"
+    },
+    "building-digit-1": {
+      "File": "building-digit-1.png",
+      "Search": {
+        "X": 205,
+        "Y": 145,
+        "Width": 1175,
+        "Height": 790
+      },
+      "Threshold": 0.85,
+      "Sha256": "a0b3602d87021023ffda77af24d0fb94e253fad82f3749711b2df339222c34ba",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 270,
+        "Y": 190,
+        "Width": 9,
+        "Height": 24
+      },
+      "Version": "2026.11.29"
+    },
+    "building-digit-2": {
+      "File": "building-digit-2.png",
+      "Search": {
+        "X": 205,
+        "Y": 145,
+        "Width": 1175,
+        "Height": 790
+      },
+      "Threshold": 0.85,
+      "Sha256": "6472e2cedb9726c9ac46ec02a0b6d4daeab15523282ca478823770627c59788c",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 269,
+        "Y": 302,
+        "Width": 15,
+        "Height": 24
+      },
+      "Version": "2026.11.29"
+    },
+    "building-digit-3": {
+      "File": "building-digit-3.png",
+      "Search": {
+        "X": 205,
+        "Y": 145,
+        "Width": 1175,
+        "Height": 790
+      },
+      "Threshold": 0.85,
+      "Sha256": "c7df4713ce5e7a9a53069805f5e5af9a2899c30f0bfebbde8ce20ac91ca00606",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 965,
+        "Y": 190,
+        "Width": 15,
+        "Height": 24
+      },
+      "Version": "2026.11.29"
+    },
+    "building-digit-4": {
+      "File": "building-digit-4.png",
+      "Search": {
+        "X": 205,
+        "Y": 145,
+        "Width": 1175,
+        "Height": 790
+      },
+      "Threshold": 0.85,
+      "Sha256": "ff76db951d1867916ae724c3f5e30c8bc66c051f4fb844c5a2eb681420150b9e",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 1311,
+        "Y": 190,
+        "Width": 16,
+        "Height": 24
+      },
+      "Version": "2026.11.29"
+    },
+    "building-digit-5": {
+      "File": "building-digit-5.png",
+      "Search": {
+        "X": 205,
+        "Y": 145,
+        "Width": 1175,
+        "Height": 790
+      },
+      "Threshold": 0.85,
+      "Sha256": "81035e8e77c63aab22e38facc07e5c61429c1eaa725218ed2e490da4c29c43c6",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 270,
+        "Y": 302,
+        "Width": 15,
+        "Height": 24
+      },
+      "Version": "2026.11.29"
+    },
+    "building-digit-6": {
+      "File": "building-digit-6.png",
+      "Search": {
+        "X": 205,
+        "Y": 145,
+        "Width": 1175,
+        "Height": 790
+      },
+      "Threshold": 0.85,
+      "Sha256": "2debf53a3ecc148db37121a02a367a3419302f37b37a8b786ffcf6a52c6556c4",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 617,
+        "Y": 302,
+        "Width": 16,
+        "Height": 24
+      },
+      "Version": "2026.11.29"
+    },
+    "building-digit-7": {
+      "File": "building-digit-7.png",
+      "Search": {
+        "X": 205,
+        "Y": 145,
+        "Width": 1175,
+        "Height": 790
+      },
+      "Threshold": 0.85,
+      "Sha256": "644142dda00cbd583265599893732ab069270b9c8ed056db6fd37d786e62e17a",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 963,
+        "Y": 302,
+        "Width": 15,
+        "Height": 24
+      },
+      "Version": "2026.11.29"
+    },
+    "building-digit-8": {
+      "File": "building-digit-8.png",
+      "Search": {
+        "X": 205,
+        "Y": 145,
+        "Width": 1175,
+        "Height": 790
+      },
+      "Threshold": 0.85,
+      "Sha256": "7dfb5bc63a72dc96455b92cafb04e813f95b2f4e2803da20e505539859646f09",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 1328,
+        "Y": 302,
+        "Width": 16,
+        "Height": 24
+      },
+      "Version": "2026.11.29"
+    },
+    "building-digit-9": {
+      "File": "building-digit-9.png",
+      "Search": {
+        "X": 205,
+        "Y": 145,
+        "Width": 1175,
+        "Height": 790
+      },
+      "Threshold": 0.85,
+      "Sha256": "62df878d634d11c5b3b1736311614c96219c438c247617147d4807386c9ebec2",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 286,
+        "Y": 609,
+        "Width": 16,
+        "Height": 24
+      },
+      "Version": "2026.11.29"
+    },
+    "building-bench": {
+      "File": "building-bench.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "151c46852cb3c9f29062706f90ea9912e6a8d96746652dc36d2a278e16a92667",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 269,
+        "Y": 300,
+        "Width": 70,
+        "Height": 55
+      },
+      "Version": "2026.11.29"
+    },
+    "building-starlight-mine": {
+      "File": "building-starlight-mine.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "8f2ff1261d6fd00254d73bed616d8b233380775bebd91926e20f8eab11b08d68",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 616,
+        "Y": 300,
+        "Width": 70,
+        "Height": 55
+      },
+      "Version": "2026.11.29"
+    },
+    "building-orchard": {
+      "File": "building-orchard.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "13f10448e5eedb73ed25df1d9df256b9989948a3e6b0d54d52d90949b86f11cb",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 964,
+        "Y": 300,
+        "Width": 70,
+        "Height": 55
+      },
+      "Version": "2026.11.29"
+    },
+    "building-resonance": {
+      "File": "building-resonance.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "d686b62682e08e885b832560844ed12b8eb017052c43846467f4a289443a3848",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 1311,
+        "Y": 300,
+        "Width": 70,
+        "Height": 55
+      },
+      "Version": "2026.11.29"
+    },
+    "building-pot": {
+      "File": "building-pot.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "a35b2150b6a38d81c7b7dbf2948c3a6f62cab14bd7a13b31fc059c1dd860b634",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 269,
+        "Y": 412,
+        "Width": 70,
+        "Height": 55
+      },
+      "Version": "2026.11.29"
+    },
+    "building-furnace": {
+      "File": "building-furnace.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "adda55edb7cf624e2e187a8e46a2b79168f6a011f0758e8c6fe025740d971ed0",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 616,
+        "Y": 412,
+        "Width": 70,
+        "Height": 55
+      },
+      "Version": "2026.11.29"
+    },
+    "building-alchemy": {
+      "File": "building-alchemy.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "93c034e7afb5622fb4cc6672c39527e4be4b7adf482f39b61c2355a0bc50d5ec",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 964,
+        "Y": 412,
+        "Width": 70,
+        "Height": 55
+      },
+      "Version": "2026.11.29"
+    },
+    "building-copper-mine": {
+      "File": "building-copper-mine.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "3b499fe7e1c81f455376dcfa681bdf3ba38e3557dcf2d17db5acea2f89f3eff0",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 1311,
+        "Y": 412,
+        "Width": 70,
+        "Height": 55
+      },
+      "Version": "2026.11.29"
+    },
+    "building-forge": {
+      "File": "building-forge.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "AA72CE0897ECF0F782D7C1840728A14D9DB0DF65308D061360E47BB687054CA8",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 269,
+        "Y": 727,
+        "Width": 70,
+        "Height": 47
+      },
+      "Version": "2026.11.29"
+    },
+    "building-elemental-stove": {
+      "File": "building-elemental-stove.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "a488d769915d5d33f8f8e6a6b444112076458f58a14961c9aad66cb3f0cc8a5e",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 269,
+        "Y": 412,
+        "Width": 70,
+        "Height": 55
+      },
+      "Version": "2026.11.29"
+    },
+    "building-feeder": {
+      "File": "building-feeder.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "CBAC0E5C50A268F44E51664AB4C553D2B4BB66270DB2DB8C02E519670AB0A339",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 1306,
+        "Y": 716,
+        "Width": 80,
+        "Height": 61
+      },
+      "Version": "2026.11.29"
+    },
+    "building-mill": {
+      "File": "building-mill.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "83d8ee9c2470f1a94887d28493105be648419131970c196046a45047979e8455",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 616,
+        "Y": 412,
+        "Width": 70,
+        "Height": 55
+      },
+      "Version": "2026.11.29"
+    }
+  }
+}

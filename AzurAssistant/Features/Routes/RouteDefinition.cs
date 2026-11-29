@@ -20,13 +20,14 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
     [property: JsonRequired] RouteMap Map, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AutoPickup,
     [property: JsonRequired] IReadOnlyList<RoutePoint> Points)
 {
-    public const int CurrentSchema = 3;
+    public const int LandingSchema = 3;
+    public const int CurrentSchema = 4;
     public NavigationMap Validate(IReadOnlyList<NavigationMap> maps)
     {
-        if (SchemaVersion is not (1 or 2 or CurrentSchema)) throw new InvalidDataException("不支持的路线文件版本，请使用蔚蓝助手路线 JSON。");
+        if (SchemaVersion is < 1 or > CurrentSchema) throw new InvalidDataException("不支持的路线文件版本，请使用蔚蓝助手路线 JSON。");
         if (string.IsNullOrWhiteSpace(Name) || Name.Length > 80 || Map is null || Points is not { Count: > 0 and <= 2000 })
             throw new InvalidDataException("路线名称、地图或点位数量无效（1–2000点）。");
-        if ((SchemaVersion == 1) != AutoPickup.HasValue)
+        if ((SchemaVersion == 1 && !AutoPickup.HasValue) || ((SchemaVersion is 2 or LandingSchema) && AutoPickup.HasValue))
             throw new InvalidDataException("路线文件的拾取设置与格式版本不符。");
         NavigationMap Resolve(RouteMap map) => maps.SingleOrDefault(m => (m.Id, m.Floor, m.CoordinateVersion) ==
             (map.Id, map.Floor, map.CoordinateVersion)) ?? throw new InvalidDataException("路线所属地图、层级或坐标版本不受支持。");
@@ -45,7 +46,7 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
                 var node = map.Teleports.SingleOrDefault(t => t.Id == id)
                     ?? throw new InvalidDataException($"地图目录中已找不到传送点“{point.Name}”。请在当前版本重新录制这一步。");
                 expected = maps.Single(m => m.Id == node.ArrivalMapId);
-                if (SchemaVersion == CurrentSchema && node.LandingX.HasValue && node.LandingY.HasValue && point.Landing is null)
+                if (SchemaVersion >= LandingSchema && node.LandingX.HasValue && node.LandingY.HasValue && point.Landing is null)
                     throw new InvalidDataException("传送步骤缺少目的地落点坐标：" + point.Name);
                 if (point.Landing is { } landing)
                 {
@@ -61,7 +62,7 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
             if ((SchemaVersion >= 2 && point.TeleportId is null && point.FacingDegrees is null)
                 || point.FacingDegrees is { } angle && (!double.IsFinite(angle) || angle < 0 || angle >= 360))
                 throw new InvalidDataException("点位朝向无效：" + point.Name);
-            if (SchemaVersion == CurrentSchema && point.TeleportId is not null)
+            if (SchemaVersion >= LandingSchema && point.TeleportId is not null)
             {
                 if (point.X is not null || point.Y is not null)
                     throw new InvalidDataException("传送步骤只能包含落点坐标：" + point.Name);
@@ -108,7 +109,7 @@ public sealed class RouteStore(string directory, IReadOnlyList<NavigationMap> ma
                 landing = new(new(destination.Id, destination.Floor, destination.CoordinateVersion), x, y);
             return point with { X = null, Y = null, Landing = landing };
         }).ToArray();
-        return route with { SchemaVersion = RouteDefinition.CurrentSchema, Points = points };
+        return route with { SchemaVersion = RouteDefinition.LandingSchema, Points = points };
     }
     public string Save(RouteDefinition route)
     {

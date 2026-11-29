@@ -15,12 +15,12 @@ public sealed class BattlePassRecognizer(IDailyUiRecognizer shared, TemplateCata
         token.ThrowIfCancellationRequested();
         var targets = new Dictionary<string, ClientPoint>();
         var scores = new List<string>();
-        bool Match(string id)
+        bool Match(string id, string? target = null)
         {
             var found = templates.Match(frame, id, out var score);
             scores.Add($"{id}={score:F3}");
             if (found is null) return false;
-            targets[id] = found.Center; return true;
+            targets[target ?? id] = found.Center; return true;
         }
         DailyUiObservation Result(DailyPage page) => new(page, page == DailyPage.Unknown ? new Dictionary<string, ClientPoint>() : targets)
             { Diagnostic = string.Join(",", scores) };
@@ -40,7 +40,7 @@ public sealed class BattlePassRecognizer(IDailyUiRecognizer shared, TemplateCata
             Match("close");
             Match("tasks-label"); Match("rewards-label");
             var claim = Match("claim-all");
-            var empty = Match("empty-unlocked");
+            var empty = Match("empty-unlocked") || Match("empty-unlock-label", "empty-unlocked");
             // A shifted, recognized purchase-status button is positive evidence of the no-claim layout.
             // Its position is observed only; this task never clicks purchase or level-buying controls.
             if (claim == empty) return Result(DailyPage.Unknown);

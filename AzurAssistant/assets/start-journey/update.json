@@ -14,7 +14,7 @@
         "Width": 70,
         "Height": 46
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "E1CA49F04B160189C361F80CE74B06BB04C62CDC00C040FC13FCEBDB7CADFE83",
       "Version": "3.0.0"
     },
@@ -26,7 +26,7 @@
         "Width": 205,
         "Height": 47
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "F3F052FE205483A3ECD292C17A3F667AE3C0E59E40CE30516B5D668B984DE167",
       "Version": "3.0.0"
     },
@@ -38,7 +38,7 @@
         "Width": 230,
         "Height": 47
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "63EEB97DB337204B4B9056EE08A62B96EE311CCA92A40D85D25DDE5E99A04DD2",
       "Version": "3.0.0"
     },
@@ -50,7 +50,7 @@
         "Width": 252,
         "Height": 55
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "D395517CEC25CC4B74877256FA7178E86407F518883720DD0C580D8B09384209",
       "Version": "3.0.0"
     },
@@ -62,7 +62,7 @@
         "Width": 85,
         "Height": 44
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "4E364C83EB577142152797B87A8D1ACB75D169E0A356679728D9EB723A8895AB",
       "Version": "3.0.0"
     },
@@ -74,7 +74,7 @@
         "Width": 340,
         "Height": 48
       },
-      "Threshold": 0.86,
+      "Threshold": 0.85,
       "Sha256": "5B43FA4634E81A72012E1B539F73E05D6EC51D8125D5EEF43AF21093DE26191F",
       "Version": "3.0.0"
     }

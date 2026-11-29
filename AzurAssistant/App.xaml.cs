@@ -15,7 +15,7 @@ public partial class App : Application
     {
         base.OnStartup(e);
         _log = new DailyLogStore(Path.Combine(Bootstrapper.DataRoot(), "logs"));
-        _log.Write("助手进程启动：AzurAssistant.exe；目标游戏进程：AzurPromilia.exe");
+        _log.Write($"助手进程启动：{System.IO.Path.GetFileName(Environment.ProcessPath)}；Windows {Environment.OSVersion.Version}；目标游戏进程：AzurPromilia.exe");
         var automatic = e.Args.Contains("--run-daily") || e.Args.Contains("--exit-after-daily");
         void FailStartup(string message)
         {

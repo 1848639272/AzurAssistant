@@ -21,7 +21,7 @@
       },
       "Sha256": "EE76979B9217FDF1C7392501BE3A73996815E9D6E4C76FE0B25EE3C1AD216EB1",
       "File": "menu-entry.png",
-      "Threshold": 0.84
+      "Threshold": 0.85
     },
     "day-tab": {
       "Source": "蓝色星原：旅谣 · 游戏界面",
@@ -40,7 +40,7 @@
       },
       "Sha256": "28C771E26B2FE9634C9925450B0A9D4B78417EDD2040813585488371A68BE254",
       "File": "day-tab-selected.png",
-      "Threshold": 0.9
+      "Threshold": 0.85
     },
     "week-tab": {
       "Source": "蓝色星原：旅谣 · 游戏界面",
@@ -59,7 +59,7 @@
       },
       "Sha256": "CE24A100315C16324D8019205582415B59D519C7CDDCE6090D81F9594DC39164",
       "File": "week-tab-selected.png",
-      "Threshold": 0.9
+      "Threshold": 0.85
     },
     "day-label": {
       "Source": "蓝色星原：旅谣 · 游戏界面",
@@ -78,7 +78,7 @@
       },
       "Sha256": "3B5B8A99B5D899937AFE8B2059F574661E445E28845F766C07C3B321C72FF469",
       "File": "day-label-selected.png",
-      "Threshold": 0.88
+      "Threshold": 0.85
     },
     "day-label-inactive": {
       "Source": "蓝色星原：旅谣 · 游戏界面",
@@ -97,7 +97,7 @@
       },
       "Sha256": "75D150BD7CC8244A7375020A628A3CB7C779B4B387933E5E060E60C34191F55E",
       "File": "day-label-unselected.png",
-      "Threshold": 0.88
+      "Threshold": 0.85
     },
     "week-label": {
       "Source": "蓝色星原：旅谣 · 游戏界面",
@@ -116,7 +116,7 @@
       },
       "Sha256": "350A5AA45EBCC74A953B016F38DDA7D57D531B8828C7991EE9477ABC8E55F461",
       "File": "week-label-unselected.png",
-      "Threshold": 0.88
+      "Threshold": 0.85
     },
     "close": {
       "Source": "游戏界面 · 公测 3217420",
@@ -135,7 +135,7 @@
       },
       "Sha256": "D5904DACC5AF8DE310D209C7E396E5A6E3E5079192AB225004797528334CBBF1",
       "File": "close.png",
-      "Threshold": 0.86
+      "Threshold": 0.85
     },
     "row-claim-day": {
       "Source": "游戏界面 · 公测 3217420",
@@ -154,7 +154,7 @@
       },
       "Sha256": "F5AF68C0A686E5B130400C0AC8CAEBCE737507EAD962241CE1441386BE879B79",
       "File": "day-row-claim.png",
-      "Threshold": 0.88
+      "Threshold": 0.85
     },
     "row-claim-week": {
       "Source": "游戏界面 · 公测 3217420",
@@ -173,7 +173,7 @@
       },
       "Sha256": "11E2E998A67EBE2F932AB6D86C33197CC53E7AD3ADE426481A8E570FBAD4E294",
       "File": "week-row-claim.png",
-      "Threshold": 0.88
+      "Threshold": 0.85
     },
     "row-progress": {
       "Source": "游戏界面 · 公测 3217420",
@@ -287,7 +287,7 @@
       },
       "Sha256": "726AA32E10BE5321A9B26E62B8F2ACAAFC4F15C53F008FBBEF06901B80389292",
       "File": "chest-locked.png",
-      "Threshold": 0.86
+      "Threshold": 0.85
     },
     "chest-open": {
       "Source": "蓝色星原：旅谣 · 游戏界面",
@@ -306,7 +306,7 @@
       },
       "Sha256": "28B4C6F73F32EE0F1BA6E80F297CC07D9F5DE2AD0A388AB8023136DBBE17EDF1",
       "File": "chest-open.png",
-      "Threshold": 0.86
+      "Threshold": 0.85
     },
     "chest-open-week": {
       "Channel": "RedMinusBlue",
@@ -326,11 +326,11 @@
       },
       "Sha256": "0F50A91BEC5B0654237D9159687D98671A9FD9E2B2939364521954B109637A4A",
       "File": "week-chest-open.png",
-      "Threshold": 0.86
+      "Threshold": 0.85
     },
     "row-locked": {
       "File": "row-locked.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "70727052C69C7201D725CE155C862511DFA5B4EE494254224B7C4241F03057F2",
@@ -349,7 +349,7 @@
     },
     "row-go-day": {
       "File": "row-go-day.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "E2B89835CC6E90DCE4E88E673EBF3DF93857E4ECA643E85AE37827773ACA1C7D",
@@ -368,7 +368,7 @@
     },
     "zero-activity": {
       "File": "zero-activity.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "8A96EAF84722871618E70B0174F47BDC8A126749E425883BAA68E82126DE4ABA",
@@ -387,7 +387,7 @@
     },
     "row-go-highlighted": {
       "File": "row-go-highlighted.png",
-      "Threshold": 0.88,
+      "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
       "Version": "2026.11.26",
       "Sha256": "8674DA9391CAA642EC5053A969BFBBBE06D104DE2284D8FF165B8EE744336A3C",

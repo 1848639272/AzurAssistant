@@ -7,8 +7,37 @@
  UseLayoutRounding="True" Loaded="OnLoaded" Closing="OnClosing" PreviewMouseDown="OnWindowMouseDown">
  <Window.Resources>
   <ui:DifficultyLabelConverter x:Key="DifficultyLabel" />
+  <Style x:Key="HomeRunStatusLamp" TargetType="Ellipse">
+   <Setter Property="Width" Value="10" />
+   <Setter Property="Height" Value="10" />
+   <Setter Property="Margin" Value="10,0,0,0" />
+   <Setter Property="VerticalAlignment" Value="Center" />
+   <Setter Property="Fill" Value="{DynamicResource InactiveInk}" />
+   <Setter Property="Stroke" Value="#60000000" />
+   <Setter Property="StrokeThickness" Value="1" />
+   <Setter Property="ToolTip" Value="待机" />
+   <Style.Triggers>
+    <DataTrigger Binding="{Binding}" Value="{x:Static ui:GameStatusColor.Active}">
+     <Setter Property="Fill" Value="{x:Static Brushes.DodgerBlue}" />
+     <Setter Property="ToolTip" Value="运行中" />
+    </DataTrigger>
+    <DataTrigger Binding="{Binding}" Value="{x:Static ui:GameStatusColor.Error}">
+     <Setter Property="Fill" Value="{x:Static Brushes.Gold}" />
+     <Setter Property="ToolTip" Value="出现故障" />
+    </DataTrigger>
+   </Style.Triggers>
+  </Style>
   <DataTemplate x:Key="DifficultyTemplate">
    <TextBlock Text="{Binding Converter={StaticResource DifficultyLabel}}" FontFamily="Segoe UI, Microsoft YaHei UI" />
+  </DataTemplate>
+  <DataTemplate x:Key="SavedRouteChoice">
+   <DockPanel LastChildFill="True">
+    <Path DockPanel.Dock="Left" Width="17" Height="17" Margin="0,0,6,0" VerticalAlignment="Center"
+          Data="M8,2 L11,0.8 14,2.5 11,5.3 Z M1,10 L4.5,7.5 Q5.3,7 6.4,7.3 L10,8.7 Q11.3,9.4 10.3,10.4 L6.6,10 M10.1,10.4 L14.4,7.5 Q16,6.9 16,8.5 L10.8,13 Q9.8,14 8.1,13.8 L4.2,13 L2.5,14"
+          Stroke="{DynamicResource Ink}" StrokeThickness="1.3" StrokeLineJoin="Round" Stretch="Uniform"
+          Visibility="{Binding DefaultsToPickup, Converter={StaticResource BoolVisibility}}" ToolTip="默认到点拾取" AutomationProperties.Name="默认到点拾取"/>
+    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+   </DockPanel>
   </DataTemplate>
   <DataTemplate x:Key="StoryChapterTemplate">
    <TextBlock Text="{Binding Name}" />
@@ -59,12 +88,23 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style x:Key="PickupSettingsGear" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Width" Value="32"/><Setter Property="Height" Value="32"/><Setter Property="Padding" Value="0"/>
+   <Setter Property="Margin" Value="12,0,0,0"/><Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="Content" Value="&#xE713;"/><Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
+   <Setter Property="FontSize" Value="16"/><Setter Property="FontWeight" Value="Normal"/>
+   <Setter Property="ToolTip" Value="采集物白名单"/>
+  </Style>
   <Style x:Key="PrimaryAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="ContentTemplate"><Setter.Value><DataTemplate><TextBlock Text="{Binding}" Foreground="{DynamicResource AccentForeground}" /></DataTemplate></Setter.Value></Setter>
    <Setter Property="Background" Value="{DynamicResource Accent}" /><Setter Property="BorderBrush" Value="{DynamicResource Accent}" /><Setter Property="Foreground" Value="{DynamicResource AccentForeground}" /><Setter Property="Padding" Value="16,9" />
   </Style>
   <DataTemplate x:Key="HomeCenterSettingsTemplate">
-   <CheckBox Content="奇波餐桌只使用波波饼" IsChecked="{Binding HomeCakesOnly}" Margin="0,14,0,2" Style="{StaticResource FeatureOption}" />
+   <StackPanel Margin="0,14,0,2">
+    <CheckBox Content="奇波餐桌只使用波波饼" IsChecked="{Binding HomeCakesOnly}" Style="{StaticResource FeatureOption}" />
+    <CheckBox Content="孵化桩收取" IsChecked="{Binding HomeCollectHatched}" Margin="0,8,0,0" Style="{StaticResource FeatureOption}" />
+    <CheckBox Content="孵化桩孵化（优先靠前的蛋）" IsChecked="{Binding HomeStartHatching}" Margin="0,8,0,0" Style="{StaticResource FeatureOption}" />
+   </StackPanel>
   </DataTemplate>
   <DataTemplate x:Key="DailyCommissionSettingsTemplate">
 <StackPanel Margin="0,16,0,2">
@@ -235,7 +275,7 @@
     <StackPanel Grid.Row="3" Margin="5,0,0,0">
      <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,0,0,16" />
      <TextBlock Text="AZUR ASSISTANT" Foreground="{DynamicResource Subtle}" FontSize="10" FontWeight="SemiBold" />
-     <TextBlock Text="v1.0.0_rc2_20261127" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
+     <TextBlock Text="v1.0.0_rc3_20261129" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
     </StackPanel>
    </Grid>
   </Border>
@@ -272,13 +312,25 @@
         <Grid Margin="0,0,0,14">
          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
          <StackPanel Margin="0,0,14,0"><TextBlock Text="日常一条龙" FontSize="14" FontWeight="SemiBold" /><TextBlock Text="{Binding DailySelectionText}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,7,0,0" TextWrapping="Wrap" /></StackPanel>
-         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><Button Content="配置" Click="OnNavigate" Tag="daily" Padding="14,9" Margin="0,0,8,0" /><Button x:Name="StartDailyButton" Content="开始" Click="OnStartDaily" IsEnabled="{Binding CanStartDaily}" Style="{StaticResource PrimaryAction}" AutomationProperties.Name="开始日常一条龙" /></StackPanel>
+         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button Content="配置" Click="OnNavigate" Tag="daily" Padding="14,9" Margin="0,0,8,0" />
+          <Button x:Name="StartDailyButton" Content="开始" Click="OnStartDaily" IsEnabled="{Binding CanStartDaily}"
+                  Style="{StaticResource PrimaryAction}" AutomationProperties.Name="开始日常一条龙"
+                  AutomationProperties.ItemStatus="{Binding ToolTip, ElementName=DailyStatusLamp}" />
+          <Ellipse x:Name="DailyStatusLamp" Style="{StaticResource HomeRunStatusLamp}" DataContext="{Binding DailyRunStatus}" />
+         </StackPanel>
         </Grid>
         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,14" />
         <Grid>
          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
          <StackPanel Margin="0,0,14,0"><TextBlock Text="实时辅助" FontSize="14" FontWeight="SemiBold" /><TextBlock Text="{Binding RealtimeSelectionText}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,7,0,0" TextWrapping="Wrap" /></StackPanel>
-         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"><Button Content="配置" Click="OnNavigate" Tag="realtime" Padding="14,9" Margin="0,0,8,0" /><Button x:Name="StartRealtimeButton" Content="开始" Click="OnStartRealtime" IsEnabled="{Binding CanStartRealtime}" Style="{StaticResource PrimaryAction}" AutomationProperties.Name="开始实时辅助" /></StackPanel>
+         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button Content="配置" Click="OnNavigate" Tag="realtime" Padding="14,9" Margin="0,0,8,0" />
+          <Button x:Name="StartRealtimeButton" Content="开始" Click="OnStartRealtime" IsEnabled="{Binding CanStartRealtime}"
+                  Style="{StaticResource PrimaryAction}" AutomationProperties.Name="开始实时辅助"
+                  AutomationProperties.ItemStatus="{Binding ToolTip, ElementName=RealtimeStatusLamp}" />
+          <Ellipse x:Name="RealtimeStatusLamp" Style="{StaticResource HomeRunStatusLamp}" DataContext="{Binding RealtimeRunStatus}" />
+         </StackPanel>
         </Grid>
        </StackPanel>
        <StackPanel x:Name="DailyPage" Visibility="{Binding IsDailyPage, Converter={StaticResource BoolVisibility}}">
@@ -320,7 +372,7 @@
          <StackPanel><CheckBox x:Name="CustomRoutesOption" Content="自定义路线" IsChecked="{Binding CustomRoutes}" Style="{StaticResource FeatureOption}"/>
           <StackPanel Visibility="{Binding CustomRoutes, Converter={StaticResource BoolVisibility}}" Margin="0,12,0,0">
            <DockPanel Margin="0,0,0,8"><Button x:Name="AddDailyRouteButton" DockPanel.Dock="Right" Content="添加路线" Click="OnAddDailyRoute" Margin="8,0,0,0"/>
-            <ComboBox ItemsSource="{Binding SavedRoutes}" SelectedItem="{Binding SelectedRoute}" DisplayMemberPath="Name" AutomationProperties.Name="选择已保存路线"/></DockPanel>
+            <ComboBox ItemsSource="{Binding SavedRoutes}" SelectedItem="{Binding SelectedRoute}" ItemTemplate="{StaticResource SavedRouteChoice}" AutomationProperties.Name="选择已保存路线"/></DockPanel>
            <ItemsControl ItemsSource="{Binding DailyRouteRows}"><ItemsControl.ItemTemplate><DataTemplate>
             <Grid Margin="0,3"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
              <TextBlock Text="{Binding Label}" TextWrapping="Wrap" VerticalAlignment="Center"/>
@@ -356,11 +408,60 @@
         </Border>
        </StackPanel>
        <StackPanel x:Name="RealtimePage" Visibility="{Binding IsRealtimePage, Converter={StaticResource BoolVisibility}}">
-        <Grid Margin="0,0,0,12"><TextBlock Text="辅助选项" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" /><Button x:Name="RealtimePageStartButton" Content="运行实时辅助" Click="OnStartRealtime" IsEnabled="{Binding CanStartRealtime}" Style="{StaticResource PrimaryAction}" HorizontalAlignment="Right" /></Grid>
-        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8"><CheckBox x:Name="AutoSkipDialogueOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoSkipDialogue}" AutomationProperties.Name="自动跳过对话"><StackPanel><TextBlock Text="自动跳过对话" FontWeight="SemiBold" /><TextBlock Text="识别剧情画面后点击快进箭头" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
-        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8"><CheckBox x:Name="AutoPickupOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoPickup}" AutomationProperties.Name="自动拾取采集物"><StackPanel><TextBlock Text="自动拾取采集物" FontWeight="SemiBold" /><TextBlock Text="拾取当前选中的普通采集物" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
-        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8"><CheckBox x:Name="AutoMiningOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoMining}" AutomationProperties.Name="自动挖矿"><StackPanel><TextBlock Text="自动挖矿" FontWeight="SemiBold" /><TextBlock Text="采集当前选中的矿物" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
-        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8"><CheckBox x:Name="AutoLoggingOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoLogging}" AutomationProperties.Name="自动砍树"><StackPanel><TextBlock Text="自动砍树" FontWeight="SemiBold" /><TextBlock Text="采集当前选中的树木" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
+        <Grid Margin="0,0,0,12">
+         <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
+         </Grid.ColumnDefinitions>
+         <TextBlock Text="运行模式" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+         <ComboBox Grid.Column="1" x:Name="RealtimeModeSelector" SelectedIndex="{Binding RealtimeModeIndex, Mode=TwoWay}" MinWidth="104"
+          VerticalAlignment="Center" Margin="12,0,0,0" AutomationProperties.Name="实时辅助运行模式">
+          <ComboBoxItem Content="普通模式" /><ComboBoxItem Content="急速模式" />
+         </ComboBox>
+         <TextBlock Grid.Column="2" x:Name="RealtimeFastModeHint" Text="占用更多性能开销，大幅提升判断速度"
+          FontSize="11" Foreground="{DynamicResource Muted}" Margin="12,0" VerticalAlignment="Center" HorizontalAlignment="Left">
+          <TextBlock.Style>
+           <Style TargetType="TextBlock">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+             <DataTrigger Binding="{Binding SelectedIndex, ElementName=RealtimeModeSelector}" Value="1">
+              <Setter Property="Visibility" Value="Visible" />
+             </DataTrigger>
+            </Style.Triggers>
+           </Style>
+          </TextBlock.Style>
+         </TextBlock>
+         <Button Grid.Column="3" x:Name="RealtimePageStartButton" Content="运行实时辅助" Click="OnStartRealtime"
+          IsEnabled="{Binding CanStartRealtime}" Style="{StaticResource PrimaryAction}" />
+        </Grid>
+        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8"><CheckBox x:Name="AutoSkipDialogueOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoSkipDialogue}" AutomationProperties.Name="自动跳过对话"><StackPanel><TextBlock Text="自动跳过对话" FontWeight="SemiBold" /><TextBlock Text="点击剧情跳过按钮，自动处理跳过确认" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
+        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <DockPanel>
+          <Button x:Name="AutoPickupSettings" DockPanel.Dock="Right" Style="{StaticResource PickupSettingsGear}"
+           AutomationProperties.Name="自动拾取采集物白名单设置" Click="OnOpenPickupAllowlist" />
+          <CheckBox x:Name="AutoPickupOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoPickup}" AutomationProperties.Name="自动拾取采集物">
+           <StackPanel><TextBlock Text="自动拾取采集物" FontWeight="SemiBold" /><TextBlock Text="拾取当前选中的普通采集物" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel>
+          </CheckBox>
+         </DockPanel>
+        </Border>
+        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <DockPanel>
+          <Button x:Name="AutoMiningSettings" DockPanel.Dock="Right" Style="{StaticResource PickupSettingsGear}" Tag="建材"
+           AutomationProperties.Name="自动挖矿白名单设置" Click="OnOpenPickupAllowlist" />
+          <CheckBox x:Name="AutoMiningOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoMining}" AutomationProperties.Name="自动挖矿">
+           <StackPanel><TextBlock Text="自动挖矿" FontWeight="SemiBold" /><TextBlock Text="采集当前选中的矿物" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel>
+          </CheckBox>
+         </DockPanel>
+        </Border>
+        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <DockPanel>
+          <Button x:Name="AutoLoggingSettings" DockPanel.Dock="Right" Style="{StaticResource PickupSettingsGear}" Tag="建材"
+           AutomationProperties.Name="自动砍树白名单设置" Click="OnOpenPickupAllowlist" />
+          <CheckBox x:Name="AutoLoggingOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoLogging}" AutomationProperties.Name="自动砍树">
+           <StackPanel><TextBlock Text="自动砍树" FontWeight="SemiBold" /><TextBlock Text="采集当前选中的树木" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel>
+          </CheckBox>
+         </DockPanel>
+        </Border>
+        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8"><CheckBox x:Name="AutoTeleportOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoTeleport}" AutomationProperties.Name="自动点击传送"><StackPanel><TextBlock Text="自动点击传送" FontWeight="SemiBold" /><TextBlock Text="在地图上手动选中传送点后，自动点击详情页的传送按钮" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
         <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10"><CheckBox x:Name="HideUidOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding HideUid}" AutomationProperties.Name="隐藏 UID"><StackPanel><TextBlock Text="隐藏 UID" FontWeight="SemiBold" /><TextBlock Text="用边缘渐隐的圆角矩形遮住游戏左下角的 UID" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
        </StackPanel>
        <StackPanel x:Name="SettingsPage" Visibility="{Binding IsSettingsPage, Converter={StaticResource BoolVisibility}}">
@@ -421,13 +522,15 @@
         <CheckBox x:Name="AutoUpdateOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoUpdate}" Margin="0,0,0,14">
          <StackPanel><TextBlock Text="自动更新" FontWeight="SemiBold" /><TextBlock Text="每天首次启动时检查，有更新时提醒" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" /></StackPanel>
         </CheckBox>
-        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+        <WrapPanel Margin="0,0,0,10">
          <TextBlock Text="更新源" VerticalAlignment="Center" Margin="0,0,12,0" />
          <ComboBox x:Name="UpdateSourceBox" Width="120" SelectedIndex="0" IsEnabled="{Binding CanCheckUpdates}" AutomationProperties.Name="更新源"><ComboBoxItem Content="GitHub" /></ComboBox>
          <Button x:Name="CheckUpdatesButton" Content="检查更新" Click="OnCheckUpdates" IsEnabled="{Binding CanCheckUpdates}" Padding="14,7" Margin="12,0,0,0" />
          <Button x:Name="VersionNotesButton" Content="版本说明" Click="OnVersionNotes" Padding="14,7" Margin="8,0,0,0" />
+         <Button x:Name="InstallDownloadedUpdateButton" Content="安装更新" ToolTip="{Binding PendingUpdateLabel}" Click="OnInstallDownloadedUpdate" Visibility="{Binding HasPendingUpdate, Converter={StaticResource BoolVisibility}}" IsEnabled="{Binding CanCheckUpdates}" Padding="10,7" Margin="8,0,0,0" />
          <Button Content="取消" Click="OnCancelUpdate" Visibility="{Binding IsUpdateBusy, Converter={StaticResource BoolVisibility}}" Padding="14,7" Margin="8,0,0,0" />
-        </StackPanel>
+        </WrapPanel>
+        <ProgressBar x:Name="UpdateDownloadBar" Minimum="0" Maximum="100" Value="{Binding DownloadPercent, Mode=OneWay}" Visibility="{Binding IsDownloading, Converter={StaticResource BoolVisibility}}" Height="5" Margin="0,0,0,6" AutomationProperties.Name="安装包下载进度" />
         <TextBlock Text="{Binding UpdateStatus}" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" />
        </StackPanel>
       </Grid>
@@ -476,7 +579,7 @@
           </Grid.RowDefinitions>
           <Button x:Name="RouteRecordButton" Content="路线录制" Click="OnBeginRouteRecording" IsEnabled="{Binding CanBeginRoute}" Style="{StaticResource RoutePrimary}"/>
           <Button Grid.Column="2" x:Name="RouteImportButton" Content="路线导入" Click="OnImportRoute" IsEnabled="{Binding CanBeginRoute}" Style="{StaticResource RouteAction}"/>
-          <ComboBox Grid.Row="2" Grid.ColumnSpan="3" x:Name="RouteSelector" ItemsSource="{Binding SavedRoutes}" ItemTemplate="{StaticResource RouteChoiceName}" SelectedItem="{Binding SelectedRoute}" ToolTip="{Binding SelectedRoute.Name}" IsEnabled="{Binding CanBeginRoute}" Style="{StaticResource RouteChoice}" AutomationProperties.Name="已保存路线"/>
+          <ComboBox Grid.Row="2" Grid.ColumnSpan="3" x:Name="RouteSelector" ItemsSource="{Binding SavedRoutes}" ItemTemplate="{StaticResource SavedRouteChoice}" SelectedItem="{Binding SelectedRoute}" ToolTip="{Binding SelectedRoute.Name}" IsEnabled="{Binding CanBeginRoute}" Style="{StaticResource RouteChoice}" AutomationProperties.Name="已保存路线"/>
           <Button Grid.Row="2" Grid.Column="4" x:Name="RouteFolderButton" HorizontalAlignment="Left" Content="M1,4 L6.5,4 8,6 15,6 15,14 1,14 Z M1,7.5 L15,7.5" Style="{StaticResource RouteIcon}" Width="34" Height="34" Click="OnOpenRouteDirectory" AutomationProperties.Name="打开路线文件夹" ToolTip="打开路线文件夹"/>
           <Button Grid.Row="4" x:Name="RouteRunButton" Content="运行路线" Click="OnRunRoute" IsEnabled="{Binding CanRunRoute}" Style="{StaticResource RoutePrimary}"/>
           <CheckBox Grid.Row="4" Grid.Column="2" Grid.ColumnSpan="3" x:Name="RouteAutoPickupBox" Content="拾取辅助（采集物、挖矿、砍树）" ToolTip="到点停稳后开启。普通采集连续两次确认提示消失后继续，砍树和挖矿按 F 后原地等待 10 秒。" IsChecked="{Binding RouteAutoPickup}" IsEnabled="{Binding CanRunRoute}" VerticalAlignment="Center" HorizontalAlignment="Left"/>
@@ -492,6 +595,8 @@
           </Grid.RowDefinitions>
           <Button x:Name="RouteCaptureButton" Content="记录当前点" Click="OnCaptureRoutePoint" IsEnabled="{Binding CanCaptureRoutePoint}" Style="{StaticResource RouteAction}"/>
           <Button Grid.Column="2" Content="前往目标传送点" Click="OnRecordTeleport" IsEnabled="{Binding CanRecordTeleport}" Style="{StaticResource RouteAction}"/>
+          <CheckBox Grid.Column="4" x:Name="RouteDraftPickupBox" Content="默认拾取" IsEnabled="{Binding CanChangeDraft}" IsChecked="{Binding DraftPickup}"
+                    VerticalAlignment="Center" ToolTip="保存到路线文件。选中这条路线时自动勾选到点拾取，也可在运行前调整。"/>
           <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Text="路线名称" FontWeight="SemiBold" Margin="0,22,0,6"/>
           <TextBox Grid.Row="2" Grid.ColumnSpan="3" x:Name="RouteNameBox" Text="{Binding RouteName, UpdateSourceTrigger=PropertyChanged}" Height="34" MaxLength="80" Padding="8,4" IsEnabled="{Binding CanChangeDraft}"/>
           <Button Grid.Row="3" x:Name="RouteSaveButton" Content="保存路线" Click="OnSaveRecordedRoute" IsEnabled="{Binding CanSaveRoute}" Style="{StaticResource RoutePrimary}" Margin="0,20,0,0"/>

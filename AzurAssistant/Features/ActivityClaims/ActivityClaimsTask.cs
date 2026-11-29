@@ -3,18 +3,18 @@ using AzurAssistant.Game.Ui;
 
 namespace AzurAssistant.Features.ActivityClaims;
 
-public sealed class ActivityClaimsTask(IDailyUiRecognizer recognizer, DailyUiTiming? timing = null, bool keepMenuOpen = false) : IGameTask
+public sealed class ActivityClaimsTask(IDailyUiRecognizer recognizer, DailyUiTiming? timing = null, bool keepMenuOpen = false,
+    CombatMenuRecovery? combat = null) : IGameTask
 {
     public string Id => "claim-activity";
     public string Name => "日常周常领取";
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        var nav = new UiNavigator(context, recognizer, timing ?? DailyUiTiming.Default);
+        var nav = new UiNavigator(context, recognizer, timing ?? DailyUiTiming.Default, combat);
         try
         {
-            var menu = await nav.OpenMenuAsync(token);
-            var page = await nav.TransitionAsync(menu, "menu-entry", "打开日常周常", token,
+            var page = await nav.EnterFromMenuAsync("menu-entry", "打开日常周常", token,
                 pages: [DailyPage.ActivityDay, DailyPage.ActivityWeek]);
             if (page.Ui.Page != DailyPage.ActivityDay)
                 page = await nav.TransitionAsync(page, "day-label", "切换日常活跃", token, pages: [DailyPage.ActivityDay]);
@@ -43,8 +43,8 @@ public sealed class ActivityClaimsTask(IDailyUiRecognizer recognizer, DailyUiTim
                     allowRetry: false, accept: (next, _) => Task.FromResult(next.Ui.Page == DailyPage.MailReward || TasksClaimed(next)),
                     pages: [expected, DailyPage.MailReward]);
                 if (current.Ui.Page == DailyPage.MailReward)
-                    current = await nav.TransitionAsync(current, "mail-dismiss", $"点击空白处关闭{label}任务奖励", token, offsetY: 80,
-                        allowRetry: false, accept: (next, _) => Task.FromResult(TasksClaimed(next)), pages: [expected]);
+                    current = await nav.DismissRewardLayersAsync(current, $"点击空白处关闭{label}任务奖励", token,
+                        accept: (next, _) => Task.FromResult(TasksClaimed(next)), pages: [expected]);
                 context.Log($"已确认{label}任务批量领取后的列表与活跃度");
             }
             else if (!initial.TasksSettled) throw new UiStepException($"{label}任务列表未确认完整状态，停止领取");
@@ -62,8 +62,8 @@ public sealed class ActivityClaimsTask(IDailyUiRecognizer recognizer, DailyUiTim
                         || Claimed(next)),
                     pages: [expected, DailyPage.MailReward]);
                 if (current.Ui.Page == DailyPage.MailReward)
-                    current = await nav.TransitionAsync(current, "mail-dismiss", $"关闭{label}活跃度奖励并确认宝箱已领取", token, offsetY: 80,
-                        allowRetry: false, accept: (next, _) => Task.FromResult(Claimed(next)), pages: [expected]);
+                    current = await nav.DismissRewardLayersAsync(current, $"关闭{label}活跃度奖励并确认宝箱已领取", token,
+                        accept: (next, _) => Task.FromResult(Claimed(next)), pages: [expected]);
                 context.Log($"已确认{label}本次可领取宝箱全部打开");
                 break;
             }

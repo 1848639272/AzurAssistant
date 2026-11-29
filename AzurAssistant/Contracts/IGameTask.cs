@@ -59,6 +59,7 @@ public enum GameKey { Escape = 0x1B, Interact = 0x46, AutoBattle = 0x70, Slot1 =
 public interface IContinuousKeyHold : IDisposable
 {
     Task RefreshAsync(FrameSnapshot observation, CancellationToken token);
+    Task JumpAsync(FrameSnapshot observation, CancellationToken token) => throw new NotSupportedException("当前输入不支持向前跳跃。");
 }
 
 /// <summary>Foreground ownership and client geometry of the explicitly selected input window.</summary>

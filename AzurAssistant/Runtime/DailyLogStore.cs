@@ -8,6 +8,7 @@ public enum LogLevel { Info, Warning, Error }
 
 public sealed record LogEntry(long Id, DateTimeOffset Time, string Message, LogLevel Level = LogLevel.Info, bool IsUserCancellation = false)
 {
+    internal string? TaskSource { get; init; }
     public string LevelText => Level switch { LogLevel.Warning => "WARN", LogLevel.Error => "ERROR", _ => "INFO" };
     public override string ToString() => $"{Time:HH:mm:ss} [{LevelText}]   {Message}";
 }
@@ -17,6 +18,7 @@ public sealed class DailyLogStore
 {
     private readonly object _gate = new();
     private readonly Queue<LogEntry> _recent = new();
+    private readonly AsyncLocal<string?> _taskSource = new();
     private readonly TimeProvider _clock;
     private readonly StandardOutputLog _stdout;
     private DateOnly? _lastCleanup;
@@ -43,12 +45,22 @@ public sealed class DailyLogStore
 
     public void Write(string message, LogLevel level) => Write(message, level, isUserCancellation: false);
 
+    // The started operation inherits the source across awaits, without tagging unrelated UI activity.
+    internal T WithTaskSource<T>(string source, Func<T> start)
+    {
+        var previous = _taskSource.Value;
+        _taskSource.Value = source;
+        try { return start(); }
+        finally { _taskSource.Value = previous; }
+    }
+
     internal void Write(string message, LogLevel level, bool isUserCancellation)
     {
         lock (_gate)
         {
             var now = _clock.GetLocalNow();
-            var entry = new LogEntry(++_sequence, now, message.Replace('\r', ' ').Replace('\n', ' '), level, isUserCancellation);
+            var entry = new LogEntry(++_sequence, now, message.Replace('\r', ' ').Replace('\n', ' '), level, isUserCancellation)
+            { TaskSource = _taskSource.Value };
             _recent.Enqueue(entry);
             while (_recent.Count > 200) _recent.Dequeue();
             var line = $"{now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz", CultureInfo.InvariantCulture)} [PID {Environment.ProcessId}] [{entry.LevelText}] {entry.Message}";

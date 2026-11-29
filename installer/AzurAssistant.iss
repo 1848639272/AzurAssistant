@@ -17,8 +17,8 @@
 [Setup]
 AppId={{41485CB6-B2A3-4A39-A2EB-D3B8A15C70B4}
 AppName=蔚蓝助手
-AppVersion=1.0.0_rc2_20261127
-AppVerName=蔚蓝助手 v1.0.0_rc2_20261127
+AppVersion=1.0.0_rc3_20261129
+AppVerName=蔚蓝助手 v1.0.0_rc3_20261129
 AppPublisher=AzurAssistant
 VersionInfoVersion=1.0.0.0
 VersionInfoDescription=蔚蓝助手完整安装包
@@ -28,7 +28,6 @@ DisableProgramGroupPage=yes
 DisableDirPage=auto
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0.19041
 PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=commandline
 AppMutex=Local\AzurAssistant.DesktopInstance
@@ -55,17 +54,18 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 
 [Files]
 Source: "{#VCRedist}"; DestName: "vc_redist.x64.exe"; Flags: dontcopy noencryption
+#include RuntimeCheckFiles
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion overwritereadonly recursesubdirs createallsubdirs
 
 [Messages]
 ErrorRenamingTemp=无法在目标目录替换文件。请关闭仍在使用该目录的程序，确认目录允许修改后重试。安装日志位于 %%TEMP%% 的 Setup Log 文件中。%n
 
 [Icons]
-Name: "{group}\蔚蓝助手"; Filename: "{app}\AzurAssistant.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\蔚蓝助手"; Filename: "{app}\AzurAssistant.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\蔚蓝助手"; Filename: "{app}\{code:SelectedHost}"; WorkingDir: "{app}"
+Name: "{autodesktop}\蔚蓝助手"; Filename: "{app}\{code:SelectedHost}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\AzurAssistant.exe"; Parameters: "--skip-startup-actions"; Description: "启动蔚蓝助手"; Flags: shellexec nowait postinstall skipifsilent
+Filename: "{app}\{code:SelectedHost}"; Parameters: "--skip-startup-actions"; Description: "启动蔚蓝助手"; Flags: shellexec nowait postinstall skipifsilent
 
 [UninstallDelete]
 Type: files; Name: "{app}\first-launch-notice.pending"
@@ -74,6 +74,27 @@ Type: files; Name: "{app}\first-launch-notice.pending"
 const
   SYNCHRONIZE = $00100000;
   WAIT_OBJECT_0 = 0;
+  DesktopRuntimeUrl = 'https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0';
+type
+  TProbeStartup = record
+    Size: LongWord;
+    Reserved, Desktop, Title: THandle;
+    X, Y, XSize, YSize, XChars, YChars, Attributes, Flags: LongWord;
+    ShowWindow, ReservedSize: Word;
+    ReservedData, StdInput, StdOutput, StdError: THandle;
+  end;
+  TProbeProcess = record
+    Process, Thread: THandle;
+    Pid, Tid: LongWord;
+  end;
+function CreateProbeProcess(Application: String; CommandLine, ProcessAttributes, ThreadAttributes: THandle;
+  InheritHandles: Boolean; Flags: LongWord; Environment: THandle; Directory: String;
+  var Startup: TProbeStartup; var Info: TProbeProcess): Boolean;
+  external 'CreateProcessW@kernel32.dll stdcall';
+function GetExitCodeProcess(Handle: THandle; var Code: LongWord): Boolean;
+  external 'GetExitCodeProcess@kernel32.dll stdcall';
+function TerminateProcess(Handle: THandle; Code: LongWord): Boolean;
+  external 'TerminateProcess@kernel32.dll stdcall';
 function OpenProcess(Access: LongWord; Inherit: Boolean; Pid: LongWord): THandle;
   external 'OpenProcess@kernel32.dll stdcall';
 function WaitForSingleObject(Handle: THandle; Milliseconds: LongWord): LongWord;
@@ -83,7 +104,13 @@ function CloseHandle(Handle: THandle): Boolean;
 
 var
   OldFiles, NewFiles: TArrayOfString;
-  WasInstalled: Boolean;
+  WasInstalled, RuntimeFilesReady, UseCompatHost: Boolean;
+
+function SelectedHost(Param: String): String;
+begin
+  if UseCompatHost then Result := 'AzurAssistant-compat.exe'
+  else Result := 'AzurAssistant.exe';
+end;
 
 function InitializeSetup(): Boolean;
 var
@@ -170,6 +197,85 @@ begin
   end;
 end;
 
+function CheckDesktopRuntime(ExeName: String): String;
+var
+  Dir: String;
+  Startup: TProbeStartup;
+  Info: TProbeProcess;
+  Code, WaitResult: LongWord;
+begin
+  Result := '';
+  Dir := ExpandConstant('{tmp}\runtime-check');
+  if not RuntimeFilesReady then begin
+    ExtractTemporaryFiles('{tmp}\runtime-check\*');
+    RuntimeFilesReady := True;
+  end;
+  Startup.Size := SizeOf(Startup);
+  { CREATE_NO_WINDOW keeps the console probe invisible. }
+  if not CreateProbeProcess(Dir + '\' + ExeName, 0, 0, 0, False, $08000000, 0, Dir, Startup, Info) then begin
+    Code := DLLGetLastError;
+    Result := Format('检测程序未能启动（%d，%s）。', [Code, SysErrorMessage(Code)]);
+    exit;
+  end;
+  CloseHandle(Info.Thread);
+  try
+    WaitResult := WaitForSingleObject(Info.Process, 10000);
+    if WaitResult = WAIT_OBJECT_0 then begin
+      if not GetExitCodeProcess(Info.Process, Code) then Result := '无法读取检测结果。'
+      else if Code <> 0 then Result := Format('桌面运行时初始化失败（0x%.8x）。', [Code]);
+    end else begin
+      TerminateProcess(Info.Process, 1);
+      if WaitResult = 258 then Result := '等待桌面运行时启动超过 10 秒。'
+      else Result := '无法确认检测程序已完成。';
+    end;
+  finally
+    CloseHandle(Info.Process);
+  end;
+end;
+
+function TestDesktopHost(Probe, Host: String): String;
+begin
+  try
+    Result := CheckDesktopRuntime(Probe);
+  except
+    Result := '未能完成桌面运行时检测：' + GetExceptionMessage();
+  end;
+  if Result = '' then Log('.NET 10 桌面运行时启动检测通过：' + Host)
+  else Log('.NET 10 桌面运行时启动检测失败：' + Host + '；' + Result);
+end;
+
+procedure SelectDesktopHost();
+var
+  StandardIssue, CompatIssue, Issue: String;
+  ErrorCode: Integer;
+  Windows: TWindowsVersion;
+begin
+  UseCompatHost := False;
+  StandardIssue := TestDesktopHost('RuntimeCheck.exe', 'AzurAssistant.exe');
+  if StandardIssue = '' then begin
+    Log('选用普通启动入口 AzurAssistant.exe；无需检测兼容入口。');
+    exit;
+  end;
+  CompatIssue := TestDesktopHost('RuntimeCheck-compat.exe', 'AzurAssistant-compat.exe');
+  if CompatIssue = '' then begin
+    UseCompatHost := True;
+    Log('选用兼容启动入口 AzurAssistant-compat.exe。');
+    exit;
+  end;
+  Issue := '普通入口：' + StandardIssue + #13#10 + '兼容入口：' + CompatIssue;
+  GetWindowsVersionEx(Windows);
+  if (Windows.Major < 10) or ((Windows.Major = 10) and (Windows.Build < 19041)) then
+    Issue := Issue + #13#10 + '当前 Windows 低于助手支持的 Windows 10 2004。';
+  Log('.NET 10 兼容性提示：' + Issue);
+  Log('两个入口均未通过；继续安装时使用默认入口 AzurAssistant.exe。');
+  if WizardSilent() then exit;
+  if TaskDialogMsgBox('蔚蓝助手在这台电脑上可能无法运行', Issue + #13#10#13#10 +
+    '安装包已自带 .NET 10 桌面运行时。你可以继续安装，也可以前往微软查看 Windows x64 桌面运行时下载。' + #13#10 +
+    DesktopRuntimeUrl, mbInformation, MB_OKCANCEL, ['前往微软下载', '继续安装'], 0) = IDOK then
+    if not ShellExecAsOriginalUser('open', DesktopRuntimeUrl, '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode) then
+      Log(Format('无法打开微软下载页（%d）。', [ErrorCode]));
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Code: Integer;
@@ -182,11 +288,11 @@ begin
     exit;
   end;
   Issues := RuntimeIssues();
-  if Issues = '' then begin Log('Visual C++ x64 运行库检查通过。'); exit; end;
-  Log('Visual C++ x64 运行库需要补齐：' + Issues);
-  if not IsAdminInstallMode() then
+  if Issues = '' then Log('Visual C++ x64 运行库检查通过。')
+  else if not IsAdminInstallMode() then
     Result := '请使用管理员权限安装包内的 Visual C++ x64 运行库。'
   else begin
+    Log('Visual C++ x64 运行库需要补齐：' + Issues);
     try
       ExtractTemporaryFile('vc_redist.x64.exe');
       if not Exec(ExpandConstant('{tmp}\vc_redist.x64.exe'), '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, Code) then
@@ -204,7 +310,7 @@ begin
   if Result <> '' then begin
     Result := Result + #13#10 + '检测到：' + Issues + #13#10 + '安装日志：' + ExpandConstant('{log}');
     Log(Result);
-  end;
+  end else SelectDesktopHost();
 end;
 
 function ManagedPath(Path: String): Boolean;
@@ -217,7 +323,7 @@ begin
   if (Pos('assets\', Path) = 1) or (Pos('models\', Path) = 1) or (Pos('licenses\', Path) = 1) then Result := True
   else if Pos('\', Path) = 0 then begin
     Extension := ExtractFileExt(Path);
-    Result := (Extension = '.dll') or (Extension = '.pdb') or (Path = 'azurassistant.exe') or
+    Result := (Extension = '.dll') or (Extension = '.pdb') or (Path = 'azurassistant.exe') or (Path = 'azurassistant-compat.exe') or
       (Path = 'release.json') or (Path = 'update-source.json') or (Path = 'readme.txt') or (Path = 'license') or
       (Path = 'azurassistant.deps.json') or (Path = 'azurassistant.runtimeconfig.json');
   end
