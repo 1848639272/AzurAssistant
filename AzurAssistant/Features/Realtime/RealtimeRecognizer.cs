@@ -18,8 +18,9 @@ public sealed record RealtimeObservation(RealtimePage Page, ClientPoint? SkipPoi
     DialogueAction Action = DialogueAction.SkipArrow, ClientPoint? TeleportButton = null, string? TeleportTarget = null,
     bool LoginReminderChecked = false);
 
-public interface IRealtimeRecognizer
+public interface IRealtimeRecognizer : IPickupSelection
 {
+    bool IsToolActive(FrameSnapshot frame, PickupKind kind) => false;
     bool AllowsPickup(string name) => true;
     Task<RealtimeObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token);
     Task<RealtimeObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, bool autoTeleport, bool readDialogueText = true, bool readPickup = true)
@@ -45,6 +46,12 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
     public static RealtimeRecognizer Load(PpOcrReader ocr, string? directory = null, Func<PickupPreferences>? preferences = null) =>
         new(ocr, InteractionAssets.Load(directory ?? Path.Combine(AppContext.BaseDirectory, "assets", "realtime")), preferences);
 
+    public bool ReconfirmsSelection(FrameSnapshot previous, FrameSnapshot current, PickupItem item) => _pickup.ReconfirmsSelection(previous, current, item);
+    public Task<bool> ConfirmSelectionAsync(FrameSnapshot previous, FrameSnapshot current, PickupItem item, CancellationToken token) =>
+        _pickup.ConfirmSelectionAsync(previous, current, item, token);
+    public Task<EggPickupPage> ReadEggPageAsync(FrameSnapshot frame, CancellationToken token) => _pickup.ReadEggPageAsync(frame, token);
+    public bool IsToolActive(FrameSnapshot frame, PickupKind kind) => _pickup.IsToolActive(frame, kind);
+
     public bool AllowsPickup(string name) => _pickup.AllowsPickup(name);
 
     public Task<RealtimeObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
@@ -65,11 +72,7 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
         if (readDialogueText && control is { Page: RealtimePage.Dialogue, Action: DialogueAction.SkipArrow })
             return control with { DialogueText = JoinText(await _ocr.ReadAsync(frame, token, _assets.DialogueTextRegion, 2)) };
         if (control is not null) return control;
-        var menu = _assets.Find(frame, "world-menu") is not null;
-        var standardHud = menu && (_assets.Find(frame, "world-hud") is not null
-            || _assets.HasHomeHud && _assets.Find(frame, "home-leave-label") is not null);
-        if (!standardHud && (!_assets.HasAdditionalHud || !menu && _assets.Find(frame, "dungeon-exit-hud") is null
-            || _assets.Find(frame, "world-chat-hud") is null)) return new(RealtimePage.Unknown);
+        if (!_assets.HasWorldHud(frame)) return new(RealtimePage.Unknown);
 
         if (!readPickup) return new(RealtimePage.World);
         var result = await _pickup.ReadAsync(frame, token);
@@ -170,6 +173,9 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
         if (summaryConfirm is not null || promptConfirm is not null)
             return new(RealtimePage.Unknown);
 
+        if (_assets.HasToolActivity && _assets.Find(frame, "narration-play-controls") is not null
+            && _assets.Find(frame, "narration-skip") is { } narration)
+            return new(RealtimePage.Dialogue, narration.Center);
         var auto = _assets.Find(frame, "dialogue-auto");
         var skip = _assets.HasLoginReminder ? _assets.Find(frame, "dialogue-skip-label") : null;
         skip ??= _assets.Find(frame, "dialogue-skip");
@@ -194,8 +200,8 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
         var label = _assets.Find(frame, "dialogue-login-reminder-label", labelRegion);
         if (label is not null)
         {
-            var empty = _assets.Find(frame, "dialogue-login-reminder-unselected", boxRegion);
-            var tick = _assets.Find(frame, "dialogue-login-reminder-selected", boxRegion);
+            var empty = _assets.FindReminderState(frame, "dialogue-login-reminder-unselected", boxRegion);
+            var tick = _assets.FindReminderState(frame, "dialogue-login-reminder-selected", boxRegion);
             if (empty is not null && tick is null)
                 return new(RealtimePage.Dialogue, empty.Center, prompt, Action: DialogueAction.CheckLoginReminder);
             if (tick is not null && empty is null)

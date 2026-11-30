@@ -465,6 +465,19 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         public async Task JumpAsync(FrameSnapshot observation, CancellationToken cancellation)
         {
             var scan = checked((ushort)MapVirtualKey((uint)GameKey.Jump, 0));
+            var firstDown = await TapJumpAsync(scan, observation, cancellation).ConfigureAwait(false);
+            var interval = TimeSpan.FromMilliseconds(50);
+            while (Stopwatch.GetElapsedTime(firstDown) < interval)
+            {
+                var remaining = interval - Stopwatch.GetElapsedTime(firstDown);
+                await Task.Delay(Math.Max(1, (int)Math.Ceiling(remaining.TotalMilliseconds)), cancellation).ConfigureAwait(false);
+            }
+            await TapJumpAsync(scan, observation, cancellation);
+        }
+
+        private async Task<long> TapJumpAsync(ushort scan, FrameSnapshot observation, CancellationToken cancellation)
+        {
+            long pressedAt;
             lock (owner._holdGate)
             {
                 cancellation.ThrowIfCancellationRequested();
@@ -475,9 +488,10 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                 if (scan == 0 || owner._heldScans.Contains(scan)
                     || SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
                     throw new InvalidOperationException("Windows拒绝向前跳跃。");
+                pressedAt = Stopwatch.GetTimestamp();
                 owner._heldScans.Add(scan);
             }
-            try { await Task.Delay(60, cancellation); }
+            try { await Task.Delay(25, cancellation).ConfigureAwait(false); }
             finally
             {
                 lock (owner._holdGate)
@@ -493,7 +507,9 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                     }
                 }
             }
+            return pressedAt;
         }
+
         public Task RefreshAsync(FrameSnapshot observation, CancellationToken cancellation)
         {
             lock (owner._holdGate)

@@ -10,8 +10,8 @@ public sealed record RealtimeTiming(TimeSpan PollInterval, TimeSpan DialogueCool
     public int RequiredObservations { get; init; } = 2;
     public static TimeSpan DoubleClickGap { get; } = TimeSpan.FromMilliseconds(30);
     public TimeSpan ConfirmationSettle { get; init; } = TimeSpan.FromMilliseconds(500);
-    public TimeSpan TeleportRetryInterval { get; init; } = TimeSpan.FromSeconds(1);
-    public TimeSpan LongActionRetryInterval { get; init; } = TimeSpan.FromSeconds(10);
+    public TimeSpan TeleportRetryInterval { get; init; } = TimeSpan.FromMilliseconds(100);
+
     public static RealtimeTiming Default { get; } = new(TimeSpan.FromMilliseconds(100),
         TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(8));
     private static RealtimeTiming Fast { get; } = new(TimeSpan.FromMilliseconds(50),
@@ -31,13 +31,13 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
         var delays = timing ?? RealtimeTiming.Default;
         if (delays.PollInterval <= TimeSpan.Zero || delays.DialogueCooldown <= TimeSpan.Zero
             || delays.PickupCooldown <= TimeSpan.Zero || delays.ResultTimeout <= TimeSpan.Zero
-            || delays.ConfirmationSettle <= TimeSpan.Zero || delays.TeleportRetryInterval <= TimeSpan.Zero || delays.LongActionRetryInterval <= TimeSpan.Zero
+            || delays.ConfirmationSettle <= TimeSpan.Zero || delays.TeleportRetryInterval <= TimeSpan.Zero
             || delays.RequiredObservations is < 1 or > 2)
             throw new ArgumentOutOfRangeException(nameof(timing));
         var after = Now;
         var nextAction = TimeSpan.Zero;
         var skipArrowAllowedAfter = TimeSpan.Zero;
-        var longActionDeadlines = new Dictionary<(PickupKind Kind, string Name), TimeSpan>();
+
         var previousKey = "";
         var stable = 0;
         var absent = 0;
@@ -54,11 +54,14 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
         string? inputWaitReason = null;
         FrameSnapshot? previousFrame = null;
         var generation = context.Execution.Generation;
-        context.Log($"实时辅助已启动（{(delays.RequiredObservations == 1 ? "急速模式" : "普通模式")}）");
+        context.Log($"实时辅助已启动（{(delays.RequiredObservations == 1 ? "高性能模式" : "普通模式")}）");
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            var frame = await context.Frames.ReadAfterAsync(after, token);
+            var wantsRetry = pending is "teleport" || pending?.StartsWith("dialogue:", StringComparison.Ordinal) == true;
+            var frame = wantsRetry ? await context.Frames.ReadForInputCheckAsync(after, token)
+                : await context.Frames.ReadAfterAsync(after, token);
+            if (frame is null) { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
             await context.Execution.WaitAsync(token);
             if (generation != context.Execution.Generation)
             { generation = context.Execution.Generation; ResetObservation(); }
@@ -84,6 +87,16 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             var observation = await recognizer.ObserveAsync(frame, token, autoTeleport,
                 readDialogueText: skipDialogue && delays.RequiredObservations > 1, readPickup: autoPickup || autoMining || autoLogging);
             await context.Execution.WaitAsync(token);
+            if (!Fresh(frame) && context.Execution.IsObservationCurrent(frame) && SelectedPickup(observation) is { } candidate)
+            {
+                var fresh = await context.Frames.ReadForInputCheckAsync(Now, token);
+                if (fresh is not null && fresh.Id > frame.Id && Fresh(fresh) && context.Execution.IsObservationCurrent(fresh)
+                    && await recognizer.ConfirmSelectionAsync(frame, fresh, candidate, token) && Fresh(fresh) && context.Execution.IsObservationCurrent(fresh))
+                {
+                    frame = previousFrame = fresh;
+                    after = fresh.SystemTimestamp;
+                }
+            }
             if (!Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
             { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
 
@@ -132,9 +145,9 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 else if (!timeoutReported && context.Execution.Elapsed - pendingAt >= delays.ResultTimeout)
                 {
                     context.Log(pending.StartsWith("dialogue:", StringComparison.Ordinal)
-                        ? "剧情按钮仍未变化，将在重新确认可见且冷却结束后继续尝试"
+                        ? "剧情按钮仍可见，继续尝试"
                         : pending == "teleport" && teleportAttempts == maxTeleportAttempts
-                            ? "当前传送点已点击 3 次，等待离开详情或选择另一传送点"
+                            ? "传送仍未生效，等待重新选择节点"
                             : "等待操作后的提示更新");
                     timeoutReported = true;
                 }
@@ -144,18 +157,11 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 && pending.StartsWith("dialogue:", StringComparison.Ordinal) && SamePrompt(key, pending);
             var confirming = observation.Page == RealtimePage.Dialogue
                 && observation.Action is DialogueAction.ConfirmSummary or DialogueAction.ConfirmPrompt;
-            var fastConfirmation = confirming && delays.RequiredObservations == 1;
             var retryTeleport = pending == "teleport" && key == pending
                 && (pendingTeleportTarget is null || pendingTeleportTarget == teleportTarget)
                 && teleportAttempts < maxTeleportAttempts && context.Execution.Elapsed - pendingAt >= delays.TeleportRetryInterval;
-            var longAction = pickup is { Kind: PickupKind.Mining or PickupKind.Logging } ? pickup : null;
-            var retryLongAction = longAction is not null && key == pending;
-            // F can disappear or move during an active mining or logging animation.
-            var longActionReady = longAction is null || !longActionDeadlines.TryGetValue((longAction.Kind, longAction.Name), out var deadline)
-                || frame.SystemTimestamp >= deadline;
-            if ((pending is null || retryDialogue || retryTeleport || retryLongAction) && reminderReady
-                && longActionReady && actionConfirmed
-                && (context.Execution.Elapsed >= nextAction || fastConfirmation && retryDialogue))
+            if ((pending is null || retryDialogue || retryTeleport) && reminderReady && actionConfirmed
+                && (context.Execution.Elapsed >= nextAction || confirming && retryDialogue || retryTeleport))
             {
                 try
                 {
@@ -171,7 +177,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                         });
                         else if (!dialogueRetryReported)
                         {
-                            context.Log("剧情按钮仍可见，已按设定间隔再次点击");
+                            context.Log("重试剧情按钮");
                             dialogueRetryReported = true;
                         }
                         pending ??= key;
@@ -190,27 +196,27 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                         await context.Input.ClickAsync(frame, teleport, token);
                         teleportAttempts = retryTeleport ? teleportAttempts + 1 : 1;
                         if (!retryTeleport) pendingTeleportTarget = teleportTarget;
-                        context.Log($"已点击当前传送点的传送按钮（{teleportAttempts}/{maxTeleportAttempts}）");
+                        await TrySecondClickAsync(frame, teleport, observation, generation);
+                        context.Log(retryTeleport ? "重试传送" : "点击传送");
                         nextAction = context.Execution.Elapsed + delays.DialogueCooldown;
                         pending = key;
                         after = Now;
                         ResetObservation();
                     }
-                    else if (pickup is not null && recognizer.AllowsPickup(pickup.Name))
+                    else if (pickup is not null && (pickup.Kind != PickupKind.Gather || recognizer.AllowsPickup(pickup.Name)))
                     {
                         await context.Input.PressKeyAsync(frame, GameKey.Interact, token);
-                        var message = retryLongAction ? "采集提示仍可交互，再次尝试" : "尝试拾取";
-                        context.Log($"{message}：{(string.IsNullOrWhiteSpace(pickup.Name) ? "名称未识别" : pickup.Name)}");
-                        nextAction = context.Execution.Elapsed + delays.PickupCooldown;
-                        // Adjacent gatherables can take over the selected row without any visual change.
-                        pending = pickup.Kind == PickupKind.Gather ? null : key;
-                        after = Now;
-                        if (longAction is not null)
+                        context.Log(pickup.Kind == PickupKind.Gather ? $"拾取：{pickup.Name}" : pickup.Name);
+                        if (pickup.IsMysteryEgg)
+                            await EggPickupReward.DismissAsync(context, frame, recognizer, token);
+                        else if (pickup.Kind != PickupKind.Gather)
                         {
-                            foreach (var expired in longActionDeadlines.Where(entry => entry.Value <= after).ToArray())
-                                longActionDeadlines.Remove(expired.Key);
-                            longActionDeadlines[(longAction.Kind, longAction.Name)] = after + delays.LongActionRetryInterval;
+                            var finished = await ToolActivity.WaitAsync(context, frame, pickup.Kind, recognizer.IsToolActive, token);
+                            context.Log(finished ? "采集动作已结束" : "未看到效率标记，重新确认交互");
                         }
+                        pending = null;
+                        nextAction = context.Execution.Elapsed + delays.PickupCooldown;
+                        after = Now;
                     }
                     if (pending is not null)
                     {
@@ -245,8 +251,13 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 var fresh = await context.Frames.ReadForInputCheckAsync(released, check.Token);
                 if (fresh is null || fresh.Id <= first.Id || fresh.SystemTimestamp <= released || !Fresh(fresh)
                     || !first.SameViewport(fresh) || !context.Execution.IsObservationCurrent(fresh)) return;
-                var next = await recognizer.ObserveDialogueControlAsync(fresh, check.Token);
-                if (next.Page != RealtimePage.Dialogue || next.Action != firstControl.Action || next.SkipPoint is not { } button
+                var teleporting = firstControl.Page == RealtimePage.TeleportDetail;
+                var next = teleporting
+                    ? await recognizer.ObserveAsync(fresh, check.Token, true, readDialogueText: false, readPickup: false)
+                    : await recognizer.ObserveDialogueControlAsync(fresh, check.Token);
+                var observedPoint = teleporting ? next.TeleportButton : next.SkipPoint;
+                if (next.Page != firstControl.Page || next.Action != firstControl.Action || observedPoint is not { } button
+                    || teleporting && (firstControl.TeleportTarget is null || firstControl.TeleportTarget != next.TeleportTarget)
                     || firstControl.LoginReminderChecked && !next.LoginReminderChecked
                     || Math.Abs(button.X - point.X) > 6 || Math.Abs(button.Y - point.Y) > 6) return;
                 var earliestClick = released + RealtimeTiming.DoubleClickGap;
@@ -265,7 +276,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             catch (OperationCanceledException) when (!token.IsCancellationRequested && check.IsCancellationRequested) { }
             catch (InputUnavailableException error)
             {
-                if (inputWaitReason != error.Message) context.Log("剧情双击的第二下未发送：" + error.Message);
+                if (inputWaitReason != error.Message) context.Log("第二次点击已跳过：" + error.Message);
             }
         }
 

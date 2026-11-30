@@ -59,6 +59,7 @@ public enum GameKey { Escape = 0x1B, Interact = 0x46, AutoBattle = 0x70, Slot1 =
 public interface IContinuousKeyHold : IDisposable
 {
     Task RefreshAsync(FrameSnapshot observation, CancellationToken token);
+    /// <summary>Performs a double jump during the forward hold, targeting 50 ms between Space key-downs.</summary>
     Task JumpAsync(FrameSnapshot observation, CancellationToken token) => throw new NotSupportedException("当前输入不支持向前跳跃。");
 }
 

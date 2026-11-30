@@ -24,21 +24,21 @@ public sealed class MenuRecovery(IDailyUiRecognizer recognizer, DailyUiTiming? t
                 if (current.Ui.Page is DailyPage.World or DailyPage.Menu)
                 {
                     var page = current.Ui.Page == DailyPage.World ? "大世界" : "主菜单";
-                    var message = presses == 0 ? $"已确认{page}" : $"已恢复到{page}（Esc {presses}/3）";
+                    var message = presses == 0 ? $"已确认{page}" : $"已恢复到{page}（{presses}/3）";
                     if (presses > 0) context.Log(message);
                     return new(true, message);
                 }
                 if (presses == 3)
                     return new(false, $"恢复失败：已尝试 Esc 3/3，仍未识别到大世界或主菜单；{current.Ui.Diagnostic}");
                 if (presses == 0) context.Log("识别到未知画面，尝试恢复到主菜单");
-                context.Log($"恢复到主菜单：Esc {presses + 1}/3");
+                context.Log($"尝试恢复页面（{presses + 1}/3）");
                 try { await context.Input.PressKeyAsync(current.Frame, GameKey.Escape, token); presses++; }
                 catch (ObservationInvalidatedException) { continue; }
                 finally { context.Input.ReleaseAll(); }
                 await context.Execution.DelayAsync(pace.ActionSettle, token);
             }
         }
-        catch (UiStepException ex) { return new(false, $"恢复未完成（Esc {presses}/3）：{ex.Message}"); }
+        catch (UiStepException ex) { return new(false, $"恢复未完成（{presses}/3）：{ex.Message}"); }
         finally { context.Input.ReleaseAll(); }
     }
 

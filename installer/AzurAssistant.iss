@@ -17,8 +17,8 @@
 [Setup]
 AppId={{41485CB6-B2A3-4A39-A2EB-D3B8A15C70B4}
 AppName=蔚蓝助手
-AppVersion=1.0.0_rc3_20261129
-AppVerName=蔚蓝助手 v1.0.0_rc3_20261129
+AppVersion=1.0.0_rc4_20261130
+AppVerName=蔚蓝助手 v1.0.0_rc4_20261130
 AppPublisher=AzurAssistant
 VersionInfoVersion=1.0.0.0
 VersionInfoDescription=蔚蓝助手完整安装包
@@ -56,6 +56,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Source: "{#VCRedist}"; DestName: "vc_redist.x64.exe"; Flags: dontcopy noencryption
 #include RuntimeCheckFiles
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion overwritereadonly recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\assets\routes\*.json"; DestDir: "{app}\routes"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Messages]
 ErrorRenamingTemp=无法在目标目录替换文件。请关闭仍在使用该目录的程序，确认目录允许修改后重试。安装日志位于 %%TEMP%% 的 Setup Log 文件中。%n

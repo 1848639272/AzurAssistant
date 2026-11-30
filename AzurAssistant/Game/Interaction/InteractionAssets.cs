@@ -10,12 +10,20 @@ namespace AzurAssistant.Game.Interaction;
 
 internal sealed class InteractionAssets
 {
+    public bool HasWorldHud(FrameSnapshot frame)
+    {
+        var menu = Find(frame, "world-menu") is not null;
+        return menu && (Find(frame, "world-hud") is not null || HasHomeHud && Find(frame, "home-leave-label") is not null)
+            || HasAdditionalHud && (menu || Find(frame, "dungeon-exit-hud") is not null) && Find(frame, "world-chat-hud") is not null;
+    }
+
     public int SchemaVersion { get; set; }
     public string Version { get; set; } = "";
     public bool HasDialogueEdges => Version == "1.3" || HasHomeHud;
     public bool HasHomeHud => Version == "1.4" || HasAdditionalHud;
     public bool HasAdditionalHud => Version is "1.5" or "1.6" or "1.7" || HasLoginReminder;
-    public bool HasLoginReminder => Version == "1.8";
+    public bool HasToolActivity => Version == "1.9";
+    public bool HasLoginReminder => Version == "1.8" || HasToolActivity;
     public int Width { get; set; }
     public int Height { get; set; }
     public PixelRegion DialogueTextRegion { get; set; }
@@ -40,7 +48,7 @@ internal sealed class InteractionAssets
         if (assets.Version is "1.2" or "1.3" or "1.4" or "1.5" or "1.6")
             assets.Templates = assets.Templates.Where(template => !template.Id.StartsWith("blocked-", StringComparison.Ordinal)).ToArray();
         var templateCount = assets.Version switch { "1.1" => 11, "1.2" => 14, "1.3" => 18, "1.4" => 19,
-            "1.5" or "1.6" or "1.7" => 26, "1.8" => 31, _ => -1 };
+            "1.5" or "1.6" or "1.7" => 26, "1.8" => 31, "1.9" => 36, _ => -1 };
         if (assets.SchemaVersion != 2 || assets.Width != 1920 || assets.Height != 1080
             || assets.Templates.Length != templateCount || assets.RowHeight < 32 || assets.RowHeight > 50
             || assets.MaxRowDistance is < 1 or > 10 || assets.MaxVisibleRows is < 1 or > 6
@@ -65,6 +73,18 @@ internal sealed class InteractionAssets
             image.CopyPixels(pixels, image.PixelWidth * 4, 0);
             var template = OpenCvTemplateMatcher.Create(image.PixelWidth, image.PixelHeight, pixels);
             assets._templates.Add(item.Id, (item, template));
+            if (item.Id is "dialogue-login-reminder-selected" or "dialogue-login-reminder-unselected")
+            {
+                // The circle expands on hover. Use the same verified empty and checked artwork across the hover animation.
+                assets._reminderSizes[item.Id] = new[] { 1.09, 1.18, 1.27 }.Select(scale =>
+                {
+                    var scaled = new TransformedBitmap(image, new ScaleTransform(scale, scale));
+                    var data = new byte[scaled.PixelWidth * scaled.PixelHeight * 4];
+                    scaled.CopyPixels(data, scaled.PixelWidth * 4, 0);
+                    return OpenCvTemplateMatcher.Create(scaled.PixelWidth, scaled.PixelHeight, data);
+                }).ToArray();
+            }
+
             if (item.Id == "interact-key" && assets.HasAdditionalHud && template is { Width: 12, Height: 17 })
             {
                 // All strokes of F occupy the middle eight columns. The two columns on each side show the scene.
@@ -94,7 +114,25 @@ internal sealed class InteractionAssets
             foreach (var id in new[] { "dialogue-auto-label", "dialogue-skip-label", "dialogue-login-reminder-label",
                          "dialogue-login-reminder-unselected", "dialogue-login-reminder-selected" })
                 if (!assets._templates.ContainsKey(id)) throw new InvalidDataException($"缺少剧情控件模板：{id}");
+        if (assets.HasToolActivity)
+            foreach (var id in new[] { "logging-active-tool", "mining-active-tool", "tool-efficiency-label", "narration-play-controls", "narration-skip" })
+                if (!assets._templates.ContainsKey(id)) throw new InvalidDataException($"缺少交互素材：{id}");
         return assets;
+    }
+
+    private readonly Dictionary<string, ImageTemplate[]> _reminderSizes = [];
+
+    public TemplateMatch? FindReminderState(FrameSnapshot frame, string id, PixelRegion region)
+    {
+        var (asset, normal) = _templates[id];
+        var match = OpenCvTemplateMatcher.Match(frame, normal, region);
+        if (match.Score >= asset.Threshold) return match;
+        foreach (var size in _reminderSizes[id])
+        {
+            var hover = OpenCvTemplateMatcher.Match(frame, size, region);
+            if (hover.Score >= asset.Threshold) return hover;
+        }
+        return null;
     }
 
     public TemplateMatch? FindInteractKey(FrameSnapshot frame)

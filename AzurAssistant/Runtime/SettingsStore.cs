@@ -18,7 +18,11 @@ public sealed class SettingsStore
         _normalizePickup = normalizePickup;
         try
         {
-            if (!File.Exists(_path)) return;
+            if (!File.Exists(_path))
+            {
+                _current = new AssistantSettings { AutoUpdate = true };
+                return;
+            }
             var value = JsonSerializer.Deserialize<AssistantSettings>(File.ReadAllText(_path))
                 ?? throw new InvalidDataException("配置内容为空。");
             Validate(value);

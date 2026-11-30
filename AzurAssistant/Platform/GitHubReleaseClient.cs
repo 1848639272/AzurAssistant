@@ -1,7 +1,5 @@
-using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
-using System.Security.Cryptography;
 using System.Text.Json;
 using AzurAssistant.Runtime;
 
@@ -15,7 +13,7 @@ public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
     private HttpRequestMessage Request(Uri uri)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.UserAgent.ParseAdd("AzurAssistant/1.0.0_rc3_20261129");
+        request.Headers.UserAgent.ParseAdd("AzurAssistant/1.0.0_rc4_20261130");
         if (uri.Host == "api.github.com")
         {
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
@@ -34,7 +32,7 @@ public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
         using var request = Request(new Uri($"https://api.github.com/repos/{source.GitHubRepository}/releases?per_page=100"));
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         response.EnsureSuccessStatusCode();
-        using var document = JsonDocument.Parse(await ReadLimitedAsync(response, 4_000_000, token));
+        using var document = JsonDocument.Parse(await InstallerDownload.ReadLimitedAsync(response, 4_000_000, token));
         AvailableUpdate? latest = null;
         var published = document.RootElement.EnumerateArray().Where(r => !r.GetProperty("draft").GetBoolean())
             .Select(r => (Release: r, Ranked: AssistantRelease.FromReleaseTag(r.GetProperty("tag_name").GetString()!)))
@@ -50,7 +48,7 @@ public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
             using var manifestRequest = Request(manifestUri);
             using var manifestResponse = await http.SendAsync(manifestRequest, HttpCompletionOption.ResponseHeadersRead, token);
             manifestResponse.EnsureSuccessStatusCode();
-            var manifest = JsonSerializer.Deserialize<AssistantRelease>(await ReadLimitedAsync(manifestResponse, 64_000, token), JsonOptions)
+            var manifest = JsonSerializer.Deserialize<AssistantRelease>(await InstallerDownload.ReadLimitedAsync(manifestResponse, 64_000, token), JsonOptions)
                 ?? throw new InvalidDataException("发布清单为空。");
             manifest.Validate(installer: true);
             if (manifest.ReleaseId != tag || ranked is not null && manifest.CompareTo(ranked) != 0) throw new InvalidDataException("发布标签与清单不匹配。");
@@ -73,21 +71,6 @@ public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
         return uri;
     }
 
-    private static async Task<byte[]> ReadLimitedAsync(HttpResponseMessage response, int limit, CancellationToken token)
-    {
-        if (response.Content.Headers.ContentLength > limit) throw new InvalidDataException("更新响应过大。");
-        await using var input = await response.Content.ReadAsStreamAsync(token);
-        using var output = new MemoryStream();
-        var buffer = new byte[16_384];
-        int count;
-        while ((count = await input.ReadAsync(buffer, token)) > 0)
-        {
-            if (output.Length + count > limit) throw new InvalidDataException("更新响应过大。");
-            output.Write(buffer, 0, count);
-        }
-        return output.ToArray();
-    }
-
     public Task<string> DownloadAsync(AvailableUpdate update, string directory, IProgress<double>? progress, CancellationToken token)
         => DownloadFileAsync(update, directory, value => progress?.Report(100d * value.BytesReceived / value.TotalBytes), token);
 
@@ -100,65 +83,6 @@ public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
         if (update.DownloadUri.Scheme != "https" || update.DownloadUri.Host != "github.com" || !update.DownloadUri.IsDefaultPort || update.DownloadUri.AbsolutePath != expectedPath
             || !string.IsNullOrEmpty(update.DownloadUri.UserInfo) || !string.IsNullOrEmpty(update.DownloadUri.Query) || !string.IsNullOrEmpty(update.DownloadUri.Fragment))
             throw new InvalidDataException("安装包地址不属于已配置的 GitHub 仓库。");
-        Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, update.Release.InstallerFile);
-        var partial = path + ".part";
-        var ownedPartial = false;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromMinutes(30));
-        try
-        {
-            using var request = Request(update.DownloadUri);
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            response.EnsureSuccessStatusCode();
-            if (response.Content.Headers.ContentLength is { } length && length != update.Release.InstallerSize)
-                throw new InvalidDataException("安装包下载大小不匹配。");
-            await using (var input = await response.Content.ReadAsStreamAsync(timeout.Token))
-            await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131_072, true))
-            using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
-            {
-                ownedPartial = true;
-                var buffer = new byte[131_072];
-                long downloaded = 0;
-                long lastBytes = 0;
-                var clock = Stopwatch.StartNew();
-                var lastTime = TimeSpan.Zero;
-                var speed = 0d;
-                void Report(bool complete)
-                {
-                    var now = clock.Elapsed;
-                    var seconds = (now - lastTime).TotalSeconds;
-                    if (!complete && seconds < .25) return;
-                    if (downloaded > lastBytes) speed = (downloaded - lastBytes) / Math.Max(.001, seconds);
-                    progress?.Invoke(new(downloaded, update.Release.InstallerSize, speed));
-                    lastTime = now;
-                    lastBytes = downloaded;
-                }
-                progress?.Invoke(new(0, update.Release.InstallerSize, 0));
-                while (true)
-                {
-                    using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
-                    readTimeout.CancelAfter(TimeSpan.FromSeconds(30));
-                    var count = await input.ReadAsync(buffer, readTimeout.Token);
-                    if (count == 0) break;
-                    downloaded += count;
-                    if (downloaded > update.Release.InstallerSize) throw new InvalidDataException("安装包下载大小不匹配。");
-                    hash.AppendData(buffer, 0, count);
-                    await output.WriteAsync(buffer.AsMemory(0, count), timeout.Token);
-                    if (downloaded < update.Release.InstallerSize) Report(false);
-                }
-                if (downloaded != update.Release.InstallerSize || !Convert.ToHexString(hash.GetHashAndReset())
-                    .Equals(update.Release.InstallerSha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("安装包校验失败，请重新检查更新。");
-                await output.FlushAsync(timeout.Token);
-                output.Flush(flushToDisk: true);
-                Report(true);
-            }
-            timeout.Token.ThrowIfCancellationRequested();
-            File.Move(partial, path);
-            ownedPartial = false;
-            return path;
-        }
-        finally { if (ownedPartial) File.Delete(partial); }
+        return await InstallerDownload.SaveAsync(http, update, directory, progress, token);
     }
 }

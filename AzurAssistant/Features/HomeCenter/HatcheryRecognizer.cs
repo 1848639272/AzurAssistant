@@ -22,6 +22,8 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
         DailyUiObservation Page(DailyPage page) => new(page, targets)
             { EvidenceKey = string.Join(",", targets.Keys), Diagnostic = string.Join("、", targets.Keys) };
 
+        if (Find("confirm-card-depleted"))
+            return Page(Find("confirm-card-cancel") ? DailyPage.HatchCardDepleted : DailyPage.Unknown);
         var cost = Find("confirm-cost");
         var question = Find("confirm-question");
         if (cost || question)

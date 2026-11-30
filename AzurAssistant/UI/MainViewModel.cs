@@ -349,8 +349,8 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         set { if (value != Settings.GameStatusLogScalePercent && value is >= 50 and <= 200) SaveSettings(Settings with { GameStatusLogScalePercent = value }); }
     }
     public bool CloseToTray { get => Settings.CloseToTray; set => SaveSettings(Settings with { CloseToTray = value }); }
-    private static GameStatusColor IndicatorColor(DateTimeOffset now, DateTimeOffset errorUntil, bool active) =>
-        now < errorUntil ? GameStatusColor.Error : active ? GameStatusColor.Active : GameStatusColor.Idle;
+    private GameStatusColor IndicatorColor(DateTimeOffset now, DateTimeOffset errorUntil, bool active) =>
+        active && IsPaused ? GameStatusColor.Paused : now < errorUntil ? GameStatusColor.Error : active ? GameStatusColor.Active : GameStatusColor.Idle;
 
     internal GameStatusColor OverlayColor(DateTimeOffset now) => IndicatorColor(now, _overlayErrorUntil, IsBusy);
 
@@ -377,6 +377,20 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     }
     public bool AutoUpdate { get => Settings.AutoUpdate; set => SaveSettings(Settings with { AutoUpdate = value }); }
     public bool EffectiveAutoUpdate => Settings.AutoUpdate;
+    public bool UseMirrorChyan => Settings.UseMirrorChyan;
+    public int UpdateSourceIndex
+    {
+        get => UseMirrorChyan ? 1 : 0;
+        set
+        {
+            if (value is not (0 or 1) || (value == 1) == UseMirrorChyan) return;
+            if (SaveSettings(Settings with { UseMirrorChyan = value == 1 }))
+                SetUpdateStatus(false, $"当前更新源为{(UseMirrorChyan ? " Mirror酱" : " GitHub")}。");
+        }
+    }
+    internal string ProtectedMirrorKey => Settings.ProtectedMirrorKey;
+    internal bool SaveMirrorKey(string encrypted) => SaveSettings(Settings with { ProtectedMirrorKey = encrypted });
+
     public async Task<bool> InstallUpdateAsync(Func<bool> launchInstaller)
     {
         if (IsRestarting) return false;

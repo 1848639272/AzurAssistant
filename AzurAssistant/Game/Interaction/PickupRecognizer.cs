@@ -9,6 +9,7 @@ public enum PickupKind { Gather, Mining, Logging }
 
 public sealed record PickupItem(ClientPoint Icon, string Name, int VisibleRows, PickupKind Kind = PickupKind.Gather)
 {
+    public bool IsMysteryEgg => Kind == PickupKind.Gather && Name == EggPickupReward.ItemName;
     public string Key => $"{Kind}:{Name}:{VisibleRows}:{Icon.Y / 10}";
 }
 public enum PickupBlockReason { None, Excluded, Unrecognized }
@@ -17,11 +18,19 @@ public sealed record PickupObservation(PickupItem? Candidate = null, PickupBlock
 {
     public bool Blocked => BlockReason != PickupBlockReason.None;
 }
-public interface IPickupRecognizer
+public interface IPickupSelection
+{
+    Task<EggPickupPage> ReadEggPageAsync(FrameSnapshot frame, CancellationToken token) => Task.FromResult(EggPickupPage.Unknown);
+    bool ReconfirmsSelection(FrameSnapshot previous, FrameSnapshot current, PickupItem item) => false;
+    Task<bool> ConfirmSelectionAsync(FrameSnapshot previous, FrameSnapshot current, PickupItem item, CancellationToken token)
+        => Task.FromResult(ReconfirmsSelection(previous, current, item));
+}
+
+public interface IPickupRecognizer : IPickupSelection
 {
     bool IsPromptVisible(FrameSnapshot frame);
+    bool IsToolActive(FrameSnapshot frame, PickupKind kind) => false;
     bool AllowsPickup(string name) => true;
-    bool ReconfirmsSelection(FrameSnapshot previous, FrameSnapshot current, PickupItem item) => false;
     Task<PickupObservation> ReadAsync(FrameSnapshot frame, CancellationToken token, bool verifyAbsence = false);
 }
 
@@ -35,6 +44,18 @@ public sealed class PickupRecognizer : IPickupRecognizer
     { _ocr = ocr; _assets = assets; _preferences = preferences; }
     public static PickupRecognizer Load(PpOcrReader ocr, string? directory = null, Func<PickupPreferences>? preferences = null) => new(ocr,
         InteractionAssets.Load(directory ?? Path.Combine(AppContext.BaseDirectory, "assets", "realtime")), preferences);
+
+    public Task<EggPickupPage> ReadEggPageAsync(FrameSnapshot frame, CancellationToken token)
+    {
+        if (frame.Width != _assets.Width || frame.Height != _assets.Height) return Task.FromResult(EggPickupPage.Unknown);
+        if (_assets.HasWorldHud(frame)) return Task.FromResult(EggPickupPage.World);
+        return EggPickupReward.ReadAsync(_ocr, frame, token);
+    }
+
+    public bool IsToolActive(FrameSnapshot frame, PickupKind kind) =>
+        _assets.HasToolActivity && frame.Width == _assets.Width && frame.Height == _assets.Height
+        && kind != PickupKind.Gather && _assets.Find(frame, "tool-efficiency-label") is not null
+        && _assets.Find(frame, kind == PickupKind.Logging ? "logging-active-tool" : "mining-active-tool") is not null;
 
     public bool AllowsPickup(string name) =>
         PickupAllowlistCatalog.Default.Allows(name, _preferences?.Invoke() ?? PickupPreferences.AllEnabled);
@@ -72,6 +93,8 @@ public sealed class PickupRecognizer : IPickupRecognizer
         var center = collectible?.Center ?? otherIcon;
         if (center is not { } icon || Math.Abs(icon.Y - key.Center.Y) > _assets.MaxRowDistance)
             return new(BlockReason: PickupBlockReason.Unrecognized);
+        if (collectible is { Kind: PickupKind.Logging or PickupKind.Mining } tool)
+            return new(new(icon, tool.Kind == PickupKind.Logging ? "砍树" : "挖矿", 1, tool.Kind));
         var nameRegion = new PixelRegion(icon.X + _assets.NameOffsetX,
             icon.Y - _assets.RowHeight / 2, _assets.NameWidth, _assets.RowHeight);
         var text = await _ocr.ReadAsync(frame, token, nameRegion, 2);
@@ -95,17 +118,18 @@ public sealed class PickupRecognizer : IPickupRecognizer
             if (Collectible(frame, new(_assets.IconSearchX,
                 _assets.FirstRowY + i * _assets.RowSpacing - _assets.RowHeight / 2, _assets.IconSearchWidth, _assets.RowHeight)) is not null) count++;
         }
-        return new(new(icon, name, Math.Max(1, count), collectible.Value.Kind));
+        return new(new(icon, PickupAllowlistCatalog.Default.CanonicalName(name), Math.Max(1, count), collectible.Value.Kind));
     }
 
     public bool ReconfirmsSelection(FrameSnapshot previous, FrameSnapshot current, PickupItem item)
     {
-        if (!AllowsPickup(item.Name) || !previous.SameViewport(current) || current.Width != _assets.Width || current.Height != _assets.Height
+        if (item.Kind == PickupKind.Gather && !AllowsPickup(item.Name) || !previous.SameViewport(current) || current.Width != _assets.Width || current.Height != _assets.Height
             || _assets.FindInteractKey(current) is not { } key)
             return false;
         var row = new PixelRegion(_assets.IconSearchX, key.Center.Y - _assets.RowHeight / 2, _assets.IconSearchWidth, _assets.RowHeight);
         if (_assets.Find(current, "talk-icon", row) is not null || Collectible(current, row) is not { } selected
             || selected.Kind != item.Kind || selected.Center != item.Icon) return false;
+        if (item.Kind != PickupKind.Gather) return true;
         var left = item.Icon.X + _assets.NameOffsetX;
         var width = Math.Min(_assets.NameWidth, Math.Max(48, item.Name.Length * 24 + 20));
         var glyphPixels = 0;
@@ -132,14 +156,25 @@ public sealed class PickupRecognizer : IPickupRecognizer
         return glyphPixels >= 24;
     }
 
+    public async Task<bool> ConfirmSelectionAsync(FrameSnapshot previous, FrameSnapshot current, PickupItem item, CancellationToken token)
+    {
+        if (!previous.SameViewport(current)) return false;
+        if (ReconfirmsSelection(previous, current, item)) return true;
+        // Scenery can move behind the selected row. Independently read the full label on the input frame.
+        var check = await ReadAsync(current, token);
+        return check.Candidate is { } selected && selected.Kind == item.Kind && selected.Name == item.Name
+            && Math.Abs(selected.Icon.X - item.Icon.X) <= 3 && Math.Abs(selected.Icon.Y - item.Icon.Y) <= 3;
+    }
+
     private static bool IsNameInk(int b, int g, int r) =>
         b <= 170 && g < 155 && r < 146 && b >= g && b - r is >= 7 and <= 65 && g - r is >= 0 and <= 48;
 
     private static bool HasTrailingGlyph(FrameSnapshot frame, PixelRegion area, string name, IReadOnlyList<TextRegion> text)
     {
         // Chinese glyphs advance 18 pixels in the normalized selected row. OCR can drop a faded
-        // suffix while returning a fully confident allowed prefix. Other scripts have variable advances.
-        var start = name.All(c => c is >= '\u3400' and <= '\u9fff')
+        // suffix while returning a fully confident allowed prefix. Use the detected text bounds for variable
+        // advances and for the egg label, whose optional punctuation may be in the box but absent from OCR.
+        var start = name != EggPickupReward.ItemName && name.All(c => c is >= '\u3400' and <= '\u9fff')
             ? area.X + 4 + 18 * name.Length
             : (int)Math.Ceiling(text.Max(block => block.X + block.Width)) + 3;
         var end = Math.Min(start + 17, area.X + area.Width - 2);

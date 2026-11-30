@@ -7,7 +7,7 @@ using AzurAssistant.Platform;
 
 namespace AzurAssistant.UI;
 
-public enum GameStatusColor { Idle, Active, Error }
+public enum GameStatusColor { Idle, Active, Error, Paused }
 
 /// <summary>Displays assistant state independently from the game's capture and input sessions.</summary>
 internal sealed class GameStatusWindow : IDisposable
@@ -137,6 +137,7 @@ internal sealed class GameStatusWindow : IDisposable
         _border.BorderBrush = _model.OverlayColor(now) switch
         {
             GameStatusColor.Active => Brushes.DodgerBlue,
+            GameStatusColor.Paused => Brushes.Red,
             GameStatusColor.Error => Brushes.Gold,
             _ => Brushes.MediumSeaGreen
         };

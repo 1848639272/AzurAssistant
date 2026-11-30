@@ -187,17 +187,6 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 var current = await EnsureWorldAsync(token);
                 if (expectedMapId is not null && current.Position!.MapId != expectedMapId)
                     throw new NavigationException("角色当前不在路线或目标坐标所属地图，请先传送到对应地图。");
-                if (!Fresh(current.Frame))
-                {
-                    var origin = current.Position!;
-                    current = await WaitAsync(o => o.Position is { } p && p.SameMap(origin) && p.DistanceTo(origin) <= 2.5,
-                        "输入前以新帧核对世界坐标", token, 4, 0, minimapOnly: true, requestFreshFrame: true);
-                }
-                context.Log("路线启动：空格结束待机动作，等待3秒及坐标稳定后切换移动模式");
-                await context.Input.PressKeyAsync(current.Frame, GameKey.Jump, token);
-                _after = Now;
-                await context.Execution.DelayAsync(TimeSpan.FromSeconds(3), token);
-                current = await LocateMinimapAsync("跳跃落地后确认坐标稳定", token, 350, observationOnly: true);
                 if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
                 return current;
             }
@@ -233,7 +222,6 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             await context.Input.PressKeyAsync(current.Frame, GameKey.MovementMode, token);
             _movementMode = MovementMode.Unknown;
             _after = Now;
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token);
             using var deadline = context.Execution.CreateDeadline(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(4));
             try
@@ -243,8 +231,8 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                     await context.Execution.WaitAsync(deadline.Token);
                     if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
                     // Stationary toast confirmation needs a fresh text frame, not another expensive map registration.
-                    var frame = await context.Frames.ReadAfterAsync(_after, deadline.Token);
-                    if (!AcceptFrame(frame))
+                    var frame = await context.Frames.ReadForInputCheckAsync(_after, deadline.Token);
+                    if (frame is null || !AcceptFrame(frame))
                     { await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
                     var observed = await recognizer.ReadMovementModeAsync(frame, deadline.Token);
                     if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
@@ -252,7 +240,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                     if (!context.Execution.IsObservationCurrent(frame) || observed == MovementMode.Unknown || observed == before) continue;
                     _movementMode = observed;
                     _modeConfirmedAt = context.Execution.Elapsed;
-                    context.Log($"Ctrl提示确认：{(observed == MovementMode.Walk ? "步行" : "奔跑")}，帧 {frame.Id}，读完时帧龄 {Age(frame).TotalMilliseconds:F0}ms");
+                    context.Log($"Ctrl提示确认：{(observed == MovementMode.Walk ? "步行" : "奔跑")}");
                     break;
                 }
             }

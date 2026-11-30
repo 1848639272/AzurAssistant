@@ -8,6 +8,7 @@ namespace AzurAssistant.Game.Interaction;
 
 public sealed class PickupAllowlistCatalog
 {
+    private static readonly string[] GameCategories = ["浆果", "药材", "花卉", "食材", "建材"];
     private static readonly Lazy<PickupAllowlistCatalog> BuiltIn = new(() =>
         Load(Path.Combine(AppContext.BaseDirectory, "assets", "realtime", "pickup-allowlist.json")));
     public static PickupAllowlistCatalog Default => BuiltIn.Value;
@@ -41,14 +42,19 @@ public sealed class PickupAllowlistCatalog
     {
         var data = JsonSerializer.Deserialize<CatalogData>(File.ReadAllText(path), JsonSerializerOptions.Web);
         if (data?.SchemaVersion != 1) throw new InvalidDataException("采集物白名单版本不受支持。");
-        if (data.Categories is not { Count: 5 } || data.Aliases is null)
+        if (data.Categories is null || !GameCategories.All(data.Categories.ContainsKey) || data.Aliases is null)
             throw new InvalidDataException("采集物白名单缺少分类或别名。");
         return new(data.Categories, data.Aliases);
     }
 
     private sealed record CatalogData(int SchemaVersion, Dictionary<string, string[]> Categories, Dictionary<string, string> Aliases);
 
-    public string CanonicalName(string name) => _aliases.GetValueOrDefault(name, name);
+    public string CanonicalName(string name)
+    {
+        if (_names.Contains(EggPickupReward.ItemName) && name.AsSpan().TrimEnd("?？").SequenceEqual(EggPickupReward.ItemName))
+            return EggPickupReward.ItemName;
+        return _aliases.GetValueOrDefault(name, name);
+    }
     public bool IsOfficial(string name) => _names.Contains(CanonicalName(name));
 
     public bool Allows(string name, PickupPreferences preferences)
@@ -59,7 +65,7 @@ public sealed class PickupAllowlistCatalog
 
     public PickupPreferences Normalize(PickupPreferences preferences)
     {
-        if (!preferences.CustomNames.Any(IsOfficial) && !preferences.DisabledNames.Any(_aliases.ContainsKey)) return preferences;
+        if (!preferences.CustomNames.Any(IsOfficial) && !preferences.DisabledNames.Any(n => CanonicalName(n) != n)) return preferences;
         // Promotion changes the owning tab. Disabled entries remain disabled under the catalog spelling.
         return new(preferences.CustomNames.Where(n => !IsOfficial(n)).ToArray(),
             preferences.DisabledNames.Select(CanonicalName).ToArray());

@@ -70,10 +70,10 @@ public partial class MainWindow
         {
             if (_tray is null)
             {
-                using var stream = Application.GetResourceStream(new Uri("pack://application:,,,/AzurAssistant;component/assets/branding/app.ico"))?.Stream
-                    ?? throw new InvalidOperationException("未找到托盘图标。");
-                using var icon = new System.Drawing.Icon(stream);
-                _trayIcon = (System.Drawing.Icon)icon.Clone();
+                var iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "assets", "branding", "app.ico");
+                _trayIcon = System.IO.File.Exists(iconPath)
+                    ? new System.Drawing.Icon(iconPath, Forms.SystemInformation.SmallIconSize)
+                    : (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone();
                 _tray = new Forms.NotifyIcon { Icon = _trayIcon, Text = "蔚蓝助手", ContextMenuStrip = new Forms.ContextMenuStrip() };
                 _tray.ContextMenuStrip.Items.Add("打开蔚蓝助手", null, (_, _) => RestoreFromTray());
                 _tray.ContextMenuStrip.Items.Add("退出", null, (_, _) => Dispatcher.BeginInvoke(Close));

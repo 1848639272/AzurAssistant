@@ -20,7 +20,7 @@ public sealed record AssistantRelease : IComparable<AssistantRelease>
 {
     public int SchemaVersion { get; init; } = 1;
     public string Product { get; init; } = "AzurAssistant";
-    public string ProductVersion { get; init; } = "1.0.0_rc3_20261129";
+    public string ProductVersion { get; init; } = "1.0.0_rc4_20261130";
     public long BuildNumber { get; init; }
     public string ReleaseId { get; init; } = "development";
     public string Architecture { get; init; } = "win-x64";
@@ -78,14 +78,16 @@ public sealed class AssistantUpdate(UpdateSource source, AssistantRelease instal
 {
     private bool _checking;
     public bool IsNewer(AssistantRelease candidate) => candidate.CompareTo(installed) > 0;
-    public async Task<UpdateCheckResult> CheckAsync(bool automatic, bool enabled, CancellationToken token = default)
+    public async Task<UpdateCheckResult> CheckAsync(bool automatic, bool enabled, CancellationToken token = default,
+        Func<CancellationToken, Task<AvailableUpdate?>>? mirrorCheck = null)
     {
         if (_checking) return new(UpdateCheckStatus.Skipped, "正在检查更新。");
         _checking = true;
         try
         {
             source.Validate(); installed.Validate();
-            if (!source.IsConfigured) return new(UpdateCheckStatus.NotConfigured, "尚未配置 GitHub 更新仓库。");
+            var channel = mirrorCheck is null ? source.GitHubRepository : "MirrorChyan/AzurAssistant";
+            if (mirrorCheck is null && !source.IsConfigured) return new(UpdateCheckStatus.NotConfigured, "尚未配置 GitHub 更新仓库。");
             if (automatic)
             {
                 if (!enabled) return new(UpdateCheckStatus.Skipped, "自动更新已关闭。");
@@ -95,14 +97,14 @@ public sealed class AssistantUpdate(UpdateSource source, AssistantRelease instal
                     var previous = JsonSerializer.Deserialize<DailyUpdateState>(File.ReadAllText(statePath))
                         ?? throw new InvalidDataException("自动检查记录为空。");
                     if (previous.SchemaVersion != 1) throw new InvalidDataException("自动检查记录版本不兼容。");
-                    if (previous.Repository == source.GitHubRepository && previous.LocalDate == day)
+                    if (previous.Repository == channel && previous.LocalDate == day)
                         return new(UpdateCheckStatus.Skipped, "今天已经自动检查过更新。");
                 }
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(statePath))!);
-                File.WriteAllText(statePath + ".tmp", JsonSerializer.Serialize(new DailyUpdateState(1, source.GitHubRepository, day)));
+                File.WriteAllText(statePath + ".tmp", JsonSerializer.Serialize(new DailyUpdateState(1, channel, day)));
                 File.Move(statePath + ".tmp", statePath, true);
             }
-            var update = await check(token);
+            var update = await (mirrorCheck ?? check)(token);
             if (update is null) return new(UpdateCheckStatus.Current, "暂无已发布的版本。");
             if (!IsNewer(update.Release)) return new(UpdateCheckStatus.Current, $"最新发布版本：v{update.Release.ProductVersion}。当前无需更新。");
             return new(UpdateCheckStatus.Available, "发现新版本。", update);
@@ -110,10 +112,11 @@ public sealed class AssistantUpdate(UpdateSource source, AssistantRelease instal
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
-            log($"连接 GitHub 失败：{ex.Message}");
-            return new(UpdateCheckStatus.Failed, "连接 GitHub 失败，请检查网络后重试。");
+            var host = mirrorCheck is null ? "GitHub" : "Mirror酱";
+            log($"连接 {host} 失败。");
+            return new(UpdateCheckStatus.Failed, $"连接 {host} 失败，请检查网络后重试。");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or JsonException or ArgumentException
             or KeyNotFoundException or InvalidOperationException or FormatException)
         {
             log($"检查更新失败：{ex.Message}");

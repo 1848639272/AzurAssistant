@@ -18,7 +18,7 @@ public static class Bootstrapper
         bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true)
     {
         var log = startupLog ?? new DailyLogStore(Path.Combine(DataRoot(), "logs"));
-        log.Write("蔚蓝助手 v1.0.0_rc3_20261129 已就绪");
+        log.Write("蔚蓝助手 v1.0.0_rc4_20261130 已就绪");
         var preview = new CapturePreviewService(
             () => new ReferenceSpaceFrameSource(new WindowsGraphicsFrameSource(GameWindow.Find("AzurPromilia"))), log.Write);
         var launcher = new LauncherPreparation();
@@ -86,11 +86,14 @@ public static class Bootstrapper
             source.Validate(); release.Validate();
             var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
             var client = new GitHubReleaseClient(http, source);
+            var mirrorApi = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
+            var mirror = new MirrorChyanReleaseClient(mirrorApi, http);
+            window.Closed += (_, _) => mirrorApi.Dispose();
             var updates = new AssistantUpdate(source, release, client.CheckAsync, Path.Combine(dataDirectory, "update-state.json"), log.Write);
             var packages = new UpdatePackageStore(settingsPath is null ? null : Path.Combine(dataDirectory, "update-packages"),
                 installDirectory: DataRoot());
             window.AttachUpdates(updates, client, packages, release, http, source.IsConfigured
-                ? $"GitHub · 当前构建 {release.BuildNumber}" : "GitHub 更新仓库尚未配置");
+                ? $"GitHub · 当前构建 {release.BuildNumber}" : "GitHub 更新仓库尚未配置", mirror: mirror);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidDataException or NullReferenceException)
         { log.Write($"更新配置读取失败：{ex.Message}"); window.ViewModel.SetUpdateStatus(false, "更新配置读取失败，请重新安装完整包。"); }

@@ -38,7 +38,7 @@ public partial class PickupAllowlistWindow : Window
         var preferences = Preferences;
         var names = custom ? preferences.CustomNames : _catalog.Categories[category];
         CustomEditor.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
-        Entries.ItemsSource = names.Select(name => new Entry(name, preferences.IsEnabled(name), custom)).ToArray();
+        Entries.ItemsSource = names.OrderBy(name => name, StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("zh-CN"), true)).Select(name => new Entry(name, preferences.IsEnabled(name), custom)).ToArray();
         EmptyMessage.Visibility = custom && names.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 

@@ -64,11 +64,11 @@ public partial class MainWindow : Window
         if (_startupHandled) return;
         _startupHandled = true;
         _refresh.Start();
-        ShowFirstInstallNotice();
+        var firstInstall = ShowFirstInstallNotice();
         if (_requestBorderAccessOnLoad) await RequestCaptureBorderPermissionAsync();
         if (_closing || _closedCleanly) return;
         await RestoreDownloadedUpdateAsync();
-        await CheckUpdatesAsync(automatic: true);
+        if (!firstInstall) await CheckUpdatesAsync(automatic: true);
         if (!_closing && !_updateLaunched && !ViewModel.RestartRequested) ViewModel.Initialize();
     }
     private void OnConnect(object sender, RoutedEventArgs e) => ViewModel.Connect();

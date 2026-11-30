@@ -1,5 +1,9 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Windows;
 using AzurAssistant.Platform;
 using AzurAssistant.Runtime;
@@ -10,6 +14,8 @@ public partial class MainWindow
 {
     private AssistantUpdate? _updates;
     private GitHubReleaseClient? _releaseClient;
+    private MirrorChyanReleaseClient? _mirror;
+    private bool _loadingMirrorKey;
     private UpdatePackageStore? _packages;
     private AssistantRelease? _installed;
     private PendingUpdatePackage? _pending;
@@ -22,34 +28,67 @@ public partial class MainWindow
     internal void AttachUpdates(AssistantUpdate updates, GitHubReleaseClient client, UpdatePackageStore packages,
         AssistantRelease installed, HttpClient http, string status,
         Func<string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult>? dialog = null,
-        Func<string, bool>? startInstaller = null)
+        Func<string, bool>? startInstaller = null, MirrorChyanReleaseClient? mirror = null)
     {
         _updates = updates;
         _releaseClient = client;
         _packages = packages;
+        _mirror = mirror;
         _installed = installed;
         _updateDialog = dialog ?? ((message, title, buttons, icon) => MessageBox.Show(this, message,
             $"蔚蓝助手 · {title}", buttons, icon, buttons == MessageBoxButton.YesNo ? MessageBoxResult.No : MessageBoxResult.OK));
         _startInstaller = startInstaller ?? (path => AssistantInstaller.TryStart(path, AppContext.BaseDirectory,
             message => ViewModel.SetUpdateStatus(true, message)));
-        ViewModel.SetUpdateStatus(false, status);
+        ViewModel.SetUpdateStatus(false, ViewModel.UseMirrorChyan ? $"Mirror酱 · 当前构建 {installed.BuildNumber}" : status);
+        _loadingMirrorKey = true;
+        try
+        {
+            if (!string.IsNullOrEmpty(ViewModel.ProtectedMirrorKey))
+                MirrorKeyBox.Password = Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(ViewModel.ProtectedMirrorKey),
+                    null, DataProtectionScope.CurrentUser));
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        { ViewModel.SetUpdateStatus(false, "无法读取当前 Windows 用户的 Mirror酱 CDK，请重新填写。"); }
+        finally { _loadingMirrorKey = false; }
         Closed += (_, _) => http.Dispose();
+    }
+
+    private void OnGetMirrorCdk(object sender, RoutedEventArgs e)
+    {
+        const string address = "https://mirrorchyan.com/zh/get-start";
+        try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }); }
+        catch (Win32Exception) { MessageBox.Show(this, "无法打开默认浏览器。获取 CDK 的地址为 " + address, "蔚蓝助手"); }
+    }
+
+    private void OnMirrorKeyChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loadingMirrorKey || _updates is null) return;
+        try
+        {
+            var key = MirrorKeyBox.Password.Trim();
+            var encrypted = key.Length == 0 ? "" : Convert.ToBase64String(ProtectedData.Protect(
+                Encoding.UTF8.GetBytes(key), null, DataProtectionScope.CurrentUser));
+            if (!ViewModel.SaveMirrorKey(encrypted)) ViewModel.SetUpdateStatus(false, "Mirror酱 CDK 保存失败。");
+        }
+        catch (CryptographicException) { ViewModel.SetUpdateStatus(false, "Mirror酱 CDK 加密失败。"); }
     }
 
     internal string InstallNoticePath { get; set; } = Path.Combine(AppContext.BaseDirectory, "first-launch-notice.pending");
 
-    private void OnVersionNotes(object sender, RoutedEventArgs e) => ShowVersionNotes();
-    private void ShowVersionNotes() => new VersionNotesWindow(this, ViewModel.EffectiveDarkMode).ShowDialog();
+    private void OnUsageNotice(object sender, RoutedEventArgs e) => ShowNotice(NoticePage.Usage);
+    private void OnVersionNotes(object sender, RoutedEventArgs e) => ShowNotice(NoticePage.Release);
+    private void ShowNotice(NoticePage page) => new VersionNotesWindow(this, ViewModel.EffectiveDarkMode, page).ShowDialog();
 
-    private void ShowFirstInstallNotice()
+    private bool ShowFirstInstallNotice()
     {
-        if (!File.Exists(InstallNoticePath)) return;
-        ShowVersionNotes();
+        if (!File.Exists(InstallNoticePath)) return false;
+        ShowNotice(NoticePage.Usage);
         try { File.Delete(InstallNoticePath); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             ViewModel.SetUpdateStatus(false, $"首次启动状态未保存：{ex.Message}");
         }
+        return true;
     }
 
     private async void OnCheckUpdates(object sender, RoutedEventArgs e) => await CheckUpdatesAsync(automatic: false);
@@ -86,7 +125,7 @@ public partial class MainWindow
             catch (Exception ex)
             {
                 var message = ex is HttpRequestException or OperationCanceledException
-                    ? "连接 GitHub 失败，请检查网络后重试。" : $"更新失败：{ex.Message}";
+                    ? "连接更新源失败，请检查网络后重试。" : $"更新失败：{ex.Message}";
                 ViewModel.SetUpdateStatus(true, message);
                 if (!_closing && reportDialog) ShowUpdateMessage(message, warning: true);
             }
@@ -107,9 +146,10 @@ public partial class MainWindow
             return Task.CompletedTask;
         }
         if (automatic && !ViewModel.EffectiveAutoUpdate) return Task.CompletedTask;
-        return RunUpdateOperationAsync("正在检查 GitHub 更新…", async token =>
+        var mirror = ViewModel.UseMirrorChyan ? _mirror : null;
+        return RunUpdateOperationAsync($"正在检查 {(mirror is null ? "GitHub" : "Mirror酱")} 更新…", async token =>
         {
-            var result = await _updates.CheckAsync(automatic, ViewModel.EffectiveAutoUpdate, token);
+            var result = await _updates.CheckAsync(automatic, ViewModel.EffectiveAutoUpdate, token, mirror is null ? null : mirror.CheckAsync);
             token.ThrowIfCancellationRequested();
             if (automatic && !ViewModel.EffectiveAutoUpdate) return;
             ViewModel.SetUpdateStatus(true, result.Message);
@@ -125,8 +165,8 @@ public partial class MainWindow
             if (automatic && !ViewModel.EffectiveAutoUpdate) return;
             var pending = _pending;
             var comparison = pending?.Release.CompareTo(update.Release);
-            if (comparison > 0 || (comparison == 0 && string.Equals(pending!.Release.InstallerSha256,
-                update.Release.InstallerSha256, StringComparison.OrdinalIgnoreCase)))
+            if (comparison > 0 || (comparison == 0 && (mirror is not null || string.Equals(pending!.Release.InstallerSha256,
+                update.Release.InstallerSha256, StringComparison.OrdinalIgnoreCase))))
             {
                 ViewModel.SetUpdateStatus(true, $"v{pending!.Release.ProductVersion} 已下载，可随时安装。");
                 if (!automatic) ShowUpdateMessage(ViewModel.UpdateStatus);
@@ -134,6 +174,13 @@ public partial class MainWindow
             }
 
             var version = update.Release.ProductVersion;
+            if (mirror is not null && string.IsNullOrWhiteSpace(MirrorKeyBox.Password))
+            {
+                var hint = $"最新版本：v{version}。请填写自己的 Mirror酱 CDK 后重新检查更新，或选择 GitHub 下载。";
+                ViewModel.SetUpdateStatus(true, hint);
+                ShowUpdateMessage(hint);
+                return;
+            }
             var priorVersion = pending?.Release.ProductVersion;
             if (pending is not null && version == priorVersion && update.Release.BuildNumber != pending.Release.BuildNumber)
             {
@@ -153,8 +200,11 @@ public partial class MainWindow
             });
             try
             {
-                ViewModel.SetDownloadProgress(new(0, update.Release.InstallerSize, 0));
-                SetPending(await _packages.DownloadAsync(_releaseClient!, update, progress, token, replace: pending));
+                if (mirror is null) ViewModel.SetDownloadProgress(new(0, update.Release.InstallerSize, 0));
+                else ViewModel.SetUpdateStatus(true, "正在向 Mirror酱 获取下载地址…");
+                SetPending(mirror is null
+                    ? await _packages.DownloadAsync(_releaseClient!, update, progress, token, replace: pending)
+                    : await mirror.DownloadAsync(_packages, update.Release, MirrorKeyBox.Password, progress, token, pending));
             }
             finally { downloading = false; ViewModel.SetDownloadProgress(null); }
             token.ThrowIfCancellationRequested();

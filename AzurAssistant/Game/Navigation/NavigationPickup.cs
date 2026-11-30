@@ -4,167 +4,133 @@ using AzurAssistant.Game.Interaction;
 
 namespace AzurAssistant.Game.Navigation;
 
-/// <summary>Handles the selected collectible while stationary at a verified waypoint.</summary>
+/// <summary>Observes the selected interaction while the route owns input. Movement is released before sending F.</summary>
 public sealed class NavigationPickup(TaskContext context, NavigationSession session, IPickupRecognizer recognizer)
 {
-    private static readonly TimeSpan ToolActionWait = TimeSpan.FromSeconds(10);
+    private TimeSpan _nextProbe;
+    public bool ShouldStop(FrameSnapshot frame) => context.Execution.Elapsed >= _nextProbe && recognizer.IsPromptVisible(frame);
 
-    public async Task<MapPosition?> ConfirmBlockedArrivalAsync(MapPosition target, CancellationToken token)
+    public MovingProbe ObserveWhileMoving(CancellationToken token) => new(this, recognizer, token);
+
+    // Only the navigation loop owns input. OCR can finish without suspending position checks or the W hold.
+    public sealed class MovingProbe(NavigationPickup owner, IPickupRecognizer reader, CancellationToken token) : IAsyncDisposable
     {
-        // A trunk or ore can prevent standing on the recorded coordinate even though its F row is already selected.
-        // This check runs only after the forward key is released at a confirmed obstruction.
-        string? previous = null;
-        MapPosition? anchor = null;
-        var generation = context.Execution.Generation;
-        while (true)
+        private readonly CancellationTokenSource _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        private Task<PickupObservation>? _pending;
+        private FrameSnapshot? _source;
+
+        public (FrameSnapshot Frame, PickupObservation Selection)? Observe(FrameSnapshot current)
         {
-            var current = await session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is not null,
-                "近点受阻：松开W后确认可采集交互", token, 4, 200, NavigationStability.Stationary, observationOnly: true);
-            if (generation != context.Execution.Generation)
+            if (_pending is { IsCompleted: false }) return null;
+            var source = _source;
+            var result = _pending?.GetAwaiter().GetResult();
+            _pending = null;
+            _source = null;
+            if (!owner.ShouldStop(current)) return null;
+            if (result is { Blocked: false, Candidate: { } item } && source is not null
+                && current.SameViewport(source) && current.SystemTimestamp - source.SystemTimestamp <= TimeSpan.FromSeconds(1)
+                && (item.Kind != PickupKind.Gather || reader.AllowsPickup(item.Name)))
+                return (source, result);
+            _source = current;
+            _pending = Task.Run(() => reader.ReadAsync(current, _lifetime.Token), _lifetime.Token);
+            return null;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            try
             {
-                generation = context.Execution.Generation;
-                anchor = null;
-                previous = null;
+                _lifetime.Cancel();
+                if (_pending is not null) await _pending;
             }
-            var position = current.Position!;
-            if (!position.SameMap(target) || position.DistanceTo(target) > 8
-                || anchor is not null && position.DistanceTo(anchor) > 1.5) return null;
-            var observed = await recognizer.ReadAsync(current.Frame, token, verifyAbsence: true);
-            if (!context.Execution.IsObservationCurrent(current.Frame)) { anchor = null; previous = null; continue; }
-            if (!NavigationSession.Fresh(current.Frame, 2000) || observed.Candidate is not { } selected || observed.Blocked) return null;
-            if (previous is not null)
-            {
-                if (selected.Key != previous) return null;
-                context.Log($"距录制点 {position.DistanceTo(target):F1}px 受阻，已连续确认同一可采集目标，原地执行拾取");
-                return position;
-            }
-            previous = selected.Key;
-            anchor = position;
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+            finally { _lifetime.Dispose(); }
         }
     }
 
-    public async Task CollectAsync(MapPosition target, CancellationToken token)
+    // Route position is checked before and after harvesting, independently of the interaction HUD.
+    public async Task<PickupKind?> InteractAsync(FrameSnapshot observed, CancellationToken token, PickupObservation? result = null)
     {
-        string? previous = null, pending = null;
-        var previousCheckClear = false;
-        var gatherInterval = TimeSpan.FromMilliseconds(250);
-        var nextCheck = context.Execution.Elapsed;
-        var arrivalAt = nextCheck;
-        var confirmedAt = TimeSpan.Zero;
-        var diagnostic = "尚未识别交互区";
-        var excludedTwice = false;
-        var generation = context.Execution.Generation;
+        var selected = result ?? await recognizer.ReadAsync(observed, token);
+        if (!context.Execution.IsObservationCurrent(observed) || selected.Blocked || selected.Candidate is not { } item)
+        {
+            _nextProbe = context.Execution.Elapsed + TimeSpan.FromMilliseconds(650);
+            return null;
+        }
+        var fresh = await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0), token);
+        if (fresh is null || fresh.Id <= observed.Id || !observed.SameViewport(fresh)
+            || !context.Execution.IsObservationCurrent(observed) || !context.Execution.IsObservationCurrent(fresh) || !NavigationSession.Fresh(fresh)
+            || !await recognizer.ConfirmSelectionAsync(observed, fresh, item, token)
+            || !NavigationSession.Fresh(fresh) || !context.Execution.IsObservationCurrent(fresh)
+            || item.Kind == PickupKind.Gather && !recognizer.AllowsPickup(item.Name))
+        {
+            _nextProbe = context.Execution.Elapsed + TimeSpan.FromMilliseconds(100);
+            return null;
+        }
+        try { await context.Input.PressKeyAsync(fresh, GameKey.Interact, token); }
+        catch (ObservationInvalidatedException) { return null; }
+        context.Log(item.Kind == PickupKind.Gather ? $"拾取：{item.Name}" : item.Name);
+        if (item.IsMysteryEgg)
+            await EggPickupReward.DismissAsync(context, fresh, recognizer, token);
+        else if (item.Kind != PickupKind.Gather)
+        {
+            if (!await ToolActivity.WaitAsync(context, fresh, item.Kind, recognizer.IsToolActive, token))
+            {
+                throw new NavigationException("按 F 后未观察到工具效率标记，采集结果待确认，已停步。");
+            }
+            context.Log("采集动作已结束");
+        }
+        _nextProbe = context.Execution.Elapsed + TimeSpan.FromMilliseconds(200);
+        return item.Kind;
+    }
+
+    public async Task<MapPosition?> ConfirmBlockedArrivalAsync(MapPosition target, CancellationToken token)
+    {
+        var near = await session.LocateMinimapAsync("核对近点位置", token, observationOnly: true);
+        if (near.Position is not { } position || !position.SameMap(target) || position.DistanceTo(target) > 8) return null;
+        var kind = await InteractAsync(near.Frame, token);
+        if (kind is not (PickupKind.Logging or PickupKind.Mining)) return null;
+        var after = await session.LocateMinimapAsync("工具采集后重新定位", token, 200, observationOnly: true);
+        return after.Position is { } landed && landed.SameMap(target) && landed.DistanceTo(target) <= 10 ? landed : null;
+    }
+
+    public async Task<bool> CollectAsync(CancellationToken token)
+    {
+        var start = context.Execution.Elapsed;
+        var last = Stopwatch.GetElapsedTime(0);
+        var clear = 0;
+        var attempted = false;
         using var deadline = context.Execution.CreateDeadline(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(12));
+        deadline.CancelAfter(TimeSpan.FromSeconds(50));
         try
         {
             while (true)
             {
-                var remaining = nextCheck - context.Execution.Elapsed;
-                if (remaining > TimeSpan.Zero) await context.Execution.DelayAsync(remaining, deadline.Token);
-                nextCheck = context.Execution.Elapsed + gatherInterval;
-                var observeAfter = Stopwatch.GetElapsedTime(0);
-                var current = await session.WaitAsync(o => o.Frame.SystemTimestamp > observeAfter, "到点采集观察", deadline.Token,
-                    timeoutSeconds: 30, stableMilliseconds: 0, minimapOnly: true, observationOnly: true);
-                if (generation != context.Execution.Generation)
+                await context.Execution.WaitAsync(deadline.Token);
+                var frame = await context.Frames.ReadAfterAsync(last, deadline.Token);
+                last = frame.SystemTimestamp;
+                if (!context.Execution.IsObservationCurrent(frame) || !NavigationSession.Fresh(frame)) continue;
+                var check = await recognizer.ReadAsync(frame, deadline.Token, verifyAbsence: true);
+                if (!context.Execution.IsObservationCurrent(frame)) { clear = 0; continue; }
+                if (check.BlockReason == PickupBlockReason.Excluded) return false;
+                if (check.Candidate is not null && !check.Blocked)
                 {
-                    generation = context.Execution.Generation;
-                    previous = null;
-                    previousCheckClear = false;
-                    excludedTwice = false;
-                    arrivalAt = context.Execution.Elapsed;
+                    clear = 0;
+                    var kind = await InteractAsync(frame, deadline.Token, check);
+                    if (kind is PickupKind.Logging or PickupKind.Mining) return true;
+                    attempted |= kind == PickupKind.Gather;
                 }
-                var at = current.Frame.SystemTimestamp;
-                if (current.Position is not { } position)
+                else
                 {
-                    diagnostic = "当前位置未确认";
-                    previous = null;
-                    previousCheckClear = false;
-                    excludedTwice = false;
-                    continue;
+                    clear = !check.Blocked ? clear + 1 : 0;
+                    if (clear >= 2 && (attempted || context.Execution.Elapsed - start >= TimeSpan.FromMilliseconds(650))) return false;
                 }
-                if (!position.SameMap(target) || position.DistanceTo(target) > 4)
-                    throw new NavigationException("已离开路线采集点，停止本次采集。");
-                var observed = await recognizer.ReadAsync(current.Frame, deadline.Token, verifyAbsence: true);
-                if (!context.Execution.IsObservationCurrent(current.Frame))
-                {
-                    previous = null;
-                    previousCheckClear = excludedTwice = false;
-                    continue;
-                }
-                if (observed.Blocked || !NavigationSession.Fresh(current.Frame, 2000))
-                {
-                    var excluded = observed.BlockReason == PickupBlockReason.Excluded && NavigationSession.Fresh(current.Frame, 2000);
-                    if (excluded && excludedTwice && context.Execution.Elapsed - arrivalAt >= TimeSpan.FromSeconds(1.2))
-                    {
-                        context.Log("到点仅有未启用或非采集交互，已结束本点拾取");
-                        return;
-                    }
-                    excludedTwice = excluded;
-                    diagnostic = excluded ? "选中的是未启用或非采集交互" : $"交互未确认（{observed.BlockReason}，帧龄 {NavigationSession.Age(current.Frame).TotalMilliseconds:F0}ms）";
-                    previous = null;
-                    previousCheckClear = false;
-                    continue;
-                }
-                excludedTwice = false;
-                if (observed.Candidate is not { } item)
-                {
-                    previous = null;
-                    diagnostic = "当前操作提示可见，未发现F和交互行";
-                    if (previousCheckClear && (pending is not null || context.Execution.Elapsed - arrivalAt >= TimeSpan.FromSeconds(1.2)))
-                    {
-                        context.Log(pending is null
-                            ? $"到点等待后连续确认无F和交互行，距录制坐标 {position.DistanceTo(target):F1}px"
-                            : "到点采集结束：连续两次检查均确认大世界操作提示可见，F 和交互行已消失");
-                        return;
-                    }
-                    previousCheckClear = true;
-                    continue;
-                }
-                previousCheckClear = false;
-                diagnostic = $"仍可见「{item.Name}」";
-                if (pending == item.Key) { previous = null; continue; }
-                if (previous != item.Key) { previous = item.Key; confirmedAt = at; continue; }
-                if (at - confirmedAt < TimeSpan.FromMilliseconds(150)) continue;
-                var actionFrame = current.Frame;
-                if (!NavigationSession.Fresh(actionFrame))
-                {
-                    var fresh = await session.LocateMinimapAsync("F按键前重新确认点位", deadline.Token, requestFreshFrame: true);
-                    if (!fresh.Position!.SameMap(target) || fresh.Position.DistanceTo(target) > 4
-                        || !recognizer.ReconfirmsSelection(actionFrame, fresh.Frame, item)
-                        || !NavigationSession.Fresh(fresh.Frame) || !context.Execution.IsObservationCurrent(fresh.Frame))
-                    {
-                        previous = null;
-                        diagnostic = "慢速OCR后新帧未确认同一交互和文字";
-                        continue;
-                    }
-                    actionFrame = fresh.Frame;
-                }
-                if (!recognizer.AllowsPickup(item.Name)) { previous = null; continue; }
-                try { await context.Input.PressKeyAsync(actionFrame, GameKey.Interact, deadline.Token); }
-                catch (ObservationInvalidatedException)
-                {
-                    previous = null;
-                    continue;
-                }
-                if (item.Kind is PickupKind.Logging or PickupKind.Mining)
-                {
-                    var action = item.Kind == PickupKind.Logging ? "砍树" : "挖矿";
-                    context.Log($"到点{action}：已对「{item.Name}」发送 F，原地等待 {ToolActionWait.TotalSeconds} 秒");
-                    // The prompt disappears when the animation starts. Only the route token bounds this wait.
-                    await context.Execution.DelayAsync(ToolActionWait, token);
-                    context.Log($"到点{action}：已等满 {ToolActionWait.TotalSeconds} 秒，继续路线");
-                    return;
-                }
-                pending = item.Key;
-                previous = null;
-                context.Log($"到点拾取：已对「{item.Name}」发送 F，每 250 毫秒检查一次交互界面");
-                nextCheck = context.Execution.Elapsed + gatherInterval;
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(250), deadline.Token);
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new NavigationException((pending is null ? "到点采集未能确认交互状态" : "到点采集后未能确认 F 提示消失") + $"，路线已停止。最后观察：{diagnostic}");
+            throw new NavigationException("未能确认采集点的交互状态，已停止。");
         }
     }
 }

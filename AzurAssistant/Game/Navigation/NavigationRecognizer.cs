@@ -35,6 +35,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     private readonly MovementModeReader _movementMode;
     private readonly List<Mat> _arrows = [];
     private readonly List<Mat> _arrowMasks = [];
+    private readonly List<Mat> _arrowFills = [];
     private readonly double? _mapArrowAngle;
     public NavigationLayout Layout { get; }
     public IReadOnlyList<NavigationMap> Maps { get; }
@@ -60,7 +61,8 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         _movementMode = new(ocr, directory);
         var manifest = JsonSerializer.Deserialize<TemplateManifest>(File.ReadAllText(Path.Combine(directory, "recognition.json")))!;
         using var arrow = Cv2.ImDecode(File.ReadAllBytes(Path.Combine(directory, manifest.Templates["map-player-arrow"].File)), ImreadModes.Color);
-        using var shape = ArrowOutline(arrow);
+        using var shape = ArrowMask(arrow);
+        using var fill = ArrowMask(arrow, gold: true);
         Cv2.FindContours(shape, out var outlines, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
         using var shapeMask = new Mat(shape.Size(), MatType.CV_8UC1, Scalar.All(0));
         Cv2.FillConvexPoly(shapeMask, Cv2.ConvexHull(outlines.MaxBy(c => Cv2.ContourArea(c))!), Scalar.All(255));
@@ -71,6 +73,9 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             var rotated = new Mat();
             Cv2.WarpAffine(shape, rotated, rotation, shape.Size(), InterpolationFlags.Linear);
             _arrows.Add(rotated);
+            var rotatedFill = new Mat();
+            Cv2.WarpAffine(fill, rotatedFill, rotation, shape.Size(), InterpolationFlags.Linear);
+            _arrowFills.Add(rotatedFill);
             var rotatedMask = new Mat();
             Cv2.WarpAffine(shapeMask, rotatedMask, rotation, shape.Size(), InterpolationFlags.Nearest);
             _arrowMasks.Add(rotatedMask);
@@ -680,7 +685,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     private (ClientPoint Point, double? ImageAngle)? FindPlayerMarker(FrameSnapshot frame)
     {
         using var color = MapImageMatcher.ReadRegion(frame, new(30, 95, 1750, 855));
-        using var binary = ArrowOutline(color);
+        using var binary = ArrowMask(color);
         Cv2.FindContours(binary, out var contours, out _, RetrievalModes.List, ContourApproximationModes.ApproxSimple);
         var candidates = new List<(ClientPoint Point, double? ImageAngle)>();
         foreach (var contour in contours)
@@ -708,14 +713,26 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             var coarse = bestAngle;
             MatchAngle((coarse + _arrows.Count - 1) % _arrows.Count);
             MatchAngle((coarse + 1) % _arrows.Count);
-            if (best >= .80 && !candidates.Any(c => Math.Abs(c.Point.X - center.X) <= 3 && Math.Abs(c.Point.Y - center.Y) <= 3))
+            // A subpixel shift can weaken the thin outline. Require the gold interior to match
+            // at exactly the same center and rotation before accepting a weaker outline.
+            var matched = best >= .80;
+            if (!matched && best >= .74)
+            {
+                using var patch = new Mat(color, new Rect(center.X - 30 - 24, center.Y - 95 - 24, 49, 49));
+                using var contiguous = patch.Clone();
+                using var fill = ArrowMask(contiguous, gold: true);
+                using var score = new Mat();
+                Cv2.MatchTemplate(fill, _arrowFills[bestAngle], score, TemplateMatchModes.CCorrNormed, _arrowMasks[bestAngle]);
+                matched = score.At<float>(0, 0) is >= .90f and <= 1.0001f;
+            }
+            if (matched && !candidates.Any(c => Math.Abs(c.Point.X - center.X) <= 3 && Math.Abs(c.Point.Y - center.Y) <= 3))
                 candidates.Add((center, _mapArrowAngle - 5 * bestAngle));
         }
         if (candidates.Count != 1) return null;
         return candidates[0];
     }
     // The brown outline stays opaque while the surrounding orange pulse expands and merges with terrain.
-    private static Mat ArrowOutline(Mat color)
+    private static Mat ArrowMask(Mat color, bool gold = false)
     {
         var output = new Mat(color.Rows, color.Cols, MatType.CV_8UC1);
         var inputBytes = new byte[color.Rows * color.Cols * color.ElemSize()];
@@ -724,8 +741,10 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         for (var i = 0; i < mask.Length; i++)
         {
             var b = inputBytes[i * channels]; var g = inputBytes[i * channels + 1]; var r = inputBytes[i * channels + 2];
-            if (r is >= 100 and <= 220 && g is >= 65 and <= 180 && b <= 145
-                && r - g is >= 20 and <= 90 && g - b is >= 15 and <= 80) mask[i] = 255;
+            var matches = gold ? r >= 220 && g >= 145 && r - g >= 5 && g - b >= 55
+                : r is >= 100 and <= 220 && g is >= 65 and <= 180 && b <= 145
+                    && r - g is >= 20 and <= 90 && g - b is >= 15 and <= 80;
+            if (matches) mask[i] = 255;
         }
         System.Runtime.InteropServices.Marshal.Copy(mask, 0, output.Data, mask.Length);
         return output;
@@ -772,6 +791,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     {
         foreach (var arrow in _arrows) arrow.Dispose();
         foreach (var mask in _arrowMasks) mask.Dispose();
+        foreach (var fill in _arrowFills) fill.Dispose();
         foreach (var map in _maps.Values.Concat(_landingTerrain.Values)) map.Dispose();
         foreach (var detail in _detailTerrain.Values)
             if (detail.IsValueCreated) detail.Value.Dispose();

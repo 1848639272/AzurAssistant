@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 2,
-  "Version": "1.8",
+  "Version": "1.9",
   "Width": 1920,
   "Height": 1080,
   "Algorithm": "OpenCV CCoeffNormed grayscale",
@@ -631,6 +631,106 @@
         "Y": 536,
         "Width": 39,
         "Height": 57
+      }
+    },
+    {
+      "File": "logging-active-tool.png",
+      "Threshold": 0.85,
+      "Id": "logging-active-tool",
+      "Source": "蓝色星原：旅谣 · 游戏界面",
+      "Version": "2026.11.30",
+      "Sha256": "3E4BBEA2F17E98B3C5BE16FB7AFE014D55C918FC4D6507EE9CA1EB9504A75721",
+      "Crop": {
+        "X": 1071,
+        "Y": 618,
+        "Width": 21,
+        "Height": 16
+      },
+      "Search": {
+        "X": 1056,
+        "Y": 604,
+        "Width": 57,
+        "Height": 46
+      }
+    },
+    {
+      "File": "mining-active-tool.png",
+      "Threshold": 0.85,
+      "Id": "mining-active-tool",
+      "Source": "蓝色星原：旅谣 · 游戏界面",
+      "Version": "2026.11.30",
+      "Sha256": "8354D90B901730E1AA246A7939A7DF458F68E7055A5848357E8A95B700CAD943",
+      "Crop": {
+        "X": 1071,
+        "Y": 618,
+        "Width": 21,
+        "Height": 16
+      },
+      "Search": {
+        "X": 1056,
+        "Y": 604,
+        "Width": 57,
+        "Height": 46
+      }
+    },
+    {
+      "File": "tool-efficiency-label.png",
+      "Threshold": 0.85,
+      "Id": "tool-efficiency-label",
+      "Source": "蓝色星原：旅谣 · 游戏界面",
+      "Version": "2026.11.30",
+      "Sha256": "BD77D61826DA57C845D41AF7119AAC5098D4007EB5CDA15001D2E1681A0C17CB",
+      "Crop": {
+        "X": 1097,
+        "Y": 620,
+        "Width": 25,
+        "Height": 14
+      },
+      "Search": {
+        "X": 1086,
+        "Y": 608,
+        "Width": 50,
+        "Height": 40
+      }
+    },
+    {
+      "File": "narration-play-controls.png",
+      "Threshold": 0.85,
+      "Id": "narration-play-controls",
+      "Source": "蓝色星原：旅谣 · 游戏界面",
+      "Version": "2026.11.30",
+      "Sha256": "DC784E9D0923231691EFE4E320E80A54E227AC31C4554EDF4C14A411B4CD4F43",
+      "Crop": {
+        "X": 39,
+        "Y": 31,
+        "Width": 104,
+        "Height": 27
+      },
+      "Search": {
+        "X": 24,
+        "Y": 17,
+        "Width": 136,
+        "Height": 55
+      }
+    },
+    {
+      "File": "narration-skip.png",
+      "Threshold": 0.85,
+      "Id": "narration-skip",
+      "Source": "蓝色星原：旅谣 · 游戏界面",
+      "Version": "2026.11.30",
+      "Sha256": "D42DD768C291D8E2A640FE0CF47139E243862124799E18B6055782D073216791",
+      "Crop": {
+        "X": 1786,
+        "Y": 34,
+        "Width": 74,
+        "Height": 23
+      },
+      "Search": {
+        "X": 1760,
+        "Y": 16,
+        "Width": 132,
+        "Height": 60
       }
     }
   ]

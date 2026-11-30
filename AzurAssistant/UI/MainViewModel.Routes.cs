@@ -16,6 +16,7 @@ public sealed record SavedRoute(string Path, RouteDefinition Route)
 public sealed class RoutePointDraft(RoutePoint point, string mapName, string? destinationName, int number) : INotifyPropertyChanged
 {
     public RoutePoint Point { get; } = point;
+    public bool EnabledForRun { get; set; } = true;
     public string Name { get; set; } = point.Name;
     public int Number { get; private set; } = number;
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -85,7 +86,7 @@ public sealed partial class MainViewModel
 
     public bool CustomRoutes { get => Settings.CustomRoutes; set => SaveSettings(Settings with { CustomRoutes = value }); }
     public string DailyRouteHint => SavedRoutes.Count == 0 ? "先在路线管理录制或导入路线。" : Settings.DailyRoutes.Count == 0
-        ? "选择已保存的路线后点击添加，可重复添加同一路线。" : "按列表顺序执行。开启拾取辅助后，仅在到点时采集、挖矿和砍树。";
+        ? "选择已保存的路线后点击添加，可重复添加同一路线。" : "按列表顺序执行。开启拾取辅助后，沿途采集、挖矿和砍树。";
     public IReadOnlyList<DailyRouteRow> DailyRouteRows => Settings.DailyRoutes.Select((entry, i) => new DailyRouteRow(this, entry, i)).ToArray();
     public void AddDailyRoute()
     {
@@ -292,7 +293,13 @@ public sealed partial class MainViewModel
     public void RunSelectedRoute()
     {
         if (!CanRunRoute || SelectedRoute is not { } selected) return;
-        if (automation?.StartRoute(selected.Route, RouteAutoPickup) == true) SetRouteMessage("正在运行“" + selected.Name + "”，可随时暂停或停止。");
+        var points = SelectedRoutePoints.Where(row => row.EnabledForRun).Select(row => row.Point).ToArray();
+        if (points.Length == 0) { SetRouteMessage("请至少启用一个点位。"); return; }
+        var full = Routes.ForSaving(selected.Route);
+        var run = full with { Map = points[0].Map ?? full.Map, Points = points };
+        try { run.Validate(NavigationMaps); }
+        catch (InvalidDataException error) { SetRouteMessage(error.Message); return; }
+        if (automation?.StartRoute(run, RouteAutoPickup) == true) SetRouteMessage("正在运行“" + selected.Name + "”，可随时暂停或停止。");
         Refresh();
     }
     private void SetRouteMessage(string value) { RouteMessage = value; Notify(nameof(RouteMessage)); }

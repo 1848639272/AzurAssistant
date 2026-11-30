@@ -173,7 +173,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                     if (newItems) canRetry = false;
                     if (canRetry && context.Execution.Elapsed - actionAt >= pace.RetryDelay)
                     {
-                        context.Log($"{actionName}：页面仍未切换，重试 1/1");
+                        context.Log($"{actionName}：页面仍未切换，再试一次");
                         await ClickAsync(observed.ClaimPoint ?? actionPoint, actionName, retry: true);
                         continue;
                     }

@@ -1,9 +1,10 @@
 using AzurAssistant.Contracts;
+using AzurAssistant.Game.Interaction;
 
 namespace AzurAssistant.Game.Navigation;
 
 /// <summary>Point movement inside an already confirmed route. Only the caller owns normal world-page boundaries.</summary>
-public sealed class CoordinateMover(TaskContext context, NavigationSession session, NavigationObservation? prepared = null)
+public sealed class CoordinateMover(TaskContext context, NavigationSession session, NavigationObservation? prepared = null, NavigationPickup? pickup = null)
 {
     // The same mover owns contiguous walking points; teleports begin a new camera calibration.
     private double? _turnGain;
@@ -11,7 +12,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
     private NavigationObservation? _lastVerified = prepared;
     private int _lastVerifiedGeneration = context.Execution.Generation;
     private LocalMapAnchor? _mapArrival;
-    private readonly MapAssistedTravel _mapTravel = new(context, session);
+    private readonly MapAssistedTravel _mapTravel = new(context, session, pickup);
 
     public async Task ConfirmArrivalAsync(MapPosition target, CancellationToken token)
     {
@@ -38,6 +39,13 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
         public bool PendingPosition { get; } = pendingPosition;
         public double Radius { get; } = releaseRadius ?? NavigationSession.TravelRecoveryRadius(last, speed);
     }
+    private sealed class CollectibleAhead(FrameSnapshot prompt, PickupObservation selection, NavigationObservation last) : Exception
+    {
+        public FrameSnapshot Prompt { get; } = prompt;
+        public PickupObservation Selection { get; } = selection;
+        public NavigationObservation Last { get; } = last;
+    }
+
     private sealed class BlockedAhead(NavigationObservation at) : Exception
     {
         public NavigationObservation At { get; } = at;
@@ -71,7 +79,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             var origin = previousAnchor?.Position ?? _lastVerified!.Position!;
             var source = previousAnchor?.World.Frame ?? _lastVerified!.Frame;
             var fix = await Recover(origin, source, 10, previousAnchor?.Generation ?? _lastVerifiedGeneration);
-            if (fix is null) return target;
+            if (fix is null) return _mapArrival!.Position;
             current = fix;
         }
         if (!current.Position!.SameMap(target) || current.Position.DistanceTo(target) > maximumDistance)
@@ -82,7 +90,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
         var recoveries = 0;
         var stalledRecoveries = 0;
         var recoveryDistance = current.Position.DistanceTo(target);
-        var attemptedJump = false;
+        var obstacle = new ObstacleAttempts();
         for (var step = 0; step < 60; step++)
         {
             try
@@ -92,6 +100,23 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 if (generation != context.Execution.Generation)
                 {
                     throw new ObservationInvalidatedException();
+                }
+                if (pickup?.ShouldStop(current.Frame) == true)
+                {
+                    var near = current.Position!.DistanceTo(target) <= 8;
+                    var collected = await pickup.InteractAsync(current.Frame, token);
+                    if (collected is not null)
+                    {
+                        current = await LocateAsync("采集后重新定位", token, 200);
+                        if (near && collected is (AzurAssistant.Game.Interaction.PickupKind.Mining or AzurAssistant.Game.Interaction.PickupKind.Logging)
+                            && current.Position!.SameMap(target) && current.Position.DistanceTo(target) <= 10)
+                        {
+                            _lastVerified = current;
+                            _lastVerifiedGeneration = generation;
+                            return current.Position;
+                        }
+                        motion = null;
+                    }
                 }
                 if (current.Position!.DistanceTo(target) <= 4)
                 {
@@ -114,7 +139,10 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 var error = CameraSteering.Difference(bearing, motion.Heading);
                 if (Math.Abs(error) > 12)
                 {
-                    current = await session.SetMovementModeAsync(MovementMode.Walk, token);
+                    // A distant correction can reuse running speed once the turn gain is known.
+                    var turnMode = _turnGain.HasValue && current.Position!.DistanceTo(target) > 50
+                        ? MovementMode.Run : MovementMode.Walk;
+                    current = await session.SetMovementModeAsync(turnMode, token);
                     // Travel heading comes from displacement. Use the stationary character heading to measure a turn.
                     if (current.FacingDegrees is null) (current, motion) = await ForwardAsync(current, token, motion);
                     var before = current.FacingDegrees is { } facing ? CameraSteering.Difference(facing - 90, 0) : motion.Heading;
@@ -161,7 +189,28 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 turns = 0; retryCalibration = false;
                 var mode = current.Position!.DistanceTo(target) > 16 ? MovementMode.Run : MovementMode.Walk;
                 current = await session.SetMovementModeAsync(mode, token);
-                (current, motion) = await TravelAsync(current, target, motion, _turnGain, mode, token);
+                (current, motion) = await TravelAsync(current, target, motion, _turnGain, mode, obstacle, confirmBlockedArrival is not null, token);
+            }
+            catch (CollectibleAhead found)
+            {
+                // Leaving TravelAsync disposes the W hold before resolving the selected row.
+                var kind = await pickup!.InteractAsync(found.Prompt, token, found.Selection);
+                try { current = await LocateAsync("沿途采集后重新定位", token, 200); }
+                catch (MinimapUnavailableException)
+                {
+                    var fix = await Recover(found.Last.Position!, found.Last.Frame, 25, generation);
+                    if (fix is null) return _mapArrival!.Position;
+                    current = fix;
+                }
+                if (kind is AzurAssistant.Game.Interaction.PickupKind.Mining or AzurAssistant.Game.Interaction.PickupKind.Logging
+                    && found.Last.Position!.DistanceTo(target) <= 8 && current.Position!.SameMap(target)
+                    && current.Position.DistanceTo(target) <= 10)
+                {
+                    _lastVerified = current;
+                    _lastVerifiedGeneration = generation;
+                    return current.Position;
+                }
+                if (kind is not null) motion = null;
             }
             catch (TravelFixLost lost)
             {
@@ -171,8 +220,13 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 catch (MinimapUnavailableException)
                 {
                     var fix = await Recover(lost.Last.Position, lost.Last.Frame, radius, generation);
-                    if (fix is null) return target;
+                    if (fix is null) return _mapArrival!.Position;
                     current = fix;
+                }
+                if (generation != context.Execution.Generation)
+                {
+                    _turnGain = null;
+                    _gainGeneration = generation = context.Execution.Generation;
                 }
                 var remaining = current.Position!.DistanceTo(target);
                 if (recoveryDistance - remaining >= 4 || remaining <= 4)
@@ -191,7 +245,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             {
                 // Outside continuous travel, only a brief heading-sync step may have moved the character.
                 var fix = await Recover(current.Position!, current.Frame, 26, generation);
-                if (fix is null) return target;
+                if (fix is null) return _mapArrival!.Position;
                 current = fix;
                 motion = null;
                 turns = 0;
@@ -206,24 +260,20 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 if (distance <= 8 && confirmBlockedArrival is not null
                     && await confirmBlockedArrival(target, token) is { } stopped)
                     return stopped;
-                if (distance <= 6) throw new NavigationException("紧邻目标仍受阻，已松开W；未确认可采集交互。");
-                if (attemptedJump) throw new NavigationException("该路段跳跃后再次受阻，已松开W并停止。");
-                try { current = await StepOverAsync(blocked.At, target, () => attemptedJump = true, token); }
+                obstacle.Check(distance);
+                try { current = await StepOverAsync(blocked.At, target, () => obstacle.Record(distance), token); }
                 catch (ObservationInvalidatedException)
                 {
                     await context.Execution.WaitAsync(token);
-                    if (generation == context.Execution.Generation) throw;
                     try
                     {
                         current = await session.RecoverTravelFixAsync(blocked.At, 0, false, token, releaseRadius: 25);
-                        if (attemptedJump) VerifyJumpProgress(blocked.At.Position!, target, current.Position!);
                     }
                     catch (MinimapUnavailableException)
                     {
                         var anchor = await session.RecoverLocalAnchorAsync(blocked.At.Position!, blocked.At.Frame, 25, generation, token);
-                        if (attemptedJump) VerifyJumpProgress(blocked.At.Position!, target, anchor.Position);
                         var fix = await Recover(anchor.Position, anchor.World.Frame, 8, anchor.Generation);
-                        if (fix is null) return target;
+                        if (fix is null) return _mapArrival!.Position;
                         current = fix;
                     }
                 }
@@ -238,11 +288,15 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             {
                 context.Input.ReleaseAll();
                 motion = null; _turnGain = null; turns = 0; retryCalibration = false;
-                _lastVerified = null; _mapArrival = null;
-                // A resumed session is a new route boundary, not a regular intermediate waypoint.
-                current = await session.PrepareRouteAsync(token, target.MapId);
-                recoveryDistance = current.Position!.DistanceTo(target);
-                stalledRecoveries = 0;
+                await context.Execution.WaitAsync(token);
+                context.Log("移动观察失效，已松开 W，重新核对当前位置");
+                try { current = await session.RecoverTravelFixAsync(current, 0, false, token, releaseRadius: 26); }
+                catch (MinimapUnavailableException)
+                {
+                    var fix = await Recover(current.Position!, current.Frame, 26, generation);
+                    if (fix is null) return _mapArrival!.Position;
+                    current = fix;
+                }
                 generation = context.Execution.Generation;
                 _gainGeneration = generation;
             }
@@ -252,32 +306,61 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
 
     private async Task<NavigationObservation> StepOverAsync(NavigationObservation blocked, MapPosition target, Action jumpSent, CancellationToken token)
     {
+        var startingGeneration = context.Execution.Generation;
         var anchor = blocked.Position!;
-        bool Aligned(NavigationObservation o) => o.Position is { } p && p.SameMap(anchor) && p.DistanceTo(anchor) <= 2
-            && o.FacingDegrees is { } facing && Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(p, target), facing - 90)) <= 25;
-        var at = await session.WaitAsync(o => o.Page == NavigationPage.World && Aligned(o), "越障前确认大世界与原地朝向", token, 4, 250,
-            NavigationStability.Stationary, observationOnly: true);
-        if (!NavigationSession.Fresh(at.Frame))
-            at = await session.WaitAsync(Aligned, "越障按键前复核坐标", token, 2, 0, minimapOnly: true, requestFreshFrame: true);
-        context.Log($"持续前进但坐标保持原地，朝向目标，在 ({anchor.X:F1}, {anchor.Y:F1}) 尝试一次W+空格");
+        bool NearObstacle(NavigationObservation o) => o.Position is { } p && p.SameMap(anchor) && p.DistanceTo(anchor) <= 8;
+        await session.SetMovementModeAsync(MovementMode.Run, token);
+        var at = await session.WaitAsync(o => o.Page == NavigationPage.World && NearObstacle(o),
+            "越障前确认停步位置", token, 4, 250, NavigationStability.Position, observationOnly: true);
+        at = await session.WaitAsync(NearObstacle, "越障按键前复核坐标", token, 2, 0, minimapOnly: true, requestFreshFrame: true);
+        anchor = at.Position!;
+        if (anchor.DistanceTo(target) <= 4 || at.FacingDegrees is not { } facing
+            || Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(anchor, target), facing - 90)) > 25)
+            return at;
+        context.Log($"持续前进受阻，已确认朝向目标，在 ({anchor.X:F1}, {anchor.Y:F1}) 保持 W 并尝试二段跳");
         using (var forward = await context.Input.BeginKeyHoldAsync(at.Frame, GameKey.Forward, token))
         {
-            await forward.JumpAsync(at.Frame, token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(90), token);
+            var approach = await session.WaitAsync(o => o.Position is { } p && p.SameMap(anchor) && p.DistanceTo(anchor) <= 8,
+                "助跑后核对位置", token, .5, 0, minimapOnly: true, requestFreshFrame: true);
+            await forward.RefreshAsync(approach.Frame, token);
+            await forward.JumpAsync(approach.Frame, token);
             jumpSent();
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(250), token);
+            var jumpGeneration = context.Execution.Generation;
+            if (jumpGeneration != startingGeneration) throw new ObservationInvalidatedException();
+            var until = context.Execution.Elapsed + TimeSpan.FromMilliseconds(850);
+            while (context.Execution.Elapsed < until)
+            {
+                var moving = await session.WaitAsync(o => o.Position is { } p && p.SameMap(anchor) && p.DistanceTo(anchor) <= 25,
+                    "越障行进定位", token, .6, 0, minimapOnly: true, requestFreshFrame: true);
+                if (context.Execution.Generation != jumpGeneration) throw new ObservationInvalidatedException();
+                if (moving.Position!.DistanceTo(target) <= 4 || moving.Position.DistanceTo(anchor) >= 15) break;
+                await forward.RefreshAsync(moving.Frame, token);
+            }
         }
         var landed = await session.WaitAsync(o => o.Position is { } p && p.SameMap(anchor) && p.DistanceTo(anchor) <= 25,
             "跳跃后松开W并原地重新定位", token, 5, 500, NavigationStability.Stationary, minimapOnly: true, observationOnly: true);
         var position = landed.Position!;
-        VerifyJumpProgress(anchor, target, position);
-        context.Log($"跳跃后位置已稳定并接近目标，重新规划剩余路段，位置 ({position.X:F1}, {position.Y:F1})");
+        context.Log(anchor.DistanceTo(target) - position.DistanceTo(target) >= 1
+            ? "越障后已接近目标，继续导航" : "越障后仍在原地，重新确认通行方向");
         return landed;
     }
 
-    private static void VerifyJumpProgress(MapPosition origin, MapPosition target, MapPosition landed)
+    private sealed class ObstacleAttempts
     {
-        if (origin.DistanceTo(target) - landed.DistanceTo(target) < 1)
-            throw new NavigationException("一次W+空格后未确认向目标产生位移，已停止。");
+        private double _firstDistance;
+        private int _count;
+
+        public void Check(double distance)
+        {
+            if (_count != 0 && distance < _firstDistance - 6) _count = 0;
+            if (_count >= 2) throw new NavigationException("同一障碍连续两次越障后仍未接近目标，建议在通行处补录点位。");
+        }
+
+        public void Record(double distance)
+        {
+            if (_count++ == 0) _firstDistance = distance;
+        }
     }
 
     private Task<NavigationObservation> LocateAsync(string step, CancellationToken token, double stable = 0) =>
@@ -338,14 +421,12 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
     }
 
     private async Task<(NavigationObservation, ForwardMotion)> TravelAsync(NavigationObservation current, MapPosition target,
-        ForwardMotion motion, double? gain, MovementMode mode, CancellationToken token)
+        ForwardMotion motion, double? gain, MovementMode mode, ObstacleAttempts obstacle, bool checkNearbyPickup, CancellationToken token)
     {
         current = await FreshAsync(current, token);
         var generation = context.Execution.Generation;
         var checkpoint = current;
-        var progressAt = current.Frame.SystemTimestamp;
-        var stationarySince = current;
-        var bestDistance = current.Position!.DistanceTo(target);
+        var progress = new ForwardProgress(current.Frame.SystemTimestamp, current.Position!.DistanceTo(target));
         var previous = current;
         var lastTurn = current.Frame.SystemTimestamp;
         (int Dx, double Heading)? pendingTurn = null;
@@ -357,9 +438,11 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             pendingTurn = null;
         }
         var loggedAt = current.Frame.SystemTimestamp;
+        await using var probe = pickup?.ObserveWhileMoving(token);
         var speed = mode == MovementMode.Walk ? Math.Min(15, motion.PixelsPerMillisecond * 1000) : motion.PixelsPerMillisecond * 1000;
-        using (var hold = await context.Input.BeginKeyHoldAsync(current.Frame, GameKey.Forward, token))
+        try
         {
+            using var hold = await context.Input.BeginKeyHoldAsync(current.Frame, GameKey.Forward, token);
             while (true)
             {
                 await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(70), token);
@@ -369,7 +452,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 try { current = await session.WaitAsync(_ => true, "持续前进定位", token, Math.Min(.55, remaining), 0, minimapOnly: true); }
                 catch (NavigationException ex) { throw new TravelFixLost(previous, speed, ex.Message); }
                 if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
-                if (current.Position is null) throw new TravelFixLost(previous, speed, current.Diagnostic, current.HasPendingPosition);
+                if (current.Page != NavigationPage.World || current.Position is null) throw new TravelFixLost(previous, speed, current.Diagnostic, current.HasPendingPosition);
                 LogTravelTurn(current);
                 var dt = (current.Frame.SystemTimestamp - previous.Frame.SystemTimestamp).TotalSeconds;
                 if (dt <= 0 || !current.Position.SameMap(previous.Position!) || current.Position.DistanceTo(previous.Position!) > Math.Max(8, dt * 180))
@@ -377,23 +460,51 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 if (NavigationSession.Age(previous.Frame).TotalSeconds > .72)
                     throw new TravelFixLost(current, speed, "前进定位观察超时");
                 var distance = current.Position.DistanceTo(target);
-                if (current.Position.DistanceTo(stationarySince.Position!) > 1)
-                    stationarySince = current;
-                if (distance < bestDistance - .8) { bestDistance = distance; progressAt = current.Frame.SystemTimestamp; }
-                if (current.Frame.SystemTimestamp - progressAt > TimeSpan.FromSeconds(1.8))
+                var headingError = current.FacingDegrees is { } arrow
+                    ? Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(current.Position, target), arrow - 90))
+                    : double.PositiveInfinity;
+                var now = current.Frame.SystemTimestamp;
+                if (probe?.Observe(current.Frame) is { } match)
+                    throw new CollectibleAhead(match.Frame, match.Selection, current);
+                if (distance > 4 && progress.Observe(now, distance))
                 {
-                    if (current.Frame.SystemTimestamp - stationarySince.Frame.SystemTimestamp >= TimeSpan.FromSeconds(1.3)
-                        && current.FacingDegrees is { } arrow
-                        && Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(current.Position, target), arrow - 90)) <= 25)
-                        throw new BlockedAhead(current);
-                    throw new NavigationException("持续前进未接近目标，可能被障碍阻挡，已松开W。");
+                    if (headingError > 25)
+                    {
+                        // The new facing must be known before deciding whether to steer around or jump.
+                        if (current.FacingDegrees is null) throw new NavigationException("前进受阻，未确认朝向，已停止。");
+                        motion = motion with { Heading = CameraSteering.Difference(current.FacingDegrees.Value - 90, 0) };
+                        break;
+                    }
+                    if (checkNearbyPickup && distance <= 8) throw new BlockedAhead(current);
+                    if (!NavigationSession.Fresh(current.Frame)) throw new TravelFixLost(current, speed, "越障定位帧已过期");
+                    obstacle.Check(distance);
+                    await hold.RefreshAsync(current.Frame, token);
+                    try
+                    {
+                        await hold.JumpAsync(current.Frame, token);
+                        obstacle.Record(distance);
+                        if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
+                    }
+                    catch (ObservationInvalidatedException) when (generation != context.Execution.Generation)
+                    {
+                        throw new TravelFixLost(current, speed, "越障期间已中断，需要重新定位", releaseRadius: 25);
+                    }
+                    context.Log("朝目标前进持续受阻，保持 W 并尝试二段跳");
+                    progress = new(now, distance);
+                    checkpoint = previous = current;
+                    pendingTurn = null;
+                    continue;
                 }
                 var travelled = checkpoint.Position!.DistanceTo(current.Position);
                 var elapsed = (current.Frame.SystemTimestamp - checkpoint.Frame.SystemTimestamp).TotalSeconds;
                 if (travelled >= 2.5 && elapsed >= .2)
                 {
                     speed = travelled / elapsed;
-                    motion = new(CameraSteering.Bearing(checkpoint.Position, current.Position), speed / 1000);
+                    var travelHeading = CameraSteering.Bearing(checkpoint.Position, current.Position);
+                    // A fence can deflect displacement sideways while the character still faces the target.
+                    if (headingError <= 25 && Math.Abs(CameraSteering.Difference(travelHeading, current.FacingDegrees!.Value - 90)) > 40)
+                        travelHeading = CameraSteering.Difference(current.FacingDegrees.Value - 90, 0);
+                    motion = new(travelHeading, speed / 1000);
                     checkpoint = current;
                 }
                 // Release once for the final walking approach; normal observation never lifts and presses W again.
@@ -424,12 +535,43 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 previous = current;
             }
         }
+        catch (ObservationInvalidatedException)
+        {
+            throw new TravelFixLost(previous, speed, "前进输入帧已失效");
+        }
         var releaseRadius = NavigationSession.TravelRecoveryRadius(current, speed);
         try { current = await LocateAsync("松开W后重新定位", token, 250); }
         catch (MinimapUnavailableException ex) { throw new TravelFixLost(current, speed, ex.Message, releaseRadius: releaseRadius); }
         LogTravelTurn(current);
         if (pendingTurn is not null) context.Log("行进微调结束时未确认新的朝向");
         return (current, motion);
+    }
+}
+
+// A window covers one continuous hold in one movement mode, using validated minimap positions only.
+internal sealed class ForwardProgress(TimeSpan start, double initialDistance)
+{
+    private TimeSpan _lastGain = start, _windowStart = start;
+    private double _best = initialDistance, _windowDistance = initialDistance;
+    private double _normalSpeed, _previousSpeed;
+    private int _slowWindows;
+
+    public bool Observe(TimeSpan now, double distance)
+    {
+        if (distance < _best - .8) { _best = distance; _lastGain = now; }
+        if ((now - _lastGain).TotalSeconds >= 1.8) return true;
+        var seconds = (now - _windowStart).TotalSeconds;
+        if (seconds < 1) return false;
+        var speed = Math.Max(0, (_windowDistance - distance) / seconds);
+        _windowStart = now;
+        _windowDistance = distance;
+        if (_normalSpeed >= 4 && speed <= _normalSpeed * .5)
+            return ++_slowWindows >= 2;
+        _slowWindows = 0;
+        // Learn from two consecutive windows, so one noisy position cannot set an inflated reference.
+        _normalSpeed = Math.Min(_previousSpeed, speed);
+        _previousSpeed = speed;
+        return false;
     }
 }
 

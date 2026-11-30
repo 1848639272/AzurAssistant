@@ -153,7 +153,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                         {
                             canRetry = false;
                             retryReason = "已重试1/1，次数用尽";
-                            context.Log($"{step}：页面仍未切换，重试 1/1");
+                            context.Log($"{step}：页面仍未切换，再试一次");
                             try { await SendAsync(current, actionTarget, step, deadline.Token, offsetY, permitRefresh: false); }
                             catch (ObservationInvalidatedException) { retryReason = "暂停打断补点，取消重试并重新观察结果"; }
                             readyAt = _sentAt + timing.ActionSettle;

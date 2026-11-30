@@ -390,9 +390,9 @@
   "RegionSources": {
     "reward-cost-number": {
       "Source": "蓝色星原：旅谣 · 游戏界面",
-      "Version": "1.4.2",
+      "Version": "1.4.3",
       "RequiredPage": "Reward or Multiplier with reward-title and reward-claim",
-      "Description": "Displayed cost number and trailing bracket, excluding resource icon, multiplier and reward amounts; left edge starts after the resource icon so the first digit is never clipped."
+      "Description": "Nominal position of the displayed cost and trailing bracket. The numeric crop starts in the visible gap after the resource icon."
     },
     "auto-key": {
       "Source": "蓝色星原：旅谣 · 游戏界面",

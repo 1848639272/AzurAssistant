@@ -29,24 +29,26 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     await session.TeleportAsync(map.Id, id, token);
                     mover = null;
                     finalArrival = null;
-                    if (collector is not null)
-                    {
-                        var landed = await session.LocateMinimapAsync("确认采集点落地位置", token);
-                        await collector.CollectAsync(landed.Position!, token);
-                    }
+                    if (collector is not null) await collector.CollectAsync(token);
                     continue;
                 }
                 if (mover is null)
                 {
                     var start = await session.PrepareRouteAsync(token, map.Id);
-                    mover = new CoordinateMover(context, session, start);
+                    mover = new CoordinateMover(context, session, start, collector);
                 }
                 using var deadline = context.Execution.CreateDeadline(token);
                 deadline.CancelAfter(TimeSpan.FromMinutes(3));
                 var target = map.Position(point.X!.Value, point.Y!.Value);
                 finalArrival = await mover.MoveAsync(target, deadline.Token, maximumDistance: double.PositiveInfinity,
                     confirmBlockedArrival: collector is null ? null : collector.ConfirmBlockedArrivalAsync);
-                if (collector is not null) await collector.CollectAsync(finalArrival, deadline.Token);
+                if (collector is not null && await collector.CollectAsync(deadline.Token))
+                {
+                    var landed = await session.LocateMinimapAsync("工具采集后确认点位", deadline.Token, 200, observationOnly: true);
+                    if (landed.Position is not { } after || !after.SameMap(target) || after.DistanceTo(target) > 10)
+                        throw new NavigationException("工具采集后的位置偏离当前点位，已停步。");
+                    finalArrival = after;
+                }
             }
             if (finalArrival is not null) await mover!.ConfirmArrivalAsync(finalArrival, token);
             return new(true, $"路线“{route.Name}”的 {route.Points.Count} 个点位已完成");

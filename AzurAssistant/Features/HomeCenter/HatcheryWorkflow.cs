@@ -8,6 +8,8 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     public int Piles { get; private set; }
     public int Collected { get; private set; }
     public int Started { get; private set; }
+    private bool _cardDepleted;
+    private bool CanIncubate => incubate && !_cardDepleted;
 
     public async Task<ObservedUi> RunAsync(ObservedUi buildings, CancellationToken token)
     {
@@ -40,7 +42,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                 {
                     if (!labels.ContainsKey(number)) continue;
                     if (!piles.TryGetValue(number, out var pileKey) || processedPiles.Contains(number)
-                        || !incubate && pileKey.StartsWith("pile-idle:", StringComparison.Ordinal))
+                        || !CanIncubate && pileKey.StartsWith("pile-idle:", StringComparison.Ordinal))
                         inspected.Add(number);
                     else if (!pileKey.StartsWith("pile-unknown:", StringComparison.Ordinal))
                         next ??= number;
@@ -55,6 +57,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                     processedPiles.Add(target);
                     inspected.Add(target);
                     Piles++;
+                    if (_cardDepleted && !collect) return buildings;
                     stationary = 0;
                     continue;
                 }
@@ -109,7 +112,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                 pages: [DailyPage.Hatchery]);
             Collected++;
         }
-        while (incubate)
+        while (CanIncubate)
         {
             var idle = Count(pile, "slot-idle-");
             if (idle == 0) break;
@@ -126,11 +129,18 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
             bool Confirmed(ObservedUi current) => current.Ui.Page == DailyPage.Hatchery && SlotsKnown(current)
                 && Count(current, "slot-idle-") == idle - 1 && Count(current, "slot-occupied-") == occupied + 1;
             pile = await navigator.TransitionAsync(pile, start, "开始孵化奇波蛋", token, allowRetry: false,
-                accept: (current, _) => Task.FromResult(current.Ui.Page == DailyPage.HatchConfirmation || Confirmed(current)),
-                pages: [DailyPage.Hatchery, DailyPage.HatchConfirmation]);
+                accept: (current, _) => Task.FromResult(current.Ui.Page is DailyPage.HatchConfirmation or DailyPage.HatchCardDepleted || Confirmed(current)),
+                pages: [DailyPage.Hatchery, DailyPage.HatchConfirmation, DailyPage.HatchCardDepleted]);
             if (pile.Ui.Page == DailyPage.HatchConfirmation)
                 pile = await navigator.TransitionAsync(pile, "confirm", "确认本次孵化并检查孵化队列", token, allowRetry: false,
-                    accept: (current, _) => Task.FromResult(Confirmed(current)), pages: [DailyPage.Hatchery]);
+                    accept: (current, _) => Task.FromResult(current.Ui.Page == DailyPage.HatchCardDepleted || Confirmed(current)),
+                    pages: [DailyPage.Hatchery, DailyPage.HatchCardDepleted]);
+            if (pile.Ui.Page == DailyPage.HatchCardDepleted)
+            {
+                _cardDepleted = true;
+                return await navigator.TransitionAsync(pile, "confirm-card-cancel", "默认星结卡不足，请自行补充或切换默认星结卡。", token,
+                    "close", pages: [DailyPage.Hatchery]);
+            }
             Started++;
         }
         return pile;

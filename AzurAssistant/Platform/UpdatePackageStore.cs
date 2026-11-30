@@ -56,7 +56,12 @@ public sealed class UpdatePackageStore
         return null;
     }
 
-    public async Task<PendingUpdatePackage> DownloadAsync(GitHubReleaseClient client, AvailableUpdate update,
+    public Task<PendingUpdatePackage> DownloadAsync(GitHubReleaseClient client, AvailableUpdate update,
+        IProgress<UpdateDownloadProgress>? progress, CancellationToken token, PendingUpdatePackage? replace = null)
+        => DownloadAsync(update, client.DownloadFileAsync, progress, token, replace);
+
+    internal async Task<PendingUpdatePackage> DownloadAsync(AvailableUpdate update,
+        Func<AvailableUpdate, string, Action<UpdateDownloadProgress>?, CancellationToken, Task<string>> download,
         IProgress<UpdateDownloadProgress>? progress, CancellationToken token, PendingUpdatePackage? replace = null)
     {
         update.Release.Validate(installer: true);
@@ -88,7 +93,7 @@ public sealed class UpdatePackageStore
         try
         {
             Directory.CreateDirectory(folder);
-            await client.DownloadFileAsync(update, folder, p => progress?.Report(p), token).ConfigureAwait(false);
+            await download(update, folder, p => progress?.Report(p), token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             var cleanup = state.Active is null ? state.Cleanup : [.. state.Cleanup, state.Active];
             var completed = new Journal(Format, added, null, cleanup);

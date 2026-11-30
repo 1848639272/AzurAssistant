@@ -440,6 +440,44 @@
       },
       "Version": "2026.11.29"
     },
+    "confirm-card-depleted": {
+      "File": "confirm-card-depleted.png",
+      "Search": {
+        "X": 714,
+        "Y": 503,
+        "Width": 277,
+        "Height": 64
+      },
+      "Threshold": 0.85,
+      "Sha256": "15c97f52e37aa7151679da0a1156a1c2bcd86bcd8a3ca8d6e7e5804dd30bfba2",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 745,
+        "Y": 521,
+        "Width": 216,
+        "Height": 31
+      },
+      "Version": "2026.12.01"
+    },
+    "confirm-card-cancel": {
+      "File": "confirm-card-cancel.png",
+      "Search": {
+        "X": 904,
+        "Y": 625,
+        "Width": 110,
+        "Height": 73
+      },
+      "Threshold": 0.85,
+      "Sha256": "6d3b5001100a0fe62b696cd2f4e9bae5b34bf5d5f3572c230fbb57d91a283760",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 928,
+        "Y": 646,
+        "Width": 64,
+        "Height": 33
+      },
+      "Version": "2026.12.01"
+    },
     "pet-actions": {
       "File": "pet-actions.png",
       "Search": {

@@ -1,0 +1,638 @@
+{
+  "schemaVersion": 4,
+  "name": "夏露露村测试",
+  "map": {
+    "id": "200000",
+    "floor": 0,
+    "coordinateVersion": "village-pixel-v1"
+  },
+  "autoPickup": true,
+  "points": [
+    {
+      "name": "夏露露村·星脉节点",
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "teleportId": "village-star-node",
+      "landing": {
+        "map": {
+          "id": "200000",
+          "floor": 0,
+          "coordinateVersion": "village-pixel-v1"
+        },
+        "x": 1255.59,
+        "y": 709.17
+      }
+    },
+    {
+      "name": "采集点",
+      "x": 1255.6,
+      "y": 709.2,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 284
+    },
+    {
+      "name": "采集点",
+      "x": 1096.88,
+      "y": 668.44,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 62
+    },
+    {
+      "name": "采集点",
+      "x": 1221.53,
+      "y": 603.47,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 40
+    },
+    {
+      "name": "采集点",
+      "x": 1206.58,
+      "y": 555.15,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 352
+    },
+    {
+      "name": "采集点",
+      "x": 1203.39,
+      "y": 544.63,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 226
+    },
+    {
+      "name": "采集点",
+      "x": 1171.69,
+      "y": 573.84,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 232
+    },
+    {
+      "name": "普通丰盈玉米",
+      "x": 1170.55,
+      "y": 587.67,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "采集点",
+      "x": 1133,
+      "y": 599.7,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 248
+    },
+    {
+      "name": "采集点",
+      "x": 1106.3,
+      "y": 601.8,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 270
+    },
+    {
+      "name": "采集点",
+      "x": 1105.78,
+      "y": 616.63,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 172
+    },
+    {
+      "name": "采集点",
+      "x": 1081.2,
+      "y": 648.6,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 212
+    },
+    {
+      "name": "采集点",
+      "x": 1057.46,
+      "y": 627.7,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 308
+    },
+    {
+      "name": "采集点",
+      "x": 1024.51,
+      "y": 598.35,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 322
+    },
+    {
+      "name": "采集点",
+      "x": 997.8,
+      "y": 597.3,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 278
+    },
+    {
+      "name": "采集点",
+      "x": 964.84,
+      "y": 585.06,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 80
+    },
+    {
+      "name": "夏露露村·星脉节点",
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "teleportId": "village-star-node",
+      "landing": {
+        "map": {
+          "id": "200000",
+          "floor": 0,
+          "coordinateVersion": "village-pixel-v1"
+        },
+        "x": 1255.59,
+        "y": 709.17
+      }
+    },
+    {
+      "name": "采集点",
+      "x": 1089.6,
+      "y": 809.7,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 242
+    },
+    {
+      "name": "采集点",
+      "x": 1086.8,
+      "y": 970.6,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 184
+    },
+    {
+      "name": "采集点",
+      "x": 1020.2,
+      "y": 989.9,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 254
+    },
+    {
+      "name": "途径点",
+      "x": 865.99,
+      "y": 934.55,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "采集点",
+      "x": 883.3,
+      "y": 905.2,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 48
+    },
+    {
+      "name": "途径点",
+      "x": 896.33,
+      "y": 884.44,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "采集点",
+      "x": 899.2,
+      "y": 881.2,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 32
+    },
+    {
+      "name": "采集点",
+      "x": 860.5,
+      "y": 880.9,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 270
+    },
+    {
+      "name": "采集点",
+      "x": 846.32,
+      "y": 866.38,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 332
+    },
+    {
+      "name": "采集点",
+      "x": 806.73,
+      "y": 867.34,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 254
+    },
+    {
+      "name": "途径点",
+      "x": 740.5,
+      "y": 872.2,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 18
+    },
+    {
+      "name": "采集点",
+      "x": 561,
+      "y": 739.4,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 332
+    },
+    {
+      "name": "采集点",
+      "x": 623.18,
+      "y": 738.03,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 142
+    },
+    {
+      "name": "采集点",
+      "x": 628.9,
+      "y": 641.3,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "采集点",
+      "x": 639.32,
+      "y": 635.05,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 60
+    },
+    {
+      "name": "采集点",
+      "x": 652.32,
+      "y": 644.08,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 124
+    },
+    {
+      "name": "采集点",
+      "x": 654.5,
+      "y": 683.3,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 248
+    },
+    {
+      "name": "采集点",
+      "x": 471.15,
+      "y": 775.92,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 242
+    },
+    {
+      "name": "夏露露村·星脉节点",
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "teleportId": "village-star-node",
+      "landing": {
+        "map": {
+          "id": "200000",
+          "floor": 0,
+          "coordinateVersion": "village-pixel-v1"
+        },
+        "x": 1255.59,
+        "y": 709.17
+      }
+    },
+    {
+      "name": "采集点",
+      "x": 1089.6,
+      "y": 809.7,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 242
+    },
+    {
+      "name": "采集点",
+      "x": 1086.8,
+      "y": 970.6,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 184
+    },
+    {
+      "name": "采集点",
+      "x": 1149.14,
+      "y": 982.64,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "采集点",
+      "x": 1083.7,
+      "y": 1079.2,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 208
+    },
+    {
+      "name": "采集点",
+      "x": 1079.1,
+      "y": 1187.7,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 182
+    },
+    {
+      "name": "采集点",
+      "x": 1031.3,
+      "y": 1200.3,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 248
+    },
+    {
+      "name": "途径点",
+      "x": 1009.5,
+      "y": 1180.4,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 142
+    },
+    {
+      "name": "采集点",
+      "x": 1021,
+      "y": 1157.1,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 26
+    },
+    {
+      "name": "采集点",
+      "x": 1399.3,
+      "y": 1128.9,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 94
+    },
+    {
+      "name": "途径点",
+      "x": 1497.1,
+      "y": 1055.5,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 40
+    },
+    {
+      "name": "途径点",
+      "x": 1518.7,
+      "y": 1074.2,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 122
+    },
+    {
+      "name": "采集点",
+      "x": 1485.1,
+      "y": 1101.8,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 242
+    },
+    {
+      "name": "途径点",
+      "x": 1481.14,
+      "y": 1080.86,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 2
+    },
+    {
+      "name": "采集点",
+      "x": 1481.5,
+      "y": 879,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 272
+    },
+    {
+      "name": "采集点",
+      "x": 1539.4,
+      "y": 873.1,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 82.10000000000002
+    },
+    {
+      "name": "途径点",
+      "x": 1564.84,
+      "y": 872.86,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 90
+    },
+    {
+      "name": "采集点",
+      "x": 1560.5,
+      "y": 855.6,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 297.9
+    },
+    {
+      "name": "采集点",
+      "x": 1574.3,
+      "y": 815,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 18
+    },
+    {
+      "name": "采集点",
+      "x": 1562.6,
+      "y": 797.9,
+      "map": {
+        "id": "200000",
+        "floor": 0,
+        "coordinateVersion": "village-pixel-v1"
+      },
+      "facingDegrees": 314
+    }
+  ]
+}

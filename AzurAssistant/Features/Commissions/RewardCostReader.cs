@@ -5,8 +5,7 @@ using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.Commissions;
 
-internal sealed record RewardCostCandidate(string Source, int? Value, string Reason, string Evidence,
-    double Confidence = 0, double DigitConfidence = 0, bool EdgeSuspect = false);
+internal sealed record RewardCostCandidate(string Source, int? Value, string Reason, string Evidence);
 internal sealed record RewardCostReading(int? Value, bool Conflict, IReadOnlyList<RewardCostCandidate> Candidates)
 {
     public string Diagnostic => "reward-cost-reading=" + (Conflict ? "conflict" : Value?.ToString(CultureInfo.InvariantCulture) ?? "unknown")
@@ -23,39 +22,62 @@ internal static class RewardCostReader
         PixelRegion sentenceRegion, PixelRegion numberRegion, CancellationToken token)
     {
         var candidates = new List<RewardCostCandidate>();
+        var digits = FindNumberCrop(frame, numberRegion);
         // Two complementary crops share the same immutable frame. A second scale is bounded fallback,
         // not a retry of the resource action or a search until some value happens to pass.
         foreach (var scale in new[] { 2, 3 })
         {
             candidates.Add(Evaluate(await ocr.ReadAsync(frame, token, sentenceRegion, scale), sentenceRegion,
                 numberRegion, true, "sentence-x" + scale));
-            candidates.Add(Evaluate(await ocr.ReadAsync(frame, token, numberRegion, scale), numberRegion,
-                numberRegion, false, "number-x" + scale));
+            candidates.Add(digits is { } crop
+                ? Evaluate(await ocr.ReadAsync(frame, token, crop, scale), crop, crop, false, "number-x" + scale)
+                : new RewardCostCandidate("number-x" + scale, null, "missing-icon-number-gap", ""));
             var reading = Resolve(candidates);
             if (reading.Value is not null || reading.Conflict) return reading;
         }
         return Resolve(candidates);
     }
 
+    // The cost is preceded by a resource icon on a light panel. The gap shifts with the icon
+    // and the number of digits. OCR's padded box can touch the crop even for a complete glyph.
+    private static PixelRegion? FindNumberCrop(FrameSnapshot frame, PixelRegion region)
+    {
+        region.Validate(frame.Width, frame.Height);
+        var pixels = frame.Pixels.Span;
+        var sawIcon = false;
+        var gap = 0;
+        for (var x = Math.Max(0, region.X - 16); x < Math.Min(region.X + 13, region.X + region.Width); x++)
+        {
+            var background = region.Y * frame.Stride + x * 4;
+            var iconOrDigit = false;
+            for (var y = region.Y + 4; y < region.Y + region.Height - 4; y++)
+            {
+                var offset = y * frame.Stride + x * 4;
+                if (Math.Abs(pixels[offset] - pixels[background]) <= 40
+                    && Math.Abs(pixels[offset + 1] - pixels[background + 1]) <= 40
+                    && Math.Abs(pixels[offset + 2] - pixels[background + 2]) <= 40) continue;
+                iconOrDigit = true;
+                break;
+            }
+            if (iconOrDigit)
+            {
+                if (x < region.X) sawIcon = true;
+                gap = 0;
+            }
+            else if (sawIcon && ++gap == 3)
+            {
+                var left = x - 1;
+                return region with { X = left, Width = region.X + region.Width - left };
+            }
+        }
+        return null;
+    }
+
     internal static RewardCostReading Resolve(IEnumerable<RewardCostCandidate> candidates)
     {
         var values = candidates.ToArray();
-        var accepted = values.Where(c => c.Value is not null).ToArray();
-        var distinct = accepted.Select(c => c.Value!.Value).Distinct().ToArray();
-        if (distinct.Length <= 1) return new(distinct.Length == 1 ? distinct[0] : null, false, values);
-        // The sentence crop carries the label and the complete number in one high-confidence line.
-        // Prefer it only when every competing value is weaker or comes from a clipped crop.
-        var preferred = accepted.Where(Preferable)
-            .OrderByDescending(c => c.DigitConfidence).ThenByDescending(c => c.Confidence).FirstOrDefault();
-        if (preferred is not null && accepted.Where(c => c.Value != preferred.Value)
-            .All(c => c.EdgeSuspect || c.DigitConfidence <= preferred.DigitConfidence - .03
-                || c.Confidence <= preferred.Confidence - .03))
-            return new(preferred.Value, false, values);
-        return new(null, true, values);
-
-        static bool Preferable(RewardCostCandidate candidate) =>
-            candidate.Source.StartsWith("sentence-", StringComparison.Ordinal)
-            && candidate.DigitConfidence >= .95 && candidate.Confidence >= .95 && !candidate.EdgeSuspect;
+        var distinct = values.Where(c => c.Value is not null).Select(c => c.Value!.Value).Distinct().ToArray();
+        return new(distinct.Length == 1 ? distinct[0] : null, distinct.Length > 1, values);
     }
 
     internal static RewardCostCandidate Evaluate(IEnumerable<TextRegion> words, PixelRegion region,
@@ -63,8 +85,7 @@ internal static class RewardCostReader
     {
         var blocks = words.OrderBy(w => w.X).ToArray();
         var evidence = string.Join("/", blocks.Select(w => $"'{w.Text.Replace("\n", " ").Replace("\r", " ")}' block={w.Confidence:F3}"));
-        var blockConfidence = blocks.Length == 0 ? 0 : blocks.Max(w => w.Confidence);
-        RewardCostCandidate Reject(string reason, double digit = 0, bool edge = false) => new(source, null, reason, evidence, blockConfidence, digit, edge);
+        RewardCostCandidate Reject(string reason) => new(source, null, reason, evidence);
         if (blocks.Length == 0) return Reject("missing");
         if (blocks.Length > 3) return Reject("ambiguous-blocks");
         // OCR boxes may touch the padded crop's left/top edge. The right edge must leave room for
@@ -93,17 +114,15 @@ internal static class RewardCostReader
         var numericBlocks = blocks.Where(w => w.Text.Any(char.IsAsciiDigit)).ToArray();
         if (numericBlocks.Length != 1 || numericBlocks[0].X + numericBlocks[0].Width <= numberRegion.X)
             return Reject("ambiguous-number-position");
-        var edgeSuspect = numericBlocks[0].X - numberRegion.X <= 2;
         var scoresByCharacter = blocks.SelectMany(w => w.CharacterConfidences!).ToArray();
         var digits = match.Groups[1];
         var digitScores = scoresByCharacter.Skip(digits.Index).Take(digits.Length).ToArray();
         var minimum = digitScores.Min();
         evidence += $" digits-min={minimum:F3}";
-        if (digitScores.Any(s => !float.IsFinite(s) || s < MinimumCharacterScore || s > 1)) return Reject("weak-digits", minimum);
-        if (!sentence && edgeSuspect) return Reject("clipped-left-digit", minimum, true);
+        if (digitScores.Any(s => !float.IsFinite(s) || s < MinimumCharacterScore || s > 1)) return Reject("weak-digits");
         if (sentence && text.Select((c, i) => (c, i)).Where(x => char.IsLetter(x.c))
             .Any(x => !float.IsFinite(scoresByCharacter[x.i]) || scoresByCharacter[x.i] < MinimumCharacterScore || scoresByCharacter[x.i] > 1))
-            return Reject("weak-label", minimum);
-        return new(source, int.Parse(digits.Value, CultureInfo.InvariantCulture), "accepted", evidence, blockConfidence, minimum, edgeSuspect);
+            return Reject("weak-label");
+        return new(source, int.Parse(digits.Value, CultureInfo.InvariantCulture), "accepted", evidence);
     }
 }

@@ -257,22 +257,56 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
         }
         async Task<CommissionObservation> Resources(CommissionObservation value)
         {
-            var entries = await Text("resources-menu");
-            foreach (var entry in entries)
+            var region = layout.Regions["resources-menu"];
+            int? stamina = null;
+            var capacityMark = templates.Match(frame, "stamina-capacity");
+            if (capacityMark is not null)
             {
-                var number = Regex.Match(entry.Text.Replace(" ", ""), @"(?<!\d)(\d{1,4})/(300|10|5|3)(?!\d)");
-                if (!number.Success) continue;
-                var current = int.Parse(number.Groups[1].Value);
-                value = number.Groups[2].Value switch
+                var suffix = templates.GetMatchBounds("stamina-capacity", capacityMark);
+                var balance = new PixelRegion(suffix.X - 55, suffix.Y - 6, 55, suffix.Height + 12);
+                var counts = new HashSet<int>();
+                foreach (var scale in new[] { 2, 3 })
                 {
-                    "300" => value with { Stamina = current },
-                    "3" when current <= 3 => value with { WeeklyRemaining = current },
-                    "5" => value with { BlueKeys = current },
-                    "10" => value with { YellowKeys = current },
-                    _ => value
-                };
+                    var words = await Text("stamina-current", scale, balance, keepLowConfidence: true);
+                    if (words is not [var word] || word.Text.Length is < 1 or > 4 || !word.Text.All(char.IsAsciiDigit)
+                        || word.CharacterConfidences is not { } scores || scores.Count != word.Text.Length
+                        || !scores.All(s => s is >= .80f and <= 1f)) continue;
+                    counts.Add(int.Parse(word.Text));
+                }
+                if (counts.Count == 1) stamina = counts.Single();
+                else if (counts.Count == 0)
+                {
+                    // The text detector can miss an isolated single digit. The fixed suffix
+                    // supplies context on this last pass; a missing slash cannot supply a digit.
+                    var line = balance with { Width = balance.Width + suffix.Width };
+                    var words = await Text("stamina-line", 3, line, keepLowConfidence: true);
+                    if (words is [var field] && Regex.Match(field.Text, @"^([0-9]{1,4})[/／]300$") is { Success: true } ratio
+                        && field.CharacterConfidences is { } scores && scores.Count == field.Text.Length
+                        && scores.Take(ratio.Groups[1].Length).All(s => s is >= .80f and <= 1f))
+                        stamina = int.Parse(ratio.Groups[1].Value);
+                }
+                region = region with { Width = Math.Max(0, balance.X - region.X) };
             }
-            return value;
+            var readings = new Dictionary<int, HashSet<int>>();
+            if (region.Width > 0)
+            {
+                var entries = await Text("resources-menu", region: region);
+                foreach (var entry in entries)
+                {
+                    var text = entry.Text.Replace(" ", "").Replace('／', '/');
+                    var ratios = Regex.Matches(text, @"(?<!\d)([0-9]{1,4})/(300|10|5|3)(?!\d)");
+                    foreach (Match ratio in ratios)
+                    {
+                        var capacity = int.Parse(ratio.Groups[2].Value);
+                        if (!readings.TryGetValue(capacity, out var counts)) readings[capacity] = counts = [];
+                        counts.Add(int.Parse(ratio.Groups[1].Value));
+                    }
+                }
+            }
+            int? Count(int capacity) => readings.TryGetValue(capacity, out var counts) && counts.Count == 1 ? counts.Single() : null;
+            var weekly = Count(3);
+            return value with { Stamina = capacityMark is null ? Count(300) : stamina, WeeklyRemaining = weekly <= 3 ? weekly : null,
+                BlueKeys = Count(5), YellowKeys = Count(10) };
         }
         static int? Integer(string text)
         {

@@ -63,7 +63,8 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
             // A changed page alone can be an unfinished transition. Require the requested destination state.
             current = await WaitAsync(o => expectWorldMap
                     ? o.Page == NavigationPage.WorldMap && o.WorldRegion is not null
-                    : (o.Page is NavigationPage.LocalMap or NavigationPage.TeleportDetail or NavigationPage.OverlapChoices)
+                    : current.Page == NavigationPage.World && o.Page == NavigationPage.OtherMap && o.WorldMapButton is not null
+                      || (o.Page is NavigationPage.LocalMap or NavigationPage.TeleportDetail or NavigationPage.OverlapChoices)
                         && Displayed(o) is { } shown && (expectedLocalMap is null || shown == expectedLocalMap),
                 expectWorldMap ? $"等待世界地图上的{map.Name}入口" : "确认地图切换结果", token, stability: NavigationStability.Target);
         }

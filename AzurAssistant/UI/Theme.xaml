@@ -53,6 +53,33 @@
   </ControlTemplate></Setter.Value></Setter>
  </Style>
 
+ <Style TargetType="PasswordBox">
+  <Setter Property="Background" Value="{DynamicResource InputBackground}" />
+  <Setter Property="Foreground" Value="{DynamicResource Ink}" />
+  <Setter Property="CaretBrush" Value="{DynamicResource Ink}" />
+  <Setter Property="SelectionBrush" Value="{DynamicResource Accent}" /><Setter Property="SelectionOpacity" Value="0.35" />
+  <Setter Property="BorderBrush" Value="{DynamicResource InputBorderBrush}" /><Setter Property="BorderThickness" Value="1" />
+  <Setter Property="Padding" Value="10,7" /><Setter Property="VerticalContentAlignment" Value="Center" />
+  <Setter Property="SnapsToDevicePixels" Value="True" />
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="PasswordBox">
+   <Border x:Name="InputChrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
+    <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+     HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden" />
+   </Border>
+   <ControlTemplate.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="InputChrome" Property="BorderBrush" Value="{DynamicResource Accent}" /></Trigger>
+    <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="InputChrome" Property="BorderBrush" Value="{DynamicResource Accent}" /></Trigger>
+    <Trigger Property="IsEnabled" Value="False">
+     <Setter Property="Foreground" Value="{DynamicResource Muted}" />
+     <Setter TargetName="InputChrome" Property="Background" Value="{DynamicResource TileBackground}" />
+     <Setter TargetName="InputChrome" Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    </Trigger>
+    <Trigger Property="Validation.HasError" Value="True"><Setter TargetName="InputChrome" Property="BorderBrush" Value="{DynamicResource WarningInk}" /></Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+
  <Style x:Key="CompactTextBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
   <Setter Property="Height" Value="32" />
   <Setter Property="Padding" Value="8,3" />
@@ -197,4 +224,23 @@
    </Border>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
+  <Style x:Key="FeatureOption" TargetType="CheckBox">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="FontSize" Value="13" />
+   <Setter Property="Cursor" Value="Hand" /><Setter Property="VerticalContentAlignment" Value="Center" />
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+    <Grid Background="Transparent">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="20" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+     <Border x:Name="OptionBox" Width="18" Height="18" VerticalAlignment="Center" Background="{DynamicResource InputBackground}" BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1" CornerRadius="4">
+      <TextBlock x:Name="OptionCheck" Text="&#xE73E;" FontFamily="Segoe Fluent Icons" FontSize="12" Foreground="{DynamicResource AccentForeground}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+     </Border>
+     <ContentPresenter Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" />
+    </Grid>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsChecked" Value="True"><Setter TargetName="OptionBox" Property="Background" Value="{DynamicResource Accent}" /><Setter TargetName="OptionBox" Property="BorderBrush" Value="{DynamicResource Accent}" /><Setter TargetName="OptionCheck" Property="Visibility" Value="Visible" /></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="OptionBox" Property="BorderBrush" Value="{DynamicResource Accent}" /></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="OptionBox" Property="BorderThickness" Value="2" /></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4" /></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
 </ResourceDictionary>
