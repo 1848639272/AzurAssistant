@@ -9,7 +9,7 @@ using SkiaSharp;
 
 namespace AzurAssistant.Vision;
 
-public enum OcrPreprocessing { Original, WhiteText, LocalContrast }
+public enum OcrPreprocessing { Original, WhiteText, LocalContrast, RedText }
 
 /// <summary>Local Chinese PP-OCRv5 inference; one serialized, lazily loaded CPU session set per reader.</summary>
 public sealed class PpOcrReader(string? modelDirectory = null) : IDisposable
@@ -69,6 +69,13 @@ public sealed class PpOcrReader(string? modelDirectory = null) : IDisposable
                     var minimum = Math.Min(r, Math.Min(g, b)); var maximum = Math.Max(r, Math.Max(g, b));
                     // White HUD glyphs remain bright and nearly neutral over changing saturated scenery.
                     var value = (byte)(minimum >= 175 && maximum - minimum <= 60 ? 0 : 255);
+                    row[x * 4] = row[x * 4 + 1] = row[x * 4 + 2] = value;
+                }
+                else if (preprocessing == OcrPreprocessing.RedText)
+                {
+                    var b = row[x * 4]; var g = row[x * 4 + 1]; var r = row[x * 4 + 2];
+                    // Red glyphs over green scenery become bright; neutral glyphs stay mid-gray.
+                    var value = (byte)Math.Clamp(128 + (r - (g + b) / 2.0) * 2, 0, 255);
                     row[x * 4] = row[x * 4 + 1] = row[x * 4 + 2] = value;
                 }
                 row[x * 4 + 3] = 255;

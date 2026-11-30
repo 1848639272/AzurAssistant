@@ -5,7 +5,8 @@ using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.Commissions;
 
-internal sealed record RewardCostCandidate(string Source, int? Value, string Reason, string Evidence);
+internal sealed record RewardCostCandidate(string Source, int? Value, string Reason, string Evidence,
+    double Confidence = 0, double DigitConfidence = 0, bool EdgeSuspect = false);
 internal sealed record RewardCostReading(int? Value, bool Conflict, IReadOnlyList<RewardCostCandidate> Candidates)
 {
     public string Diagnostic => "reward-cost-reading=" + (Conflict ? "conflict" : Value?.ToString(CultureInfo.InvariantCulture) ?? "unknown")
@@ -39,8 +40,22 @@ internal static class RewardCostReader
     internal static RewardCostReading Resolve(IEnumerable<RewardCostCandidate> candidates)
     {
         var values = candidates.ToArray();
-        var distinct = values.Where(c => c.Value is not null).Select(c => c.Value!.Value).Distinct().ToArray();
-        return new(distinct.Length == 1 ? distinct[0] : null, distinct.Length > 1, values);
+        var accepted = values.Where(c => c.Value is not null).ToArray();
+        var distinct = accepted.Select(c => c.Value!.Value).Distinct().ToArray();
+        if (distinct.Length <= 1) return new(distinct.Length == 1 ? distinct[0] : null, false, values);
+        // The sentence crop carries the label and the complete number in one high-confidence line.
+        // Prefer it only when every competing value is weaker or comes from a clipped crop.
+        var preferred = accepted.Where(Preferable)
+            .OrderByDescending(c => c.DigitConfidence).ThenByDescending(c => c.Confidence).FirstOrDefault();
+        if (preferred is not null && accepted.Where(c => c.Value != preferred.Value)
+            .All(c => c.EdgeSuspect || c.DigitConfidence <= preferred.DigitConfidence - .03
+                || c.Confidence <= preferred.Confidence - .03))
+            return new(preferred.Value, false, values);
+        return new(null, true, values);
+
+        static bool Preferable(RewardCostCandidate candidate) =>
+            candidate.Source.StartsWith("sentence-", StringComparison.Ordinal)
+            && candidate.DigitConfidence >= .95 && candidate.Confidence >= .95 && !candidate.EdgeSuspect;
     }
 
     internal static RewardCostCandidate Evaluate(IEnumerable<TextRegion> words, PixelRegion region,
@@ -48,7 +63,8 @@ internal static class RewardCostReader
     {
         var blocks = words.OrderBy(w => w.X).ToArray();
         var evidence = string.Join("/", blocks.Select(w => $"'{w.Text.Replace("\n", " ").Replace("\r", " ")}' block={w.Confidence:F3}"));
-        RewardCostCandidate Reject(string reason) => new(source, null, reason, evidence);
+        var blockConfidence = blocks.Length == 0 ? 0 : blocks.Max(w => w.Confidence);
+        RewardCostCandidate Reject(string reason, double digit = 0, bool edge = false) => new(source, null, reason, evidence, blockConfidence, digit, edge);
         if (blocks.Length == 0) return Reject("missing");
         if (blocks.Length > 3) return Reject("ambiguous-blocks");
         // OCR boxes may touch the padded crop's left/top edge. The right edge must leave room for
@@ -77,15 +93,17 @@ internal static class RewardCostReader
         var numericBlocks = blocks.Where(w => w.Text.Any(char.IsAsciiDigit)).ToArray();
         if (numericBlocks.Length != 1 || numericBlocks[0].X + numericBlocks[0].Width <= numberRegion.X)
             return Reject("ambiguous-number-position");
+        var edgeSuspect = numericBlocks[0].X - numberRegion.X <= 2;
         var scoresByCharacter = blocks.SelectMany(w => w.CharacterConfidences!).ToArray();
         var digits = match.Groups[1];
         var digitScores = scoresByCharacter.Skip(digits.Index).Take(digits.Length).ToArray();
         var minimum = digitScores.Min();
         evidence += $" digits-min={minimum:F3}";
-        if (digitScores.Any(s => !float.IsFinite(s) || s < MinimumCharacterScore || s > 1)) return Reject("weak-digits");
+        if (digitScores.Any(s => !float.IsFinite(s) || s < MinimumCharacterScore || s > 1)) return Reject("weak-digits", minimum);
+        if (!sentence && edgeSuspect) return Reject("clipped-left-digit", minimum, true);
         if (sentence && text.Select((c, i) => (c, i)).Where(x => char.IsLetter(x.c))
             .Any(x => !float.IsFinite(scoresByCharacter[x.i]) || scoresByCharacter[x.i] < MinimumCharacterScore || scoresByCharacter[x.i] > 1))
-            return Reject("weak-label");
-        return new(source, int.Parse(digits.Value, CultureInfo.InvariantCulture), "accepted", evidence);
+            return Reject("weak-label", minimum);
+        return new(source, int.Parse(digits.Value, CultureInfo.InvariantCulture), "accepted", evidence, blockConfidence, minimum, edgeSuspect);
     }
 }

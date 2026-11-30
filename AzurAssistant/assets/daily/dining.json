@@ -1,11 +1,15 @@
 {
-  "SchemaVersion": 1,
-  "AssetVersion": "2026.11.28",
+  "SchemaVersion": 2,
+  "AssetVersion": "2026.11.30",
   "Width": 1920,
   "Height": 1080,
-  "SatietyRegion": { "X": 885, "Y": 248, "Width": 150, "Height": 40 },
-  "Scale": 3,
+  "SatietyRegion": { "X": 880, "Y": 244, "Width": 160, "Height": 46 },
+  "CurrentRegion": { "X": 893, "Y": 246, "Width": 80, "Height": 38 },
+  "CapacityRegion": { "X": 963, "Y": 246, "Width": 64, "Height": 38 },
+  "Scales": [3, 2],
+  "FullPreprocessings": ["Original", "LocalContrast"],
+  "CurrentPreprocessing": "RedText",
   "MinimumConfidence": 0.85,
   "Source": ["奇波餐桌 · 补充前", "奇波餐桌 · 补充后"],
-  "Purpose": "只读取饱腹值当前值/上限，不从背包数量或按钮状态推断添加结果"
+  "Purpose": "只读取饱腹值当前值/上限；整段读数优先，当前值为0时再用红色通道复核，不从背包数量或按钮状态推断添加结果"
 }
