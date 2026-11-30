@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 1,
-  "Version": "2026.11.28",
+  "Version": "2026.11.30",
   "Source": "蓝色星原：旅谣 · 委托界面",
   "Regions": {
     "daily-name": {
@@ -82,15 +82,15 @@
       "Height": 70
     },
     "reward-cost": {
-      "X": 795,
+      "X": 790,
       "Y": 391,
-      "Width": 220,
+      "Width": 250,
       "Height": 37
     },
     "reward-cost-number": {
-      "X": 972,
+      "X": 962,
       "Y": 390,
-      "Width": 54,
+      "Width": 64,
       "Height": 40
     },
     "multiplier": {
@@ -390,9 +390,9 @@
   "RegionSources": {
     "reward-cost-number": {
       "Source": "蓝色星原：旅谣 · 游戏界面",
-      "Version": "1.4.1",
+      "Version": "1.4.2",
       "RequiredPage": "Reward or Multiplier with reward-title and reward-claim",
-      "Description": "Only the displayed cost number and trailing bracket, excluding resource icon, multiplier and reward amounts."
+      "Description": "Displayed cost number and trailing bracket, excluding resource icon, multiplier and reward amounts; left edge starts after the resource icon so the first digit is never clipped."
     },
     "auto-key": {
       "Source": "蓝色星原：旅谣 · 游戏界面",
