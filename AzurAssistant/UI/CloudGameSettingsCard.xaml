@@ -1,0 +1,113 @@
+<UserControl x:Class="AzurAssistant.UI.CloudGameSettingsCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <StackPanel>
+  <TextBlock Text="运行模式" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
+  <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+   <RadioButton x:Name="LocalModeOption" GroupName="GameMode" Content="本地客户端（AzurPromilia.exe）" IsChecked="{Binding IsLocalModeSelected}"
+                IsEnabled="{Binding CanConfigure}" Foreground="{DynamicResource Ink}" Margin="0,0,24,0" VerticalContentAlignment="Center" />
+   <RadioButton x:Name="CloudModeOption" GroupName="GameMode" Content="云游戏（官方网页，实验）" IsChecked="{Binding IsCloudModeSelected}"
+                IsEnabled="{Binding CanConfigure}" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" />
+  </StackPanel>
+  <WrapPanel Margin="0,0,0,12">
+   <TextBlock Text="{Binding GameModeHint}" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,4" />
+   <Button x:Name="RestartForModeButton" Content="立即重启助手" Click="OnRestart" Padding="12,6" Margin="0,0,0,4"
+           Visibility="{Binding ModeChangePending, Converter={StaticResource BoolVisibility}}" />
+  </WrapPanel>
+  <StackPanel x:Name="CloudOptions" Visibility="{Binding IsCloudRunning, Converter={StaticResource BoolVisibility}}">
+   <CheckBox x:Name="Lock1080pOption" IsChecked="{Binding CloudLock1080p}" Foreground="{DynamicResource Ink}" Margin="0,0,0,12">
+    <StackPanel>
+     <TextBlock Text="任务运行时锁定 1080p 画面（推荐）" FontWeight="SemiBold" />
+     <TextBlock Text="任务和自检运行期间，网页固定按 1920×1080 渲染再缩放显示，云游戏画面与识别基准一致；你自己玩时网页按实际大小显示，转视角灵敏度和 Edge 一样" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+    </StackPanel>
+   </CheckBox>
+   <TextBlock Text="云游戏快捷键" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,6" />
+   <WrapPanel Margin="0,0,0,2">
+    <TextBlock Text="收起 / 展开侧栏" VerticalAlignment="Center" Margin="0,0,10,8" />
+    <TextBox x:Name="CollapseHotkeyBox" Tag="collapse" Text="{Binding CloudCollapseHotkeyText, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False"
+             Style="{StaticResource CompactTextBox}" Width="130" Margin="0,0,24,8" AutomationProperties.Name="收起或展开侧栏快捷键"
+             ToolTip="点一下后按下新的快捷键：可单独使用 F 键，或同时按住 Ctrl / Alt；可附加 Shift"
+             PreviewKeyDown="OnHotkeyKeyDown" GotKeyboardFocus="OnHotkeyFocus" LostKeyboardFocus="OnHotkeyFocus" />
+    <TextBlock Text="全屏" VerticalAlignment="Center" Margin="0,0,10,8" />
+    <TextBox x:Name="FullscreenHotkeyBox" Tag="fullscreen" Text="{Binding CloudFullscreenHotkeyText, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False"
+             Style="{StaticResource CompactTextBox}" Width="130" Margin="0,0,0,8" AutomationProperties.Name="全屏快捷键"
+             ToolTip="点一下后按下新的快捷键：可单独使用 F 键，或同时按住 Ctrl / Alt；可附加 Shift"
+             PreviewKeyDown="OnHotkeyKeyDown" GotKeyboardFocus="OnHotkeyFocus" LostKeyboardFocus="OnHotkeyFocus" />
+    <TextBlock Text="记录当前点（录制路线时）" VerticalAlignment="Center" Margin="24,0,10,8" />
+    <TextBox x:Name="RecordPointHotkeyBox" Tag="record" Text="{Binding CloudRecordPointHotkeyText, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False"
+             Style="{StaticResource CompactTextBox}" Width="130" Margin="0,0,0,8" AutomationProperties.Name="记录当前点快捷键"
+             ToolTip="点一下后按下新的快捷键：可单独使用 F 键，或同时按住 Ctrl / Alt；可附加 Shift"
+             PreviewKeyDown="OnHotkeyKeyDown" GotKeyboardFocus="OnHotkeyFocus" LostKeyboardFocus="OnHotkeyFocus" />
+   </WrapPanel>
+   <TextBlock Text="{Binding CloudHotkeyError}" Visibility="{Binding HasCloudHotkeyError, Converter={StaticResource BoolVisibility}}"
+              Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
+   <TextBlock Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12"
+              Text="这三个快捷键只在助手窗口在前台时生效，按下时游戏收不到这个键，其他按键都照常交给游戏。「记录当前点」只在路线录制时占用（普通、收起、全屏都能用），平时交给游戏。下方「快捷键」里的暂停 / 停止（默认 F9 / F10）在云游戏模式下只在任务、实时辅助和路线录制运行时占用，空闲时这两个键会交给游戏。五个快捷键不能重复。" />
+   <TextBlock Text="转视角灵敏度" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,6" />
+   <CheckBox x:Name="RawMouseOption" IsChecked="{Binding CloudRawMouseFix}" Foreground="{DynamicResource Ink}" Margin="0,0,0,6"
+             Content="由助手锁定鼠标并用真实鼠标数据转视角（推荐）：修正镜头乱转，也不再弹出「按 Esc 显示光标」提示" />
+   <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+    <TextBlock Text="转视角速度" VerticalAlignment="Center" Margin="0,0,10,0" />
+    <Slider x:Name="MouseFactorSlider" Minimum="0.1" Maximum="3" Width="220" Value="{Binding CloudMouseFactor}" SmallChange="0.05" LargeChange="0.1"
+            TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" AutomationProperties.Name="转视角速度倍数"
+            IsEnabled="{Binding CloudRawMouseFix}" />
+    <TextBlock Text="{Binding CloudMouseFactorText}" VerticalAlignment="Center" Margin="10,0,0,0" MinWidth="44" />
+   </StackPanel>
+   <TextBlock Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12"
+              Text="×1 表示和 Edge 一样快，数字越小转得越慢。只影响你自己玩时的转视角，游戏内的灵敏度设置照常有效。" />
+   <TextBlock Text="一条龙「启动游戏」：剩余时长检查" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,6" />
+   <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+    <TextBlock Text="免费时长少于" VerticalAlignment="Center" Margin="0,0,10,0" />
+    <Slider x:Name="MinFreeMinutesSlider" Minimum="0" Maximum="300" Width="220" Value="{Binding CloudMinFreeMinutes}" SmallChange="10" LargeChange="30"
+            TickFrequency="10" IsSnapToTickEnabled="True" VerticalAlignment="Center" AutomationProperties.Name="免费时长少于多少分钟时不启动" />
+    <TextBlock Text="{Binding CloudMinFreeMinutesText}" VerticalAlignment="Center" Margin="10,0,6,0" MinWidth="56" />
+    <TextBlock Text="时不启动" VerticalAlignment="Center" />
+   </StackPanel>
+   <TextBlock Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12"
+              Text="官方规则：启动后先用畅玩卡，再用免费时长，免费时长用完会自动扣付费时长。畅玩卡未生效且免费时长少于这个数时，助手不点「开始游戏」并提示你。助手从不点击加速、开通、充值等付费按钮。设为 0 = 不检查。" />
+   <TextBlock Text="实时辅助" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,6" />
+   <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+    <TextBlock Text="截图方式" VerticalAlignment="Center" Margin="0,0,10,0" />
+    <ComboBox x:Name="CaptureModeSelector" SelectedIndex="{Binding CloudCaptureModeIndex, Mode=TwoWay}" MinWidth="220" AutomationProperties.Name="截图方式">
+     <ComboBoxItem Content="自动（后台线程，推荐）" />
+     <ComboBoxItem Content="网页主线程（旧方式，用于对比）" />
+    </ComboBox>
+   </StackPanel>
+   <TextBlock Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6"
+              Text="实时辅助每 0.1 秒（急速模式 0.05 秒）截一次图。「自动」在网页的后台线程读取画面，几乎不卡网页；官方网页不允许时自动退回旧方式。旧方式每次会让网页卡 20–50 毫秒。日志每 30 秒记录截图耗时。" />
+   <CheckBox x:Name="RealtimeSamplesOption" IsChecked="{Binding CloudRealtimeSamples}" Foreground="{DynamicResource Ink}" Margin="0,0,0,12">
+    <StackPanel>
+     <TextBlock Text="保存实时辅助的疑难画面（测试用）" FontWeight="SemiBold" />
+     <TextBlock Text="拾取提示出现但名字读不出、图标认不出、名字和白名单只差一两个字等情况，保存当时的画面到 logs\cloud\realtime-*.png（UID 已涂黑，每次运行最多 40 张，7 天后自动删除），用来改进识别。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+    </StackPanel>
+   </CheckBox>
+   <TextBlock Text="导航和路线" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,6" />
+   <CheckBox x:Name="NavigationSamplesOption" IsChecked="{Binding CloudNavigationSamples}" Foreground="{DynamicResource Ink}" Margin="0,0,0,12">
+    <StackPanel>
+     <TextBlock Text="保存导航的疑难画面（测试用）" FontWeight="SemiBold" />
+     <TextBlock Text="小地图连续认不出、读不出角色朝向、地图上找不到角色箭头、移动状态文字读不出时，保存当时的画面到 logs\cloud\nav-*.png（UID 已涂黑，每次运行最多 30 张，只保留最新 100 张，7 天后自动删除），用来改进识别。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+    </StackPanel>
+   </CheckBox>
+   <TextBlock Text="通知" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,6" />
+   <CheckBox x:Name="NotificationsOption" IsChecked="{Binding CloudNotifications}" Foreground="{DynamicResource Ink}" Margin="0,0,0,8">
+    <StackPanel>
+     <TextBlock Text="系统通知（屏幕右下角）" FontWeight="SemiBold" />
+     <TextBlock Text="一条龙、运行路线、导航测试时：断开并自动重进、重进成功、任务停止、网络太差已暂停、一条龙完成，都会弹出 Windows 通知。勿扰模式下横幅不弹，只进通知中心；想让它照样弹出，在 Windows 设置 → 系统 → 通知 → 设置优先通知 里添加「蔚蓝助手」（发过一次通知后才会出现在列表里）。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+    </StackPanel>
+   </CheckBox>
+   <CheckBox x:Name="NotificationSoundOption" IsChecked="{Binding CloudNotificationSound}" Foreground="{DynamicResource Ink}" Margin="0,0,0,12">
+    <StackPanel>
+     <TextBlock Text="通知提示音" FontWeight="SemiBold" />
+     <TextBlock Text="由助手自己播放 Windows 默认的通知声音，勿扰模式下也能听到；断开、任务停止这类重要的事响两声，任务栏闪烁到你切回助手为止。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+    </StackPanel>
+   </CheckBox>
+   <TextBlock Text="浏览器数据保存在助手自己的目录，不使用系统 Edge 的配置。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" />
+   <WrapPanel>
+    <Button x:Name="ClearCacheButton" Content="清理缓存（保留登录）" Click="OnClearCache" Padding="12,6" Margin="0,0,8,6" />
+    <Button x:Name="ClearAllButton" Content="清除全部数据（需要重新登录）" Click="OnClearAll" Padding="12,6" Margin="0,0,8,6" />
+    <Button x:Name="OpenDataButton" Content="打开数据目录" Click="OnOpenData" Padding="12,6" Margin="0,0,0,6" />
+   </WrapPanel>
+  </StackPanel>
+  <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,20" />
+ </StackPanel>
+</UserControl>

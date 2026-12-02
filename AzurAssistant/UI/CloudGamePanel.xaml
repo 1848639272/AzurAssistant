@@ -1,0 +1,75 @@
+<UserControl x:Class="AzurAssistant.UI.CloudGamePanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:AzurAssistant.UI"
+             xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf">
+ <UserControl.Resources>
+  <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
+   <Setter Property="FontSize" Value="14" />
+   <Setter Property="Padding" Value="8,5" />
+   <Setter Property="Margin" Value="0,0,6,0" />
+  </Style>
+ </UserControl.Resources>
+ <Grid x:Name="Root" Background="{DynamicResource SidebarBackground}">
+  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+  <DockPanel x:Name="Toolbar" Margin="12,10,12,8">
+   <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,10,0">
+    <Button x:Name="CollapseButton" Style="{StaticResource IconButton}" Content="&#xE76B;" Click="OnCollapse" ToolTip="收起侧栏（F8）"
+            AutomationProperties.Name="收起或展开侧栏" />
+    <Button x:Name="FullscreenButton" Style="{StaticResource IconButton}" Content="&#xE740;" Click="OnFullscreen" ToolTip="全屏（F11）"
+            AutomationProperties.Name="全屏" />
+   </StackPanel>
+   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+    <ToggleButton x:Name="SimulationButton" Content="网络模拟" Click="OnSimulation" Padding="10,5" Margin="0,0,6,0"
+                  ToolTip="测试用：模拟坏网络（延迟、没有新画面、720p、变糊、网络重连中、断开），只模拟助手看到的效果，不限制真实网络。默认关闭，重启助手后自动关闭" />
+    <Button x:Name="LogsButton" Content="日志" Click="OnOpenLogs" Padding="10,5" Margin="0,0,6,0" ToolTip="打开这次运行写日志的文件夹" />
+    <Button x:Name="ReloadButton" Content="刷新" Click="OnReload" Padding="10,5" Margin="0,0,6,0" ToolTip="刷新云游戏页面（会断开正在进行的云游戏）" />
+    <ToggleButton x:Name="MuteButton" Content="静音" Click="OnMute" Padding="10,5" Margin="0,0,6,0" ToolTip="静音云游戏声音" />
+    <Button x:Name="DiagnosticButton" Content="识别诊断" Click="OnDiagnostic" Padding="10,5" Margin="0,0,6,0" ToolTip="保存当前画面和全部模板得分，用于评估画质对识别的影响" />
+    <Button x:Name="PageSnapshotButton" Content="网页快照" Click="OnPageSnapshot" Padding="10,5" Margin="0,0,6,0" ToolTip="保存网页上所有可见按钮、弹窗的文字和位置，以及整页截图（日志文件夹 cloud 里的 page-snapshot 文件），用于排查「启动游戏」「关闭游戏」。只读，不点击" />
+    <Button x:Name="JumpTestButton" Content="跳跃测试" Click="OnJumpTest" Padding="10,5" Margin="0,0,6,0" ToolTip="在游戏里让角色向前走约半秒并做一次二段跳（和路线受阻时一样），用来确认云游戏收到了两次跳跃。请先站在空旷的平地上" />
+    <Button x:Name="PlayLabButton" Content="操作自检" Click="OnPlayLab" Padding="10,5" Margin="0,0,6,0" ToolTip="打开离线操作实验页，按提示用真鼠标、键盘检查转视角、Alt、按键、全屏和中文输入（不消耗云游戏时长）" />
+    <Button x:Name="SelfTestButton" Content="运行自检" Click="OnSelfTest" Padding="10,5" ToolTip="打开离线自检页，检查截图、点击、按键和遮挡时的表现（不消耗云游戏时长）" />
+   </StackPanel>
+   <TextBlock Text="云游戏" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+  </DockPanel>
+  <!-- Test only: shown while the 「网络模拟」 switch is on. -->
+  <Border x:Name="SimulationBar" Grid.Row="1" Visibility="Collapsed" Padding="10,8" Margin="12,0,12,8" CornerRadius="6" BorderThickness="2"
+          BorderBrush="#E65100" Background="#FFF3E0">
+   <StackPanel>
+    <TextBlock Text="网络模拟（测试用）：只模拟助手看到的效果，不限制真实网络；模拟中助手不点「开始游戏」；关闭开关或重启助手后恢复。请在一条龙或路线运行时按下面的按钮。" Foreground="#8D3A00" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
+    <WrapPanel>
+     <Button Content="延迟 +300 ms（60 秒）" Tag="Latency:60" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="没有新画面（20 秒）" Tag="Freeze:20" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="降到 720p（30 秒）" Tag="LowRes:30" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="画面变糊（30 秒）" Tag="Blur:30" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="网络重连中（20 秒）" Tag="Reconnecting:20" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="网络重连中（100 秒）" Tag="Reconnecting:100" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="断开回到首页" Tag="Disconnect:0" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="结束模拟效果" Click="OnSimulationClear" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="真实断开测试…" Click="OnRealDisconnectTest" Padding="8,3" Margin="0,0,6,4" Foreground="#C62828"
+             ToolTip="真的通过「退出游戏」结束本次云游戏，再由助手真实地重新点「开始游戏」、进入游戏并接着做（只点免费按钮，算 1 次真实重进）。只在一条龙或路线运行时可用" />
+    </WrapPanel>
+   </StackPanel>
+  </Border>
+  <Border x:Name="Banner" Grid.Row="2" Visibility="Collapsed" Padding="12,8" Margin="12,0,12,8" CornerRadius="6" Background="#C62828">
+   <DockPanel>
+    <Button x:Name="BannerClose" DockPanel.Dock="Right" Content="知道了" Click="OnDismissBanner" Padding="10,3" Margin="10,0,0,0" VerticalAlignment="Top" />
+    <TextBlock x:Name="BannerText" Foreground="White" TextWrapping="Wrap" VerticalAlignment="Center" />
+   </DockPanel>
+  </Border>
+  <Border x:Name="ViewFrame" Grid.Row="3" Background="Black" Margin="12,0,12,0">
+   <ui:AspectRatioBox>
+    <wv2:WebView2 x:Name="View" />
+   </ui:AspectRatioBox>
+  </Border>
+  <StackPanel x:Name="StatusArea" Grid.Row="4" Margin="12,8,12,10">
+   <TextBlock x:Name="NetworkText" FontSize="11" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,2" />
+   <!-- Shown while the network simulation is on (never saved). -->
+   <TextBlock x:Name="SimulationText" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,2"
+              Foreground="#E65100" />
+   <TextBlock x:Name="StatusText" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Text="云游戏面板正在启动…" />
+  </StackPanel>
+ </Grid>
+</UserControl>
