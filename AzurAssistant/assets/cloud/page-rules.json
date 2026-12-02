@@ -1,0 +1,31 @@
+{
+  "SchemaVersion": 1,
+  "CloudGameUrl": "https://azurpromilia.manjuu.com/cloudgame",
+  "TrustedOrigins": [
+    "https://azurpromilia.manjuu.com",
+    "https://azur-selftest.local"
+  ],
+  "GameElementIds": [ "WelinkGameVideo" ],
+  "InputElementIds": [ "gamePlayLayer", "WelinkGameVideo" ],
+  "DisconnectedClassPrefix": "_disconnected_",
+  "Fatal": [
+    { "Text": "用户剩余时长不足", "Reason": "云游戏时长已用完（用户剩余时长不足）" },
+    { "Text": "心跳超时踢出", "Reason": "被踢下线：心跳超时（可能是长时间无操作或网络中断）" },
+    { "Text": "连接已断开", "Reason": "云游戏连接已断开" },
+    { "Text": "串流连接失败", "Reason": "串流连接失败" },
+    { "Text": "网络重连失败", "Reason": "网络重连失败" },
+    { "Text": "云游戏连接失败", "Reason": "云游戏连接失败" },
+    { "Text": "当前会话丢失", "Reason": "云游戏会话丢失" },
+    { "Text": "会话 ID 丢失", "Reason": "云游戏会话丢失" },
+    { "Text": "超时未进入游戏", "Reason": "超时未进入游戏，云游戏资源已释放" },
+    { "Text": "首帧超时", "Reason": "云游戏首帧超时" },
+    { "Text": "通过安全验证后可继续操作", "Reason": "网页要求安全验证（风控），请手动处理" }
+  ],
+  "Transient": [
+    { "Text": "网络重连中", "Reason": "网络重连中" }
+  ],
+  "NotInGame": [
+    { "Text": "排队中", "Reason": "正在排队" },
+    { "Text": "加速排队中", "Reason": "正在排队" }
+  ]
+}

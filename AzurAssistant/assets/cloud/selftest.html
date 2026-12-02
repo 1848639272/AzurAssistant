@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>蔚蓝助手云游戏自检页</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; background: #111; width: 100%; height: 100%; }
+  #gameRoot { position: fixed; inset: 0; }
+  /* Same structure as the Welink player: a video/canvas element plus an input layer above it. */
+  #WelinkGameVideo { position: absolute; left: 0; top: 0; width: 100vw; height: 100vh; outline: none; }
+  #gamePlayLayer { position: absolute; left: 0; top: 0; width: 100vw; height: 100vh; z-index: 1; outline: none; }
+  #dialog { position: absolute; z-index: 2; left: 50%; top: 40%; transform: translate(-50%, -50%); display: none;
+    background: #fff; color: #222; font: 28px "Microsoft YaHei UI", sans-serif; padding: 28px 40px; border-radius: 12px; }
+</style>
+</head>
+<body>
+<div id="gameRoot">
+  <canvas id="WelinkGameVideo" width="1920" height="1080"></canvas>
+  <div id="gamePlayLayer" tabindex="-1"></div>
+  <div id="dialog"></div>
+</div>
+<script>
+(() => {
+  'use strict';
+  const webview = window.chrome && window.chrome.webview;
+  const post = (m) => { try { webview && webview.postMessage(m); } catch (e) {} };
+  const canvas = document.getElementById('WelinkGameVideo');
+  const ctx = canvas.getContext('2d');
+  const layer = document.getElementById('gamePlayLayer');
+  const dialog = document.getElementById('dialog');
+  // Marker squares (24×24, centred on these reference points). The host checks them in captured frames.
+  const markers = [[120, 120, '#ff0000'], [1800, 120, '#00ff00'], [120, 960, '#0000ff'], [1800, 960, '#ffff00'], [960, 540, '#ff00ff']];
+  let counter = 0;
+  let lastEvent = '';
+
+  function draw() {
+    counter++;
+    // The canvas may be resized to imitate a smaller stream (selftest-stream); always draw in 1920×1080 units.
+    ctx.setTransform(canvas.width / 1920, 0, 0, canvas.height / 1080, 0, 0);
+    ctx.fillStyle = '#202020';
+    ctx.fillRect(0, 0, 1920, 1080);
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= 1920; x += 120) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, 1030); ctx.stroke(); }
+    for (let y = 0; y <= 1030; y += 120) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(1920, y + 0.5); ctx.stroke(); }
+    for (const [x, y, color] of markers) { ctx.fillStyle = color; ctx.fillRect(x - 12, y - 12, 24, 24); }
+    // Moving bar: visible proof that the page keeps rendering.
+    ctx.fillStyle = '#4fc3f7';
+    ctx.fillRect((counter * 8) % 1920, 700, 60, 20);
+    // Animation counter as 24 bits (LSB first), 40 px per bit, rows 1040–1079.
+    for (let bit = 0; bit < 24; bit++) {
+      ctx.fillStyle = (counter >> bit) & 1 ? '#ffffff' : '#000000';
+      ctx.fillRect(bit * 40, 1040, 40, 40);
+    }
+    ctx.fillStyle = '#ddd';
+    ctx.font = '32px "Microsoft YaHei UI", sans-serif';
+    ctx.fillText('蔚蓝助手 云游戏自检页（离线，不连接云游戏）  帧 ' + counter, 300, 300);
+    ctx.font = '24px "Microsoft YaHei UI", sans-serif';
+    ctx.fillText(lastEvent, 300, 360);
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+
+  const scaleX = (e) => e.offsetX * 1920 / layer.clientWidth;
+  const scaleY = (e) => e.offsetY * 1080 / layer.clientHeight;
+  layer.addEventListener('mousemove', (e) => post({ type: 'selftest-event', ev: 'move', mx: e.movementX, my: e.movementY, x: scaleX(e), y: scaleY(e), trusted: e.isTrusted, t: performance.now(), buttons: e.buttons }));
+  layer.addEventListener('mousedown', (e) => { lastEvent = '按下 ' + Math.round(scaleX(e)) + ',' + Math.round(scaleY(e)); post({ type: 'selftest-event', ev: 'down', button: e.button, x: scaleX(e), y: scaleY(e), trusted: e.isTrusted, shift: e.shiftKey, alt: e.altKey, t: performance.now() }); });
+  layer.addEventListener('mouseup', (e) => post({ type: 'selftest-event', ev: 'up', button: e.button, x: scaleX(e), y: scaleY(e), t: performance.now() }));
+  layer.addEventListener('wheel', (e) => { lastEvent = '滚轮 ' + e.deltaY; post({ type: 'selftest-event', ev: 'wheel', dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, x: scaleX(e), y: scaleY(e), trusted: e.isTrusted, t: performance.now() }); }, { passive: true });
+  // Same keyboard switch as the Welink SDK: keys reach the game only after the input layer gets focus or the mouse
+  // enters it; blur or the mouse leaving turns them off. Starts off, like the SDK.
+  let keyboardOn = false;
+  layer.addEventListener('focus', () => { keyboardOn = true; });
+  layer.addEventListener('mouseenter', () => { keyboardOn = true; });
+  layer.addEventListener('blur', () => { keyboardOn = false; });
+  layer.addEventListener('mouseleave', () => { keyboardOn = false; });
+  window.addEventListener('blur', () => { keyboardOn = false; });
+  document.addEventListener('keydown', (e) => { lastEvent = '按键 ' + e.code + (keyboardOn ? '' : '（被网页忽略）'); post({ type: 'selftest-event', ev: 'keydown', keyCode: e.keyCode, code: e.code, key: e.key, repeat: e.repeat, trusted: e.isTrusted, forwarded: keyboardOn, shift: e.shiftKey, target: e.target && (e.target.id || e.target.tagName), t: e.timeStamp }); });
+  document.addEventListener('keyup', (e) => post({ type: 'selftest-event', ev: 'keyup', keyCode: e.keyCode, code: e.code, key: e.key, shift: e.shiftKey, t: e.timeStamp }));
+  window.addEventListener('blur', () => post({ type: 'selftest-event', ev: 'blur' }));
+  window.addEventListener('focus', () => post({ type: 'selftest-event', ev: 'focus' }));
+  document.addEventListener('visibilitychange', () => post({ type: 'selftest-event', ev: 'visibility', state: document.visibilityState }));
+  if (webview) webview.addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || typeof m !== 'object') return;
+    if (m.type === 'selftest-show') { dialog.textContent = m.text; dialog.style.display = 'block'; }
+    else if (m.type === 'selftest-hide') { dialog.textContent = ''; dialog.style.display = 'none'; }
+    else if (m.type === 'selftest-keyboard-off') { keyboardOn = false; }  // as if the real mouse left the panel
+    else if (m.type === 'selftest-stream') {
+      // Imitates the stream size following the page size: smaller for a while (or for good), then back to 1920×1080.
+      canvas.width = m.w; canvas.height = m.h;
+      if (m.ms > 0) setTimeout(() => { canvas.width = 1920; canvas.height = 1080; }, m.ms);
+    }
+  });
+})();
+</script>
+</body>
+</html>

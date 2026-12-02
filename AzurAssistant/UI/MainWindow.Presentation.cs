@@ -56,7 +56,8 @@ public partial class MainWindow
     // Only a user close command goes to the tray. Installer handoff, application shutdown and Close() retain their exit semantics.
     private nint TitleBarCommand(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (message == 0x0112 && (wParam.ToInt64() & 0xFFF0) == 0xF060 && !_closing && ViewModel.CloseToTray)
+        // Cloud mode never hides to the tray: a hidden browser stops painting the game.
+        if (message == 0x0112 && (wParam.ToInt64() & 0xFFF0) == 0xF060 && !_closing && ViewModel.CloseToTray && !IsCloudMode)
         {
             handled = true;
             HideInTray();

@@ -1,0 +1,33 @@
+<UserControl x:Class="AzurAssistant.UI.CloudGameSettingsCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <StackPanel>
+  <TextBlock Text="运行模式" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
+  <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+   <RadioButton x:Name="LocalModeOption" GroupName="GameMode" Content="本地客户端（AzurPromilia.exe）" IsChecked="{Binding IsLocalModeSelected}"
+                IsEnabled="{Binding CanConfigure}" Foreground="{DynamicResource Ink}" Margin="0,0,24,0" VerticalContentAlignment="Center" />
+   <RadioButton x:Name="CloudModeOption" GroupName="GameMode" Content="云游戏（官方网页，实验）" IsChecked="{Binding IsCloudModeSelected}"
+                IsEnabled="{Binding CanConfigure}" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" />
+  </StackPanel>
+  <WrapPanel Margin="0,0,0,12">
+   <TextBlock Text="{Binding GameModeHint}" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,4" />
+   <Button x:Name="RestartForModeButton" Content="立即重启助手" Click="OnRestart" Padding="12,6" Margin="0,0,0,4"
+           Visibility="{Binding ModeChangePending, Converter={StaticResource BoolVisibility}}" />
+  </WrapPanel>
+  <StackPanel x:Name="CloudOptions" Visibility="{Binding IsCloudRunning, Converter={StaticResource BoolVisibility}}">
+   <CheckBox x:Name="Lock1080pOption" IsChecked="{Binding CloudLock1080p}" Foreground="{DynamicResource Ink}" Margin="0,0,0,12">
+    <StackPanel>
+     <TextBlock Text="任务运行时锁定 1080p 画面（推荐）" FontWeight="SemiBold" />
+     <TextBlock Text="任务和自检运行期间，网页固定按 1920×1080 渲染再缩放显示，云游戏画面与识别基准一致；你自己玩时网页按实际大小显示，转视角灵敏度和 Edge 一样" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+    </StackPanel>
+   </CheckBox>
+   <TextBlock Text="浏览器数据保存在助手自己的目录，不使用系统 Edge 的配置。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" />
+   <WrapPanel>
+    <Button x:Name="ClearCacheButton" Content="清理缓存（保留登录）" Click="OnClearCache" Padding="12,6" Margin="0,0,8,6" />
+    <Button x:Name="ClearAllButton" Content="清除全部数据（需要重新登录）" Click="OnClearAll" Padding="12,6" Margin="0,0,8,6" />
+    <Button x:Name="OpenDataButton" Content="打开数据目录" Click="OnOpenData" Padding="12,6" Margin="0,0,0,6" />
+   </WrapPanel>
+  </StackPanel>
+  <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,12,0,20" />
+ </StackPanel>
+</UserControl>

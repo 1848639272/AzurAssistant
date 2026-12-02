@@ -1,0 +1,33 @@
+<UserControl x:Class="AzurAssistant.UI.CloudGamePanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:AzurAssistant.UI"
+             xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf">
+ <Grid x:Name="Root" Background="{DynamicResource SidebarBackground}">
+  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+  <DockPanel x:Name="Toolbar" Margin="12,10,12,8">
+   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+    <Button x:Name="LogsButton" Content="日志" Click="OnOpenLogs" Padding="10,5" Margin="0,0,6,0" ToolTip="打开这次运行写日志的文件夹" />
+    <Button x:Name="ReloadButton" Content="刷新" Click="OnReload" Padding="10,5" Margin="0,0,6,0" ToolTip="刷新云游戏页面（会断开正在进行的云游戏）" />
+    <ToggleButton x:Name="MuteButton" Content="静音" Click="OnMute" Padding="10,5" Margin="0,0,6,0" ToolTip="静音云游戏声音" />
+    <Button x:Name="DiagnosticButton" Content="识别诊断" Click="OnDiagnostic" Padding="10,5" Margin="0,0,6,0" ToolTip="保存当前画面和全部模板得分，用于评估画质对识别的影响" />
+    <Button x:Name="SelfTestButton" Content="运行自检" Click="OnSelfTest" Padding="10,5" ToolTip="打开离线自检页，检查截图、点击、按键和遮挡时的表现（不消耗云游戏时长）" />
+   </StackPanel>
+   <TextBlock Text="云游戏" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+  </DockPanel>
+  <Border x:Name="Banner" Grid.Row="1" Visibility="Collapsed" Padding="12,8" Margin="12,0,12,8" CornerRadius="6" Background="#C62828">
+   <DockPanel>
+    <Button x:Name="BannerClose" DockPanel.Dock="Right" Content="知道了" Click="OnDismissBanner" Padding="10,3" Margin="10,0,0,0" VerticalAlignment="Top" />
+    <TextBlock x:Name="BannerText" Foreground="White" TextWrapping="Wrap" VerticalAlignment="Center" />
+   </DockPanel>
+  </Border>
+  <Border x:Name="ViewFrame" Grid.Row="2" Background="Black" Margin="12,0,12,0">
+   <ui:AspectRatioBox>
+    <wv2:WebView2 x:Name="View" />
+   </ui:AspectRatioBox>
+  </Border>
+  <StackPanel x:Name="StatusArea" Grid.Row="3" Margin="12,8,12,10">
+   <TextBlock x:Name="StatusText" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Text="云游戏面板正在启动…" />
+  </StackPanel>
+ </Grid>
+</UserControl>
