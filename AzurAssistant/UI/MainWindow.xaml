@@ -207,7 +207,9 @@
   </DataTemplate>
  </Window.Resources>
  <Grid x:Name="DailyDragSurface" AllowDrop="True" PreviewDragEnter="OnDailyPreviewDragOver" PreviewDragOver="OnDailyPreviewDragOver" PreviewDragLeave="OnDailyPreviewDragLeave" PreviewDrop="OnDailyPreviewDrop" DragEnter="OnDailyDragOutside" DragOver="OnDailyDragOutside" Drop="OnDailyDragOutside" QueryContinueDrag="OnDailyQueryContinueDrag">
-  <Grid.ColumnDefinitions><ColumnDefinition Width="206" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="206" /><ColumnDefinition Width="*" /><ColumnDefinition x:Name="CloudSplitterColumn" Width="0" /><ColumnDefinition x:Name="CloudPanelColumn" Width="0" /></Grid.ColumnDefinitions>
+  <GridSplitter x:Name="CloudPanelSplitter" Grid.Column="2" Width="6" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext" Visibility="Collapsed" Background="{DynamicResource BorderBrush}" ToolTip="拖动调整云游戏画面大小" />
+  <ui:CloudGamePanel x:Name="CloudGamePanel" Grid.Column="3" Visibility="Collapsed" />
   <Border Background="{DynamicResource SidebarBackground}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
    <Grid Margin="18,30,18,22">
     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
@@ -281,7 +283,7 @@
    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="20,16" Margin="0,0,0,16" Visibility="{Binding IsHomePage, Converter={StaticResource BoolVisibility}}">
     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="48" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
      <Border Width="38" Height="38" CornerRadius="10" Background="{DynamicResource SelectedBackground}" VerticalAlignment="Top"><TextBlock Text="&#xE7F4;" FontFamily="Segoe Fluent Icons" FontSize="20" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
-     <StackPanel Grid.Column="1" Margin="8,0,15,0"><TextBlock Text="AzurPromilia.exe" FontWeight="SemiBold" FontSize="15" /><TextBlock Text="{Binding Message}" Foreground="{DynamicResource Muted}" Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap" /></StackPanel>
+     <StackPanel Grid.Column="1" Margin="8,0,15,0"><TextBlock Text="{Binding TargetLabel}" FontWeight="SemiBold" FontSize="15" /><TextBlock Text="{Binding Message}" Foreground="{DynamicResource Muted}" Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap" /></StackPanel>
      <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
       <Button Content="停止预览" Click="OnStop" IsEnabled="{Binding CanStop}" Padding="14,10" Margin="0,0,8,0" />
       <Button Content="{Binding ConnectLabel}" Click="OnConnect" IsEnabled="{Binding CanConnect}" Style="{StaticResource PrimaryAction}" Padding="18,10" />
@@ -440,6 +442,7 @@
         <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10"><CheckBox x:Name="HideUidOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding HideUid}" AutomationProperties.Name="隐藏 UID"><StackPanel><TextBlock Text="隐藏 UID" FontWeight="SemiBold" /><TextBlock Text="用边缘渐隐的圆角矩形遮住游戏左下角的 UID" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
        </StackPanel>
        <StackPanel x:Name="SettingsPage" Visibility="{Binding IsSettingsPage, Converter={StaticResource BoolVisibility}}">
+        <ui:CloudGameSettingsCard x:Name="CloudGameSettings" />
         <TextBlock Text="游戏启动器" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
         <Grid Margin="0,0,0,20"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
          <Border Background="{DynamicResource TileBackground}" BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,9" Margin="0,0,8,0"><TextBox x:Name="GameExecutablePathBox" Text="{Binding GameExecutablePath, Mode=OneWay}" IsReadOnly="True" BorderThickness="0" Background="Transparent" Padding="0" FontSize="12" VerticalContentAlignment="Center" ToolTip="{Binding GameExecutablePath}" AutomationProperties.Name="游戏启动器路径" /></Border>

@@ -4,7 +4,7 @@ namespace AzurAssistant.Features.ExitGame;
 
 /// <summary>Runs only at the sequence tail; process and capture lifecycle are supplied by Composition.</summary>
 public sealed class ExitGameTask(Func<CancellationToken, Task> closeGame, int delaySeconds = 0,
-    bool closeAssistantAfterExitGame = false) : IGameTask
+    bool closeAssistantAfterExitGame = false, string? completedMessage = null) : IGameTask
 {
     public string Id => "exit-game";
     public string Name => "关闭游戏";
@@ -24,6 +24,6 @@ public sealed class ExitGameTask(Func<CancellationToken, Task> closeGame, int de
         token.ThrowIfCancellationRequested();
         using (await context.Execution.EnterActionAsync(token)) await closeGame(token);
         token.ThrowIfCancellationRequested();
-        return new(true, "关闭游戏完成：已确认 AzurPromilia.exe 关闭", RequestApplicationExit: closeAssistantAfterExitGame);
+        return new(true, completedMessage ?? "关闭游戏完成：已确认 AzurPromilia.exe 关闭", RequestApplicationExit: closeAssistantAfterExitGame);
     }
 }

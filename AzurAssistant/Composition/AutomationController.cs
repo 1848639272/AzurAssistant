@@ -21,10 +21,13 @@ public sealed class AutomationController(
     Func<NavigationTestRequest, Action<NavigationStatus>, IGameTask>? createNavigation = null,
     Func<RouteDefinition, Action<NavigationStatus>, IGameTask>? createRoute = null,
     Func<Action<NavigationStatus>, IRouteRecordingTask>? createRouteRecording = null,
-    IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null)
+    IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
+    Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
+    private string? ModeError(string kind) => validateStart?.Invoke(kind, Settings);
+
     private readonly object _completionGate = new();
     private bool _dailyCompletionPending;
     private Task<TaskResult>? _realtimeRun;
@@ -118,12 +121,14 @@ public sealed class AutomationController(
         _startError = null;
         if (SettingsError is { } error) return RejectStart(error);
         if (IsBusy) return RejectStart("已有功能正在运行或收尾，请等待完成。");
+        if (ModeError("daily") is { } modeError) return RejectStart(modeError);
         var snapshot = Settings;
         if (snapshot.CustomRoutes && snapshot.DailyRoutes.Count == 0) return RejectStart("请先为自定义路线添加至少一条已保存的路线。");
         var requiresGameInput = snapshot.CustomRoutes || snapshot.LaunchGame || snapshot.EnterGame || DailyFeatureOrder.Choices.Any(c => c.Selected(snapshot));
         if (!(requiresGameInput || snapshot.ExitGame))
         return RejectStart("请先在一条龙页面选择功能。");
-        if (snapshot.LaunchGame && (string.IsNullOrWhiteSpace(snapshot.GameExecutablePath)
+        // Cloud mode launches from the web page and needs no launcher path.
+        if (snapshot.LaunchGame && launchGameBudget is null && (string.IsNullOrWhiteSpace(snapshot.GameExecutablePath)
             || !Path.IsPathFullyQualified(snapshot.GameExecutablePath) || !File.Exists(snapshot.GameExecutablePath)
             || !string.Equals(Path.GetExtension(snapshot.GameExecutablePath), ".exe", StringComparison.OrdinalIgnoreCase)))
         return RejectStart("请先在设置中选择有效的游戏启动器（.exe）。");
@@ -132,6 +137,7 @@ public sealed class AutomationController(
             + TimeSpan.FromSeconds(snapshot.ExitGame ? snapshot.ExitGameDelaySeconds : 0);
         if (snapshot.CustomRoutes) timeout += TimeSpan.FromMinutes(180d * snapshot.DailyRoutes.Count);
         if (snapshot.EnterGame) timeout += StartJourneyTask.UpdateTimeout + StartJourneyTask.RestartTimeout;
+        if (snapshot.LaunchGame && launchGameBudget is { } launchBudget) timeout += launchBudget;
         _dailyCompletionPending = true;
         var started = Start(() => createDaily(snapshot), new TaskRunOptions(timeout,
             RequiresGameInput: requiresGameInput, ResponseTiming: response, RecoverForeground: requiresGameInput,
@@ -155,6 +161,7 @@ public sealed class AutomationController(
     private bool StartRealtimeCore()
     {
         if (IsBusy) { log.Write("已有功能正在运行或收尾，请等待完成。"); return false; }
+        if (ModeError("realtime") is { } modeError) { log.Write(modeError, LogLevel.Error); return false; }
         var snapshot = Settings;
         if (!snapshot.HasRealtimeSelection)
         { log.Write("请先在实时辅助页面选择功能。"); return false; }
@@ -189,6 +196,7 @@ public sealed class AutomationController(
         {
             if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
             if (createNavigation is null) return RejectStart("导航功能未装配。");
+            if (ModeError("navigation") is { } modeError) return RejectStart(modeError);
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在定位"));
             return Start(() => createNavigation(request, status => Volatile.Write(ref _navigationStatus, status)),
                 new TaskRunOptions(request.Mode == NavigationTestMode.Observe ? null
@@ -212,6 +220,7 @@ public sealed class AutomationController(
         {
             if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
             if (createRoute is null) return RejectStart("路线功能未装配。");
+            if (ModeError("route") is { } modeError) return RejectStart(modeError);
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在启动路线"));
             return Start(() => createRoute(route, status => Volatile.Write(ref _navigationStatus, status)),
                 new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, route.Points.Sum(p => p.TeleportId is null ? 3 : 5) + 1)), RecoverForeground: true,
@@ -229,6 +238,7 @@ public sealed class AutomationController(
         {
             if (IsRecording) return true;
             if (IsBusy || createRouteRecording is null) return RejectStart("当前无法开始路线录制。");
+            if (ModeError("recording") is { } modeError) return RejectStart(modeError);
             Volatile.Write(ref _navigationStatus, new(null, DateTimeOffset.Now, "正在定位"));
             var recording = createRouteRecording(status => Volatile.Write(ref _navigationStatus, status));
             if (!Start(() => recording, new TaskRunOptions(null, RecoverForeground: true,
