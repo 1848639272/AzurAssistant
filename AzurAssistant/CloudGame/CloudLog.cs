@@ -4,6 +4,7 @@ namespace AzurAssistant.CloudGame;
 internal static class CloudLog
 {
     public const string Prefix = "[云游戏] ";
+    public const string SelfTestPrefix = "[云游戏自检] ";
 
-    public static Action<string> WithPrefix(Action<string> log) => message => log(Prefix + message);
+    public static Action<string> WithPrefix(Action<string> log, string prefix = Prefix) => message => log(prefix + message);
 }

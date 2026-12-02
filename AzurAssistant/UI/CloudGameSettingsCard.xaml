@@ -18,7 +18,7 @@
    <CheckBox x:Name="Lock1080pOption" IsChecked="{Binding CloudLock1080p}" Foreground="{DynamicResource Ink}" Margin="0,0,0,12">
     <StackPanel>
      <TextBlock Text="任务运行时锁定 1080p 画面（推荐）" FontWeight="SemiBold" />
-     <TextBlock Text="任务运行期间，网页固定按 1920×1080 渲染再缩放显示，云游戏画面与识别基准一致；你自己玩时网页按实际大小显示，转视角灵敏度和 Edge 一样" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+     <TextBlock Text="任务和自检运行期间，网页固定按 1920×1080 渲染再缩放显示，云游戏画面与识别基准一致；你自己玩时网页按实际大小显示，转视角灵敏度和 Edge 一样" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
     </StackPanel>
    </CheckBox>
    <TextBlock Text="浏览器数据保存在助手自己的目录，不使用系统 Edge 的配置。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" />

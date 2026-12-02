@@ -16,8 +16,9 @@ public partial class MainWindow
 {
     private CapturePreviewService? _cloudPreview;
     private DispatcherTimer? _cloudInputTimer;
-    /// <summary>A 一条龙 task runs: manual input is blocked.</summary>
+    /// <summary>A 一条龙 task or the self-test runs: manual input is blocked.</summary>
     private bool _cloudBusy;
+    private bool _cloudSelfTestRunning;
     private bool _previewPausedForPlay;
     private DateTime _lastRefocusLog;
 
@@ -67,7 +68,7 @@ public partial class MainWindow
     private void UpdateCloudBusy()
     {
         if (_cloud is null) return;
-        var busy = ViewModel.IsAnyTaskRunning;
+        var busy = ViewModel.IsAnyTaskRunning || _cloudSelfTestRunning;
         var blocking = busy || _cloud.AutomationMode;
         if (_shield is not null && blocking != _shield.IsBlocking)
         {

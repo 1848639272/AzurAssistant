@@ -2,7 +2,8 @@
   "SchemaVersion": 1,
   "CloudGameUrl": "https://azurpromilia.manjuu.com/cloudgame",
   "TrustedOrigins": [
-    "https://azurpromilia.manjuu.com"
+    "https://azurpromilia.manjuu.com",
+    "https://azur-selftest.local"
   ],
   "GameElementIds": [ "WelinkGameVideo" ],
   "InputElementIds": [ "gamePlayLayer", "WelinkGameVideo" ],

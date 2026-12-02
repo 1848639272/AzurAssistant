@@ -21,7 +21,7 @@ public sealed partial class CloudGameHost
     /// page point (x, y) is sent as (x·scale, y·scale).</summary>
     internal double InputScale => _appliedScale > 0 ? _appliedScale : 1;
 
-    /// <summary>True while the page is actually shown as a scaled 1920×1080 page (tasks only).</summary>
+    /// <summary>True while the page is actually shown as a scaled 1920×1080 page (tasks and self-test only).</summary>
     public bool Is1080pApplied => _appliedScale > 0;
 
     /// <summary>Sends a mouse event at page CSS coordinates.</summary>
@@ -101,4 +101,10 @@ public sealed partial class CloudGameHost
     internal (string, string) MouseReleaseCall(double x, double y) => ("Input.dispatchMouseEvent", JsonSerializer.Serialize(new
     { type = "mouseReleased", x = x * InputScale, y = y * InputScale, button = "left", buttons = 0, clickCount = 1, pointerType = "mouse" }));
     internal static (string, string) KeyUpCall(CloudKey key) => ("Input.dispatchKeyEvent", KeyJson("keyUp", key, false));
+
+    internal Task PostToPageAsync(object message) => OnUi(() =>
+    {
+        _core?.PostWebMessageAsJson(JsonSerializer.Serialize(message));
+        return Task.FromResult(0);
+    });
 }

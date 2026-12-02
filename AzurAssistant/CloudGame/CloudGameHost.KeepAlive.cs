@@ -19,7 +19,7 @@ public sealed partial class CloudGameHost
 
     private async Task KeepAliveTickAsync()
     {
-        if (_keepAliveBusy || _core is null || !AutomationMode || !IsStreaming || IsHostMinimized) return;
+        if (_keepAliveBusy || _core is null || !AutomationMode || IsSelfTestActive || !IsStreaming || IsHostMinimized) return;
         var last = LastAssistantInput;
         if (last is { } at && DateTimeOffset.Now - at < KeepAliveAfter) return;
         if (Viewport is null) return;

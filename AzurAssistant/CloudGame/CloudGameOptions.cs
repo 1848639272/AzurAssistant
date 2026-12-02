@@ -8,6 +8,8 @@ public static class CloudGameOptions
 {
     public const int ReferenceWidth = 1920;
     public const int ReferenceHeight = 1080;
+    public const string SelfTestHost = "azur-selftest.local";
+    public static string SelfTestUrl => $"https://{SelfTestHost}/selftest.html";
 
     /// <summary>Keeps Chromium painting, decoding and running timers while the assistant window is covered by other windows.</summary>
     public const string BrowserArguments =

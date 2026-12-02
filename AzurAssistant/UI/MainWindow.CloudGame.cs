@@ -13,6 +13,7 @@ namespace AzurAssistant.UI;
 public partial class MainWindow
 {
     private CloudGameHost? _cloud;
+    private string? _cloudLogDirectory;
     private Action<string>? _cloudLog;
     internal bool IsCloudMode => _cloud is not null;
 
@@ -21,6 +22,7 @@ public partial class MainWindow
         ViewModel.RunningGameMode = host is null ? GameModes.Local : GameModes.Cloud;
         if (host is null) return;
         _cloud = host;
+        _cloudLogDirectory = logDirectory;
         _cloudLog = log;
 
         // A permanent 16:9 panel on the right; about 1600×860 on a 1080p work area.
@@ -59,16 +61,41 @@ public partial class MainWindow
         var version = "v" + new AssistantRelease().ProductVersion;
         LogCloud($"本次运行：{version}，构建 {(build > 0 ? build.ToString() : "开发版")}；程序目录 {AppContext.BaseDirectory}；日志目录 {logDirectory}");
         CloudGamePanel.SetBuildInfo(version + " · " + (build > 0 ? $"构建 {build}" : "开发版"), logDirectory);
+        CleanCloudLogs(logDirectory, LogCloud);
         // Log a fatal error before the process closes as usual; otherwise it ends without a trace.
         AppDomain.CurrentDomain.UnhandledException += (_, e) => LogCloud($"程序出现未处理的错误，即将关闭：{e.ExceptionObject}");
         Dispatcher.UnhandledException += (_, e) => LogCloud($"界面线程出现未处理的错误：{e.Exception}");
-        CloudGamePanel.Attach(host, ViewModel.CloudLock1080p, ViewModel.CloudGameMutedSetting, ViewModel.SaveCloudMuted);
+        CloudGamePanel.Attach(host, ViewModel.CloudLock1080p, ViewModel.CloudGameMutedSetting, ViewModel.SaveCloudMuted,
+            RunCloudDiagnosticAsync, RunCloudSelfTestAsync);
         ViewModel.CloudLock1080pChanged += value => _ = host.SetLock1080pAsync(value);
         InitializeCloudShield();
         InitializeCloudInput(host, preview);
+        Loaded += (_, _) => RunRequestedCloudSelfTest();
     }
 
     internal void RestartForModeChange() => ViewModel.RestartElevated();
+
+    /// <summary>Applies the log store's 7-day retention to logs/cloud, removing only our own file names.</summary>
+    private static void CleanCloudLogs(string logDirectory, Action<string> log)
+    {
+        var directory = Path.Combine(logDirectory, "cloud");
+        if (!Directory.Exists(directory)) return;
+        var oldest = DateTime.Now.Date.AddDays(-6);
+        var removed = 0;
+        foreach (var pattern in new[] { "cloud-diagnostic-*" })
+            foreach (var path in Directory.EnumerateFiles(directory, pattern, SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    var info = new FileInfo(path);
+                    if (info.LastWriteTime >= oldest || (info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    info.Delete();
+                    removed++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        if (removed > 0) log($"已清理 logs\\cloud 中 7 天前的识别诊断文件 {removed} 个");
+    }
 
     private static long ReadBuildNumber()
     {
@@ -119,6 +146,72 @@ public partial class MainWindow
     /// <summary>The window's own cloud log lines; <see cref="_cloudLog"/> stays plain for the classes it is passed to.</summary>
     private void LogCloud(string message) => _cloudLog?.Invoke(CloudLog.Prefix + message);
 
+    private async Task RunCloudDiagnosticAsync()
+    {
+        if (_cloud is null || _cloudLogDirectory is null || _cloudLog is null) return;
+        try { await CloudRecognitionReport.RunAsync(_cloud, _cloudLogDirectory, _cloudLog, CancellationToken.None); }
+        catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or IOException or UnauthorizedAccessException)
+        { ShowCloudMessage("识别诊断失败：" + ex.Message); }
+    }
+
+    private async Task RunCloudSelfTestAsync()
+    {
+        if (_cloud is null || _cloudLog is null) return;
+        if (ViewModel.IsAnyTaskRunning) { ShowCloudMessage("请先停止正在运行的任务，再运行自检。"); return; }
+        if (_cloud.IsStreaming && MessageBox.Show(this, "自检会离开云游戏页面，正在进行的云游戏会断开。确定继续吗？", "运行自检",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var summary = await RunCloudSelfTestCoreAsync();
+        MessageBox.Show(this, summary.Replace(" / ", "\n"), "云游戏自检结果", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private async Task<string> RunCloudSelfTestCoreAsync()
+    {
+        await ViewModel.StopAsync();
+        var test = new CloudSelfTest(_cloud!, _cloudLog!, IsCloudPanelCovered, text => Dispatcher.Invoke(() => CloudGamePanel.ShowPrompt(text)),
+            new CloudSelfTestLayout(() => Dispatcher.Invoke(() => IsCloudShieldBlocking)));
+        _cloudSelfTestRunning = true;
+        try { return await test.RunAsync(CancellationToken.None); }
+        finally { _cloudSelfTestRunning = false; }
+    }
+
+    /// <summary>
+    /// When <c>cloud-selftest.request</c> exists at start-up, runs the self-test, writes <c>cloud-selftest.result.txt</c>
+    /// and closes the assistant.
+    /// </summary>
+    private async void RunRequestedCloudSelfTest()
+    {
+        var request = Path.Combine(Composition.Bootstrapper.DataRoot(), "cloud-selftest.request");
+        if (_cloud is null || !File.Exists(request)) return;
+        try { File.Delete(request); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+        var result = Path.ChangeExtension(request, ".result.txt");
+        string summary;
+        try
+        {
+            var watch = Stopwatch.StartNew();
+            while ((!_cloud.IsInitialized || _cloud.Status.Stage == CloudPageStage.NotReady) && watch.Elapsed < TimeSpan.FromSeconds(60))
+                await Task.Delay(500);
+            await Task.Delay(3000);
+            LogCloud("收到自检请求文件，自动运行自检");
+            summary = await RunCloudSelfTestCoreAsync();
+        }
+        catch (Exception ex) { summary = "自动自检出错：" + ex; }
+        try { await File.WriteAllTextAsync(result, summary.Replace(" / ", Environment.NewLine)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        Close();
+    }
+
+    /// <summary>True when another program's window lies over the centre of the game panel (the shield is ours).</summary>
+    private bool IsCloudPanelCovered()
+    {
+        return Dispatcher.Invoke(() =>
+        {
+            if (!IsVisible || WindowState == WindowState.Minimized) return false;
+            var center = CloudGamePanel.ViewCenterOnScreen();
+            var hit = WindowFromPoint(new NativePoint { X = (int)center.X, Y = (int)center.Y });
+            return hit != 0 && CloudNative.GetAncestor(hit, CloudNative.GaRootOwner) != new WindowInteropHelper(this).Handle;
+        });
+    }
+
     internal void FlashForAttention()
     {
         var info = new CloudNative.FlashInfo
@@ -127,4 +220,7 @@ public partial class MainWindow
         };
         CloudNative.FlashWindowEx(ref info);
     }
+
+    [StructLayout(LayoutKind.Sequential)] private struct NativePoint { public int X, Y; }
+    [DllImport("user32.dll")] private static extern nint WindowFromPoint(NativePoint point);
 }

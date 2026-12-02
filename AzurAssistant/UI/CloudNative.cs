@@ -5,6 +5,7 @@ namespace AzurAssistant.UI;
 /// <summary>Windows API used by the cloud game window (input shield, keyboard focus, taskbar flash).</summary>
 internal static class CloudNative
 {
+    public const int GaRootOwner = 3;
     public const uint SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
     public const int GwlExStyle = -20;
     public const int WsExTransparent = 0x20, WsExToolWindow = 0x80, WsExNoActivate = 0x08000000;
@@ -33,6 +34,7 @@ internal static class CloudNative
     }
 
     [DllImport("user32.dll")] public static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] public static extern nint GetAncestor(nint window, uint flags);
     [DllImport("user32.dll")] public static extern bool FlashWindowEx(ref FlashInfo info);
     [DllImport("user32.dll")] public static extern int GetWindowLong(nint window, int index);
     [DllImport("user32.dll")] public static extern int SetWindowLong(nint window, int index, int value);

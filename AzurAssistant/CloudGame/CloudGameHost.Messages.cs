@@ -41,6 +41,7 @@ public sealed partial class CloudGameHost
                 if (!stale) OnState(message);
                 break;
             case "frame": OnFrame(message); break;
+            case "selftest-event": SelfTestEvent?.Invoke(message); break;
             case "lock": OnLockMessage(message); break;
             case "pagefocus":
                 if (!AutomationMode && Status.Stage == CloudPageStage.Streaming && message.TryGetProperty("focused", out var focused))
@@ -107,6 +108,7 @@ public sealed partial class CloudGameHost
 
     private void OnPerf(JsonElement m)
     {
+        if (IsSelfTestActive) return;
         var video = Number(m, "videoFps");
         var dropped = Number(m, "dropped");
         var longTasks = Number(m, "longTasks");
@@ -216,14 +218,14 @@ public sealed partial class CloudGameHost
             {
                 // Only a new game element (a new stream) without disconnect text recovers; a frozen old element does not.
                 if (game is not null && game.Uid != _fatalUid && fatal.Length == 0 && disconnected.Length == 0
-                    && now - _fatalAt > TimeSpan.FromSeconds(5))
+                    && now - _fatalAt > TimeSpan.FromSeconds(5) && !IsSelfTestActive)
                 {
                     _log($"画面已恢复（{_fatal} 之后），可以重新运行任务");
                     _fatal = null;
                 }
                 // Back on a clean page (start page, login, queue) with no game and no failure text: the old stream is
                 // gone and tasks are refused as "not in game" anyway, so stop reporting the old failure.
-                else if (game is null && fatal.Length == 0 && disconnected.Length == 0 && transient.Length == 0)
+                else if (game is null && fatal.Length == 0 && disconnected.Length == 0 && transient.Length == 0 && !IsSelfTestActive)
                 {
                     _cleanNotInGameSince ??= now;
                     if (now - _cleanNotInGameSince.Value > CleanPageGrace && now - _fatalAt > CleanPageGrace)
@@ -245,7 +247,7 @@ public sealed partial class CloudGameHost
             if (stage == CloudPageStage.NotInGame) _viewport = null;
         }
         if (viewportLog is not null) _log(viewportLog);
-        if (_wasStreaming && game is null && _gameMissingSince is { } since && now - since > GameMissingGrace && FatalReason is null)
+        if (_wasStreaming && game is null && !IsSelfTestActive && _gameMissingSince is { } since && now - since > GameMissingGrace && FatalReason is null)
             RaiseFatal("云游戏画面已消失（串流可能已结束、页面被刷新或被踢下线）");
         if (visibility != _lastVisibility)
         {

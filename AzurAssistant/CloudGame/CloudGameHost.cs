@@ -100,18 +100,20 @@ public sealed partial class CloudGameHost : IDisposable
     public nint SurfaceHandle { get; private set; }
     public bool IsInitialized => _core is not null;
     public bool IsHostMinimized { get; internal set; }
+    internal bool IsSelfTestActive { get; set; }
     public string CaptureMethod => _useScreenshot ? "CDP 截图（备用）" : "页面内读取";
     public DateTimeOffset? LastAssistantInput { get; private set; }
     public event Action? StatusChanged;
     public event Action<string>? FatalRaised;
-    /// <summary>Raised on the UI thread when automatic mode (tasks) starts or ends.</summary>
+    internal event Action<JsonElement>? SelfTestEvent;
+    /// <summary>Raised on the UI thread when automatic mode (tasks, self-test) starts or ends.</summary>
     internal event Action<bool>? AutomationModeChanged;
     /// <summary>Raised on the UI thread when the page reports a pointer lock change (true = locked).</summary>
     internal event Action<bool>? PointerLockChanged;
     /// <summary>Extra state of the assistant window (foreground, keyboard focus) appended to pointer-lock diagnostics.</summary>
     internal Func<string>? DiagnosticContext { get; set; }
 
-    /// <summary>True while a task drives the page: focus emulation is on and manual input is blocked.</summary>
+    /// <summary>True while a task or the self-test drives the page: focus emulation is on and manual input is blocked.</summary>
     public bool AutomationMode => ControlMode == CloudControlMode.Automation;
     public bool PointerLocked { get { lock (_gate) return _pointerLocked; } }
 
@@ -176,6 +178,8 @@ public sealed partial class CloudGameHost : IDisposable
             // The cloud page has no use for the browser's own right-click menu (reload, save as, inspect…).
             settings.AreDefaultContextMenusEnabled = false;
             _core.IsMuted = muted;
+            _core.SetVirtualHostNameToFolderMapping(CloudGameOptions.SelfTestHost, CloudGameOptions.AssetDirectory,
+                CoreWebView2HostResourceAccessKind.Deny);
             await _core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(Path.Combine(CloudGameOptions.AssetDirectory, "bridge.js")));
             InitializeKeepAlive();
             _core.WebMessageReceived += OnWebMessage;
@@ -218,13 +222,13 @@ public sealed partial class CloudGameHost : IDisposable
         {
             // The mouse "back" side button (or Alt+Left) would leave the game page and end the stream. Only the
             // assistant itself may navigate away while a game picture is shown.
-            if (e.NavigationKind == CoreWebView2NavigationKind.BackOrForward && !_hostNavigation && _wasStreaming)
+            if (e.NavigationKind == CoreWebView2NavigationKind.BackOrForward && !_hostNavigation && (_wasStreaming || IsSelfTestActive))
             {
                 e.Cancel = true;
                 _log($"已拦截网页的后退/前进跳转（例如鼠标侧键），避免串流被意外结束：{e.Uri}");
                 return;
             }
-            endedStream = _wasStreaming && !_hostNavigation;
+            endedStream = _wasStreaming && !_hostNavigation && !IsSelfTestActive;
             _wasStreaming = false;
             _gameMissingSince = null;
             _viewport = null;
@@ -243,6 +247,7 @@ public sealed partial class CloudGameHost : IDisposable
         lock (_gate) { _awaitingHello = false; _pointerLocked = false; }
         EndHostNavigation();
         var url = _core?.Source ?? "";
+        _loadedUrl = e.IsSuccess ? url : null;
         _log(e.IsSuccess ? $"页面加载完成：{url}" : $"页面加载失败（{e.WebErrorStatus}）：{url}");
         _appliedFocusEmulation = null;
         await ApplyEmulationAsync();
@@ -265,8 +270,14 @@ public sealed partial class CloudGameHost : IDisposable
             if (_status.Stage != CloudPageStage.NotReady) _status = _status with { Stage = CloudPageStage.Ended, Description = "已结束：" + reason };
         }
         var idle = LastAssistantInput is { } last ? $"；距离助手最后一次操作 {(DateTimeOffset.Now - last).TotalMinutes:0.0} 分钟（如期间你没有手动操作，可据此估算挂机踢出时长）" : "";
-        _log($"状态：{reason}{idle}");
+        _log($"状态：{reason}{(IsSelfTestActive ? "（自检模拟）" : "")}{idle}");
         FatalRaised?.Invoke(reason);
+        StatusChanged?.Invoke();
+    }
+
+    internal void ClearFatal()
+    {
+        lock (_gate) _fatal = null;
         StatusChanged?.Invoke();
     }
 
@@ -291,6 +302,9 @@ public sealed partial class CloudGameHost : IDisposable
     internal void NoteInput() => LastAssistantInput = DateTimeOffset.Now;
 
     internal void Log(string message) => _log(message);
+
+    /// <summary>Stream size of the last captured frame (frames themselves always report 1920×1080).</summary>
+    internal (int Width, int Height)? LastCaptureSize { get; set; }
 
     private Task<T> OnUi<T>(Func<Task<T>> action)
     {

@@ -8,7 +8,8 @@ namespace AzurAssistant.CloudGame;
 /// <summary>Frames of the cloud game element in the 1920×1080 reference space. The window handle is the WebView2 host
 /// window and the process id the assistant's own, so the frame/input identity checks keep working.</summary>
 /// <remarks>The stream size follows the page size and drops on a poor network, so frames always report the reference
-/// size as native size: a stream change must make tasks observe again, never look like a different game window.</remarks>
+/// size as native size: a stream change must make tasks observe again, never look like a different game window. The
+/// real stream size is kept in <see cref="CloudGameHost.LastCaptureSize"/>.</remarks>
 internal sealed class CloudFrameSource(CloudGameHost host) : IFrameSource
 {
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(10);
@@ -100,6 +101,7 @@ internal sealed class CloudFrameSource(CloudGameHost host) : IFrameSource
         else ForceOpaque(bgra);
         var normalized = width != CloudGameOptions.ReferenceWidth || height != CloudGameOptions.ReferenceHeight;
         var pixels = normalized ? FrameNormalizer.ToReference(bgra, width, height) : bgra;
+        host.LastCaptureSize = (width, height);
         var timestamp = capture.Timestamp > _lastTimestamp ? capture.Timestamp : _lastTimestamp + TimeSpan.FromTicks(1);
         _lastTimestamp = timestamp;
         var now = TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);

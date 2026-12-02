@@ -16,7 +16,7 @@ namespace AzurAssistant.CloudGame;
 public enum CloudControlMode
 {
     Manual,
-    /// <summary>A task drives the page: manual input is blocked, focus emulation is on.</summary>
+    /// <summary>A task or the self-test drives the page: manual input is blocked, focus emulation is on.</summary>
     Automation
 }
 
@@ -109,13 +109,14 @@ public sealed partial class CloudGameHost
     /// <summary>The mode of the next run, set by CloudGameComposition.ValidateStart, which every upstream start passes through.</summary>
     internal CloudControlMode NextRunMode { get; set; } = CloudControlMode.Automation;
 
-    /// <summary>Enters the mode of the starting run (task preparation, resume after pause).</summary>
+    /// <summary>Enters the mode of the starting run (task preparation, resume after pause). The self-test keeps its own.</summary>
     internal async Task EnterRunModeAsync()
     {
+        if (IsSelfTestActive) { if (!AutomationMode) await SetControlModeAsync(CloudControlMode.Automation); return; }
         if (ControlMode != NextRunMode) await SetControlModeAsync(NextRunMode);
     }
 
-    /// <summary>Tasks switch this on before sending input; the window switches it off once nothing runs.</summary>
+    /// <summary>Tasks and the self-test switch this on before sending input; the window switches it off once nothing runs.</summary>
     internal Task SetAutomationModeAsync(bool on) => SetControlModeAsync(on ? CloudControlMode.Automation : CloudControlMode.Manual);
 
     /// <summary>Switches between manual play and automatic mode (manual input blocked, focus emulation on).</summary>
@@ -128,7 +129,7 @@ public sealed partial class CloudGameHost
         if (mode == CloudControlMode.Automation) _automationLockNoted = false;
         _log(mode switch
         {
-            CloudControlMode.Automation => "自动模式：开始（任务正在操作游戏，已暂时屏蔽手动操作）",
+            CloudControlMode.Automation => "自动模式：开始（任务或自检正在操作游戏，已暂时屏蔽手动操作）",
             _ => "自动模式：结束（可以继续手动游玩）"
         });
         if (previous == CloudControlMode.Automation || mode == CloudControlMode.Automation)
@@ -197,11 +198,18 @@ public sealed partial class CloudGameHost
 
     public void SetMuted(bool muted) { if (_core is not null) _core.IsMuted = muted; }
 
+    public Task NavigateCloudAsync() => OnUi(async () => { _loadedUrl = null; await BeginHostNavigationAsync(); _core?.Navigate(_rules.CloudGameUrl); return 0; });
+    internal Task NavigateSelfTestAsync(string query = "") => OnUi(async () => { _loadedUrl = null; await BeginHostNavigationAsync(); _core?.Navigate(CloudGameOptions.SelfTestUrl + query); return 0; });
+
+    /// <summary>The address of the last completed navigation; null from the moment the assistant starts one. Until
+    /// NavigationStarting the old page still reports its stream, so stream state alone could accept the old page.</summary>
+    internal string? LoadedUrl => _loadedUrl;
+    private volatile string? _loadedUrl;
     public Task ReloadAsync() => OnUi(async () => { await BeginHostNavigationAsync(); _core?.Reload(); return 0; });
 
-    /// <summary>Navigations the assistant starts must not show the browser's 「离开此网站？」 dialog: the page's leave
-    /// prompt is switched off, and while the navigation runs a leave question is answered with "leave"; other dialogs are
-    /// not shown.</summary>
+    /// <summary>Navigations the assistant starts must not show the browser's 「离开此网站？」 dialog, which would block the
+    /// forced end of a frozen game. The page's leave prompt is switched off, and while the navigation runs a leave question
+    /// is answered with "leave"; other dialogs are not shown.</summary>
     private async Task BeginHostNavigationAsync()
     {
         _hostNavigation = true;

@@ -14,7 +14,10 @@ public partial class CloudGamePanel : UserControl
     private readonly DispatcherTimer _timer;
     private CloudGameHost? _host;
     private Action<bool>? _saveMuted;
+    private Func<Task>? _runDiagnostic;
+    private Func<Task>? _runSelfTest;
     private Window? _window;
+    private bool _busy;
     private bool _errorShown;
 
     public CloudGamePanel()
@@ -27,13 +30,16 @@ public partial class CloudGamePanel : UserControl
 
     private static Brush Freeze(Brush brush) { brush.Freeze(); return brush; }
 
-    internal void Attach(CloudGameHost host, bool lock1080p, bool muted, Action<bool> saveMuted)
+    internal void Attach(CloudGameHost host, bool lock1080p, bool muted, Action<bool> saveMuted, Func<Task> runDiagnostic, Func<Task> runSelfTest)
     {
         _host = host;
         _saveMuted = saveMuted;
+        _runDiagnostic = runDiagnostic;
+        _runSelfTest = runSelfTest;
         MuteButton.IsChecked = muted;
         host.FatalRaised += reason => Dispatcher.BeginInvoke(() =>
         {
+            if (host.IsSelfTestActive) return;
             ShowBanner($"云游戏已断开：{reason}。正在运行的任务会停止。请在下方页面处理后重新进入游戏。", error: true);
             if (Window.GetWindow(this) is MainWindow main) main.FlashForAttention();
         });
@@ -103,6 +109,12 @@ public partial class CloudGamePanel : UserControl
         _errorShown = error;
     }
 
+    internal void ShowPrompt(string? text)
+    {
+        if (text is null) { if (!_errorShown) HideBanner(); return; }
+        if (!_errorShown) ShowBanner(text, error: false);
+    }
+
     private void HideBanner()
     {
         Banner.Visibility = Visibility.Collapsed;
@@ -135,6 +147,25 @@ public partial class CloudGamePanel : UserControl
         _host?.SetMuted(muted);
         _saveMuted?.Invoke(muted);
     }
+
+    private async void OnDiagnostic(object sender, RoutedEventArgs e) => await RunExclusiveAsync(_runDiagnostic);
+    private async void OnSelfTest(object sender, RoutedEventArgs e) => await RunExclusiveAsync(_runSelfTest);
+
+    private async Task RunExclusiveAsync(Func<Task>? action)
+    {
+        if (_busy || action is null) return;
+        _busy = true;
+        DiagnosticButton.IsEnabled = SelfTestButton.IsEnabled = ReloadButton.IsEnabled = false;
+        try { await action(); }
+        finally
+        {
+            _busy = false;
+            DiagnosticButton.IsEnabled = SelfTestButton.IsEnabled = ReloadButton.IsEnabled = true;
+        }
+    }
+
+    /// <summary>The panel centre in screen pixels, used to detect that another window covers the game.</summary>
+    internal Point ViewCenterOnScreen() => View.PointToScreen(new Point(View.ActualWidth / 2, View.ActualHeight / 2));
 }
 
 /// <summary>Arranges its child at the largest centred 16:9 rectangle.</summary>
