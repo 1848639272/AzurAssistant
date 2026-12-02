@@ -152,6 +152,8 @@ flowchart LR
 | 没有豪华版的账号，通行证上「解锁豪华版游记」认不出（按钮半透明） | `DeluxeLockedButton`：奖励页、任务页各一张模板，只用来判断「没有可领取」，任务从不点它 | 原模板 0.39–0.48（门槛 0.80），新模板 0.99–1.00 |
 | 离开任何副本都有超过 25 秒的加载画面 | `LongDungeonExit`：第一次等待用加载时限；作者只对往厄残影这样做 | 日常委托离开副本时超时 |
 | 孵化桩蛋上的「孵化中 / 排队 / 可收取」小角标略糊 | `HatcheryBadgeThreshold` = 0.75（作者 0.85） | 孵化中 0.840；没有角标的蛋最高 0.42 |
+| 点「开始旅程」后云游戏的加载画面可能超过作者的 60 秒 | `EnterGameTimeout` = 3 分钟：`FeatureCatalog` 云模式时把它作为 `StartJourneyTask` 的 `entryTimeout`（上限，不是固定等待；低性能模式照样放大） | 实测一次「进入游戏」60 秒超时；同一天另两次 32、55 秒 |
+| 危机讨伐列表的名字丢字（「顺路帮个忙」连续读成「顺路帮个」），作者要求全名相等，于是判「未找到」 | `CrisisNameReread`：一行读得有把握、但读出的名字不是任何难度的危机名称时，照作者处理低把握字的做法把这一行放大 2 倍重读，重读出名单里的名字才采用，否则保持原结果；不按「前几个字相同」算。找不到副本时把当时的列表画面存进 `logs/cloud/crisis-list-*.png`（`SaveDiagnosticFrame`），日志写明位置 | 实测一次（当时没存列表画面）；离线重放里名单内的名字结果不变 |
 
 模板得分在云画面上普遍是 0.94–1.00，大部分识别不需要修正；受影响的是小字 OCR、细描边和半透明按钮。
 
@@ -161,9 +163,9 @@ flowchart LR
 |---|---|---|
 | `Composition/Bootstrapper.cs` | 云模式用网页版的关闭游戏、进入游戏重连、启动游戏；把 `CloudTolerances` 交给 `FeatureCatalog` | `cloudDaily` 为 `null`，传原来的函数 |
 | `Composition/AutomationController.cs` | 可选参数 `launchGameBudget`：有值时不检查启动器路径，并加到总时限里 | 不传，原样 |
-| `Composition/FeatureCatalog.cs` | 可选参数 `exitGameMessage`、`cloudTolerances`，转交给下面的识别器和任务 | 不传，原样 |
+| `Composition/FeatureCatalog.cs` | 可选参数 `exitGameMessage`、`cloudTolerances`，转交给下面的识别器和任务；`EnterGameTimeout` | 不传，原样（进入游戏仍 60 秒） |
 | `Features/BattlePass/BattlePassRecognizer.cs`（+ `recognition.json` 两个条目、两张图） | `DeluxeLockedButton` | 参数为空；本地代码不查这两个条目 |
-| `Features/Commissions/CommissionRecognizer.cs`、`CommissionTask.cs` | `WideAutoKeyRetry`、`LongDungeonExit` | 参数为空，原样 |
+| `Features/Commissions/CommissionRecognizer.cs`、`CommissionTask.cs` | `WideAutoKeyRetry`、`LongDungeonExit`、`CrisisNameReread`、找不到危机副本时保存列表画面 | 参数为空，原样 |
 | `Features/HomeCenter/HatcheryRecognizer.cs` | `HatcheryBadgeThreshold` | 参数为空，原样 |
 | `Features/ExitGame/ExitGameTask.cs` | 完成文字可替换 | 不传，原文字 |
 | `Runtime/AssistantSettings.cs` | `CloudMinFreeMinutes` 等字段 | 不读取 |
@@ -246,6 +248,7 @@ $T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineR
 - 任务运行中直接关掉助手，云游戏不会自动结束，会继续消耗时长。
 - 依赖官方网页的元素 id 和提示文字；网页改版时要更新 `page-rules.json`。
 - 免费时长只在启动前检查一次；运行中途用完由网页结束会话。遇到登录、验证、时长不足时启动器停止，不尝试处理。
+- 「进入游戏」等 3 分钟、危机讨伐名字重读和保存列表画面，是针对实测各一次的失败加的，尚未在真实运行中触发。
 - 全屏是无边框铺满；Win 键、Alt+Tab 不交给游戏。
 
 ## 关键实测数据
