@@ -66,6 +66,7 @@ internal sealed partial class CloudSelfTest
         public int Releases;
         public Task ActivateAsync(CancellationToken token) => inner.ActivateAsync(token);
         public Task ClickAsync(FrameSnapshot observation, ClientPoint point, CancellationToken token) => inner.ClickAsync(observation, point, token);
+        public Task ScrollAsync(FrameSnapshot frame, int notches, CancellationToken token) => inner.ScrollAsync(frame, notches, token);
         public void ReleaseAll() { Interlocked.Increment(ref Releases); inner.ReleaseAll(); }
     }
 

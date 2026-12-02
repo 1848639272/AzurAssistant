@@ -31,6 +31,30 @@ internal sealed partial class CloudSelfTest
         return failures.Count == 0 ? $"点击坐标 PASS（最大误差 {worst:0.#}px，{basis}）" : $"点击坐标 FAIL（{string.Join("，", failures.Distinct())}；{basis}）";
     }
 
+    /// <summary>Wheel (route pickup switches interaction rows): one event per notch, +1 notch = away from the user = DOM
+    /// deltaY below 0, landing on the game's input layer; anything but one notch is refused like the local backend.</summary>
+    private async Task<string> WheelAsync(CloudFrameSource source, CloudGameInput input, CancellationToken token)
+    {
+        var failures = new List<string>();
+        var deltas = new List<string>();
+        foreach (var notches in new[] { 1, -1, 1 })
+        {
+            var frame = await source.ReadAsync(token);
+            Drain();
+            await input.ScrollAsync(frame, notches, token);
+            if (await NextEventAsync("wheel", TimeSpan.FromSeconds(2), token) is not { } wheel) { failures.Add($"{notches:+0;-0} 格未收到"); continue; }
+            var dy = wheel.GetProperty("dy").GetDouble();
+            deltas.Add(dy.ToString("0.#", CultureInfo.InvariantCulture));
+            if (Math.Sign(dy) != -notches) failures.Add($"{notches:+0;-0} 格方向反了（deltaY {dy:0.#}）");
+            if (!(wheel.TryGetProperty("trusted", out var t) && t.ValueKind == JsonValueKind.True)) failures.Add("事件不是可信事件");
+            if (await NextEventAsync("wheel", TimeSpan.FromMilliseconds(300), token) is not null) failures.Add($"{notches:+0;-0} 格收到不止一个事件");
+        }
+        try { await input.ScrollAsync(await source.ReadAsync(token), 2, token); failures.Add("一次 2 格没被拒绝"); }
+        catch (ArgumentOutOfRangeException) { }
+        var basis = $"deltaY [{string.Join(",", deltas)}]";
+        return failures.Count == 0 ? $"滚轮 PASS（+1 格向上、-1 格向下，{basis}）" : $"滚轮 FAIL（{string.Join("，", failures.Distinct())}；{basis}）";
+    }
+
     private async Task<string> KeysAsync(CloudFrameSource source, CloudGameInput input, CancellationToken token)
     {
         var failures = new List<string>();

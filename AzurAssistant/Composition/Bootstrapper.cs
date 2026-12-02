@@ -19,7 +19,7 @@ public static class Bootstrapper
         bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true)
     {
         var log = startupLog ?? new DailyLogStore(Path.Combine(DataRoot(), "logs"));
-        log.Write("蔚蓝助手 v1.0.0_rc4_20261130 已就绪");
+        log.Write("蔚蓝助手 v1.0.0_rc5_20261202 已就绪");
         var settings = new SettingsStore(settingsPath ?? Path.Combine(DataRoot(), "settings.json"),
             preferences => PickupAllowlistCatalog.Default.Normalize(preferences));
         // The game mode is fixed at start-up; the local client path is unchanged.
@@ -64,13 +64,17 @@ public static class Bootstrapper
             exitGameMessage: cloudDaily is null ? null : CloudGameCloser.DoneMessage,
             cloudTolerances: cloudDaily?.Tolerances);
         var runner = new TaskRunner(preview, input, log, frameInterruption: new FrameInterruptionPolicy(
-            features.IsSpecialDungeonNoticeVisible, TimeSpan.FromSeconds(15), "检测到特殊副本提醒，至少等待 15 秒，确认横幅消失后继续"));
+            features.IsSpecialDungeonNoticeVisible, TimeSpan.FromSeconds(10), "特殊副本提醒挡住当前目标，10 秒后复查")
+            { Locate = features.LocateSpecialDungeonNotice });
         MainWindow? window = null;
         var commandLineExit = exitAfterDaily && runDailyFromCommandLine && enableStartupActions;
         Func<AssistantSettings, IGameTask> createDaily = snapshot => snapshot.CustomRoutes || snapshot.EnterGame || DailyFeatureOrder.Choices.Any(choice => choice.Selected(snapshot))
                 ? features.WithExtraRewards(features.CreateDaily(snapshot), snapshot, daily: true) : features.CreateDaily(snapshot);
-        Func<Features.Routes.RouteDefinition, bool, Action<Game.Navigation.NavigationStatus>, IGameTask> createRoute =
-            (route, pickup, report) => pickup ? features.WithExtraRewards(features.CreateRoute(route, true, report)) : features.CreateRoute(route, false, report);
+        Func<Features.Routes.RouteDefinition, Action<Game.Navigation.NavigationStatus>, IGameTask> createRoute = (route, report) =>
+        {
+            var task = features.CreateRoute(route, report);
+            return route.AutoPickup == true ? features.WithExtraRewards(task) : task;
+        };
         var automation = new AutomationController(preview, runner, settings, log,
             // Cloud mode wraps runs in a supervisor that pauses on network trouble and stops after a disconnect.
             cloudDaily is null ? createDaily : snapshot => cloudDaily.SuperviseDaily(createDaily(snapshot)),
@@ -83,7 +87,7 @@ public static class Bootstrapper
             }, enableStartupActions: enableStartupActions,
             commissionSettings: commissionSettings, weeklyProgress: weekly,
             createNavigation: cloudDaily is null ? features.CreateNavigation : (request, report) => cloudDaily.SuperviseNavigation(features.CreateNavigation(request, report)),
-            createRoute: cloudDaily is null ? createRoute : (route, pickup, report) => cloudDaily.SuperviseRoute(createRoute(route, pickup, report)),
+            createRoute: cloudDaily is null ? createRoute : (route, report) => cloudDaily.SuperviseRoute(createRoute(route, report)),
             createRouteRecording: cloudDaily is null ? features.CreateRouteRecording : report => cloudDaily.CreateRouteRecording(() => features.CreateRouteRecording(report)),
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>

@@ -116,7 +116,9 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
             { Diagnostic = string.Join(",", diagnostic) };
         async Task<IReadOnlyList<TextRegion>> Text(string id, int scale = 2, PixelRegion? region = null, bool keepLowConfidence = false)
         {
-            var text = await ocr.ReadAsync(frame, token, region ?? layout.Regions[id], scale);
+            var area = region ?? layout.Regions[id];
+            if (frame.DeferIfObscured(area.X, area.Y, area.Width, area.Height)) return [];
+            var text = await ocr.ReadAsync(frame, token, area, scale);
             diagnostic.Add(id + "=" + string.Join("/", text.Select(t => t.Text)));
             return keepLowConfidence ? text : text.Where(t => t.Confidence >= .80).ToArray();
         }
@@ -153,7 +155,9 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
                     && candidate.Y > region.Y && candidate.Y + candidate.Height < region.Y + region.Height)
                     targets["name:" + name] = new((int)(candidate.X + candidate.Width / 2), (int)(candidate.Y + candidate.Height / 2));
             }
-            // Only the three complete category labels participate in page stability.
+        }
+        async Task AddDailyTabs()
+        {
             var categories = CommissionOptions.DailyChoices.Select(c => Normalize(c.Category)).ToHashSet(StringComparer.Ordinal);
             foreach (var word in await Text("daily-tabs"))
             {
@@ -429,9 +433,15 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
             if (!Match(daily ? "solo-daily" : "solo-weekly", "solo")) return Result(CommissionPage.Unknown);
             var page = daily ? CommissionPage.Daily : CommissionPage.Weekly;
             if (read == CommissionRead.Navigation) return Result(page);
+            if (daily && read == CommissionRead.CategoryTabs)
+            {
+                await AddDailyTabs();
+                return Result(page);
+            }
             if (read == CommissionRead.Choices)
             {
-                if (daily) await AddDailyNames(); else await AddNames("weekly-list");
+                if (daily) { await AddDailyNames(); await AddDailyTabs(); }
+                else await AddNames("weekly-list");
                 return Result(page);
             }
             var name = await Line(daily ? "daily-name" : "weekly-name");

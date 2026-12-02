@@ -10,6 +10,11 @@ public sealed record FrameSnapshot(long Id, TimeSpan SystemTimestamp, DateTimeOf
     int Width, int Height, long ViewportVersion, nint WindowHandle, ReadOnlyMemory<byte> Pixels,
     int ClientLeft = 0, int ClientTop = 0, int ProcessId = 0, int NativeWidth = 0, int NativeHeight = 0)
 {
+    // Installed by the active frame feed. Only a decision that needs this area can request a wait.
+    internal Func<System.Drawing.Rectangle, bool>? DeferRegion { get; init; }
+    internal bool DeferIfObscured(int x, int y, int width, int height) =>
+        DeferRegion?.Invoke(new(x, y, width, height)) == true;
+
     public bool SameClientSurface(FrameSnapshot other) => WindowHandle == other.WindowHandle && ProcessId == other.ProcessId &&
         Width == other.Width && Height == other.Height && ContentWidth == other.ContentWidth && ContentHeight == other.ContentHeight;
 

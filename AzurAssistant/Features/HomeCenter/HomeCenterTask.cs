@@ -5,7 +5,7 @@ namespace AzurAssistant.Features.HomeCenter;
 
 public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatietyReader dining, DailyUiTiming? timing = null,
     bool keepMenuOpen = false, bool cakesOnly = false, bool collectHatched = false, bool startHatching = false,
-    CombatMenuRecovery? combat = null, bool recollectBuildings = false) : IGameTask
+    CombatMenuRecovery? combat = null) : IGameTask
 {
     public string Id => "home-center";
     public string Name => "家园中枢";
@@ -64,7 +64,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 return stable;
             }
             var table = await navigator.TransitionAsync(center, "home-dining", "打开奇波餐桌并确认饱腹值", token,
-                "dining-add", accept: ReadBaseline, pages: [DailyPage.DiningTable]);
+                cakesOnly ? "dining-close" : "dining-add", accept: ReadBaseline, pages: [DailyPage.DiningTable]);
             var before = baseline!;
             var diningOutcome = "餐桌饱腹值已满，无需补充";
             if (before.Current < before.Capacity && cakesOnly)
@@ -113,19 +113,15 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             buildings = await CollectAsync(buildings, "buildings-claim-label", "建筑", offsetY: 98);
             if (collectHatched || startHatching)
             {
-                var hatchery = new HatcheryWorkflow(navigator, collectHatched, startHatching);
-                HatcheryWorkflow? again = null;
-                try { buildings = await hatchery.RunAsync(buildings, token); }
-                catch (UiStepException ex) when (recollectBuildings && ex.Message.StartsWith("复查后仍未确认生产建筑：", StringComparison.Ordinal))
+                var hatchery = new HatcheryWorkflow(navigator, collectHatched, startHatching, async current =>
                 {
-                    // Yield bubbles that appeared meanwhile can cover the NO. labels; collect them and check the piles again.
-                    context.Log($"[云模式] {ex.Message}：产物气泡可能挡住了编号和名字，再收取一次建筑产出后重新检查孵化桩");
-                    buildings = await navigator.WaitAsync("确认生产建筑列表已显示", token, "buildings-claim-label", DailyPage.Buildings);
-                    buildings = await CollectAsync(buildings, "buildings-claim-label", "建筑", offsetY: 98);
-                    again = new HatcheryWorkflow(navigator, collectHatched, startHatching);
-                    buildings = await again.RunAsync(buildings, token);
-                }
-                collectionOutcomes.Add($"孵化桩已处理 {hatchery.Piles + (again?.Piles ?? 0)} 个，收取 {hatchery.Collected + (again?.Collected ?? 0)}，开始孵化 {hatchery.Started + (again?.Started ?? 0)}");
+                    context.Log("仍有建筑未能辨认，收取一次新产出后复查编号");
+                    if (!current.Ui.Has("buildings-claim-label"))
+                        current = await navigator.WaitAsync("确认建筑收取入口", token, "buildings-claim-label", DailyPage.Buildings);
+                    return await CollectAsync(current, "buildings-claim-label", "建筑", offsetY: 98);
+                });
+                buildings = await hatchery.RunAsync(buildings, token);
+                collectionOutcomes.Add($"孵化桩已处理 {hatchery.Piles} 个，收取 {hatchery.Collected}，开始孵化 {hatchery.Started}");
             }
             center = await navigator.TransitionAsync(buildings, "buildings-back", "返回家园中枢", token, "home-ranch", pages: [DailyPage.HomeCenter]);
             if (center.Ui.Has("home-ranch-locked"))
@@ -170,7 +166,8 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 if (++drags > 10) throw new UiStepException("餐桌食材列表未确认到达右端，停止查找波波饼");
                 var previousShelf = table.Frame;
                 table = await navigator.DragRowAsync(table, new(1420, 957), new(825, 957), "向右查找波波饼", token);
-                stationaryDrags = !table.Ui.Has("dining-cake") && table.Ui.Has("dining-add") && SameShelf(previousShelf, table.Frame)
+                table = await navigator.WaitForStableRegionAsync(table, "等待食材列表停稳", SameShelf, token);
+                stationaryDrags = !table.Ui.Has("dining-cake") && SameShelf(previousShelf, table.Frame)
                     ? stationaryDrags + 1 : 0;
                 if (stationaryDrags >= 2) break;
                 continue;
@@ -201,16 +198,21 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             || left.Pixels.Length < left.Stride * left.Height || right.Pixels.Length < right.Stride * right.Height) return false;
         var a = left.Pixels.Span;
         var b = right.Pixels.Span;
-        var changed = 0;
-        var total = 0;
-        // Compare card illustrations at fixed positions. Exclude counts, highlights and the moving background.
-        for (var y = 924; y <= 973; y += 5)
-        for (var x = 355; x <= 1520; x += 5)
+        // A settled carousel can rest one or two pixels either side of its previous position.
+        foreach (var offset in new[] { 0, -1, 1, -2, 2 })
         {
-            var i = y * left.Stride + x * 4;
-            if (Math.Abs(a[i] - b[i]) + Math.Abs(a[i+1] - b[i+1]) + Math.Abs(a[i+2] - b[i+2]) > 60) changed++;
-            total++;
+            var changed = 0;
+            var total = 0;
+            for (var y = 924; y <= 973; y += 5)
+            for (var x = 355; x <= 1520; x += 5)
+            {
+                var i = y * left.Stride + x * 4;
+                var j = y * right.Stride + (x + offset) * 4;
+                if (Math.Abs(a[i] - b[j]) + Math.Abs(a[i+1] - b[j+1]) + Math.Abs(a[i+2] - b[j+2]) > 60) changed++;
+                total++;
+            }
+            if (changed < total * .04) return true;
         }
-        return changed < total * .04;
+        return false;
     }
 }
