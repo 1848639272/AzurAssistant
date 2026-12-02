@@ -16,7 +16,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
         try
         {
             if (autoPickup && pickup is null) throw new NavigationException("自动拾取能力未装配，路线未启动。");
-            var collector = autoPickup ? new NavigationPickup(context, session, pickup!) : null;
+            var collector = autoPickup ? new NavigationPickup(context, pickup!) : null;
             CoordinateMover? mover = null;
             MapPosition? finalArrival = null;
             for (var i = 0; i < route.Points.Count; i++)
@@ -29,25 +29,33 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     await session.TeleportAsync(map.Id, id, token);
                     mover = null;
                     finalArrival = null;
-                    if (collector is not null) await collector.CollectAsync(token);
                     continue;
                 }
                 if (mover is null)
                 {
                     var start = await session.PrepareRouteAsync(token, map.Id);
-                    mover = new CoordinateMover(context, session, start, collector);
+                    mover = new CoordinateMover(context, session, start);
                 }
                 using var deadline = context.Execution.CreateDeadline(token);
                 deadline.CancelAfter(TimeSpan.FromMinutes(3));
                 var target = map.Position(point.X!.Value, point.Y!.Value);
-                finalArrival = await mover.MoveAsync(target, deadline.Token, maximumDistance: double.PositiveInfinity,
-                    confirmBlockedArrival: collector is null ? null : collector.ConfirmBlockedArrivalAsync);
-                if (collector is not null && await collector.CollectAsync(deadline.Token))
+                while (true)
                 {
-                    var landed = await session.LocateMinimapAsync("工具采集后确认点位", deadline.Token, 200, observationOnly: true);
-                    if (landed.Position is not { } after || !after.SameMap(target) || after.DistanceTo(target) > 10)
-                        throw new NavigationException("工具采集后的位置偏离当前点位，已停步。");
-                    finalArrival = after;
+                    var generation = context.Execution.Generation;
+                    finalArrival = await mover.MoveAsync(target, deadline.Token, maximumDistance: double.PositiveInfinity);
+                    if (collector is null) break;
+                    try
+                    {
+                        if (context.Execution.Generation != generation) continue;
+                        if (await collector.CollectAsync(deadline.Token))
+                            finalArrival = await mover.ConfirmAfterToolAsync(target, deadline.Token);
+                        break;
+                    }
+                    catch (ObservationInvalidatedException)
+                    {
+                        context.Input.ReleaseAll();
+                        context.Log("重新确认坐标点后继续采集");
+                    }
                 }
             }
             if (finalArrival is not null) await mover!.ConfirmArrivalAsync(finalArrival, token);

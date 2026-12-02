@@ -13,7 +13,7 @@ public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
     private HttpRequestMessage Request(Uri uri)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.UserAgent.ParseAdd("AzurAssistant/1.0.0_rc4_20261130");
+        request.Headers.UserAgent.ParseAdd("AzurAssistant/1.0.0_rc5_20261202");
         if (uri.Host == "api.github.com")
         {
             request.Headers.Accept.ParseAdd("application/vnd.github+json");

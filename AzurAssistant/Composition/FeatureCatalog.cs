@@ -76,6 +76,7 @@ public sealed class FeatureCatalog : IDisposable
     }
 
     public bool IsSpecialDungeonNoticeVisible(FrameSnapshot frame) => _specialDungeonNotice.Value.IsVisible(frame);
+    public System.Drawing.Rectangle? LocateSpecialDungeonNotice(FrameSnapshot frame) => _specialDungeonNotice.Value.Locate(frame);
 
     public IGameTask WithExtraRewards(IGameTask task, AssistantSettings? settings = null, bool daily = false)
     {
@@ -120,8 +121,7 @@ public sealed class FeatureCatalog : IDisposable
                 "claim-mail" => new ClaimMailTask(_daily.Value, timing, keepMenuOpen, combat.Value),
                 "shop" => new ShopTask(_shop.Value, timing, keepMenuOpen, combat.Value),
                 "home-center" => new HomeCenterTask(settings.HomeCollectHatched || settings.HomeStartHatching ? _hatchery.Value : _daily.Value,
-                    _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly, settings.HomeCollectHatched, settings.HomeStartHatching, combat.Value,
-                    recollectBuildings: _cloud?.HatcheryRecollect == true),
+                    _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly, settings.HomeCollectHatched, settings.HomeStartHatching, combat.Value),
                 "claim-activity" => new ActivityClaimsTask(_activity.Value, timing, keepMenuOpen, combat.Value),
                 "claim-battle-pass" => new BattlePassTask(_battlePass.Value, timing, keepMenuOpen, combat.Value),
                 "daily-commissions" => CreateCommission(CommissionKind.Daily, keepMenuOpen),
@@ -142,7 +142,7 @@ public sealed class FeatureCatalog : IDisposable
                 var path = Path.Combine(store.DirectoryPath, choice.File);
                 if (Path.GetFileName(choice.File) != choice.File || !File.Exists(path))
                     throw new InvalidDataException($"找不到自定义路线“{choice.Name}”，请在一条龙中重新选择。");
-                tasks.Add(CreateRoute(store.Read(path), choice.AutoPickup, _ => { }, () => settings.PickupAllowlist));
+                tasks.Add(CreateRoute(store.Read(path), _ => { }, () => settings.PickupAllowlist));
             }
         }
         var recovery = tasks.Count == 0 ? null : new MenuRecovery(_daily.Value,
@@ -192,11 +192,8 @@ public sealed class FeatureCatalog : IDisposable
     }
     public IGameTask CreateNavigation(NavigationTestRequest request, Action<NavigationStatus> report)
         => new NavigationTestTask(_navigation.Value, request, report);
-    public IGameTask CreateRoute(RouteDefinition route, bool autoPickup, Action<NavigationStatus> report)
-        => CreateRoute(route, autoPickup, report, null);
-
-    private IGameTask CreateRoute(RouteDefinition route, bool autoPickup, Action<NavigationStatus> report, Func<PickupPreferences>? preferences)
+    public IGameTask CreateRoute(RouteDefinition route, Action<NavigationStatus> report, Func<PickupPreferences>? preferences = null)
         => new RouteTask(_navigation.Value, route, report,
-            autoPickup ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, autoPickup);
+            route.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, route.AutoPickup == true);
     public RouteRecordingTask CreateRouteRecording(Action<NavigationStatus> report) => new(_navigation.Value, report);
 }

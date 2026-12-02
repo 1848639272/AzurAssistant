@@ -86,6 +86,7 @@ flowchart LR
 - **按键**：`CloudKeyMap` 把作者的按键名换成 DOM 的 `key` / `code` / `keyCode`。每个事件都带上用户当前真实的 Shift / Ctrl / Alt 状态（见上一节）。
 - **焦点**：发按键前先让输入层 `blur` 再 `focus`，在它已有焦点时也能触发一次新的 `focus`，确保 SDK 转发按键。任务运行时打开 CDP 焦点模拟（`Emulation.setFocusEmulationEnabled`），助手窗口被别的窗口盖住时按键照样有效。
 - **拖动**：游戏按松开那一刻的速度计算列表惯性。本地输入松开前停 120 ms；云端最后几次移动可能挤在一起到达，所以停 400 ms，让松开速度接近 0（委托列表两次拖动之间必须有重叠）。
+- **滚轮**（路线采集切换多行交互用）：每次一格，在当前鼠标位置（没有或不在游戏画面里就用画面中心）发 `mouseWheel`，不移动鼠标。本地输入发 ±120 的 Windows 滚轮（正数 = 向前推）；CDP 和网页的 `deltaY` 方向相反（正数 = 向下滚），所以一格发 `deltaY = −120 × 格数`。画面要在 500 ms 内，和本地一样。
 - **画面检查**：帧的新旧和视口版本检查和本地输入一样；游戏元素或码流大小变化都会让观察作废。
 
 ### 控制模式和防挂机
@@ -151,8 +152,6 @@ flowchart LR
 | 没有豪华版的账号，通行证上「解锁豪华版游记」认不出（按钮半透明） | `DeluxeLockedButton`：奖励页、任务页各一张模板，只用来判断「没有可领取」，任务从不点它 | 原模板 0.39–0.48（门槛 0.80），新模板 0.99–1.00 |
 | 离开任何副本都有超过 25 秒的加载画面 | `LongDungeonExit`：第一次等待用加载时限；作者只对往厄残影这样做 | 日常委托离开副本时超时 |
 | 孵化桩蛋上的「孵化中 / 排队 / 可收取」小角标略糊 | `HatcheryBadgeThreshold` = 0.75（作者 0.85） | 孵化中 0.840；没有角标的蛋最高 0.42 |
-| 孵化桩没有派驻奇波时页面认不出（**不是画质问题，本地也会遇到**） | `HatcheryWithoutStationedPet`：没有「孵化效率」标签时，左侧四个孵化格都认得出也接受 | 原来认成 Unknown（`panel-level` 0.39，其他模板 0.93–1.00） |
-| 家园中枢处理孵化桩的一两分钟里产出气泡又冒出来，挡住卡片编号和名字；站着工作奇波的卡片立绘被挡住，永远确认不了（**本地也会遇到**） | `HatcheryRecollect`：停止之前再「一键收取」一次，再检查孵化桩 | NO.3 林果园立绘 0.58–0.70，3 帧里只有 1 帧读得出名字 |
 
 模板得分在云画面上普遍是 0.94–1.00，大部分识别不需要修正；受影响的是小字 OCR、细描边和半透明按钮。
 
@@ -165,7 +164,7 @@ flowchart LR
 | `Composition/FeatureCatalog.cs` | 可选参数 `exitGameMessage`、`cloudTolerances`，转交给下面的识别器和任务 | 不传，原样 |
 | `Features/BattlePass/BattlePassRecognizer.cs`（+ `recognition.json` 两个条目、两张图） | `DeluxeLockedButton` | 参数为空；本地代码不查这两个条目 |
 | `Features/Commissions/CommissionRecognizer.cs`、`CommissionTask.cs` | `WideAutoKeyRetry`、`LongDungeonExit` | 参数为空，原样 |
-| `Features/HomeCenter/HatcheryRecognizer.cs`、`HomeCenterTask.cs` | 两个孵化桩修正、`recollectBuildings` | 参数为空 / `false`，原样 |
+| `Features/HomeCenter/HatcheryRecognizer.cs` | `HatcheryBadgeThreshold` | 参数为空，原样 |
 | `Features/ExitGame/ExitGameTask.cs` | 完成文字可替换 | 不传，原文字 |
 | `Runtime/AssistantSettings.cs` | `CloudMinFreeMinutes` 等字段 | 不读取 |
 
@@ -205,7 +204,7 @@ flowchart LR
 
 ### 运行自检和识别诊断
 
-- **运行自检**（面板按钮，`CloudSelfTest`）：打开离线自检页 `assets/cloud/selftest.html`（通过虚拟主机 `azur-selftest.local` 加载，不连云游戏、不消耗时长），在上面检查截图、点击位置、按键（含修饰键）、拖动、布局变化和窗口被遮挡时的表现；还检查页面锁 1080p 后帧要等码流跟上，码流大小变化不能被当成另一个游戏窗口。
+- **运行自检**（面板按钮，`CloudSelfTest`）：打开离线自检页 `assets/cloud/selftest.html`（通过虚拟主机 `azur-selftest.local` 加载，不连云游戏、不消耗时长），在上面检查截图、点击位置、按键（含修饰键）、滚轮、拖动、布局变化和窗口被遮挡时的表现；还检查页面锁 1080p 后帧要等码流跟上，码流大小变化不能被当成另一个游戏窗口。
 - **无人值守自检**：在数据目录（`settings.json` 所在目录）放一个 `cloud-selftest.request` 文件再启动助手，它会删掉这个文件、自动跑自检、把结果写进 `cloud-selftest.result.txt` 后关闭。没有这个文件时什么都不发生。
 - **识别诊断**（`CloudRecognitionReport`）：保存当前画面和全部模板的最高得分与门槛，用来评估视频压缩对识别的影响。不发任何输入。
 
