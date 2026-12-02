@@ -199,6 +199,45 @@ flowchart LR
 | `Composition/Bootstrapper.cs` | 改快捷键时同步云模式的快捷键（约 15 行） | 只在 `cloud` 不为 `null` 时执行 |
 | `Runtime/AssistantSettings.cs` | 手动游玩的设置字段 | 不读取 |
 
+## 实时辅助（边玩边开）
+
+跳过对话、拾取、挖矿砍树、自动传送、隐藏 UID 在云模式下可用，而且**运行时用户可以同时手动游玩**。动作本身就是作者的 `RealtimeTask`、`RealtimeRecognizer`、`PickupRecognizer` 和白名单，一行没改；云模式只在输入和外围做事。
+
+### 共存模式：为什么不屏蔽玩家
+
+实时辅助的意义就是边玩边开，屏蔽玩家等于不能用。所以加了第三种控制模式 **Coexist**：不盖遮罩、不开焦点模拟、取帧不暂停，页面仍固定 1080p（识别基准）。代价是助手和用户可能同时操作，所以每次点击或按键前，`CloudCoexistGuard` 先看用户的状态，不合适就抛作者已有的 `InputUnavailableException`（作者的约定：什么都没发出，`RealtimeTask` 等一会儿重新观察）：
+
+- 助手窗口不在前台，或游戏画面没有键盘焦点（对应本地版的 `RequireForeground`）；
+- 用户按住 Alt、Ctrl（点击时还包括鼠标键、Shift）；
+- 网页焦点在聊天框或输入法正在组字；
+- 鼠标处于锁定（视角模式）时不点击。
+
+共存模式下按键前**绝不让输入层失焦**：`blur` 会关掉 SDK 的按键转发，松开用户正按着的键（例如按 W 跑步时）。暂停 / 停止快捷键在实时辅助期间也占用，和本地版一样。
+
+1080p 锁定期间页面的像素比被模拟成 1，所以锁定时忽略页面上报的像素比；否则在 150% 显示缩放下，共存模式的转视角比手动游玩快 1.5 倍。
+
+### 网页内覆盖层
+
+本地版的 UID 遮罩、状态边框和浮动日志是跟随游戏窗口的点击穿透窗口；云模式没有游戏窗口，所以 `overlay.js` 把它们画在网页里的游戏画面上，不接收鼠标，截图读的是游戏元素本身，不包含覆盖层。官方网页的游戏层压在普通 `z-index` 之上，所以覆盖层放在浏览器的顶层（手动 popover：高于所有 `z-index`，Esc 和点击不会关掉它），不支持时退回最高 `z-index`。覆盖层是 `<html>` 的子元素而不是 `<body>` 的：助手读 `<body>` 文字判断排队、断开、时长消息，覆盖层的日志行不能被当成这些。
+
+### 截图对网页的影响
+
+实时辅助一直在截图，截图对页面主线程的占用直接影响用户的手感，所以默认的 worker 方式（见「截图」）在这里最重要。设置 `CloudCaptureMode` 可以切回 "main" 做对比，开发工具 CaptureBench 可以离线比较两种方式。
+
+### 包装识别器必须转交带默认实现的接口成员
+
+「实时辅助识别记录」（`CloudRealtimeDiagnostics`）包装 `IRealtimeRecognizer`，只记录识别结果（拾取行 OCR 原文、置信度、模板得分，难判断的画面 UID 涂黑后存进 `logs/cloud`），不改变任何观察。它必须显式转交接口里**带默认实现**的成员（`IsToolActive`、`ReadEggPageAsync`、`ReconfirmsSelection`、`ConfirmSelectionAsync`）：漏掉一个时编译不报错，但调用会悄悄走接口的默认实现，而不是作者识别器里的实现。**提醒**：以后给 `IRealtimeRecognizer` 加带默认实现的成员时，这个包装类要同步。
+
+记录在旁边运行，从不排在助手动作之前，否则会拖慢按 F。样本最多保留最新 100 张。
+
+### 对作者文件的改动
+
+| 文件 | 改动 | 本地模式 |
+|---|---|---|
+| `Composition/Bootstrapper.cs` | 云模式的实时辅助用网页内 UID 遮罩代替 `UidOverlayTask`（1 行） | `cloudDaily` 为 `null`，原样 |
+| `Composition/FeatureCatalog.cs` | `CreateRealtime` 里云模式把识别器交给 `WrapRealtimeRecognizer`（约 3 行） | `_cloud` 为 `null`，原来的识别器 |
+| `Runtime/AssistantSettings.cs` | `CloudCaptureMode`、`CloudRealtimeSamples` | 不读取 |
+
 ## 开发工具
 
 这些工具都不打进安装包。
@@ -240,6 +279,12 @@ $T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineR
 
 面板「操作自检」（`CloudPlayLab`）打开一个离线操作实验页，用户按提示用真鼠标和键盘检查指针锁定、转视角、Alt、按键、按钮、布局切换和中文输入。它用原始输入测真实鼠标，和普通浏览器（Edge）报告的移动量比较。
 
+### 实时辅助相关
+
+- `OfflineReplay realtime <截图…>`：页面、对话动作、拾取行、每个模板得分、名字 OCR。对话文字、拾取、传送全开，所有拾取名都允许。可以直接用识别记录保存的样本。
+- 自检增加共存模式：用户状态（在游戏里、按着的键、鼠标锁定）是模拟的，不依赖真实键盘；自检页放了一个 `z-index` 最高的元素，要求 UID 遮罩仍在最上层。
+- **CaptureBench**：`tools/CaptureBench/capture-bench.html` 加载真实的 `bridge.js` 和一个模拟的 WebView2 宿主接口，画一个 1920×1080 的 WebGL 画布，分别用主线程和 worker 截图，报告各自阻塞页面主线程多久、两者读出的像素是否完全相同。用任意 Chromium 浏览器（Edge、内置浏览器）打开。
+
 ## 已知限制
 
 - 助手窗口不能最小化、不能收进托盘：隐藏的浏览器停止绘制，任务拿不到画面。
@@ -248,6 +293,7 @@ $T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineR
 - 依赖官方网页的元素 id 和提示文字；网页改版时要更新 `page-rules.json`。
 - 免费时长只在启动前检查一次；运行中途用完由网页结束会话。遇到登录、验证、时长不足时启动器停止，不尝试处理。
 - 全屏是无边框铺满；Win 键、Alt+Tab 不交给游戏。
+- 实时辅助捡蛋后点掉奖励画面的那一下，如果正好被输入保护拦下（用户正在操作），奖励画面要用户自己关。
 
 ## 关键实测数据
 
