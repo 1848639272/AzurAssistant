@@ -11,5 +11,8 @@
 /update-state.json*
 /routes/
 /logs/
+/cloudgame-data/
 *.user
 *.suo
+/tools/*/bin/
+/tools/*/obj/
