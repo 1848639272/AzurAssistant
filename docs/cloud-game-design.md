@@ -267,6 +267,7 @@ flowchart LR
 |---|---|---|
 | 视频小地图在移动窗口内确认不了位置（读取失败或耗时 0.7–1.4 秒），按住 W 在作者的 1.8 秒受阻检查能起跳之前就结束了，被栅栏挡住时停在「连续三次原地重获坐标」 | `LastResortJump`（只用于路线）：停止之前用作者自己的越障动作（按住 W + 二段跳）试一次，之后再卡住照常停止 | `RouteTask` / `CoordinateMover` 参数 `lastResortJump` 为 `false` |
 | 云端电脑传送后的加载画面可能超过作者的 60 秒（另一次只要 4 秒），路线停在「验证传送后地图与落点」 | `INavigationRecognizer` 加默认为 `null` 的 `TeleportArrivalTimeout`，`MapTeleporter` 用它代替固定的 60 秒；云模式的包装返回 3 分钟（上限，不是固定等待） | 作者的识别器不实现它，仍是 60 秒 |
+| 云游戏的加载画面常超过作者在路线开头「确认传送起点」的 12 秒（实测加载画面 26–77 秒），任务被叫停 | `INavigationRecognizer` 再加默认为 `null` 的 `StartConfirmTimeout`，`MapTeleporter` 的「确认传送起点」用它代替固定的 12 秒；云模式的包装返回 90 秒（上限，不是固定等待） | 作者的识别器不实现它，仍是 12 秒 |
 
 ### 导航期间固定布局
 
@@ -278,7 +279,7 @@ flowchart LR
 |---|---|---|
 | `Composition/FeatureCatalog.cs` | 导航识别器经过 `WrapNavigationRecognizer`；路线传 `lastResortJump` | `_cloud` 为 `null`，原来的识别器、`false` |
 | `Features/Routes/RouteTask.cs`、`Game/Navigation/CoordinateMover.cs` | 可选参数 `lastResortJump` | 默认 `false`，原样 |
-| `Game/Navigation/MapPosition.cs`（`INavigationRecognizer`）、`MapTeleporter.cs` | `TeleportArrivalTimeout` | 默认 `null`，60 秒 |
+| `Game/Navigation/MapPosition.cs`（`INavigationRecognizer`）、`MapTeleporter.cs` | `TeleportArrivalTimeout`、`StartConfirmTimeout` | 默认 `null`，60 秒、12 秒 |
 | `Runtime/AssistantSettings.cs` | `CloudNavigationSamples` | 不读取 |
 
 ## 路线录制
@@ -480,6 +481,7 @@ $T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineR
 - **转视角**：锁定时内置浏览器报告的移动量是 Edge 的 60–700 倍，单个事件最多约 1000 像素。
 - **延迟**：按键到画面变化约 0.1–0.2 秒；补偿等待限制在 80–250 ms。
 - **传送加载**：2–60 秒以上（一次超过 60 秒，一次只要 4 秒）。
+- **游戏加载（路线开头）**：云游戏加载画面 26–77 秒，作者的「确认传送起点」只等 12 秒。
 - **朝向**：33 个标注箭头留一法全部在 20° 内（30 个在 10° 内）；另外 57 张画面接受 56 张，目视方向都对，被拒的那张不是大世界画面。作者的读法在同样的箭头上 33 个只读出 4 个，其中 2 个反向。
 - **地区地图角色箭头**：真箭头 0.78，最好的其他位置 0.36。
 - **模糊度**：137 张云画面正常 0.19–0.37；9 像素 σ1.5 模糊后 0.46–0.60（全部 ≥ 0.42）；540p 版本 137 张里 108 张 ≥ 0.42。

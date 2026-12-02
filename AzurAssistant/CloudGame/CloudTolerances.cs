@@ -29,6 +29,9 @@ public sealed record CloudTolerances
     /// <summary>The loading screen after a teleport can outlast upstream's 60 s on the cloud machine; a limit, not a wait.</summary>
     public TimeSpan? TeleportArrivalTimeout { get; init; } = TimeSpan.FromMinutes(3);
 
+    /// <summary>The cloud game's loading screen often outlasts upstream's 12 s before a route's first 「确认传送起点」; a limit, not a wait.</summary>
+    public TimeSpan? StartConfirmTimeout { get; init; } = TimeSpan.FromSeconds(90);
+
     /// <summary>「实时辅助识别记录」: records what upstream's real-time recognizer sees without changing an observation.</summary>
     internal Func<Features.Realtime.IRealtimeRecognizer, Vision.PpOcrReader, Game.Interaction.InteractionAssets,
         Features.Realtime.IRealtimeRecognizer>? WrapRealtimeRecognizer { get; init; }

@@ -25,7 +25,7 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         string? Displayed(NavigationObservation o) => o.DisplayedMapId ?? o.Position?.MapId
             ?? (recognizer.Maps.Count == 1 && o.Page != NavigationPage.WorldMap ? recognizer.Layout.MapId : null);
         var current = await WaitAsync(o => o.Page != NavigationPage.Unknown, "确认传送起点", token,
-            stability: NavigationStability.Target);
+            recognizer.StartConfirmTimeout?.TotalSeconds ?? 12, stability: NavigationStability.Target);
         if (current.Page == NavigationPage.MainMenu) current = await session.EnsureWorldAsync(token);
         for (var transition = 0; transition < 6; transition++)
         {
