@@ -11,6 +11,9 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
     // Top-center band on the 1920×1080 hatchery page, above the egg cards and clear of
     // the left title 「孵化桩」. The toast is only on screen for about one second.
     internal static PixelRegion WarehouseFullToastRegion { get; } = new(520, 8, 880, 180);
+    // Set only around the short watch after clicking 「完成孵化」. Opening a pile,
+    // confirming the page, or returning to the home center must not OCR this band.
+    internal static bool WatchWarehouseFullToast { get; set; }
     private readonly BuildingNumberReader buildings = new(templates, ocr);
 
     public async Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
@@ -47,7 +50,7 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
                     if (templates.Match(frame, state, box) is { } found) targets[$"{state}-{row}"] = found.Center;
             }
             ReadEggs(frame, targets);
-            if (targets.ContainsKey("finish"))
+            if (WatchWarehouseFullToast)
                 await TryReadWarehouseFullToastAsync(frame, targets, token);
             return Page(DailyPage.Hatchery);
         }

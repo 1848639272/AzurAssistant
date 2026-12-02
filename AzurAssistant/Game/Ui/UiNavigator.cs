@@ -140,7 +140,9 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                     await context.Execution.DelayAsync(timing.PollInterval, deadline.Token);
                     continue;
                 }
-                if (frame.SystemTimestamp - _after > TimeSpan.FromSeconds(1)) { canRetry = false; previous = null; retryReason = "取帧中断超过1秒，不补点"; }
+                // A gap over 1s only forbids a retry click. Do not clear the stability
+                // window: a correctly recognized page would otherwise never stay stable.
+                if (frame.SystemTimestamp - _after > TimeSpan.FromSeconds(1)) { canRetry = false; retryReason = "取帧中断超过1秒，不补点"; }
                 _after = frame.SystemTimestamp;
                 _lastId = frame.Id;
                 var checkRefusal = watchCombat && origin is not null && origin.Frame.SameViewport(frame)

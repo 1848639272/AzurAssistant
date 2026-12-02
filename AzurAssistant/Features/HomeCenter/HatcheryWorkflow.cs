@@ -212,6 +212,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     {
         var started = Stopwatch.GetTimestamp();
         const string step = "收取孵化完成的奇波";
+        HatcheryRecognizer.WatchWarehouseFullToast = true;
         try
         {
             pile = await navigator.TransitionAsync(pile, "finish", step, token,
@@ -225,6 +226,10 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
         {
             navigator.ForgetFailedAction(DailyPage.Hatchery, "finish");
             pile = navigator.LastObservedUi ?? pile;
+        }
+        finally
+        {
+            HatcheryRecognizer.WatchWarehouseFullToast = false;
         }
 
         if (pile.Ui.Page == DailyPage.HatchedPet)
@@ -251,9 +256,11 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
 
     private static bool IsCottageFull(ObservedUi pile, int readySlots, int readyEggs)
     {
-        if (pile.Ui.Page != DailyPage.Hatchery || !pile.Ui.Has("finish")) return false;
+        if (pile.Ui.Page != DailyPage.Hatchery) return false;
         if (pile.Ui.Has(HatcheryRecognizer.WarehouseFullToastKey)) return true;
         if (!SlotsKnown(pile)) return false;
+        // After clicking 「完成孵化」, a full cottage leaves slots unchanged. The finish
+        // button may be missed for a frame; still treat this residual as cottage-full.
         return readySlots > 0
             ? Count(pile, "slot-ready-") == readySlots
             : Count(pile, "ready-egg-") == readyEggs;
