@@ -52,7 +52,8 @@ internal sealed class CloudGameComposition
         {
             WrapRealtimeRecognizer = RealtimeDiagnostics.Wrap,
             WrapNavigationRecognizer = NavigationDiagnostics.Wrap,
-            PriorCommissionClaims = (kind, type) => _activeRun?.Progress.ClaimsFor(kind, type) ?? 0
+            PriorCommissionClaims = (kind, type) => _activeRun?.Progress.ClaimsFor(kind, type) ?? 0,
+            SaveDiagnosticFrame = (frame, tag, frameLog) => CloudDiagnosticFrames.SaveAsync(host.LogDirectory, frame, tag, frameLog)
         };
     }
 

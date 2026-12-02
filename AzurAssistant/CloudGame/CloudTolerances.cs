@@ -32,6 +32,18 @@ public sealed record CloudTolerances
     /// <summary>The cloud game's loading screen often outlasts upstream's 12 s before a route's first 「确认传送起点」; a limit, not a wait.</summary>
     public TimeSpan? StartConfirmTimeout { get; init; } = TimeSpan.FromSeconds(90);
 
+    /// <summary>「进入游戏」 after 「开始旅程」: the cloud loading screen often exceeds upstream's 60 s.</summary>
+    public TimeSpan EnterGameTimeout { get; init; } = TimeSpan.FromMinutes(3);
+
+    /// <summary>
+    /// A crisis list name that is not a known crisis name (the stream dropped a character) is re-read at 2x like a
+    /// low-confidence one; the re-read is taken only when it is a known name.
+    /// </summary>
+    public bool CrisisNameReread { get; init; } = true;
+
+    /// <summary>Saves a frame under logs/cloud with a tag and logs where (set by the app; null in offline tools).</summary>
+    public Func<Contracts.FrameSnapshot, string, Action<string>, Task>? SaveDiagnosticFrame { get; init; }
+
     /// <summary>「实时辅助识别记录」: records what upstream's real-time recognizer sees without changing an observation.</summary>
     internal Func<Features.Realtime.IRealtimeRecognizer, Vision.PpOcrReader, Game.Interaction.InteractionAssets,
         Features.Realtime.IRealtimeRecognizer>? WrapRealtimeRecognizer { get; init; }
