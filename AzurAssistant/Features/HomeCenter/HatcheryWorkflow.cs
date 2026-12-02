@@ -21,7 +21,8 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
         int? lastNumberAtBottom = null;
         // The list can reopen at any offset. Shorter passes recover cards clipped at a
         // boundary, or skipped when a drag scrolls farther than the requested distance.
-        for (var pass = 0; pass < 3; pass++)
+        // Down to the bottom, then back to the top. Do not start a third downward pass.
+        for (var pass = 0; pass < 2; pass++)
         {
             var down = pass != 1;
             var distance = pass == 0 ? 255 : 130;

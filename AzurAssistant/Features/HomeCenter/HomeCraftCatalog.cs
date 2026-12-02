@@ -145,4 +145,45 @@ internal static class HomeCraftCatalog
         if (y + height > 1080) y = 1080 - height;
         return new(x, y, width, height);
     }
+
+    // Wide material cards veil uncraftable recipes in grey (fill luma about 194)
+    // while available cards stay cream (about 206-235). Sample low-saturation
+    // fill around the OCR label and skip the card instead of clicking it.
+    public static bool RecipeLooksDimmed(FrameSnapshot frame, ClientPoint label)
+    {
+        if (frame.Width != 1920 || frame.Height != 1080 || frame.Pixels.Length < frame.Stride * frame.Height)
+            return false;
+        return FillLooksDimmed(frame, label.X - 32, label.Y - 16, 64, 32);
+    }
+
+    private static bool FillLooksDimmed(FrameSnapshot frame, int x, int y, int width, int height)
+    {
+        var pixels = frame.Pixels.Span;
+        var stride = frame.Stride;
+        var left = Math.Max(0, x);
+        var top = Math.Max(0, y);
+        var right = Math.Min(frame.Width, x + width);
+        var bottom = Math.Min(frame.Height, y + height);
+        if (right - left < 8 || bottom - top < 8) return false;
+        var lumas = new List<int>();
+        var light = 0;
+        for (var py = top; py < bottom; py++)
+        for (var px = left; px < right; px++)
+        {
+            var i = py * stride + px * 4;
+            var b = pixels[i];
+            var g = pixels[i + 1];
+            var r = pixels[i + 2];
+            var luma = (r * 299 + g * 587 + b * 114) / 1000;
+            if (luma < 80) continue;
+            var sat = Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b));
+            if (sat >= 20) continue;
+            lumas.Add(luma);
+            if (luma > 200 && sat < 45) light++;
+        }
+        if (lumas.Count < 30) return false;
+        lumas.Sort();
+        var median = lumas[lumas.Count / 2];
+        return median <= 200 && (double)light / lumas.Count < 0.35;
+    }
 }

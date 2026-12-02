@@ -15,7 +15,8 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         if (pending.Count == 0) return buildings;
         context.SetSubLog("制作");
         var remaining = pending.Select(b => b.Number).ToHashSet();
-        for (var pass = 0; pass < 3 && remaining.Count > 0; pass++)
+        // Down to the bottom, then back to the top. Skip any building still unfound at the top.
+        for (var pass = 0; pass < 2 && remaining.Count > 0; pass++)
         {
             var down = pass != 1;
             var distance = pass == 0 ? 255 : 130;
@@ -108,6 +109,12 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                     skipped.Add("未找到" + recipe);
                     continue;
                 }
+                if (HomeCraftCatalog.RecipeLooksDimmed(production.Frame, found.Value))
+                {
+                    skipped.Add(recipe + "变暗，当前不可制作");
+                    context.Log($"跳过「{recipe}」：配方变暗，当前不可制作，不点击");
+                    continue;
+                }
                 var skippedBefore = skipped.Count;
                 production = await SelectRecipeOnFreshFrameAsync(production, building, recipe, skipped, token);
                 if (skipped.Count > skippedBefore)
@@ -164,8 +171,21 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 skipped.Add("未找到" + recipe);
                 return production;
             }
-            // OCR can itself age the frame past Fresh(<1s). Re-observe, then click immediately with the last coordinates.
+            // OCR can itself age the frame past Fresh(<1s). Re-observe, relocate the label
+            // on that fresh frame, then click. Do not reuse coordinates from the previous frame.
             production = await navigator.WaitAsync("取新鲜制作页后点击配方", token, "close", DailyPage.HomeProduction);
+            found = await FindLabelAsync(production, list, recipe, token);
+            if (found is null)
+            {
+                skipped.Add("未找到" + recipe);
+                return production;
+            }
+            if (HomeCraftCatalog.RecipeLooksDimmed(production.Frame, found.Value))
+            {
+                skipped.Add(recipe + "变暗，当前不可制作");
+                context.Log($"跳过「{recipe}」：配方变暗，当前不可制作，不点击");
+                return production;
+            }
             var recipeTarget = "recipe:" + building.RecipeKey(recipe);
             var withTarget = WithTarget(production, recipeTarget, found.Value);
             try
@@ -184,6 +204,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                         }
                         return ok;
                     },
+                    timeout: TimeSpan.FromSeconds(10),
                     pages: [DailyPage.HomeProduction]);
             }
             catch (UiStepException ex) when (ex.Message.Contains("识别帧已过期", StringComparison.Ordinal) && attempt == 0)

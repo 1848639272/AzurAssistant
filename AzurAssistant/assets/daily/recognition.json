@@ -713,12 +713,12 @@
     },
     "buildings-back": {
       "File": "buildings-back.png",
-      "Threshold": 0.80,
-      "Source": "游戏界面 · 公测 3217420；2026-12-02 建筑管理实机画面重裁",
-      "Version": "2026.12.02",
-      "Sha256": "11E0C7FCA5CB4DD027A46DB289F70C89EA7920E0A36C83DE851D93C2D66EC64A",
+      "Threshold": 0.75,
+      "Source": "游戏界面 · 公测 3217420；2026-12-02 22:01 建筑管理列表底部实机失败帧重裁（最佳对齐 1849,26；旧模板在该帧 CCoeffNormed=0.789，低于原阈值 0.80）",
+      "Version": "2026.12.02-2",
+      "Sha256": "CADDCC153CC2F8CA182C1657246CC883446D28D10EA05ED752DB5BCA8DB689A3",
       "Crop": {
-        "X": 1851,
+        "X": 1849,
         "Y": 26,
         "Width": 44,
         "Height": 37

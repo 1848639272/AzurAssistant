@@ -76,22 +76,23 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
 
     public async Task<ObservedUi> TransitionAsync(ObservedUi source, string? actionTarget, string step,
         CancellationToken token, string? resultTarget = null, int offsetY = 0, bool allowRetry = true,
-        Func<ObservedUi, CancellationToken, Task<bool>>? accept = null, params DailyPage[] pages)
+        Func<ObservedUi, CancellationToken, Task<bool>>? accept = null, TimeSpan? timeout = null, params DailyPage[] pages)
     {
         if (_failedActions.Contains((source.Ui.Page, actionTarget))) throw new UiStepException($"{step}：此前操作未完成");
         var watch = combat is not null && (source.Ui.Page == DailyPage.Menu && actionTarget is not null
             || source.Ui.Page == DailyPage.World && actionTarget is null && pages.Contains(DailyPage.Menu));
         source = await SendAsync(source, actionTarget, step, token, offsetY);
-        try { return await WaitCoreAsync(step, token, resultTarget, pages, source, actionTarget, offsetY, allowRetry, accept, watch); }
+        try { return await WaitCoreAsync(step, token, resultTarget, pages, source, actionTarget, offsetY, allowRetry, accept, watch, timeout); }
         catch (UiStepException) { _failedActions.Add((source.Ui.Page, actionTarget)); throw; }
     }
 
     private async Task<ObservedUi> WaitCoreAsync(string step, CancellationToken token, string? target, DailyPage[] pages,
         ObservedUi? origin = null, string? actionTarget = null, int offsetY = 0, bool allowRetry = true,
-        Func<ObservedUi, CancellationToken, Task<bool>>? accept = null, bool watchCombat = false)
+        Func<ObservedUi, CancellationToken, Task<bool>>? accept = null, bool watchCombat = false, TimeSpan? timeout = null)
     {
+        var limit = timeout ?? timing.StepTimeout;
         using var deadline = context.Execution.CreateDeadline(token);
-        deadline.CancelAfter(timing.StepTimeout);
+        deadline.CancelAfter(limit);
         ObservedUi? previous = null;
         var stableSince = TimeSpan.Zero;
         var actionAt = origin is null ? context.Execution.Elapsed : _sentAt;
@@ -193,7 +194,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new UiStepException($"{step}：等待 {timing.StepTimeout.TotalSeconds:0.#} 秒后未确认结果（当前页面：{lastPage}；{retryReason}；识别：{lastDiagnostic}）");
+            throw new UiStepException($"{step}：等待 {limit.TotalSeconds:0.#} 秒后未确认结果（当前页面：{lastPage}；{retryReason}；识别：{lastDiagnostic}）");
         }
     }
 
