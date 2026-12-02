@@ -28,4 +28,8 @@ public sealed record CloudTolerances
     /// upstream stops on a card it never confirms. Collect the building outputs once more and check the piles again first.
     /// </summary>
     public bool HatcheryRecollect { get; init; } = true;
+
+    /// <summary>「实时辅助识别记录」: records what upstream's real-time recognizer sees without changing an observation.</summary>
+    internal Func<Features.Realtime.IRealtimeRecognizer, Vision.PpOcrReader, Game.Interaction.InteractionAssets,
+        Features.Realtime.IRealtimeRecognizer>? WrapRealtimeRecognizer { get; init; }
 }

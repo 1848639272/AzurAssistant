@@ -58,6 +58,10 @@ public partial class MainWindow
         notice.SetResourceReference(TextBlock.ForegroundProperty, "WarningInk");
         DailyPage.Children.Insert(1, notice);
         ApplyCloudDailyTexts();
+        AddCloudRealtimeNotice();
+        InitializeCloudOverlay();
+        host.SetCaptureMode(ViewModel.CloudCaptureMode);
+        ViewModel.CloudCaptureModeChanged += () => host.SetCaptureMode(ViewModel.CloudCaptureMode);
 
         // Log which copy runs: a machine may hold more than one installed copy.
         var build = ReadBuildNumber();
@@ -101,7 +105,7 @@ public partial class MainWindow
         if (!Directory.Exists(directory)) return;
         var oldest = DateTime.Now.Date.AddDays(-6);
         var removed = 0;
-        foreach (var pattern in new[] { "page-snapshot-*", "cloud-diagnostic-*" })
+        foreach (var pattern in new[] { "page-snapshot-*", "cloud-diagnostic-*", "realtime-*" })
             foreach (var path in Directory.EnumerateFiles(directory, pattern, SearchOption.TopDirectoryOnly))
             {
                 try
@@ -113,7 +117,7 @@ public partial class MainWindow
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
-        if (removed > 0) log($"已清理 logs\\cloud 中 7 天前的网页快照和识别诊断文件 {removed} 个");
+        if (removed > 0) log($"已清理 logs\\cloud 中 7 天前的网页快照、识别诊断、实时辅助和导航画面 {removed} 个");
     }
 
     private static long ReadBuildNumber()

@@ -177,7 +177,9 @@ public sealed class FeatureCatalog : IDisposable
             TeleportRetryInterval = response.Scale(defaults.TeleportRetryInterval),
             RequiredObservations = defaults.RequiredObservations
         };
-        var recognizer = new RealtimeRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist));
+        IRealtimeRecognizer recognizer = new RealtimeRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist));
+        // The cloud recognition record observes results without changing them.
+        if (_cloud?.WrapRealtimeRecognizer is { } wrap) recognizer = wrap(recognizer, _ocr, _realtimeAssets.Value);
         return new RealtimeTask(recognizer, settings.AutoSkipDialogue, settings.AutoPickup, timing,
             autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport);
     }

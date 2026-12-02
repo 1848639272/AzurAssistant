@@ -102,6 +102,10 @@ public sealed record AssistantSettings
     public double CloudMouseSensitivity { get; init; }
     /// <summary>启动游戏 refuses below this many free minutes without a pass card; 0 = no check.</summary>
     public int CloudMinFreeMinutes { get; init; } = 30;
+    /// <summary>"auto" (page worker with fallback) or "main" (the page's main thread).</summary>
+    public string CloudCaptureMode { get; init; } = "auto";
+    /// <summary>Saves hard frames (UID blacked out) to logs\cloud for offline replay.</summary>
+    public bool CloudRealtimeSamples { get; init; } = true;
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsCloudMode => GameModes.IsCloud(GameMode);

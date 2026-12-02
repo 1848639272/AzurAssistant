@@ -15,6 +15,22 @@ namespace AzurAssistant.CloudGame;
 /// <summary>Frame capture: shared buffer from the page, CDP screenshot as fallback.</summary>
 public sealed partial class CloudGameHost
 {
+    /// <summary>The page's capture method setting: "auto" (worker, with fallback) or "main" (the page's main thread).</summary>
+    internal string CaptureMode { get; private set; } = "auto";
+
+    /// <summary>Applies the capture setting to the page (sent again to every new document).</summary>
+    internal void SetCaptureMode(string mode)
+    {
+        CaptureMode = mode == "main" ? "main" : "auto";
+        SendCaptureMode();
+    }
+
+    private void SendCaptureMode()
+    {
+        try { _core?.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "capture-mode", mode = CaptureMode })); }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ArgumentException) { }
+    }
+
     internal async Task<CloudCapture> CaptureAsync(CancellationToken token)
     {
         await _captureGate.WaitAsync(token);
@@ -27,6 +43,7 @@ public sealed partial class CloudGameHost
             await OnUi(() =>
             {
                 _pendingId = id;
+                _pendingStarted = Now;
                 _pending = completion;
                 _core!.PostWebMessageAsJson($"{{\"type\":\"capture\",\"id\":{id}}}");
                 return Task.FromResult(0);
@@ -76,6 +93,7 @@ public sealed partial class CloudGameHost
         _bridgeFailures = 0;
         var pixels = new byte[bytes];
         Marshal.Copy(_buffer.Buffer, pixels, 0, pixels.Length);
+        NoteCapture(m, (Now - _pendingStarted).TotalMilliseconds);
         pending.TrySetResult(new CloudCapture(pixels, false, w, h, ViewportVersion, Now));
     }
 

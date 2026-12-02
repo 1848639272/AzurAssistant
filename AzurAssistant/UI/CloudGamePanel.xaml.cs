@@ -92,7 +92,7 @@ public partial class CloudGamePanel : UserControl
             (_host.Is1080pApplied ? "（1080p 锁定中）" : _host.Lock1080p ? "（实际大小，任务时锁定 1080p）" : "（未锁定 1080p）");
         var visibility = s.Visibility == "hidden" ? " · 网页不可见！" : "";
         var pointer = _host.AutomationMode ? " · 自动任务运行中（手动操作已屏蔽）"
-            : _host.PointerLocked ? " · 鼠标已锁定（按 Esc 显示鼠标）" : "";
+            : _host.CoexistMode ? " · 实时辅助运行中（可同时游玩）" + (_host.PointerLocked ? "，鼠标已锁定" : "") : _host.PointerLocked ? " · 鼠标已锁定（按 Esc 显示鼠标）" : "";
         StatusText.Text = $"状态：{s.Description}{game}{lockText} · 截图：{_host.CaptureMethod}{visibility}{pointer} · 转视角 ×{_host.MouseSensitivity:0.##}（{_host.MouseSensitivitySource}） · {_build}";
     }
 

@@ -37,7 +37,7 @@
    <TextBlock Text="{Binding CloudHotkeyError}" Visibility="{Binding HasCloudHotkeyError, Converter={StaticResource BoolVisibility}}"
               Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
    <TextBlock Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12"
-              Text="这两个快捷键只在助手窗口在前台时生效，按下时游戏收不到这个键，其他按键都照常交给游戏。下方「快捷键」里的暂停 / 停止（默认 F9 / F10）在云游戏模式下只在任务运行时占用，空闲时这两个键会交给游戏。四个快捷键不能重复。" />
+              Text="这两个快捷键只在助手窗口在前台时生效，按下时游戏收不到这个键，其他按键都照常交给游戏。下方「快捷键」里的暂停 / 停止（默认 F9 / F10）在云游戏模式下只在任务和实时辅助运行时占用，空闲时这两个键会交给游戏。四个快捷键不能重复。" />
    <TextBlock Text="转视角灵敏度" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,6" />
    <CheckBox x:Name="RawMouseOption" IsChecked="{Binding CloudRawMouseFix}" Foreground="{DynamicResource Ink}" Margin="0,0,0,6"
              Content="由助手锁定鼠标并用真实鼠标数据转视角（推荐）：修正镜头乱转，也不再弹出「按 Esc 显示光标」提示" />
@@ -60,6 +60,22 @@
    </StackPanel>
    <TextBlock Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12"
               Text="官方规则：启动后先用畅玩卡，再用免费时长，免费时长用完会自动扣付费时长。畅玩卡未生效且免费时长少于这个数时，助手不点「开始游戏」并提示你。助手从不点击加速、开通、充值等付费按钮。设为 0 = 不检查。" />
+   <TextBlock Text="实时辅助" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,6" />
+   <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+    <TextBlock Text="截图方式" VerticalAlignment="Center" Margin="0,0,10,0" />
+    <ComboBox x:Name="CaptureModeSelector" SelectedIndex="{Binding CloudCaptureModeIndex, Mode=TwoWay}" MinWidth="220" AutomationProperties.Name="截图方式">
+     <ComboBoxItem Content="自动（后台线程，推荐）" />
+     <ComboBoxItem Content="网页主线程（旧方式，用于对比）" />
+    </ComboBox>
+   </StackPanel>
+   <TextBlock Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6"
+              Text="实时辅助每 0.1 秒（急速模式 0.05 秒）截一次图。「自动」在网页的后台线程读取画面，几乎不卡网页；官方网页不允许时自动退回旧方式。旧方式每次会让网页卡 20–50 毫秒。日志每 30 秒记录截图耗时。" />
+   <CheckBox x:Name="RealtimeSamplesOption" IsChecked="{Binding CloudRealtimeSamples}" Foreground="{DynamicResource Ink}" Margin="0,0,0,12">
+    <StackPanel>
+     <TextBlock Text="保存实时辅助的疑难画面（测试用）" FontWeight="SemiBold" />
+     <TextBlock Text="拾取提示出现但名字读不出、图标认不出、名字和白名单只差一两个字等情况，保存当时的画面到 logs\cloud\realtime-*.png（UID 已涂黑，每次运行最多 40 张，7 天后自动删除），用来改进识别。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+    </StackPanel>
+   </CheckBox>
    <TextBlock Text="浏览器数据保存在助手自己的目录，不使用系统 Edge 的配置。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" />
    <WrapPanel>
     <Button x:Name="ClearCacheButton" Content="清理缓存（保留登录）" Click="OnClearCache" Padding="12,6" Margin="0,0,8,6" />

@@ -17,10 +17,13 @@ public enum CloudControlMode
 {
     Manual,
     /// <summary>A task or the self-test drives the page: manual input is blocked, focus emulation is on.</summary>
-    Automation
+    Automation,
+    /// <summary>The real-time assist runs while the user keeps playing: nothing is blocked, the page stays at 1920×1080,
+    /// and the assistant only clicks or presses keys when the user's input allows it (CloudCoexistGuard).</summary>
+    Coexist
 }
 
-/// <summary>Browser view setup: 1080p scale emulation, control mode (manual / automation), browser warnings, navigation and cache commands.</summary>
+/// <summary>Browser view setup: 1080p scale emulation, control mode (manual / automation / coexist), browser warnings, navigation and cache commands.</summary>
 public sealed partial class CloudGameHost
 {
     /// <summary>A panel size change invalidates every observation until the new scale is in place.</summary>
@@ -34,8 +37,9 @@ public sealed partial class CloudGameHost
     }
 
     /// <summary>The 1080p lock applies only while the assistant drives the page: scaled down to the panel, Chromium enlarges
-    /// real mouse movement by 1/scale, so manual play shows the page at its real size.</summary>
-    private bool EmulationWanted => Lock1080p && AutomationMode;
+    /// real mouse movement by 1/scale, so manual play shows the page at its real size. Coexist mode always locks because
+    /// recognition needs the 1920×1080 stream; it turns with the real mouse (see TurningDpr).</summary>
+    private bool EmulationWanted => Lock1080p && AutomationMode || ControlMode == CloudControlMode.Coexist;
 
     /// <summary>Fixes the page at 1920×1080 CSS pixels (device pixel ratio 1) and scales it to the panel.</summary>
     private async Task ApplyEmulationAsync()
@@ -100,7 +104,7 @@ public sealed partial class CloudGameHost
     public CloudControlMode ControlMode { get; private set; }
     internal string ControlModeName => ControlMode switch
     {
-        CloudControlMode.Automation => "自动", _ => "手动"
+        CloudControlMode.Automation => "自动", CloudControlMode.Coexist => "共存（实时辅助）", _ => "手动"
     };
 
     /// <summary>Raised on the UI thread after the control mode changed.</summary>
@@ -119,7 +123,8 @@ public sealed partial class CloudGameHost
     /// <summary>Tasks and the self-test switch this on before sending input; the window switches it off once nothing runs.</summary>
     internal Task SetAutomationModeAsync(bool on) => SetControlModeAsync(on ? CloudControlMode.Automation : CloudControlMode.Manual);
 
-    /// <summary>Switches between manual play and automatic mode (manual input blocked, focus emulation on).</summary>
+    /// <summary>Switches between manual play, automatic mode (manual input blocked, focus emulation on) and coexist mode
+    /// (the user keeps playing at 1080p, no focus emulation).</summary>
     internal Task SetControlModeAsync(CloudControlMode mode) => OnUi(async () =>
     {
         if (ControlMode == mode) return 0;
@@ -130,11 +135,13 @@ public sealed partial class CloudGameHost
         _log(mode switch
         {
             CloudControlMode.Automation => "自动模式：开始（任务或自检正在操作游戏，已暂时屏蔽手动操作）",
-            _ => "自动模式：结束（可以继续手动游玩）"
+            CloudControlMode.Coexist => "控制状态：共存（实时辅助运行中，可以同时手动游玩；画面锁定 1080p，不屏蔽手动操作，不开焦点仿真）",
+            _ => previous == CloudControlMode.Coexist ? "控制状态：手动（实时辅助已结束）" : "自动模式：结束（可以继续手动游玩）"
         });
         if (previous == CloudControlMode.Automation || mode == CloudControlMode.Automation)
             AutomationModeChanged?.Invoke(mode == CloudControlMode.Automation);
         ControlModeChanged?.Invoke(mode);
+        SendPerfInterval();
         var changesLayout = emulatedBefore != EmulationWanted && _view is not null;
         long reportsBefore;
         lock (_gate) reportsBefore = _stateReports;

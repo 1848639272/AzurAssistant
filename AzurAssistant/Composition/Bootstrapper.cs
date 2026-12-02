@@ -73,6 +73,8 @@ public static class Bootstrapper
             snapshot =>
             {
                 var actions = snapshot.HasRealtimeActions ? features.WithExtraRewards(features.CreateRealtime(snapshot), snapshot) : null;
+                // Cloud mode draws the UID mask inside the page; there is no game window to follow.
+                if (cloudDaily is not null) return cloudDaily.CreateRealtime(snapshot, actions);
                 return snapshot.HideUid ? new UidOverlayTask(actions, preview, System.Windows.Application.Current.Dispatcher) : actions!;
             }, enableStartupActions: enableStartupActions,
             commissionSettings: commissionSettings, weeklyProgress: weekly, createNavigation: features.CreateNavigation,

@@ -98,7 +98,7 @@ public sealed partial class CloudGameHost
     internal void OnRawMouseMove(int dx, int dy)
     {
         if (!_rawFix || !RawMouseAvailable || _core is null || AutomationMode || !PointerLocked) return;
-        var scale = (PointerPixelsPerCount?.Invoke() ?? 1) / Math.Max(0.5, _pageDpr) * _speedFactor;
+        var scale = (PointerPixelsPerCount?.Invoke() ?? 1) / Math.Max(0.5, TurningDpr) * _speedFactor;
         _pendingX += dx * scale;
         _pendingY += dy * scale;
         if (_flushQueued || _dispatcher is null) return;
@@ -137,7 +137,7 @@ public sealed partial class CloudGameHost
         var fixedSum = Number(m, "fixedSum");
         _log($"转视角（5 秒）：发给游戏的移动 {fixedSum:0}（{Number(m, "fixedCount"):0} 次，来自真实鼠标）；" +
             $"浏览器自己报告的移动 {browser:0}（{Number(m, "browserCount"):0} 次，已忽略{(fixedSum > 0 ? $"，是正确值的 {browser / fixedSum:0.#} 倍" : "")}）；" +
-            $"速度 ×{_speedFactor:0.##}，像素比 {_pageDpr:0.##}，修正={(Bool(m, "enabled") ? "开" : "关")}");
+            $"速度 ×{_speedFactor:0.##}，像素比 {TurningDpr:0.##}，修正={(Bool(m, "enabled") ? "开" : "关")}");
     }
 
     /// <summary>The SDK keeps one sensitivity factor per page; make sure it is 1.</summary>

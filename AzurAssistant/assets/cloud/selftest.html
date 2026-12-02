@@ -102,6 +102,8 @@
   window.addEventListener('blur', () => { keyboardOn = false; });
   document.addEventListener('keydown', (e) => { lastEvent = '按键 ' + e.code + (keyboardOn ? '' : '（被网页忽略）'); post({ type: 'selftest-event', ev: 'keydown', keyCode: e.keyCode, code: e.code, key: e.key, repeat: e.repeat, trusted: e.isTrusted, forwarded: keyboardOn, shift: e.shiftKey, target: e.target && (e.target.id || e.target.tagName), t: e.timeStamp }); });
   document.addEventListener('keyup', (e) => post({ type: 'selftest-event', ev: 'keyup', keyCode: e.keyCode, code: e.code, key: e.key, shift: e.shiftKey, t: e.timeStamp }));
+  // The real-time assist must never blur the input layer while the user plays (that releases held keys).
+  layer.addEventListener('blur', () => post({ type: 'selftest-event', ev: 'layerblur' }));
   window.addEventListener('blur', () => post({ type: 'selftest-event', ev: 'blur' }));
   window.addEventListener('focus', () => post({ type: 'selftest-event', ev: 'focus' }));
   document.addEventListener('visibilitychange', () => post({ type: 'selftest-event', ev: 'visibility', state: document.visibilityState }));

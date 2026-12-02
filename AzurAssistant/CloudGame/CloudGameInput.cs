@@ -98,12 +98,15 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         RequireNoHeldInput();
         token.ThrowIfCancellationRequested();
         var target = Map(frame, point, TimeSpan.FromSeconds(1));
+        var modifiers = Coexist(CloudAssistAction.Click);
         var from = Approach(target);
-        await host.MouseAsync("mouseMoved", from.X, from.Y);
-        await host.MouseAsync("mouseMoved", target.X, target.Y);
+        await host.MouseAsync("mouseMoved", from.X, from.Y, modifiers: modifiers);
+        await host.MouseAsync("mouseMoved", target.X, target.Y, modifiers: modifiers);
         token.ThrowIfCancellationRequested();
         target = Map(frame, point, TimeSpan.FromSeconds(1));
-        await PressLeftAsync(target, token);
+        // The user may have pressed Alt or a mouse button since the moves; check again right before pressing.
+        modifiers = Coexist(CloudAssistAction.Click);
+        await PressLeftAsync(target, modifiers, token);
     }
 
     public async Task ClickCurrentAsync(FrameSnapshot frame, CancellationToken token)
@@ -112,15 +115,15 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         token.ThrowIfCancellationRequested();
         Map(frame, new ClientPoint(0, 0), TimeSpan.FromSeconds(1));
         var pointer = host.LastPointer ?? throw new InputUnavailableException("云游戏中还没有鼠标位置，无法原位点击。");
-        await PressLeftAsync(pointer, token);
+        await PressLeftAsync(pointer, Coexist(CloudAssistAction.Click), token);
     }
 
-    private async Task PressLeftAsync((double X, double Y) at, CancellationToken token)
+    private async Task PressLeftAsync((double X, double Y) at, int modifiers, CancellationToken token)
     {
         lock (_gate) { _leftHeld = true; _leftAt = at; }
         try
         {
-            await host.MouseAsync("mousePressed", at.X, at.Y, "left", 1, 1);
+            await host.MouseAsync("mousePressed", at.X, at.Y, "left", 1, 1, modifiers);
             host.NoteInput();
             await Task.Delay(PressDuration, token);
         }
@@ -136,7 +139,8 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
             _leftHeld = false;
             at = _leftAt;
         }
-        await host.MouseAsync("mouseReleased", at.X, at.Y, "left", 0, 1);
+        // In coexist mode the release carries the user's modifier state of this moment, like every other event.
+        await host.MouseAsync("mouseReleased", at.X, at.Y, "left", 0, 1, host.CoexistMode ? host.PhysicalInput().CdpModifiers : 0);
     }
 
     /// <summary>Still time before a drag releases. The game derives list inertia from the release speed and over the stream
@@ -149,6 +153,7 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         token.ThrowIfCancellationRequested();
         var start = Map(frame, from, TimeSpan.FromSeconds(1));
         Map(frame, to, TimeSpan.FromSeconds(1));
+        Coexist(CloudAssistAction.Click);
         var approach = Approach(start);
         await host.MouseAsync("mouseMoved", approach.X, approach.Y);
         await host.MouseAsync("mouseMoved", start.X, start.Y);
@@ -188,21 +193,44 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         token.ThrowIfCancellationRequested();
         var mapped = CloudKeyMap.For(key);
         Map(frame, new ClientPoint(0, 0), TimeSpan.FromSeconds(1));
-        // The page drops keys unless its input layer was just focused (see CloudGameHost.EnableKeyboardAsync).
-        await host.EnableKeyboardAsync();
+        var coexist = host.CoexistMode;
+        if (coexist) Coexist(CloudAssistAction.Key);
+        // The page drops keys unless its input layer was just focused (see CloudGameHost.EnableKeyboardAsync). While the
+        // user plays, the layer is never blurred (that would release the keys the user holds) and a text field keeps focus.
+        if (!await host.EnableKeyboardAsync(keepUserFocus: coexist))
+        {
+            const string typing = "你正在输入文字（聊天框或输入法）";
+            host.CountCoexistWait(typing);
+            throw new InputUnavailableException(typing);
+        }
         token.ThrowIfCancellationRequested();
+        int? modifiers = coexist ? Coexist(CloudAssistAction.Key) : null;
         lock (_gate) _heldKeys.Add(key);
         try
         {
-            await host.KeyAsync("keyDown", mapped);
+            await host.KeyAsync("keyDown", mapped, modifiers: modifiers);
             host.NoteInput();
+            if (key == GameKey.Interact) host.NoteInteractPressed(frame);
             await Task.Delay(PressDuration, token);
         }
         finally
         {
             lock (_gate) _heldKeys.Remove(key);
-            await host.KeyAsync("keyUp", mapped);
+            // Key-up carries the user's modifiers too: a release saying "no Shift" while Shift is held makes the SDK release Shift.
+            await host.KeyAsync("keyUp", mapped, modifiers: coexist ? host.PhysicalInput().CdpModifiers : null);
         }
+    }
+
+    /// <summary>Coexist mode only: throws when the user's own input does not allow sending now (nothing has been sent),
+    /// otherwise returns the CDP modifier bits of the keys the user holds.</summary>
+    private int Coexist(CloudAssistAction action)
+    {
+        if (!host.CoexistMode) return 0;
+        var input = host.PhysicalInput();
+        var refusal = CloudCoexistGuard.Refusal(action, host.UserAtGame, host.UserTyping, host.PointerLockedForAssist, input);
+        if (refusal is null) return input.CdpModifiers;
+        host.CountCoexistWait(refusal);
+        throw new InputUnavailableException(refusal);
     }
 
     private void RequireNoHeldInput()

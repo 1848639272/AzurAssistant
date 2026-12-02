@@ -48,6 +48,8 @@ public sealed partial class MainViewModel
     internal void SaveCloudMuted(bool muted) => SaveSettings(Settings with { CloudGameMuted = muted });
     internal void SaveCloudPanelWidth(int width) { if (width > 0 && width != Settings.CloudPanelWidth) SaveSettings(Settings with { CloudPanelWidth = width }); }
     internal bool IsAnyTaskRunning => IsBusy;
+    /// <summary>The run in progress is the real-time assist (cloud coexist mode: the user may keep playing).</summary>
+    internal bool IsRealtimeRunning => automation?.RunningRealtimeSelection is not null;
 
     internal bool CloudSidebarCollapsedSetting => Settings.CloudSidebarCollapsed;
     internal void SaveCloudSidebarCollapsed(bool collapsed) { if (collapsed != Settings.CloudSidebarCollapsed) SaveSettings(Settings with { CloudSidebarCollapsed = collapsed }); }
@@ -115,4 +117,24 @@ public sealed partial class MainViewModel
         }
     }
     public string CloudMinFreeMinutesText => CloudMinFreeMinutes == 0 ? "不检查" : $"{CloudMinFreeMinutes} 分钟";
+
+    internal string CloudCaptureMode => Settings.CloudCaptureMode == "main" ? "main" : "auto";
+    internal event Action? CloudCaptureModeChanged;
+
+    /// <summary>0 = automatic (page worker), 1 = the page's main thread.</summary>
+    public int CloudCaptureModeIndex
+    {
+        get => CloudCaptureMode == "main" ? 1 : 0;
+        set
+        {
+            if (value is not (0 or 1) || value == CloudCaptureModeIndex) return;
+            if (SaveSettings(Settings with { CloudCaptureMode = value == 1 ? "main" : "auto" })) CloudCaptureModeChanged?.Invoke();
+        }
+    }
+
+    public bool CloudRealtimeSamples
+    {
+        get => Settings.CloudRealtimeSamples;
+        set { if (value != Settings.CloudRealtimeSamples) SaveSettings(Settings with { CloudRealtimeSamples = value }); }
+    }
 }

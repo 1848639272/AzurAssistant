@@ -23,6 +23,7 @@ internal sealed class CloudGameComposition
         "crisis-raids",
         "story-commissions",
         "hatchery",
+        "realtime",
     ];
     /// <summary>The message <c>TaskRunner</c> gives a run the user stopped (F10 or 停止); such a run keeps the game open.</summary>
     private const string UserStoppedMessage = "功能已取消";
@@ -41,10 +42,19 @@ internal sealed class CloudGameComposition
         _log = log;
         Launcher = new CloudGameLauncher(host, () => Math.Max(0, _settings().CloudMinFreeMinutes), log);
         Closer = new CloudGameCloser(host, log);
-        Tolerances = CloudTolerances.Cloud;
+        RealtimeDiagnostics = new CloudRealtimeDiagnostics(host, () => _settings().CloudRealtimeSamples, log);
+        Tolerances = CloudTolerances.Cloud with
+        {
+            WrapRealtimeRecognizer = RealtimeDiagnostics.Wrap
+        };
     }
 
     public CloudTolerances Tolerances { get; }
+    internal CloudRealtimeDiagnostics RealtimeDiagnostics { get; }
+
+    /// <summary>The real-time assist in cloud mode; <paramref name="actions"/> is null when only 「隐藏 UID」 is ticked.</summary>
+    public IGameTask CreateRealtime(AssistantSettings snapshot, IGameTask? actions) =>
+        new CloudRealtimeTask(actions, snapshot.HideUid, _host, actions is null ? null : RealtimeDiagnostics);
 
     public CloudGameLauncher Launcher { get; }
     public CloudGameCloser Closer { get; }
@@ -74,6 +84,11 @@ internal sealed class CloudGameComposition
     {
         if (Unsupported(kind, settings) is { Length: > 0 } unsupported)
             return $"云游戏模式暂不支持：{string.Join("、", unsupported)}";
+        switch (kind)
+        {
+            case "realtime":
+                return ValidateRealtime();
+        }
         _host.NextRunMode = CloudControlMode.Automation;
         var tasks = DailyFeatureOrder.Choices.Where(c => c.Selected(settings)).ToArray();
         // A new run: remember whether it should end the cloud game, and that it has not touched the game yet.
@@ -113,6 +128,16 @@ internal sealed class CloudGameComposition
                 (settings.CustomRoutes, "custom-routes", "自定义路线")],
         };
         return [.. wanted.Where(w => w.Selected && !SupportedInCloudMode.Contains(w.Id)).Select(w => w.Name)];
+    }
+
+    /// <summary>The real-time assist runs next to manual play: it needs the game picture now and leaves the game running.</summary>
+    private string? ValidateRealtime()
+    {
+        if (!_host.IsInitialized) return "云游戏面板尚未就绪，请稍候再运行实时辅助。";
+        try { _host.EnsureInputReady(); }
+        catch (InvalidOperationException ex) { return ex.Message; }
+        _host.NextRunMode = CloudControlMode.Coexist;
+        return null;
     }
 
     /// <summary>

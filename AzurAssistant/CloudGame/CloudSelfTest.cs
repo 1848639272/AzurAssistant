@@ -20,6 +20,7 @@ internal sealed partial class CloudSelfTest(CloudGameHost host, Action<string> l
     ];
     private readonly Channel<JsonElement> _events = Channel.CreateUnbounded<JsonElement>();
     private int _blurCount;
+    private int _layerBlurs;
 
     public async Task<string> RunAsync(CancellationToken token)
     {
@@ -27,6 +28,7 @@ internal sealed partial class CloudSelfTest(CloudGameHost host, Action<string> l
         void Event(JsonElement e)
         {
             if (e.TryGetProperty("ev", out var ev) && ev.GetString() == "blur") Interlocked.Increment(ref _blurCount);
+            if (e.TryGetProperty("ev", out var lb) && lb.GetString() == "layerblur") Interlocked.Increment(ref _layerBlurs);
             _events.Writer.TryWrite(e);
         }
         host.SelfTestEvent += Event;
@@ -57,6 +59,7 @@ internal sealed partial class CloudSelfTest(CloudGameHost host, Action<string> l
                 results.Add(await ScaleGuardAsync(source, input, token));
                 results.Add(await LayoutClicksAsync(source, input, token));
             }
+            results.AddRange(await CoexistAsync(source, input, token));
             results.Add(await DragAsync(source, input, token));
             results.Add(await StreamSwitchAsync(token));
             results.Add(await CoveredAsync(source, token));

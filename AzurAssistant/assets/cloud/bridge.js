@@ -54,6 +54,8 @@
     if (!message || typeof message !== 'object') return;
     if (message.type === 'rules' && message.rules) { rules = message.rules; textDirty = true; report(); }
     else if (message.type === 'capture') capture(message.id);
+    else if (message.type === 'capture-mode') captureMode = message.mode === 'main' ? 'main' : 'auto';
+    else if (message.type === 'perf-interval') perfSeconds = Math.max(10, Math.min(120, Number(message.seconds) || 60));
   });
 
   // Identity per game element without touching the element: a new stream recreates the element and gets a new uid.
@@ -147,13 +149,29 @@
   window.addEventListener('focus', () => post({ type: 'pagefocus', focused: true }));
   window.addEventListener('blur', () => post({ type: 'pagefocus', focused: false, locked: !!document.pointerLockElement }));
 
+  // While the user plays, the assistant must not press F into the chat box (the SDK focuses a hidden text field for
+  // chat and IME input) and must not send keys while the window is not the user's. Reported at once on every change.
+  const plainInputs = ['button', 'checkbox', 'radio', 'range', 'submit', 'reset', 'image', 'file', 'color'];
+  const isTextField = (el) => !!el && (el.isContentEditable || el instanceof HTMLTextAreaElement
+    || (el instanceof HTMLInputElement && !plainInputs.includes(el.type)));
+  let composing = false;
+  const focusInfo = () => ({ focus: document.hasFocus(), active: label(document.activeElement), typing: isTextField(document.activeElement), composing });
+  const reportFocus = () => post(Object.assign({ type: 'inputfocus' }, focusInfo()));
+  document.addEventListener('focusin', reportFocus, { capture: true, passive: true });
+  document.addEventListener('focusout', () => setTimeout(reportFocus, 0), { capture: true, passive: true });
+  document.addEventListener('compositionstart', () => { composing = true; reportFocus(); }, { capture: true, passive: true });
+  document.addEventListener('compositionend', () => { composing = false; reportFocus(); }, { capture: true, passive: true });
+  window.addEventListener('focus', reportFocus);
+  window.addEventListener('blur', () => { composing = false; reportFocus(); });
+
   let longTasks = 0;
   let longTaskMs = 0;
   try {
     new PerformanceObserver((list) => { for (const e of list.getEntries()) { longTasks++; longTaskMs += e.duration; } })
       .observe({ type: 'longtask', buffered: false });
   } catch (e) { longTasks = -1; }
-  // Every minute, checked every 5 seconds.
+  // Every minute; every 30 seconds while the real-time assist runs (the host sends 'perf-interval').
+  // Checked every 5 seconds, so a changed interval applies at once.
   let perfSeconds = 60;
   let perfLast = { at: performance.now(), raf: 0, frames: -1, dropped: -1 };
   const percentile = (sorted, p) => sorted.length ? sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * p) - 1)] : -1;
@@ -193,7 +211,7 @@
     if (textDirty && document.body) { pageText = (document.body.innerText || '').slice(0, 20000); textDirty = false; }
     post({
       type: 'state', href: location.href, visibility: document.visibilityState, focus: document.hasFocus(),
-      active: label(document.activeElement),
+      active: label(document.activeElement), typing: isTextField(document.activeElement), composing,
       innerWidth: window.innerWidth, innerHeight: window.innerHeight, dpr: window.devicePixelRatio, raf: animationFrames,
       game: describe(findGame()), fatal: hits(rules.fatal), transient: hits(rules.transient), notInGame: hits(rules.notInGame),
       disconnected: disconnectedText(), hasBuffer: !!buffer, locked: !!document.pointerLockElement

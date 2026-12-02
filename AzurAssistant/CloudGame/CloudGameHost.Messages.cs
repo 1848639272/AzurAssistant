@@ -35,11 +35,14 @@ public sealed partial class CloudGameHost
                 lock (_gate) _awaitingHello = false;
                 SendRulesAndBuffer();
                 SendMouseFix();
+                ResendOverlay();
+                SendCaptureMode();
+                SendPerfInterval();
                 break;
             case "state":
                 bool stale;
                 lock (_gate) stale = _awaitingHello;
-                if (!stale) OnState(message);
+                if (!stale) { OnInputFocus(message); OnState(message); }
                 break;
             case "frame": OnFrame(message); break;
             case "selftest-event": SelfTestEvent?.Invoke(message); break;
@@ -59,6 +62,8 @@ public sealed partial class CloudGameHost
             case "mousefix-stats": OnMouseFixStats(message); break;
             case "vlock-request": OnVirtualLockRequest(message); break;
             case "vlock-release": OnVirtualLockReleased(); break;
+            case "inputfocus": OnInputFocus(message); break;
+            case "overlay-state": OnOverlayState(message); break;
         }
     }
 
@@ -127,6 +132,13 @@ public sealed partial class CloudGameHost
                 : "这段时间没有你的按键鼠标，") +
             $"截图方式={(Str(m, "capture") == "main" ? "网页主线程" : "自动")}（后台线程：{Str(m, "worker")}），" +
             $"锁定={(Bool(m, "locked") ? "是" : "否")}，控制状态={ControlModeName}");
+    }
+
+    /// <summary>The page writes its performance line every 30 seconds during the real-time assist, every minute otherwise.</summary>
+    private void SendPerfInterval()
+    {
+        try { _core?.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "perf-interval", seconds = CoexistMode ? 30 : 60 })); }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException) { }
     }
 
     private void SendRulesAndBuffer()

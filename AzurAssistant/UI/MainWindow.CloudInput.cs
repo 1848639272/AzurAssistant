@@ -18,12 +18,15 @@ public partial class MainWindow
     private DispatcherTimer? _cloudInputTimer;
     /// <summary>A 一条龙 task or the self-test runs: manual input is blocked.</summary>
     private bool _cloudBusy;
+    /// <summary>The real-time assist runs: the user keeps playing (coexist mode).</summary>
+    private bool _cloudCoexist;
+    private string? _cloudCoexistKind;
     private bool _cloudSelfTestRunning;
     private bool _previewPausedForPlay;
     private DateTime _lastRefocusLog;
 
     /// <summary>Nothing runs, so the global pause / stop keys are released for the game.</summary>
-    internal bool CloudTaskHotkeysIdle => _cloud is not null && !_cloudBusy;
+    internal bool CloudTaskHotkeysIdle => _cloud is not null && !_cloudBusy && !_cloudCoexist;
     internal event Action? CloudTaskHotkeysChanged;
     internal bool IsCloudShieldBlocking => _shield?.IsBlocking == true;
 
@@ -32,6 +35,10 @@ public partial class MainWindow
         _cloudPreview = preview;
         InitializeCloudPlay(host);
         host.ControlModeChanged += _ => UpdateCloudBusy();
+        SourceInitialized += (_, _) => host.WindowDpiScale = System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
+        DpiChanged += (_, e) => host.WindowDpiScale = e.NewDpi.DpiScaleX;
+        Activated += (_, _) => host.SetWindowActive(true);
+        Deactivated += (_, _) => host.SetWindowActive(false);
         _cloudInputTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Normal, (_, _) => CloudInputTick(), Dispatcher);
         _cloudInputTimer.Start();
     }
@@ -41,11 +48,19 @@ public partial class MainWindow
     {
         if (_cloud is null || _closing) return;
         UpdateCloudBusy();
+        _cloud.SetWindowActive(IsActive && WindowState != WindowState.Minimized);
         RefreshCloudCursorClip();
         if (_cloudBusy)
         {
-            if (!_cloud.AutomationMode) _ = SafeAutomationAsync(true);
-            if (IsGameFocused()) MoveKeyboardOutOfGame("任务运行中浏览器又拿到了键盘焦点");
+            if (!_cloud.AutomationMode && !_cloud.SelfTestHoldsMode) _ = SafeAutomationAsync(true);
+            // The self-test's coexist part plays the user: keyboard stays in the game like in a real coexist run.
+            if (IsGameFocused() && !SelfTestCoexist) MoveKeyboardOutOfGame("任务运行中浏览器又拿到了键盘焦点");
+            _previewPausedForPlay = false;
+        }
+        else if (_cloudCoexist)
+        {
+            // The preview is the real-time assist's frame feed, so it keeps running; drop automatic mode left by an ended run.
+            if (_cloud.AutomationMode) _ = SafeControlModeAsync(CloudControlMode.Coexist);
             _previewPausedForPlay = false;
         }
         else
@@ -59,7 +74,11 @@ public partial class MainWindow
             }
         }
         _shield?.Refresh();
+        RefreshCloudStatusOverlay();
     }
+
+    /// <summary>The self-test is checking coexist mode: no shield, exactly as during a real-time assist run.</summary>
+    private bool SelfTestCoexist => _cloudSelfTestRunning && _cloud is { CoexistMode: true, SelfTestHoldsMode: true };
 
     private Task SafeAutomationAsync(bool on) => SafeControlModeAsync(on ? CloudControlMode.Automation : CloudControlMode.Manual);
 
@@ -72,8 +91,19 @@ public partial class MainWindow
     private void UpdateCloudBusy()
     {
         if (_cloud is null) return;
-        var busy = ViewModel.IsAnyTaskRunning || _cloudSelfTestRunning;
-        var blocking = busy || _cloud.AutomationMode;
+        var realtime = ViewModel.IsRealtimeRunning && !_cloudSelfTestRunning;
+        var coexistKind = realtime ? "realtime" : null;
+        var coexist = coexistKind is not null;
+        var busy = ViewModel.IsAnyTaskRunning && !coexist || _cloudSelfTestRunning;
+        if (coexistKind != _cloudCoexistKind)
+        {
+            var previous = _cloudCoexistKind;
+            _cloudCoexistKind = coexistKind;
+            _cloudCoexist = coexist;
+            OnCloudCoexistChanged(coexistKind ?? previous, coexist);
+            CloudTaskHotkeysChanged?.Invoke();
+        }
+        var blocking = busy && !SelfTestCoexist || _cloud.AutomationMode;
         if (_shield is not null && blocking != _shield.IsBlocking)
         {
             if (blocking)
@@ -81,6 +111,7 @@ public partial class MainWindow
                 _shield.SetBlocking(true, $"🔒 自动任务运行中，手动操作已屏蔽 · 按 {ViewModel.EffectiveStopHotkey} 停止");
                 MoveKeyboardOutOfGame(null);
             }
+            else if (SelfTestCoexist) _shield.SetBlocking(false, "");
             else
             {
                 _shield.SetBlocking(false, "");

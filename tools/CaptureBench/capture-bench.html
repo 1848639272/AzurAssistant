@@ -1,0 +1,113 @@
+<!doctype html>
+<!--
+  Developer check (not shipped, not part of the installer). Loads the real assets/cloud/bridge.js with
+  a stand-in for the WebView2 host interface, draws a 1920×1080 WebGL canvas with the game element's id, and asks the
+  bridge for frames with the old main-thread capture and the new worker capture. Reports how long each blocks the page's
+  main thread and whether both read exactly the same pixels. Open it in any Chromium browser (Edge, the built-in pane).
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Capture bench</title>
+<style>
+  body { margin: 0; font: 14px/1.5 "Microsoft YaHei UI", "Segoe UI", sans-serif; background: #111; color: #eee; }
+  #WelinkGameVideo { width: 640px; height: 360px; display: block; }
+  #out { padding: 12px 16px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<canvas id="WelinkGameVideo" width="1920" height="1080"></canvas>
+<div id="out">准备中…</div>
+<script>
+  // Stand-in for window.chrome.webview (host → page messages, shared buffer, page → host posts).
+  const listeners = { message: [], sharedbufferreceived: [] };
+  const posted = [];
+  window.chrome = window.chrome || {};
+  window.chrome.webview = {
+    addEventListener: (type, fn) => (listeners[type] = listeners[type] || []).push(fn),
+    postMessage: (m) => { posted.push(m); onPost(m); },
+  };
+  const shared = new ArrayBuffer(1920 * 1080 * 4);
+  const send = (data) => listeners.message.forEach(fn => fn({ data }));
+  let waiting = null;
+  function onPost(m) { if (m && m.type === 'frame' && waiting && waiting.id === m.id) { const w = waiting; waiting = null; w.resolve(m); } }
+
+  // A WebGL "game": a gradient plus moving bars, drawn every animation frame like the SDK does.
+  const canvas = document.getElementById('WelinkGameVideo');
+  const gl = canvas.getContext('webgl');
+  let animate = true, t = 0;
+  function draw() {
+    gl.enable(gl.SCISSOR_TEST);
+    for (let i = 0; i < 24; i++) {
+      gl.scissor(i * 80, 0, 80, 1080);
+      gl.clearColor((i * 37 % 255) / 255, ((i * 91 + t) % 255) / 255, ((i * 53) % 255) / 255, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    gl.scissor((t * 7) % 1920, 400, 120, 280);
+    gl.clearColor(1, 1, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+  // Timer instead of animation frames, so the bench also runs in a hidden or background tab.
+  setInterval(() => { if (animate) { t++; draw(); } }, 16);
+</script>
+<script src="../../AzurAssistant/assets/cloud/bridge.js"></script>
+<script>
+  const out = document.getElementById('out');
+  const log = (s) => { out.textContent += '\n' + s; };
+  let nextId = 1;
+  function capture() {
+    return new Promise((resolve, reject) => {
+      const id = nextId++;
+      waiting = { id, resolve };
+      setTimeout(() => { if (waiting && waiting.id === id) { waiting = null; reject(new Error('timeout')); } }, 3000);
+      send({ type: 'capture', id });
+    });
+  }
+  const median = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
+  const max = (a) => Math.max(...a);
+
+  async function bench(mode, n) {
+    send({ type: 'capture-mode', mode });
+    const main = [], total = [], methods = {};
+    for (let i = 0; i < n; i++) {
+      const f = await capture();
+      if (!f.ok) { log(`${mode}: 失败 ${f.error}`); continue; }
+      main.push(f.mainMs); total.push(f.ms); methods[f.method] = (methods[f.method] || 0) + 1;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    log(`${mode}: ${n} 帧，方式 ${JSON.stringify(methods)}；主线程 中位 ${median(main).toFixed(1)} ms / 最大 ${max(main).toFixed(1)} ms；总耗时 中位 ${median(total).toFixed(1)} ms`);
+  }
+
+  async function compare() {
+    animate = false;
+    await new Promise(r => setTimeout(r, 50));
+    draw();
+    send({ type: 'capture-mode', mode: 'main' });
+    const a = await capture();
+    const first = new Uint8Array(shared.slice(0));
+    send({ type: 'capture-mode', mode: 'auto' });
+    const b = await capture();
+    const second = new Uint8Array(shared);
+    let diff = 0;
+    for (let i = 0; i < first.length; i++) if (first[i] !== second[i]) diff++;
+    animate = true;
+    log(`像素对比（同一画面）：旧方式 ${a.method}，新方式 ${b.method}，不同的字节 ${diff} / ${first.length} → ${diff === 0 ? 'PASS' : 'FAIL'}`);
+    return diff === 0 && b.method === 'worker';
+  }
+
+  setTimeout(async () => {
+    listeners.sharedbufferreceived.forEach(fn => fn({ getBuffer: () => shared }));
+    out.textContent = 'bridge.js 已加载；开始测量（每种 30 帧，间隔 100 毫秒，画面一直在动）';
+    try {
+      const same = await compare();
+      await bench('main', 30);
+      await bench('auto', 30);
+      const fallbacks = posted.filter(m => m.type === 'capture-fallback');
+      log(fallbacks.length ? `后台线程不可用：${fallbacks.map(f => f.reason).join('；')}` : '后台线程截图可用');
+      log(same ? '结果：PASS' : '结果：FAIL');
+      document.title = same ? 'Capture bench PASS' : 'Capture bench FAIL';
+    } catch (e) { log('出错：' + e); document.title = 'Capture bench ERROR'; }
+  }, 500);
+</script>
+</body>
+</html>

@@ -65,6 +65,7 @@ public sealed partial class CloudGameHost : IDisposable
     private long _captureId;
     private long _pendingId;
     private TaskCompletionSource<CloudCapture>? _pending;
+    private TimeSpan _pendingStarted;
     private int _bridgeFailures;
     private bool _useScreenshot;
     private long _lastDecoded = -1;
@@ -113,7 +114,8 @@ public sealed partial class CloudGameHost : IDisposable
     /// <summary>Extra state of the assistant window (foreground, keyboard focus) appended to pointer-lock diagnostics.</summary>
     internal Func<string>? DiagnosticContext { get; set; }
 
-    /// <summary>True while a task or the self-test drives the page: focus emulation is on and manual input is blocked.</summary>
+    /// <summary>True while a task or the self-test drives the page: focus emulation is on and manual input is blocked.
+    /// The real-time assist uses <see cref="CloudControlMode.Coexist"/> instead.</summary>
     public bool AutomationMode => ControlMode == CloudControlMode.Automation;
     public bool PointerLocked { get { lock (_gate) return _pointerLocked; } }
 
@@ -182,6 +184,7 @@ public sealed partial class CloudGameHost : IDisposable
                 CoreWebView2HostResourceAccessKind.Deny);
             await _core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(Path.Combine(CloudGameOptions.AssetDirectory, "bridge.js")));
             await _core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(Path.Combine(CloudGameOptions.AssetDirectory, "mousefix.js")));
+            await _core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(Path.Combine(CloudGameOptions.AssetDirectory, "overlay.js")));
             InitializePageFeatures();
             InitializeKeepAlive();
             _core.WebMessageReceived += OnWebMessage;
