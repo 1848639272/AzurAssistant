@@ -3,7 +3,7 @@ using AzurAssistant.Contracts;
 namespace AzurAssistant.Features.Commissions;
 
 public enum CommissionPage { Unknown, World, Menu, Hub, Daily, Weekly, Crisis, LeaveParty, Prepare, Teams, Lobby, Battle, Reward, Multiplier, Mvp, Result, CrisisResult, Story, BondLevelUp, Investigation }
-public enum CommissionRead { Details, Choices, Navigation, WeeklyExit }
+public enum CommissionRead { Details, Choices, Navigation, WeeklyExit, CategoryTabs }
 public enum CommissionHubSection { Unknown, Regional, Assembly }
 public enum RewardResource { Unknown, Stamina, BlueKey, YellowKey }
 public sealed record CommissionObservation(CommissionPage Page, IReadOnlyDictionary<string, ClientPoint> Targets)

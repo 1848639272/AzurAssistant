@@ -23,7 +23,8 @@ public sealed partial class NavigationSession
                 if (o.Page != NavigationPage.World || o.Position is not { } p) return false;
                 if (!p.SameMap(anchor.Position) || p.DistanceTo(anchor.Position) > 8)
                     throw new NavigationException("新小地图位置与大图角色位置不符，停止移动。");
-                return true;
+                // Resume minimap travel only when its fix can also authorize the next input.
+                return Fresh(o.Frame);
             }, "大图定位后复核附近的小地图", token, 3, 350, NavigationStability.Position,
                 minimapOnly: true, observationOnly: true);
         }

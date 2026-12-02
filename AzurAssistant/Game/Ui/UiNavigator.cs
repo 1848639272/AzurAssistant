@@ -5,11 +5,11 @@ namespace AzurAssistant.Game.Ui;
 
 public sealed record DailyUiTiming(TimeSpan StepTimeout, TimeSpan PollInterval, TimeSpan ActionSettle)
 {
-    public static TimeSpan MinimumClickInterval { get; } = TimeSpan.FromMilliseconds(1800);
+    public static TimeSpan MinimumClickInterval { get; } = TimeSpan.FromMilliseconds(1200);
     public TimeSpan StableDuration { get; init; } = TimeSpan.FromMilliseconds(500);
     public TimeSpan RetryDelay { get; init; } = TimeSpan.FromSeconds(3);
     public TimeSpan InvalidFrameDelay { get; init; } = TimeSpan.FromMilliseconds(10);
-    public static DailyUiTiming Default { get; } = new(TimeSpan.FromSeconds(15), TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(1200));
+    public static DailyUiTiming Default { get; } = new(TimeSpan.FromSeconds(15), TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(1000));
 }
 
 internal sealed record ObservedUi(FrameSnapshot Frame, DailyUiObservation Ui);
@@ -20,6 +20,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
 {
     private TimeSpan _after = Now;
     private long _lastId;
+    private readonly MainMenuEvidence _menu = MainMenuEvidence.For(context);
     internal bool ReturnedFromShowcaseSince(FrameSnapshot frame) => ExtraRewardTask.ReturnedAfter(context, frame);
     private TimeSpan _sentAt;
     private readonly HashSet<(DailyPage Page, string? Target)> _failedActions = [];
@@ -28,6 +29,17 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
 
     public async Task<ObservedUi> WaitAsync(string step, CancellationToken token, string? target = null, params DailyPage[] pages)
         => await WaitCoreAsync(step, token, target, pages);
+
+    public Task<ObservedUi> WaitForStableRegionAsync(ObservedUi initial, string step, Func<FrameSnapshot, FrameSnapshot, bool> same,
+        CancellationToken token)
+    {
+        var anchor = initial.Frame;
+        return WaitCoreAsync(step, token, null, [initial.Ui.Page], accept: (current, _) =>
+        {
+            if (!context.Execution.IsObservationCurrent(anchor) || !same(anchor, current.Frame)) anchor = current.Frame;
+            return Task.FromResult(current.Frame.SystemTimestamp - anchor.SystemTimestamp >= timing.StableDuration);
+        });
+    }
 
     public async Task<ObservedUi> DragRowAsync(ObservedUi source, ClientPoint from, ClientPoint to, string step, CancellationToken token,
         params DailyPage[] revealedPages)
@@ -122,6 +134,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                 await context.Execution.WaitAsync(deadline.Token);
                 if (!context.Execution.IsObservationCurrent(frame)) { previous = null; canRetry = false; continue; }
                 var current = new ObservedUi(frame, ui);
+                if (ui.Page != DailyPage.Menu) _menu.Clear();
                 if (checkRefusal && !early &&
                     ui.Page is DailyPage.World or DailyPage.Menu && !pages.Contains(ui.Page))
                     await combat!.CheckFrameAsync(context, frame, deadline.Token);
@@ -135,19 +148,25 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                 }
                 if (Fresh(frame) && (ui.Page != DailyPage.Unknown || pages.Contains(DailyPage.Unknown)) && context.Execution.Elapsed >= readyAt)
                 {
-                    if (previous is null || !(pages.Contains(ui.Page) ? SameResult(previous, current, target) : Same(previous, current)))
+                    var reuseMenu = origin is null && accept is null && ui.Page == DailyPage.Menu && pages.Contains(ui.Page)
+                        && (target is null || ui.Has(target)) && _menu.CanReuse(frame, context.Execution);
+                    if (!reuseMenu && (previous is null || !(pages.Contains(ui.Page) ? SameResult(previous, current, target) : Same(previous, current))))
                     {
                         previous = current;
                         stableSince = frame.SystemTimestamp;
                     }
-                    else if (frame.SystemTimestamp - stableSince >= timing.StableDuration)
+                    else if (reuseMenu || frame.SystemTimestamp - stableSince >= timing.StableDuration)
                     {
                         if (pages.Contains(ui.Page) && (target is null || ui.Has(target)))
                         {
                             var accepted = accept is null || await accept(current, deadline.Token);
                             deadline.Token.ThrowIfCancellationRequested();
                             await context.Execution.WaitAsync(deadline.Token);
-                            if (accepted && Fresh(frame) && context.Execution.IsObservationCurrent(frame)) return current;
+                            if (accepted && Fresh(frame) && context.Execution.IsObservationCurrent(frame))
+                            {
+                                if (ui.Page == DailyPage.Menu) _menu.Remember(frame, context.Execution);
+                                return current;
+                            }
                         }
                         if (canRetry && unchanged && context.Execution.Elapsed - actionAt >= timing.RetryDelay)
                         {
@@ -175,6 +194,11 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
     private async Task<ObservedUi> SendAsync(ObservedUi source, string? target, string action, CancellationToken token, int offsetY,
         bool permitRefresh = true)
     {
+        if (source.Ui.Page == DailyPage.Menu && target is not null && permitRefresh)
+        {
+            if (source.Frame.SystemTimestamp > _after) _after = source.Frame.SystemTimestamp;
+            source = await WaitAsync("核对主菜单入口", token, target, DailyPage.Menu);
+        }
         while (true)
         {
             await context.Execution.WaitAsync(token);
@@ -187,6 +211,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
             }
             token.ThrowIfCancellationRequested();
             if (!Fresh(source.Frame)) throw new UiStepException("识别帧已过期，请重新观察页面");
+            _menu.Clear();
             try
             {
                 if (target is null)

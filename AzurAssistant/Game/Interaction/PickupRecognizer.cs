@@ -28,6 +28,7 @@ public interface IPickupSelection
 
 public interface IPickupRecognizer : IPickupSelection
 {
+    (int Selected, int[] Alternatives)? ReadRows(FrameSnapshot frame) => null;
     bool IsPromptVisible(FrameSnapshot frame);
     bool IsToolActive(FrameSnapshot frame, PickupKind kind) => false;
     bool AllowsPickup(string name) => true;
@@ -71,6 +72,22 @@ public sealed class PickupRecognizer : IPickupRecognizer
             (null, null, { } icon) => (icon.Center, PickupKind.Logging),
             _ => null
         };
+    }
+
+    // Dormant rows are indented. Their icons only authorize scrolling; F always requires a fresh selected row.
+    public (int Selected, int[] Alternatives)? ReadRows(FrameSnapshot frame)
+    {
+        if (frame.Width != _assets.Width || frame.Height != _assets.Height || _assets.FindInteractKey(frame) is not { } key) return null;
+        var selected = (int)Math.Round((key.Center.Y - _assets.FirstRowY) / (double)_assets.RowSpacing);
+        var alternatives = new List<int>();
+        for (var index = 0; index < _assets.MaxVisibleRows; index++)
+        {
+            if (index == selected) continue;
+            var y = key.Center.Y + (index - selected) * _assets.RowSpacing;
+            var region = new PixelRegion(_assets.IconSearchX, y - _assets.RowHeight / 2, _assets.IconSearchWidth + 16, _assets.RowHeight);
+            if (Collectible(frame, region) is not null) alternatives.Add(index);
+        }
+        return (selected, alternatives.ToArray());
     }
 
     public bool IsPromptVisible(FrameSnapshot frame)

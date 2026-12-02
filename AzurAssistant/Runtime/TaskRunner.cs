@@ -158,7 +158,7 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
                     SetStatus($"{task.Name}：正在观察游戏画面");
                 }
                 await execution.WaitAsync(token);
-                var frames = new ExecutionFrameFeed(preview, execution);
+                var frames = new ExecutionFrameFeed(preview, execution, interruption);
                 taskResult = await Task.Run(() => task.ExecuteAsync(new TaskContext(frames, session.Lease,
                     message => log.Write(message), failures, execution).ForTask(task.Name), token), token);
             }
@@ -257,7 +257,7 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
         public string? InterruptionFailure;
     }
 
-    private sealed class ExecutionFrameFeed(CapturePreviewService frames, TaskExecution execution) : IFrameFeed
+    private sealed class ExecutionFrameFeed(CapturePreviewService frames, TaskExecution execution, FrameInterruption? interruption) : IFrameFeed
     {
         public Task<FrameSnapshot> ReadAfterAsync(TimeSpan timestamp, CancellationToken token)
             => ReadAsync(timestamp, false, token);
@@ -275,7 +275,8 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                 catch { await execution.WaitAsync(token); throw; }
                 await execution.WaitAsync(token);
-                if (generation == execution.Generation && execution.IsObservationCurrent(observation)) return observation;
+                if (generation == execution.Generation && execution.IsObservationCurrent(observation))
+                    return interruption?.ForObservation(observation) ?? observation;
                 if (observation.SystemTimestamp > timestamp) timestamp = observation.SystemTimestamp;
             }
         }
