@@ -284,6 +284,15 @@ flowchart LR
 | `Game/Navigation/NavigationSession.cs` | `MovementToggleRetryDelay` | 默认 `null`，立即停止 |
 | `Runtime/AssistantSettings.cs` | `CloudNavigationSamples` | 不读取 |
 
+## 路线录制
+
+录制和实时辅助一样运行在 Coexist 模式（`CloudRouteRecording`）：用户自己走，按「记录当前点」快捷键（`CloudRecordPointHotkey`，默认 F7）记点。快捷键只在窗口激活且有录制草稿时注册，否则这个键交给游戏；所有布局下都能用。每次记点的结果在游戏画面上显示一行提示（`overlay.js` 的提示行，`CloudGameHost.ShowGameNotice`）。
+
+- **传送步骤的接管**（`CloudGameHost.Takeover`）：录到「前往目标传送点」时，作者的录制任务要自己打开地图、传送、确认落点。这几秒切到 Automation 模式（遮罩、键盘移出游戏、焦点模拟），完成后回到 Coexist，键盘焦点还给游戏。两种模式都锁 1080p，所以游戏区域不变。
+- **游戏区域变化时继续录**：作者的定位会话在游戏区域变化（收起、全屏、改窗口大小）时停止；录制时这属于正常游玩，所以包装器立刻开一个新的定位会话继续。恰好在那一刻请求的点会报失败，可以重录。录下的点和作者的版本完全一样（`Id`、`Name` 也一样）。
+
+对作者文件的改动：`Composition/Bootstrapper.cs` 1 行（云模式把录制任务交给 `CloudRouteRecording` 包装，本地仍是 `features.CreateRouteRecording`）；`Runtime/AssistantSettings.cs` 加 `CloudRecordPointHotkey`。
+
 ## 开发工具
 
 这些工具都不打进安装包。
@@ -340,6 +349,11 @@ $T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineR
 - 自检增加转向、短步、看门狗、二段跳的时间（网页按键日志里 W 按住时两次空格各约 25 ms、按下相隔约 50 ms）和延迟测量。
 - **NavBench**：`tools/NavBench/nav-bench.html` 加载真实的 `mousefix.js` 和 `overlay.js`，不用助手和云游戏检查：转视角时 `__azurAssistMove` 把要求的移动量以每个不超过 ±127 的事件准确交给输入层，模拟的 SDK 累加器得到总和；按住的键不续期时网页自己松开，按时松开的不会。需要用 http 服务打开仓库根目录（`file://` 加载不了脚本），再打开 `/tools/NavBench/nav-bench.html`。
 
+### 路线录制相关
+
+- 自检增加传送步骤的接管。
+- NavBench 增加第 3 项：提示行显示在 `z-index` 最高的页面元素之上。
+
 ## 已知限制
 
 - 助手窗口不能最小化、不能收进托盘：隐藏的浏览器停止绘制，任务拿不到画面。
@@ -350,6 +364,7 @@ $T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineR
 - 全屏是无边框铺满；Win 键、Alt+Tab 不交给游戏。
 - 实时辅助捡蛋后点掉奖励画面的那一下，如果正好被输入保护拦下（用户正在操作），奖励画面要用户自己关。
 - 导航测试和运行路线期间不能收起侧栏、全屏。
+- 录制时恰好在游戏区域变化那一刻记的点会失败，需要重录。
 
 ## 关键实测数据
 
