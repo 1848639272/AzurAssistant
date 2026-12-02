@@ -50,6 +50,7 @@ internal sealed partial class CloudSelfTest(CloudGameHost host, Action<string> l
             results.Add(await ClickAsync(source, input, token));
             results.Add(await KeysAsync(source, input, token));
             results.Add(await MovementAsync(token));
+            results.Add(await WheelAsync(source, input, token));
             results.Add(_blurCount == 0 && host.Status.PageFocused ? "焦点仿真 PASS" : $"焦点仿真 FAIL（失焦 {_blurCount} 次，页面焦点={host.Status.PageFocused}）");
             if (layout is not null)
                 results.Add(layout.IsShieldBlocking() ? "任务遮罩 PASS（自检期间已盖住画面）" : "任务遮罩 FAIL（自检期间没有出现）");

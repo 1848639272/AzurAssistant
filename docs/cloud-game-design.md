@@ -126,7 +126,7 @@ flowchart LR
 
 ### 运行自检和识别诊断
 
-- **运行自检**（面板按钮，`CloudSelfTest`）：打开离线自检页 `assets/cloud/selftest.html`（通过虚拟主机 `azur-selftest.local` 加载，不连云游戏、不消耗时长），在上面检查截图、点击位置、按键（含修饰键）、拖动、布局变化和窗口被遮挡时的表现；还检查页面锁 1080p 后帧要等码流跟上，码流大小变化不能被当成另一个游戏窗口。
+- **运行自检**（面板按钮，`CloudSelfTest`）：打开离线自检页 `assets/cloud/selftest.html`（通过虚拟主机 `azur-selftest.local` 加载，不连云游戏、不消耗时长），在上面检查截图、点击位置、按键（含修饰键）、滚轮、拖动、布局变化和窗口被遮挡时的表现；还检查页面锁 1080p 后帧要等码流跟上，码流大小变化不能被当成另一个游戏窗口。
 - **无人值守自检**：在数据目录（`settings.json` 所在目录）放一个 `cloud-selftest.request` 文件再启动助手，它会删掉这个文件、自动跑自检、把结果写进 `cloud-selftest.result.txt` 后关闭。没有这个文件时什么都不发生。
 - **识别诊断**（`CloudRecognitionReport`）：保存当前画面和全部模板的最高得分与门槛，用来评估视频压缩对识别的影响。不发任何输入。
 
