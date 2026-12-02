@@ -19,4 +19,16 @@ public sealed record CloudTolerances
 
     /// <summary>The 「解锁豪华版游记」 button on both battle-pass tabs (no-claim evidence, never clicked).</summary>
     public bool DeluxeLockedButton { get; init; } = true;
+
+    /// <summary>「进入游戏」 after 「开始旅程」: the cloud loading screen often exceeds upstream's 60 s.</summary>
+    public TimeSpan EnterGameTimeout { get; init; } = TimeSpan.FromMinutes(3);
+
+    /// <summary>
+    /// A crisis list name that is not a known crisis name (the stream dropped a character) is re-read at 2x like a
+    /// low-confidence one; the re-read is taken only when it is a known name.
+    /// </summary>
+    public bool CrisisNameReread { get; init; } = true;
+
+    /// <summary>Saves a frame under logs/cloud with a tag and logs where (set by the app; null in offline tools).</summary>
+    public Func<Contracts.FrameSnapshot, string, Action<string>, Task>? SaveDiagnosticFrame { get; init; }
 }

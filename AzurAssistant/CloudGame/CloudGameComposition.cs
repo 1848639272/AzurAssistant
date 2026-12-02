@@ -41,7 +41,10 @@ internal sealed class CloudGameComposition
         _log = log;
         Launcher = new CloudGameLauncher(host, () => Math.Max(0, _settings().CloudMinFreeMinutes), log);
         Closer = new CloudGameCloser(host, log);
-        Tolerances = CloudTolerances.Cloud;
+        Tolerances = CloudTolerances.Cloud with
+        {
+            SaveDiagnosticFrame = (frame, tag, frameLog) => CloudDiagnosticFrames.SaveAsync(host.LogDirectory, frame, tag, frameLog)
+        };
     }
 
     public CloudTolerances Tolerances { get; }
