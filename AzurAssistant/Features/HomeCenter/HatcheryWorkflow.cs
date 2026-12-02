@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Ui;
 
@@ -8,7 +9,9 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     public int Piles { get; private set; }
     public int Collected { get; private set; }
     public int Started { get; private set; }
+    public bool CottageFull { get; private set; }
     private bool _cardDepleted;
+    private bool _collectBlockedByCottage;
     private bool CanIncubate => incubate && !_cardDepleted;
 
     public async Task<ObservedUi> RunAsync(ObservedUi buildings, CancellationToken token)
@@ -96,6 +99,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     private async Task<ObservedUi> ProcessPileAsync(ObservedUi pile, CancellationToken token)
     {
         pile = await CollectCompletedAsync(pile, token);
+        if (_collectBlockedByCottage) return pile;
         var skipped = new HashSet<int>();
         Sub("孵化开始");
         while (CanIncubate)
@@ -103,6 +107,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
             if (collect && HasCompleted(pile))
             {
                 pile = await CollectCompletedAsync(pile, token);
+                if (_collectBlockedByCottage) return pile;
                 continue;
             }
             var idle = Count(pile, "slot-idle-");
@@ -176,6 +181,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     private async Task<ObservedUi> CollectCompletedAsync(ObservedUi pile, CancellationToken token)
     {
         if (collect) Sub("孵化收取");
+        _collectBlockedByCottage = false;
         while (collect)
         {
             var readySlots = Count(pile, "slot-ready-");
@@ -190,8 +196,8 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                     allowRetry: false, pages: [DailyPage.Hatchery, DailyPage.HatchedPet]);
             }
             if (pile.Ui.Page == DailyPage.Hatchery)
-                pile = await navigator.TransitionAsync(pile, "finish", "收取孵化完成的奇波", token, "pet-close",
-                    allowRetry: false, pages: [DailyPage.HatchedPet]);
+                pile = await CollectFinishAsync(pile, readySlots, readyEggs, token);
+            if (_collectBlockedByCottage) return pile;
             pile = await navigator.TransitionAsync(pile, "pet-close", "关闭奇波展示并确认收取", token,
                 accept: (current, _) => Task.FromResult(SlotsKnown(current) && (readySlots > 0
                     ? Count(current, "slot-ready-") == readySlots - 1
@@ -200,6 +206,57 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
             Collected++;
         }
         return pile;
+    }
+
+    private async Task<ObservedUi> CollectFinishAsync(ObservedUi pile, int readySlots, int readyEggs, CancellationToken token)
+    {
+        var started = Stopwatch.GetTimestamp();
+        const string step = "收取孵化完成的奇波";
+        try
+        {
+            pile = await navigator.TransitionAsync(pile, "finish", step, token,
+                allowRetry: false,
+                accept: (current, _) => Task.FromResult(FinishCollectResolved(current, readySlots, readyEggs, started)),
+                timeout: TimeSpan.FromSeconds(3),
+                settle: TimeSpan.Zero,
+                pages: [DailyPage.HatchedPet, DailyPage.Hatchery]);
+        }
+        catch (UiStepException)
+        {
+            navigator.ForgetFailedAction(DailyPage.Hatchery, "finish");
+            pile = navigator.LastObservedUi ?? pile;
+        }
+
+        if (pile.Ui.Page == DailyPage.HatchedPet)
+            return pile;
+        if (IsCottageFull(pile, readySlots, readyEggs))
+        {
+            CottageFull = true;
+            _collectBlockedByCottage = true;
+            const string reason = "奇波小屋已满或已上锁，无法领取";
+            var how = pile.Ui.Has(HatcheryRecognizer.WarehouseFullToastKey) ? "已识别顶上提示" : "提示已消失，按残留界面判定";
+            context?.Log($"{reason}（{how}）；立刻关闭该孵化桩，继续后面的孵化桩和后续步骤，不重复点击完成孵化");
+            return pile;
+        }
+        throw new UiStepException($"{step}：短时观察后仍未确认收取结果或小屋已满（当前页面：{pile.Ui.Page}；识别：{pile.Ui.Diagnostic}）");
+    }
+
+    private static bool FinishCollectResolved(ObservedUi current, int readySlots, int readyEggs, long started)
+    {
+        if (current.Ui.Page == DailyPage.HatchedPet) return true;
+        if (current.Ui.Has(HatcheryRecognizer.WarehouseFullToastKey)) return true;
+        return Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(1)
+            && IsCottageFull(current, readySlots, readyEggs);
+    }
+
+    private static bool IsCottageFull(ObservedUi pile, int readySlots, int readyEggs)
+    {
+        if (pile.Ui.Page != DailyPage.Hatchery || !pile.Ui.Has("finish")) return false;
+        if (pile.Ui.Has(HatcheryRecognizer.WarehouseFullToastKey)) return true;
+        if (!SlotsKnown(pile)) return false;
+        return readySlots > 0
+            ? Count(pile, "slot-ready-") == readySlots
+            : Count(pile, "ready-egg-") == readyEggs;
     }
 
     private static bool HasCompleted(ObservedUi pile) => Count(pile, "slot-ready-") > 0 || First(pile, "ready-egg-") is not null;

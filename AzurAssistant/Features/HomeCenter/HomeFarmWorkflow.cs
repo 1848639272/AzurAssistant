@@ -6,13 +6,13 @@ namespace AzurAssistant.Features.HomeCenter;
 
 internal sealed class HomeFarmWorkflow(UiNavigator navigator)
 {
-    // Inner area of the user-marked red box on the 1920×1080 seed-warehouse layout.
-    // 1919×1079 reference shots align with that space (offset 0). The box is only the
-    // bottom bag-icon row; the annotation stroke was x=292-296 / 1625-1629 and
-    // y=893-897 / 1039-1043. The yellow 「一键添加」 button (seed-add SourceCrop x=1662)
-    // is to the right of this region and is not part of the success check.
-    public static PixelRegion SeedBagBarRegion { get; } = new(297, 898, 1328, 141);
-    private static readonly TimeSpan BagObserveDelay = TimeSpan.FromMilliseconds(800);
+    // Inner area of the user-marked red box: the 12 warehouse slots (two rows × six
+    // columns) on the 1920×1080 seed-management layout. Not the bottom backpack bar,
+    // and not the 「一键添加」 button to the right of this box.
+    public static PixelRegion SeedWarehouseRegion { get; } = new(494, 386, 935, 306);
+    private static readonly TimeSpan AddClickInterval = TimeSpan.FromSeconds(2);
+    internal const int WarehouseRows = 2;
+    internal const int WarehouseColumns = 6;
 
     public string Summary { get; private set; } = "未添加种子";
 
@@ -38,98 +38,79 @@ internal sealed class HomeFarmWorkflow(UiNavigator navigator)
             context.Log(Summary);
         }
         else
-            warehouse = await AddSeedsByBagBarAsync(warehouse, context, token);
+            warehouse = await AddSeedsAsync(warehouse, context, token);
         farm = await navigator.TransitionAsync(warehouse, "close", "关闭种子管理", token, pages: [DailyPage.FarmHut]);
         return await navigator.TransitionAsync(farm, "close", "关闭耕作小屋", token, pages: [DailyPage.HomeCenter]);
     }
 
-    private async Task<ObservedUi> AddSeedsByBagBarAsync(ObservedUi warehouse, TaskContext context, CancellationToken token)
+
+    private async Task<ObservedUi> AddSeedsAsync(ObservedUi warehouse, TaskContext context, CancellationToken token)
     {
-        warehouse = await navigator.WaitAsync("一键添加前记录底部背包栏", token, "seed-title", DailyPage.SeedWarehouse);
-        if (!TryReadBagBar(warehouse, out var before, out var readError))
+        warehouse = await navigator.WaitAsync("一键添加前记录种子仓库格子", token, "seed-title", DailyPage.SeedWarehouse);
+        if (!TryReadWarehouse(warehouse, out var before, out var readError))
         {
-            context.Log($"一键添加前未能读取底部背包栏：{readError}；不把仍在本页当作成功，仍关闭种子管理和耕作小屋");
-            Summary = "未能读取底部背包栏，已跳过添加判定";
+            context.Log($"一键添加前未能读取种子仓库格子：{readError}；不把仍在本页当作成功，仍关闭种子管理和耕作小屋");
+            Summary = "未能读取种子仓库格子，已跳过添加判定";
             return warehouse;
         }
 
-        var changed = false;
-        var compareFailed = false;
-        var lastDetail = "";
-        for (var attempt = 0; attempt < 2 && !changed && !compareFailed; attempt++)
+        for (var attempt = 0; attempt < 2; attempt++)
         {
             warehouse = await navigator.WaitAsync(
-                attempt == 0 ? "一键添加前确认种子管理" : "再试一键添加前确认种子管理",
+                attempt == 0 ? "一键添加前确认种子管理" : "第二次一键添加前确认种子管理",
                 token, "seed-add", DailyPage.SeedWarehouse);
             if (!warehouse.Ui.Has("seed-add"))
             {
-                context.Log("一键添加按钮当前不可用；不把按钮消失当作成功，仍关闭种子管理和耕作小屋");
-                lastDetail = "一键添加按钮不可用";
+                context.Log(attempt == 0
+                    ? "一键添加按钮当前不可用；不把按钮消失当作成功，仍按两次点击后的仓库格子对照判定"
+                    : "第二次一键添加按钮不可用；两次点击后的对照改为使用当前仓库格子");
                 break;
-            }
-            if (attempt == 0 && !TryReadBagBar(warehouse, out before, out readError))
-            {
-                context.Log($"一键添加前未能读取底部背包栏：{readError}；不把仍在本页当作成功，仍关闭种子管理和耕作小屋");
-                Summary = "未能读取底部背包栏，已跳过添加判定";
-                return warehouse;
             }
 
             try
             {
                 warehouse = await navigator.TransitionAsync(warehouse, "seed-add",
-                    attempt == 0 ? "一键添加种子" : "底部背包栏未变化，再试一次一键添加",
+                    attempt == 0 ? "第一次一键添加种子" : "第二次一键添加种子",
                     token, allowRetry: false,
                     accept: (current, _) => Task.FromResult(current.Ui.Page == DailyPage.SeedWarehouse),
                     pages: [DailyPage.SeedWarehouse]);
             }
-            catch (UiStepException error)
+            catch (UiStepException clickError)
             {
-                context.Log((attempt == 0 ? "一键添加点击未能确认" : "第二次一键添加点击未能确认") + "：" + error.Message);
+                context.Log((attempt == 0 ? "第一次一键添加点击未能确认" : "第二次一键添加点击未能确认") + "：" + clickError.Message);
                 warehouse = await navigator.WaitAsync("确认仍在种子管理", token, "seed-title", DailyPage.SeedWarehouse);
             }
 
-            (warehouse, changed, compareFailed, lastDetail) = await ObserveBagChangeAsync(warehouse, before, context, token);
-            if (changed)
-                context.Log($"已确认一键添加成功：{lastDetail}（底部仍有种子也算成功，不必清空）");
-            else if (compareFailed)
-                context.Log($"一键添加后未能对比底部背包栏：{lastDetail}；不把仍在本页当作成功，仍关闭种子管理和耕作小屋");
-            else if (attempt == 0)
-                context.Log($"第一次一键添加后底部背包栏未见清晰变化（{lastDetail}），再试一次");
+            if (attempt == 0)
+                await context.Execution.DelayAsync(AddClickInterval, token);
         }
 
+        warehouse = await navigator.WaitAsync("两次一键添加后对照种子仓库格子", token, "seed-title", DailyPage.SeedWarehouse);
+        if (!TryDescribeWarehouseChange(warehouse, before, out var changed, out var detail, out var compareError))
+        {
+            context.Log($"一键添加后未能对照种子仓库格子：{compareError}；不把仍在本页当作成功，仍关闭种子管理和耕作小屋");
+            Summary = "一键添加后未能读取种子仓库格子，已跳过添加判定";
+            return warehouse;
+        }
         if (changed)
-            Summary = "已确认一键添加成功（底部背包栏图标已变化）";
-        else if (compareFailed)
-            Summary = "一键添加后未能读取底部背包栏，已按失败关闭";
+        {
+            Summary = "已确认一键添加成功（种子仓库格子已变化）";
+            context.Log($"{Summary}（{detail}）");
+        }
         else
         {
-            Summary = "一键添加后底部背包栏图标未变化，已报失败并关闭";
-            context.Log(Summary + (string.IsNullOrEmpty(lastDetail) ? "" : "（" + lastDetail + "）"));
+            Summary = "种子仓库已满，已按正常结果关闭";
+            context.Log($"{Summary}（两次一键添加后仓库格子仍无变化：{detail}）");
         }
         return warehouse;
     }
 
-    private async Task<(ObservedUi Page, bool Changed, bool Failed, string Detail)> ObserveBagChangeAsync(
-        ObservedUi warehouse, BagBarSnapshot before, TaskContext context, CancellationToken token)
-    {
-        await context.Execution.DelayAsync(BagObserveDelay, token);
-        warehouse = await navigator.WaitAsync("一键添加后观察底部背包栏", token, "seed-title", DailyPage.SeedWarehouse);
-        if (TryDescribeBagChange(warehouse, before, out var changed, out var detail, out var error) && changed)
-            return (warehouse, true, false, detail);
-
-        await context.Execution.DelayAsync(BagObserveDelay, token);
-        warehouse = await navigator.WaitAsync("再次观察底部背包栏", token, "seed-title", DailyPage.SeedWarehouse);
-        if (!TryDescribeBagChange(warehouse, before, out changed, out detail, out error))
-            return (warehouse, false, true, error);
-        return (warehouse, changed, false, detail);
-    }
-
-    private static bool TryReadBagBar(ObservedUi page, out BagBarSnapshot shot, out string error)
+    internal static bool TryReadWarehouse(ObservedUi page, out RegionSnapshot shot, out string error)
     {
         shot = default!;
         error = "";
         var frame = page.Frame;
-        var region = SeedBagBarRegion;
+        var region = SeedWarehouseRegion;
         if (page.Ui.Page != DailyPage.SeedWarehouse)
         {
             error = $"当前页面是 {page.Ui.Page}，不是种子管理";
@@ -137,7 +118,7 @@ internal sealed class HomeFarmWorkflow(UiNavigator navigator)
         }
         if (frame.Width < region.X + region.Width || frame.Height < region.Y + region.Height)
         {
-            error = $"画面 {frame.Width}×{frame.Height} 覆盖不了底部背包栏区域 ({region.X},{region.Y},{region.Width},{region.Height})";
+            error = $"画面 {frame.Width}×{frame.Height} 覆盖不了种子仓库区域 ({region.X},{region.Y},{region.Width},{region.Height})";
             return false;
         }
         var pixels = new byte[region.Width * region.Height * 4];
@@ -145,30 +126,30 @@ internal sealed class HomeFarmWorkflow(UiNavigator navigator)
         for (var y = 0; y < region.Height; y++)
             source.Slice((region.Y + y) * frame.Stride + region.X * 4, region.Width * 4)
                 .CopyTo(pixels.AsSpan(y * region.Width * 4));
-        shot = new BagBarSnapshot(region.Width, region.Height, pixels);
+        shot = new RegionSnapshot(region.Width, region.Height, pixels);
         return true;
     }
 
-    private static bool TryDescribeBagChange(ObservedUi page, BagBarSnapshot before, out bool changed, out string detail, out string error)
+    internal static bool TryDescribeWarehouseChange(ObservedUi page, RegionSnapshot before, out bool changed, out string detail,
+        out string error)
     {
         changed = false;
         detail = "";
-        if (!TryReadBagBar(page, out var after, out error))
+        if (!TryReadWarehouse(page, out var after, out error))
             return false;
         if (after.Width != before.Width || after.Height != before.Height)
         {
-            error = $"添加前后背包栏尺寸不一致（{before.Width}×{before.Height} / {after.Width}×{after.Height}）";
+            error = $"添加前后仓库格子尺寸不一致（{before.Width}×{before.Height} / {after.Width}×{after.Height}）";
             return false;
         }
-        changed = BagBarClearlyChanged(before, after, out detail);
+        changed = WarehouseClearlyChanged(before, after, out detail);
         return true;
     }
 
-    // Pixel-compare only this ROI. A 1 px shift without alignment changes about 2.4% of
-    // the bar; a real successful add on the user-provided pair changed about 53%. Compare
-    // at the best alignment within ±2 px so capture jitter is not treated as an icon change.
-    // Require a clearly visible icon or quantity change, not a full-bar empty check.
-    private static bool BagBarClearlyChanged(BagBarSnapshot before, BagBarSnapshot after, out string detail)
+    // Pixel-compare only the 12-slot red box. Align within ±2 px so capture jitter is not
+    // treated as an add. A successful add on the user-provided pair changed about 27% of
+    // the box and 10 of 12 slots; a full warehouse should stay near 0%.
+    internal static bool WarehouseClearlyChanged(RegionSnapshot before, RegionSnapshot after, out string detail)
     {
         const int threshold = 60;
         const int maxShift = 2;
@@ -216,16 +197,19 @@ internal sealed class HomeFarmWorkflow(UiNavigator navigator)
 
         var changedSlots = 0;
         var quantitySlots = 0;
-        var bottomFrom = Math.Max(0, bestH - 30);
-        for (var s = 0; s < 9; s++)
+        for (var row = 0; row < WarehouseRows; row++)
+        for (var col = 0; col < WarehouseColumns; col++)
         {
-            var x0 = s * bestW / 9;
-            var x1 = (s + 1) * bestW / 9;
+            var x0 = col * bestW / WarehouseColumns;
+            var x1 = (col + 1) * bestW / WarehouseColumns;
+            var y0 = row * bestH / WarehouseRows;
+            var y1 = (row + 1) * bestH / WarehouseRows;
             var slotChanged = 0;
             var slotTotal = 0;
+            var bottomFrom = y0 + Math.Max(0, (y1 - y0) - 36);
             var bottomChanged = 0;
             var bottomTotal = 0;
-            for (var y = 0; y < bestH; y++)
+            for (var y = y0; y < y1; y++)
             for (var x = x0; x < x1; x++)
             {
                 slotTotal++;
@@ -244,12 +228,12 @@ internal sealed class HomeFarmWorkflow(UiNavigator navigator)
 
         if (bestRatio >= 0.08 || changedSlots > 0 || quantitySlots > 0)
         {
-            detail = $"背包栏变化 {bestRatio:P1}，图标变化 {changedSlots} 格，数量变化 {quantitySlots} 格";
+            detail = $"仓库格子变化 {bestRatio:P1}，图标变化 {changedSlots} 格，数量变化 {quantitySlots} 格";
             return true;
         }
-        detail = $"背包栏变化仅 {bestRatio:P1}，未见清晰图标或数量变化";
+        detail = $"仓库格子变化仅 {bestRatio:P1}，未见清晰图标或数量变化";
         return false;
     }
 
-    private sealed record BagBarSnapshot(int Width, int Height, byte[] Bgra);
+    internal readonly record struct RegionSnapshot(int Width, int Height, byte[] Bgra);
 }

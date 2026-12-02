@@ -7,6 +7,10 @@ namespace AzurAssistant.Features.HomeCenter;
 internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatalog templates, PpOcrReader ocr) : IDailyUiRecognizer
 {
     private static readonly string[] SlotStates = ["slot-ready", "slot-idle", "slot-occupied"];
+    internal const string WarehouseFullToastKey = "warehouse-full-toast";
+    // Top-center band on the 1920×1080 hatchery page, above the egg cards and clear of
+    // the left title 「孵化桩」. The toast is only on screen for about one second.
+    internal static PixelRegion WarehouseFullToastRegion { get; } = new(520, 8, 880, 180);
     private readonly BuildingNumberReader buildings = new(templates, ocr);
 
     public async Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
@@ -43,6 +47,8 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
                     if (templates.Match(frame, state, box) is { } found) targets[$"{state}-{row}"] = found.Center;
             }
             ReadEggs(frame, targets);
+            if (targets.ContainsKey("finish"))
+                await TryReadWarehouseFullToastAsync(frame, targets, token);
             return Page(DailyPage.Hatchery);
         }
         var observed = await daily.ObserveAsync(frame, token);
@@ -50,6 +56,33 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
         foreach (var pair in observed.Targets) targets.Add(pair.Key, pair.Value);
         await buildings.ReadAsync(frame, targets, token);
         return Page(DailyPage.Buildings);
+    }
+
+    private async Task TryReadWarehouseFullToastAsync(FrameSnapshot frame, Dictionary<string, ClientPoint> targets,
+        CancellationToken token)
+    {
+        foreach (var preprocessing in new[] { OcrPreprocessing.Original, OcrPreprocessing.WhiteText })
+        {
+            var blocks = await ocr.ReadAsync(frame, token, WarehouseFullToastRegion, 2, preprocessing);
+            var text = string.Concat(blocks.Select(block => block.Text));
+            if (!LooksLikeWarehouseFullToast(text)) continue;
+            targets[WarehouseFullToastKey] = new ClientPoint(960, 80);
+            return;
+        }
+    }
+
+    internal static bool LooksLikeWarehouseFullToast(string text)
+    {
+        var compact = string.Concat(text.Where(c => !char.IsWhiteSpace(c) && c is not '·' and not '・' and not '！' and not '!'));
+        if (compact.Length == 0) return false;
+        if (compact.Contains("奇波小屋已满", StringComparison.Ordinal)
+            || compact.Contains("小屋已满或已上锁", StringComparison.Ordinal)
+            || compact.Contains("已满或已上锁", StringComparison.Ordinal))
+            return true;
+        return compact.Contains("无法领取", StringComparison.Ordinal)
+            && (compact.Contains("已满", StringComparison.Ordinal)
+                || compact.Contains("已上锁", StringComparison.Ordinal)
+                || compact.Contains("小屋", StringComparison.Ordinal));
     }
 
     private void ReadEggs(FrameSnapshot frame, Dictionary<string,ClientPoint> targets)

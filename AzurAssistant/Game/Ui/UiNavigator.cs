@@ -84,7 +84,8 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
 
     public async Task<ObservedUi> TransitionAsync(ObservedUi source, string? actionTarget, string step,
         CancellationToken token, string? resultTarget = null, int offsetY = 0, bool allowRetry = true,
-        Func<ObservedUi, CancellationToken, Task<bool>>? accept = null, TimeSpan? timeout = null, params DailyPage[] pages)
+        Func<ObservedUi, CancellationToken, Task<bool>>? accept = null, TimeSpan? timeout = null,
+        TimeSpan? settle = null, params DailyPage[] pages)
     {
         if (_failedActions.Contains((source.Ui.Page, actionTarget))) throw new UiStepException($"{step}：此前操作未完成");
         LastSendFrameAge = null;
@@ -93,21 +94,23 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         var watch = combat is not null && (source.Ui.Page == DailyPage.Menu && actionTarget is not null
             || source.Ui.Page == DailyPage.World && actionTarget is null && pages.Contains(DailyPage.Menu));
         source = await SendAsync(source, actionTarget, step, token, offsetY);
-        try { return await WaitCoreAsync(step, token, resultTarget, pages, source, actionTarget, offsetY, allowRetry, accept, watch, timeout); }
+        try { return await WaitCoreAsync(step, token, resultTarget, pages, source, actionTarget, offsetY, allowRetry, accept, watch, timeout, settle); }
         catch (UiStepException) { _failedActions.Add((source.Ui.Page, actionTarget)); throw; }
     }
 
     private async Task<ObservedUi> WaitCoreAsync(string step, CancellationToken token, string? target, DailyPage[] pages,
         ObservedUi? origin = null, string? actionTarget = null, int offsetY = 0, bool allowRetry = true,
-        Func<ObservedUi, CancellationToken, Task<bool>>? accept = null, bool watchCombat = false, TimeSpan? timeout = null)
+        Func<ObservedUi, CancellationToken, Task<bool>>? accept = null, bool watchCombat = false, TimeSpan? timeout = null,
+        TimeSpan? settle = null)
     {
         var limit = timeout ?? timing.StepTimeout;
+        var settleFor = settle ?? timing.ActionSettle;
         using var deadline = context.Execution.CreateDeadline(token);
         deadline.CancelAfter(limit);
         ObservedUi? previous = null;
         var stableSince = TimeSpan.Zero;
         var actionAt = origin is null ? context.Execution.Elapsed : _sentAt;
-        var readyAt = origin is null ? actionAt : actionAt + timing.ActionSettle;
+        var readyAt = origin is null ? actionAt : actionAt + settleFor;
         var generation = context.Execution.Generation;
         var canRetry = origin is not null && allowRetry;
         var retryReason = origin is null ? "只观察，未发送动作" : allowRetry ? "尚未满足原页持续稳定条件" : "本动作禁止重复执行";
@@ -194,7 +197,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                             context.Log($"{step}：页面仍未切换，再试一次");
                             try { await SendAsync(current, actionTarget, step, deadline.Token, offsetY, permitRefresh: false); }
                             catch (ObservationInvalidatedException) { retryReason = "暂停打断补点，取消重试并重新观察结果"; }
-                            readyAt = _sentAt + timing.ActionSettle;
+                            readyAt = _sentAt + settleFor;
                             previous = null;
                         }
                     }

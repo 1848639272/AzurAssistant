@@ -261,9 +261,8 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                     accept: async (current, ct) =>
                     {
                         if (current.Ui.Page != DailyPage.HomeProduction) return false;
-                        var text = await ReadTextAsync(current, HomeCraftCatalog.DetailTitleRegion, ct);
+                        var (ok, text) = await ReadDetailTitleAsync(current, recipe, ct);
                         sawDetailOcr = true;
-                        var ok = HomeCraftCatalog.NamesMatch(text, recipe);
                         if (!ok && text != lastDetail)
                         {
                             lastDetail = text;
@@ -495,7 +494,30 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         => HomeCraftCatalog.NamesMatch(await ReadTextAsync(page, HomeCraftCatalog.TitleRegion, token), expected);
 
     private async Task<bool> DetailTitleMatchesAsync(ObservedUi page, string expected, CancellationToken token)
-        => HomeCraftCatalog.NamesMatch(await ReadTextAsync(page, HomeCraftCatalog.DetailTitleRegion, token), expected);
+        => (await ReadDetailTitleAsync(page, expected, token)).Matched;
+
+    private async Task<(bool Matched, string Text)> ReadDetailTitleAsync(ObservedUi page, string expected, CancellationToken token)
+    {
+        string last = "";
+        foreach (var (scale, preprocessing) in new (int, OcrPreprocessing)[]
+        {
+            (2, OcrPreprocessing.Original),
+            (3, OcrPreprocessing.Original),
+            (2, OcrPreprocessing.WhiteText),
+            (3, OcrPreprocessing.WhiteText),
+            (3, OcrPreprocessing.LocalContrast)
+        })
+        {
+            var blocks = await ocr.ReadAsync(page.Frame, token, HomeCraftCatalog.DetailTitleRegion, scale, preprocessing);
+            var text = string.Concat(blocks.OrderBy(b => b.Y).ThenBy(b => b.X).Select(b => b.Text));
+            if (string.IsNullOrEmpty(text)) continue;
+            last = text;
+            if (HomeCraftCatalog.NamesMatch(text, expected)) return (true, text);
+        }
+        if (last.Length == 0)
+            last = await ReadTextAsync(page, HomeCraftCatalog.DetailTitleRegion, token);
+        return (HomeCraftCatalog.NamesMatch(last, expected), last);
+    }
 
     private async Task<string> ReadTextAsync(ObservedUi page, PixelRegion region, CancellationToken token)
     {
@@ -509,8 +531,20 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
 
     private async Task<RecipeLabel?> FindRecipeLabelAsync(ObservedUi page, PixelRegion region, string expected, CancellationToken token)
     {
-        var blocks = await ocr.ReadAsync(page.Frame, token, region, 2);
-        if (blocks.Count == 0) blocks = await ocr.ReadAsync(page.Frame, token, region, 2, OcrPreprocessing.WhiteText);
+        var blocks = (await ocr.ReadAsync(page.Frame, token, region, 2)).ToList();
+        if (blocks.Count == 0)
+            blocks.AddRange(await ocr.ReadAsync(page.Frame, token, region, 2, OcrPreprocessing.WhiteText));
+        // A tall single-page list can drop the bottom row in one pass. Re-read the lower
+        // half so first-page wrapped names such as 「旋转小马音乐盒」 are still collected.
+        if (region.Height >= 600)
+        {
+            var lowerTop = region.Y + region.Height * 11 / 20;
+            var lower = new PixelRegion(region.X, lowerTop, region.Width, region.Y + region.Height - lowerTop);
+            var extra = await ocr.ReadAsync(page.Frame, token, lower, 2);
+            if (extra.Count == 0)
+                extra = await ocr.ReadAsync(page.Frame, token, lower, 2, OcrPreprocessing.WhiteText);
+            blocks.AddRange(extra);
+        }
         return HomeCraftCatalog.LocateRecipeLabel(blocks, expected);
     }
 

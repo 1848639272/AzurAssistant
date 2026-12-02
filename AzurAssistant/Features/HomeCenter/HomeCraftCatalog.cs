@@ -61,13 +61,22 @@ internal static class HomeCraftCatalog
     // Center of home-craft tab-goods-selected SourceCrop (886,208,48,24) on the 1920×1080 layout.
     public static ClientPoint GoodsTabPoint { get; } = new(910, 220);
     public static PixelRegion FoodListRegion { get; } = new(430, 275, 800, 700);
+    // Workshop goods are a single page. The previous 800-wide box ended at x=1230;
+    // the rightmost first-page names sit near there on some layouts, and the bottom
+    // row can wrap onto a second line. This box is only for goods; food keeps FoodListRegion.
+    public static PixelRegion GoodsListRegion { get; } = new(420, 265, 850, 725);
     public static PixelRegion MaterialListRegion { get; } = new(430, 230, 800, 740);
     public const int QueueSlots = 4;
     // Tightened to the queue label band (制作完成 / 空闲中). Do not use this alone to classify the page:
     // the hatchery left rail sits in a similar place.
     public static PixelRegion QueueSlot(int index) => new(280, 560 + index * 100, 130, 55);
     public static PixelRegion ListRegion(HomeBuilding building)
-        => building.Kind == HomeCraftKind.Materials ? MaterialListRegion : FoodListRegion;
+        => building.Kind switch
+        {
+            HomeCraftKind.Materials => MaterialListRegion,
+            HomeCraftKind.Goods => GoodsListRegion,
+            _ => FoodListRegion
+        };
 
     public static IReadOnlyList<string> AllRecipeKeys { get; } =
         Buildings.SelectMany(b => b.Recipes.Select(b.RecipeKey)).ToArray();
@@ -109,13 +118,66 @@ internal static class HomeCraftCatalog
             return true;
         // Observed is only a fragment of the expected name. Require a distinctive fragment
         // so a shared suffix such as 「革」 or 「皮革」 cannot match both tannery recipes.
-        return b.Contains(a, StringComparison.Ordinal) && a.Length >= Math.Min(b.Length, 3);
+        if (b.Contains(a, StringComparison.Ordinal) && a.Length >= Math.Min(b.Length, 3))
+            return true;
+        // OCR may drop one character in the middle (「精皮革」 for 「精鞣皮革」). That is not a
+        // contiguous substring, so the rule above misses it. Allow exactly one missing
+        // character and no typo aliases; 「精皮革」 still does not match 「粗糙皮革」.
+        return IsExpectedWithOneCharMissing(a, b);
+    }
+
+    // Observed is expected with exactly one character removed. Require at least two
+    // remaining characters so a single leftover stroke cannot match either tannery name.
+    internal static bool IsExpectedWithOneCharMissing(string observed, string expected)
+    {
+        if (expected.Length != observed.Length + 1 || observed.Length < 2) return false;
+        var i = 0;
+        var skipped = 0;
+        foreach (var ch in expected)
+        {
+            if (i < observed.Length && observed[i] == ch) i++;
+            else if (++skipped > 1) return false;
+        }
+        return i == observed.Length && skipped == 1;
+    }
+
+    // Locked cases: 「精皮革」 matches 「精鞣皮革」 by one missing middle character, and does
+    // not match 「粗糙皮革」. Official names stay unchanged; do not add typo aliases.
+    internal static IReadOnlyList<(string Observed, string Expected, bool Match)> NameMatchCases { get; } =
+    [
+        ("精皮革", "精鞣皮革", true),
+        ("精皮革", "粗糙皮革", false),
+        ("精鞣皮革", "精鞣皮革", true),
+        ("精鞣皮革", "粗糙皮革", false),
+        ("粗糙皮革", "精鞣皮革", false),
+        ("粗糙皮革", "粗糙皮革", true),
+        ("粗糙皮", "粗糙皮革", true),
+        ("粗糙皮", "精鞣皮革", false),
+        ("皮革", "精鞣皮革", false),
+        ("皮革", "粗糙皮革", false),
+        ("精鞣", "精鞣皮革", false),
+        ("鞣皮革", "精鞣皮革", true),
+        ("旋转小马音乐", "旋转小马音乐盒", true),
+        ("旋转小马音乐盒", "旋转小马音乐盒", true)
+    ];
+
+    internal static string? VerifyNameMatchCases()
+    {
+        foreach (var (observed, expected, match) in NameMatchCases)
+        {
+            var actual = NamesMatch(observed, expected);
+            if (actual != match)
+                return $"NamesMatch(「{observed}」, 「{expected}」) 得到 {actual}，期望 {match}";
+        }
+        return null;
     }
 
     // Character fragments of one name sit almost flush. Two cards on the same row are
     // much farther apart (the live smelter names were about 170 px apart).
     internal const int SameLabelHorizontalGap = 32;
-    internal const int SameLabelVerticalGap = 16;
+    // Wrapped second lines (「盒」「具」) sit about 5–6 px below the first line on the
+    // 1920×1080 workshop shot; 28 px still stays far below the next card row (~150 px).
+    internal const int SameLabelVerticalGap = 28;
 
     public static RecipeLabel? LocateRecipeLabel(IReadOnlyList<TextRegion> blocks, string expected)
     {
@@ -146,7 +208,9 @@ internal static class HomeCraftCatalog
             var maxY = items[i].Y + items[i].Height;
             for (var j = i + 1; j < items.Length; j++)
             {
-                if (!SameLabelFragment(minX, minY, maxX, maxY, items[j])) break;
+                // Items are sorted by Y then X, so the next card on the same row appears
+                // before a wrapped second line. Skip non-fragments; do not stop the scan.
+                if (!SameLabelFragment(minX, minY, maxX, maxY, items[j])) continue;
                 merged += Compact(items[j].Text);
                 minX = Math.Min(minX, items[j].X);
                 minY = Math.Min(minY, items[j].Y);

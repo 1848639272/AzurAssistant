@@ -238,7 +238,10 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 buildings = await EnsureBuildingsAsync();
                 var hatchery = new HatcheryWorkflow(navigator, collectHatched, startHatching, context);
                 buildings = await hatchery.RunAsync(buildings, token);
-                collectionOutcomes.Add($"孵化桩已处理 {hatchery.Piles} 个，收取 {hatchery.Collected}，开始孵化 {hatchery.Started}");
+                var hatchNote = $"孵化桩已处理 {hatchery.Piles} 个，收取 {hatchery.Collected}，开始孵化 {hatchery.Started}";
+                if (hatchery.CottageFull)
+                    hatchNote += "；奇波小屋已满或已上锁，已关闭相关孵化桩并继续后续步骤";
+                collectionOutcomes.Add(hatchNote);
             }
             catch (UiStepException error)
             {
