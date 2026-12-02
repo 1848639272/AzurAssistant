@@ -406,6 +406,18 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         finally { ReleaseAll(); }
     }
 
+    public Task ScrollAsync(FrameSnapshot frame, int notches, CancellationToken token)
+    {
+        if (notches is not (-1 or 1)) throw new ArgumentOutOfRangeException(nameof(notches));
+        token.ThrowIfCancellationRequested();
+        ValidateHoldFrame(frame);
+        var wheel = MouseEvent(0x0800);
+        wheel.Value.Mouse.Data = unchecked((uint)(120 * notches));
+        if (SendInput(1, [wheel], Marshal.SizeOf<Input>()) != 1)
+            throw new InvalidOperationException("Windows 拒绝滚轮输入。");
+        return Task.CompletedTask;
+    }
+
     public Task MovePointerRelativeAsync(FrameSnapshot frame, int horizontal, int vertical, CancellationToken token)
     {
         if (horizontal is < -240 or > 240 || vertical is < -240 or > 240 || (horizontal == 0 && vertical == 0))
