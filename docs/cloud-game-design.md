@@ -119,6 +119,33 @@ flowchart LR
 | `AzurAssistant.csproj`、`packages.lock.json` | `Microsoft.Web.WebView2` 包；使用系统自带的 Evergreen 运行时，不打包 Chromium | — |
 | `.gitignore` | 浏览器数据目录 `cloudgame-data/` | — |
 
+## 开发工具
+
+这些工具都不打进安装包。
+
+### 运行自检和识别诊断
+
+- **运行自检**（面板按钮，`CloudSelfTest`）：打开离线自检页 `assets/cloud/selftest.html`（通过虚拟主机 `azur-selftest.local` 加载，不连云游戏、不消耗时长），在上面检查截图、点击位置、按键（含修饰键）、拖动、布局变化和窗口被遮挡时的表现；还检查页面锁 1080p 后帧要等码流跟上，码流大小变化不能被当成另一个游戏窗口。
+- **无人值守自检**：在数据目录（`settings.json` 所在目录）放一个 `cloud-selftest.request` 文件再启动助手，它会删掉这个文件、自动跑自检、把结果写进 `cloud-selftest.result.txt` 后关闭。没有这个文件时什么都不发生。
+- **识别诊断**（`CloudRecognitionReport`）：保存当前画面和全部模板的最高得分与门槛，用来评估视频压缩对识别的影响。不发任何输入。
+
+### OfflineReplay
+
+在截图上跑助手自己的识别代码，用来分析失败截图，或者和作者的版本逐行对比。
+
+```powershell
+dotnet build tools/OfflineReplay/OfflineReplay.csproj
+$T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineReplay.exe'
+& $T all <截图…>                                  # 日常、通行证、委托、餐桌、孵化桩等全部识别器
+& $T commission <截图…>                           # 只跑一种：daily、battle-pass、commission、dining、hatchery、notice、restriction
+& $T templates battle-pass id1,id2 <截图…>        # 单个模板的得分和门槛
+& $T templates-at hatchery id1 x,y,w,h <截图…>    # 同上，限定搜索区域
+& $T ocr-at x,y,w,h 2 <截图…>                     # 某个区域的原始 OCR 行
+& $T settings <settings.json>                     # 设置兼容：读一份旧设置，列出丢失和变化的字段（不改原文件）
+```
+
+**和作者的版本对比**：把作者的版本检出到临时工作区（`git worktree add --detach <目录> <提交>`），复制 `tools/OfflineReplay` 进去，再加一个只含 `[assembly: InternalsVisibleTo("OfflineReplay")]` 的 .cs 文件，用 `-p:ReplayUpstream=true` 编译（定义 `UPSTREAM`，去掉云模式相关的命令），在同一批截图上跑同样的命令后比较两份输出。本地模式和作者的版本逐行相同，就是「本地模式不变」的证据。
+
 ## 已知限制
 
 - 助手窗口不能最小化、不能收进托盘：隐藏的浏览器停止绘制，任务拿不到画面。
