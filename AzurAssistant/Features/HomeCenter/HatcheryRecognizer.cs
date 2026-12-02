@@ -71,13 +71,21 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
             if (templates.Match(frame, "egg-running", cell) is not null || templates.Match(frame, "egg-queued", cell) is not null) continue;
             var point = new ClientPoint(x,y);
             candidates.Add((index, point, SelectedRim(frame, x, y)));
+            // A running/queued badge is only painted by the owning pile; expose every candidate so a busy first card can be skipped.
+            targets[$"egg-{index}"] = point;
         }
         if (candidates.Count == 0) return;
-        var first = candidates[0];
-        targets[$"egg-{first.Index}"] = first.Point;
-        if (first.Selected && candidates.Count(c => c.Selected) == 1 && !targets.ContainsKey("cancel-egg")
-            && !targets.ContainsKey("finish") && targets.TryGetValue("start", out var start))
-            targets[$"start-egg-{first.Index}"] = start;
+        if (targets.ContainsKey("cancel-egg"))
+        {
+            // "取消孵化" marks the selected egg as already incubating, possibly in another pile.
+            foreach (var candidate in candidates.Where(c => c.Selected))
+                targets[$"busy-egg-{candidate.Index}"] = candidate.Point;
+            return;
+        }
+        if (targets.ContainsKey("finish")) return;
+        var selected = candidates.Where(c => c.Selected).ToArray();
+        if (selected.Length != 1 || !targets.TryGetValue("start", out var start)) return;
+        targets[$"start-egg-{selected[0].Index}"] = start;
     }
 
     private static bool EmptyCell(FrameSnapshot frame, int x, int y)

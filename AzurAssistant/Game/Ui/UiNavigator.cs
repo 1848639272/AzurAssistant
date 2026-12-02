@@ -24,6 +24,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
     internal bool ReturnedFromShowcaseSince(FrameSnapshot frame) => ExtraRewardTask.ReturnedAfter(context, frame);
     private TimeSpan _sentAt;
     private readonly HashSet<(DailyPage Page, string? Target)> _failedActions = [];
+    internal void Log(string message) => context.Log(message);
     private static TimeSpan Now => TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
     private static bool Fresh(FrameSnapshot frame) => Now - frame.SystemTimestamp is var age && age >= TimeSpan.Zero && age < TimeSpan.FromSeconds(1);
 
