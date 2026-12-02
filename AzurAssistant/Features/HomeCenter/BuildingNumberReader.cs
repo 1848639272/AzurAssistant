@@ -11,7 +11,8 @@ internal sealed class BuildingNumberReader(TemplateCatalog templates, PpOcrReade
     private const int RowPitch = 307;
     private static readonly string[] States = ["pile-ready", "pile-idle", "pile-working"];
     private static readonly string[] OrdinaryArt = ["bench", "starlight-mine", "orchard", "resonance", "pot",
-        "furnace", "alchemy", "copper-mine", "forge", "elemental-stove", "feeder", "mill"];
+        "furnace", "alchemy", "copper-mine", "forge", "elemental-stove", "feeder", "mill",
+        "workshop", "tannery", "weaving", "smelter", "cooking"];
     private readonly record struct Header(int Column, int Y, int Number);
 
     public async Task ReadAsync(FrameSnapshot frame, Dictionary<string, ClientPoint> targets, CancellationToken token)
