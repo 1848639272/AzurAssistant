@@ -19,7 +19,7 @@ public sealed class AutomationController(
     CommissionSettingsStore? commissionSettings = null, WeeklyProgressStore? weeklyProgress = null,
     Func<TaskResult, Task>? dailyCompleted = null,
     Func<NavigationTestRequest, Action<NavigationStatus>, IGameTask>? createNavigation = null,
-    Func<RouteDefinition, bool, Action<NavigationStatus>, IGameTask>? createRoute = null,
+    Func<RouteDefinition, Action<NavigationStatus>, IGameTask>? createRoute = null,
     Func<Action<NavigationStatus>, IRouteRecordingTask>? createRouteRecording = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null)
 {
@@ -206,14 +206,14 @@ public sealed class AutomationController(
 
     public Task StopAsync() => runner.StopAsync();
 
-    public bool StartRoute(RouteDefinition route, bool autoPickup = false)
+    public bool StartRoute(RouteDefinition route)
     {
         lock (_completionGate)
         {
             if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
             if (createRoute is null) return RejectStart("路线功能未装配。");
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在启动路线"));
-            return Start(() => createRoute(route, autoPickup, status => Volatile.Write(ref _navigationStatus, status)),
+            return Start(() => createRoute(route, status => Volatile.Write(ref _navigationStatus, status)),
                 new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, route.Points.Sum(p => p.TeleportId is null ? 3 : 5) + 1)), RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
         }

@@ -1,6 +1,6 @@
 <Window x:Class="AzurAssistant.UI.PickupAllowlistWindow"
  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="采集物白名单" Width="704" Height="460" MinWidth="562" MinHeight="386" WindowStartupLocation="CenterOwner"
+ Title="采集物白名单" Width="704" Height="500" MinWidth="562" MinHeight="400" WindowStartupLocation="CenterOwner"
  ShowInTaskbar="False" Background="{DynamicResource WindowBackground}" Foreground="{DynamicResource Ink}"
  FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="13" UseLayoutRounding="True">
  <Window.Resources>
@@ -25,7 +25,29 @@
  </Window.Resources>
  <Grid Margin="18">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <TextBlock Text="勾选允许采集的物品，实时辅助与路线拾取共用。" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="2,0,0,12"/>
+  <StackPanel Margin="2,0,0,12">
+   <TextBlock Text="勾选允许采集的物品，实时辅助与路线拾取共用。" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+   <DockPanel HorizontalAlignment="Left">
+    <Label Content="搜索物品" Target="{Binding ElementName=SearchBox}" VerticalAlignment="Center" Padding="0,0,10,0"/>
+    <Button x:Name="SearchButton" Content="搜索" DockPanel.Dock="Right" MinHeight="0" Height="30" Padding="12,2" Margin="6,0,0,0" Click="OnSearch"/>
+    <TextBox x:Name="SearchBox" Width="200" MinHeight="0" Height="30" Padding="7,2" AutomationProperties.Name="搜索白名单物品" KeyDown="OnSearchKeyDown" TextChanged="OnSearchTextChanged" VerticalContentAlignment="Center"/>
+   </DockPanel>
+   <Popup x:Name="SearchPopup" PlacementTarget="{Binding ElementName=SearchBox}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
+    <Border Width="{Binding ActualWidth, ElementName=SearchBox}" CornerRadius="8" Background="{DynamicResource WindowBackground}" BorderBrush="{DynamicResource Accent}" BorderThickness="1" Padding="2">
+     <ListBox x:Name="SearchResults" AutomationProperties.Name="匹配物品" MaxHeight="150" Padding="0" BorderThickness="0"
+              Background="Transparent" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+              PreviewMouseLeftButtonUp="ChooseSuggestion" PreviewKeyDown="OnSuggestionKey">
+      <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Height" Value="30"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style></ListBox.ItemContainerStyle>
+      <ListBox.ItemTemplate><DataTemplate><StackPanel Orientation="Horizontal"><TextBlock Text="{Binding Name}"/><TextBlock Margin="12,0,0,0" Foreground="{DynamicResource Muted}" Text="{Binding Category}"/></StackPanel></DataTemplate></ListBox.ItemTemplate>
+     </ListBox>
+    </Border>
+   </Popup>
+   <TextBlock x:Name="SearchMessage" Foreground="{DynamicResource Muted}" AutomationProperties.LiveSetting="Polite">
+    <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
+     <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+    </Style.Triggers></Style></TextBlock.Style>
+   </TextBlock>
+  </StackPanel>
   <Grid Grid.Row="1">
    <Grid.ColumnDefinitions><ColumnDefinition Width="102"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
    <Border Style="{StaticResource Card}" Padding="6">
@@ -47,7 +69,7 @@
        <ItemsControl VerticalAlignment="Top" x:Name="Entries" HorizontalContentAlignment="Stretch">
         <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="3"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate><DataTemplate>
-         <Border CornerRadius="9" Background="{DynamicResource TileBackground}" Padding="8,5" Margin="2,0,3,6" MinHeight="38">
+         <Border x:Name="ItemTile" CornerRadius="9" Background="{DynamicResource TileBackground}" BorderThickness="1" BorderBrush="Transparent" Padding="8,5" Margin="2,0,3,6" MinHeight="38">
           <DockPanel>
            <Button DockPanel.Dock="Right" Visibility="{Binding IsCustom, Converter={StaticResource BoolVisibility}}"
             AutomationProperties.Name="{Binding Name, StringFormat=删除{0}}" ToolTip="删除自定义采集物" Click="OnRemoveCustom"
@@ -58,6 +80,12 @@
            </CheckBox>
           </DockPanel>
          </Border>
+         <DataTemplate.Triggers>
+          <DataTrigger Binding="{Binding IsMatch}" Value="True">
+           <Setter TargetName="ItemTile" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+           <Setter TargetName="ItemTile" Property="Background" Value="{DynamicResource SelectedBackground}"/>
+          </DataTrigger>
+         </DataTemplate.Triggers>
         </DataTemplate></ItemsControl.ItemTemplate>
        </ItemsControl>
       </ScrollViewer>

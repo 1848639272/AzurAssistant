@@ -10,8 +10,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>assets\branding\app.ico</ApplicationIcon>
-    <Version>1.0.0-rc4.20261130</Version>
-    <InformationalVersion>1.0.0_rc4_20261130</InformationalVersion>
+    <Version>1.0.0-rc5.20261202</Version>
+    <InformationalVersion>1.0.0_rc5_20261202</InformationalVersion>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <PlatformTarget>x64</PlatformTarget>

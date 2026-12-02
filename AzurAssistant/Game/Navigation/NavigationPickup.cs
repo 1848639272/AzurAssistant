@@ -5,58 +5,17 @@ using AzurAssistant.Game.Interaction;
 namespace AzurAssistant.Game.Navigation;
 
 /// <summary>Observes the selected interaction while the route owns input. Movement is released before sending F.</summary>
-public sealed class NavigationPickup(TaskContext context, NavigationSession session, IPickupRecognizer recognizer)
+public sealed class NavigationPickup(TaskContext context, IPickupRecognizer recognizer)
 {
-    private TimeSpan _nextProbe;
-    public bool ShouldStop(FrameSnapshot frame) => context.Execution.Elapsed >= _nextProbe && recognizer.IsPromptVisible(frame);
-
-    public MovingProbe ObserveWhileMoving(CancellationToken token) => new(this, recognizer, token);
-
-    // Only the navigation loop owns input. OCR can finish without suspending position checks or the W hold.
-    public sealed class MovingProbe(NavigationPickup owner, IPickupRecognizer reader, CancellationToken token) : IAsyncDisposable
-    {
-        private readonly CancellationTokenSource _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
-        private Task<PickupObservation>? _pending;
-        private FrameSnapshot? _source;
-
-        public (FrameSnapshot Frame, PickupObservation Selection)? Observe(FrameSnapshot current)
-        {
-            if (_pending is { IsCompleted: false }) return null;
-            var source = _source;
-            var result = _pending?.GetAwaiter().GetResult();
-            _pending = null;
-            _source = null;
-            if (!owner.ShouldStop(current)) return null;
-            if (result is { Blocked: false, Candidate: { } item } && source is not null
-                && current.SameViewport(source) && current.SystemTimestamp - source.SystemTimestamp <= TimeSpan.FromSeconds(1)
-                && (item.Kind != PickupKind.Gather || reader.AllowsPickup(item.Name)))
-                return (source, result);
-            _source = current;
-            _pending = Task.Run(() => reader.ReadAsync(current, _lifetime.Token), _lifetime.Token);
-            return null;
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            try
-            {
-                _lifetime.Cancel();
-                if (_pending is not null) await _pending;
-            }
-            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-            finally { _lifetime.Dispose(); }
-        }
-    }
-
     // Route position is checked before and after harvesting, independently of the interaction HUD.
-    public async Task<PickupKind?> InteractAsync(FrameSnapshot observed, CancellationToken token, PickupObservation? result = null)
+    private async Task<PickupKind?> InteractAsync(FrameSnapshot observed, PickupObservation selected, CancellationToken token)
     {
-        var selected = result ?? await recognizer.ReadAsync(observed, token);
         if (!context.Execution.IsObservationCurrent(observed) || selected.Blocked || selected.Candidate is not { } item)
         {
-            _nextProbe = context.Execution.Elapsed + TimeSpan.FromMilliseconds(650);
             return null;
         }
+        var isTool = item.Kind is PickupKind.Logging or PickupKind.Mining;
+        var hadAlternatives = isTool && recognizer.ReadRows(observed) is { Alternatives.Length: > 0 };
         var fresh = await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0), token);
         if (fresh is null || fresh.Id <= observed.Id || !observed.SameViewport(fresh)
             || !context.Execution.IsObservationCurrent(observed) || !context.Execution.IsObservationCurrent(fresh) || !NavigationSession.Fresh(fresh)
@@ -64,7 +23,6 @@ public sealed class NavigationPickup(TaskContext context, NavigationSession sess
             || !NavigationSession.Fresh(fresh) || !context.Execution.IsObservationCurrent(fresh)
             || item.Kind == PickupKind.Gather && !recognizer.AllowsPickup(item.Name))
         {
-            _nextProbe = context.Execution.Elapsed + TimeSpan.FromMilliseconds(100);
             return null;
         }
         try { await context.Input.PressKeyAsync(fresh, GameKey.Interact, token); }
@@ -72,65 +30,160 @@ public sealed class NavigationPickup(TaskContext context, NavigationSession sess
         context.Log(item.Kind == PickupKind.Gather ? $"拾取：{item.Name}" : item.Name);
         if (item.IsMysteryEgg)
             await EggPickupReward.DismissAsync(context, fresh, recognizer, token);
-        else if (item.Kind != PickupKind.Gather)
+        else if (isTool)
         {
             if (!await ToolActivity.WaitAsync(context, fresh, item.Kind, recognizer.IsToolActive, token))
             {
                 throw new NavigationException("按 F 后未观察到工具效率标记，采集结果待确认，已停步。");
             }
             context.Log("采集动作已结束");
+            await WaitForInteractionListAsync(hadAlternatives, token);
         }
-        _nextProbe = context.Execution.Elapsed + TimeSpan.FromMilliseconds(200);
         return item.Kind;
     }
 
-    public async Task<MapPosition?> ConfirmBlockedArrivalAsync(MapPosition target, CancellationToken token)
+    private async Task WaitForInteractionListAsync(bool hadAlternatives, CancellationToken token)
     {
-        var near = await session.LocateMinimapAsync("核对近点位置", token, observationOnly: true);
-        if (near.Position is not { } position || !position.SameMap(target) || position.DistanceTo(target) > 8) return null;
-        var kind = await InteractAsync(near.Frame, token);
-        if (kind is not (PickupKind.Logging or PickupKind.Mining)) return null;
-        var after = await session.LocateMinimapAsync("工具采集后重新定位", token, 200, observationOnly: true);
-        return after.Position is { } landed && landed.SameMap(target) && landed.DistanceTo(target) <= 10 ? landed : null;
+        // Tool animations hide F. A row observed before the animation can return later
+        // than the efficiency badge; require a sustained, visibly empty world HUD to leave.
+        var quietPeriod = TimeSpan.FromMilliseconds(hadAlternatives ? 2500 : 750);
+        var started = context.Execution.Elapsed;
+        var generation = context.Execution.Generation;
+        var after = Stopwatch.GetElapsedTime(0);
+        TimeSpan? emptySince = null;
+        while (context.Execution.Elapsed - started < TimeSpan.FromSeconds(7))
+        {
+            var frame = await ReadAtWaypointAsync(after, token);
+            after = frame.SystemTimestamp;
+            var seen = await recognizer.ReadAsync(frame, token, verifyAbsence: true);
+            if (context.Execution.Generation != generation || !context.Execution.IsObservationCurrent(frame))
+                throw new ObservationInvalidatedException();
+            var rows = recognizer.ReadRows(frame);
+            if (seen.Candidate is not null || rows is { Alternatives.Length: > 0 }) return;
+            // A lone excluded row also constitutes a cleared list once it has settled.
+            var cleared = seen.BlockReason == PickupBlockReason.Excluded
+                || (seen.BlockReason == PickupBlockReason.None && rows is null);
+            if (cleared)
+            {
+                emptySince ??= after;
+                if (after - emptySince >= quietPeriod) return;
+            }
+            else emptySince = null;
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(250), token);
+        }
+        throw new NavigationException("工具动作后交互列表仍未稳定，已停步。");
     }
 
-    public async Task<bool> CollectAsync(CancellationToken token)
+    private async Task<FrameSnapshot> ReadAtWaypointAsync(TimeSpan after, CancellationToken token)
     {
-        var start = context.Execution.Elapsed;
-        var last = Stopwatch.GetElapsedTime(0);
-        var clear = 0;
-        var attempted = false;
         using var deadline = context.Execution.CreateDeadline(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(50));
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
         try
         {
             while (true)
             {
-                await context.Execution.WaitAsync(deadline.Token);
-                var frame = await context.Frames.ReadAfterAsync(last, deadline.Token);
-                last = frame.SystemTimestamp;
-                if (!context.Execution.IsObservationCurrent(frame) || !NavigationSession.Fresh(frame)) continue;
-                var check = await recognizer.ReadAsync(frame, deadline.Token, verifyAbsence: true);
-                if (!context.Execution.IsObservationCurrent(frame)) { clear = 0; continue; }
-                if (check.BlockReason == PickupBlockReason.Excluded) return false;
-                if (check.Candidate is not null && !check.Blocked)
-                {
-                    clear = 0;
-                    var kind = await InteractAsync(frame, deadline.Token, check);
-                    if (kind is PickupKind.Logging or PickupKind.Mining) return true;
-                    attempted |= kind == PickupKind.Gather;
-                }
-                else
-                {
-                    clear = !check.Blocked ? clear + 1 : 0;
-                    if (clear >= 2 && (attempted || context.Execution.Elapsed - start >= TimeSpan.FromMilliseconds(650))) return false;
-                }
-                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(250), deadline.Token);
+                var frame = await context.Frames.ReadAfterAsync(after, deadline.Token);
+                if (frame.SystemTimestamp > after && context.Execution.IsObservationCurrent(frame) && NavigationSession.Fresh(frame)) return frame;
+                after = frame.SystemTimestamp > after ? frame.SystemTimestamp : after;
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token);
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        { throw new NavigationException("到点后未取得新的有效画面，已停步。"); }
+    }
+
+    public async Task<bool> CollectAsync(CancellationToken token)
+    {
+        var last = Stopwatch.GetElapsedTime(0);
+        var visited = new HashSet<int>();
+        var toolUsed = false;
+        var confirmGatherCleared = false;
+        var misses = 0;
+        var unreadable = 0;
+        var scrollRetries = 0;
+        var unstableListFrames = 0;
+        var generation = context.Execution.Generation;
+        int? scrollFrom = null;
+        string? previousKey = null;
+        var repeats = 0;
+        while (true)
         {
-            throw new NavigationException("未能确认采集点的交互状态，已停止。");
+            await context.Execution.WaitAsync(token);
+            var frame = await ReadAtWaypointAsync(last, token);
+            last = frame.SystemTimestamp;
+            if (generation != context.Execution.Generation)
+            {
+                // The character might have moved during a pause. Reconfirm the waypoint before any collection.
+                throw new ObservationInvalidatedException();
+            }
+            var check = await recognizer.ReadAsync(frame, token);
+            if (!context.Execution.IsObservationCurrent(frame)) continue;
+            if (check.Candidate is { } item && !check.Blocked)
+            {
+                misses = 0;
+                if (previousKey == item.Key && repeats >= 12)
+                    throw new NavigationException("同一点位连续交互后目标仍相同，已停步。");
+                var kind = await InteractAsync(frame, check, token);
+                if (kind is null)
+                {
+                    if (++unreadable >= 4) throw new NavigationException("点位采集选中行持续变化，未能确认输入。");
+                }
+                else
+                {
+                    if (item.Key != previousKey) repeats = 0;
+                    previousKey = item.Key;
+                    repeats++;
+                    toolUsed |= kind != PickupKind.Gather;
+                    confirmGatherCleared = kind == PickupKind.Gather && !item.IsMysteryEgg;
+                    unreadable = 0;
+                    visited.Clear();
+                    scrollFrom = null;
+                    if (!confirmGatherCleared)
+                    {
+                        previousKey = null;
+                        repeats = 0;
+                        continue;
+                    }
+                }
+            }
+            else if (recognizer.ReadRows(frame) is { } rows)
+            {
+                previousKey = null;
+                repeats = 0;
+                misses = 0;
+                if (check.BlockReason == PickupBlockReason.Unrecognized && recognizer.IsPromptVisible(frame) && ++unreadable < 3)
+                {
+                    await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(250), token);
+                    continue;
+                }
+                visited.Add(rows.Selected);
+                var other = rows.Alternatives.Where(index => !visited.Contains(index))
+                    .OrderBy(index => Math.Abs(index - rows.Selected)).Cast<int?>().FirstOrDefault();
+                if (other is null) return toolUsed;
+                scrollRetries = scrollFrom == rows.Selected ? scrollRetries + 1 : 0;
+                if (scrollRetries >= 3) throw new NavigationException("滚轮操作后 F 选中行仍未切换，已停步。");
+                // OCR may have taken time; verify the list again before scrolling.
+                var fresh = await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0), token);
+                if (fresh is null || fresh.Id <= frame.Id || !frame.SameViewport(fresh) || !context.Execution.IsObservationCurrent(frame)
+                    || !context.Execution.IsObservationCurrent(fresh) || !NavigationSession.Fresh(fresh)
+                    || recognizer.ReadRows(fresh) is not { } proof || proof.Selected != rows.Selected
+                    || !proof.Alternatives.Contains(other.Value) || !NavigationSession.Fresh(fresh))
+                {
+                    if (++unstableListFrames >= 4) throw new NavigationException("点位交互列表持续变化，未能确认滚轮目标。");
+                    continue;
+                }
+                unstableListFrames = 0;
+                try { await context.Input.ScrollAsync(fresh, Math.Sign(rows.Selected - other.Value), token); }
+                catch (ObservationInvalidatedException) { continue; }
+                scrollFrom = rows.Selected;
+            }
+            else if (check.BlockReason != PickupBlockReason.Unrecognized || ++unreadable >= 3)
+            {
+                previousKey = null;
+                repeats = 0;
+                if (!confirmGatherCleared || ++misses >= 2) return toolUsed;
+            }
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(250), token);
         }
     }
 }

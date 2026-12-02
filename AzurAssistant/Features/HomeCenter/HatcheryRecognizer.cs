@@ -32,7 +32,7 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
         targets.Clear();
         if (Find("title"))
         {
-            if (!Find("close") || !Find("panel-level")) return Page(DailyPage.Unknown);
+            Find("close");
             Find("finish");
             Find("start");
             Find("cancel-egg");

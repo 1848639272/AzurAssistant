@@ -1,6 +1,25 @@
 using AzurAssistant.Contracts;
+using System.Runtime.CompilerServices;
 
 namespace AzurAssistant.Game.Ui;
+
+/// <summary>Shares only the stable menu boundary across child tasks that own the same input lease.</summary>
+internal sealed class MainMenuEvidence
+{
+    private static readonly ConditionalWeakTable<IGameInput, MainMenuEvidence> Sessions = new();
+    internal static MainMenuEvidence For(TaskContext context) => Sessions.GetOrCreateValue(context.Input);
+    private FrameSnapshot? _stable;
+    private int _generation;
+
+    internal bool CanReuse(FrameSnapshot next, TaskExecution execution) => _stable is { } previous &&
+        _generation == execution.Generation && next.Id > previous.Id && next.SystemTimestamp > previous.SystemTimestamp &&
+        next.SystemTimestamp - previous.SystemTimestamp < TimeSpan.FromSeconds(1) && previous.SameViewport(next) &&
+        execution.IsObservationCurrent(previous) && execution.IsObservationCurrent(next);
+
+    internal void Remember(FrameSnapshot frame, TaskExecution execution)
+    { _generation = execution.Generation; _stable = frame; }
+    internal void Clear() => _stable = null;
+}
 
 /// <summary>Verifies a daily-task boundary, using at most three observed Escape presses to dismiss other pages.</summary>
 public sealed class MenuRecovery(IDailyUiRecognizer recognizer, DailyUiTiming? timing = null)
