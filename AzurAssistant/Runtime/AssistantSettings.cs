@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace AzurAssistant.Runtime;
 
-public sealed record DailyRouteChoice(string File, string Name, bool AutoPickup);
+public sealed record DailyRouteChoice(string File, string Name);
 
 [JsonConverter(typeof(DailyRouteListConverter))]
 public sealed class DailyRouteList(IEnumerable<DailyRouteChoice> entries) : IReadOnlyList<DailyRouteChoice>, IEquatable<DailyRouteList>
