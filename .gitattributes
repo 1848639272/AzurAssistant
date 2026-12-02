@@ -1,2 +1,3 @@
 /LICENSE text eol=lf
 /AzurAssistant/licenses/DotNetRuntime-ThirdPartyNotices.txt text eol=crlf whitespace=-blank-at-eof
+/AzurAssistant/models/** -text
