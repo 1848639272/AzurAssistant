@@ -43,6 +43,12 @@ public partial class CloudGamePanel : UserControl
             ShowBanner($"云游戏已断开：{reason}。正在运行的任务会停止。请在下方页面处理后重新进入游戏。", error: true);
             if (Window.GetWindow(this) is MainWindow main) main.FlashForAttention();
         });
+        host.NoticeRaised += (message, error) => Dispatcher.BeginInvoke(() =>
+        {
+            if (host.IsSelfTestActive) return;
+            ShowBanner(message, error);
+            if (error && Window.GetWindow(this) is MainWindow main) main.FlashForAttention();
+        });
         _ = host.InitializeAsync(View, lock1080p, muted);
         _timer.Start();
     }
@@ -150,6 +156,13 @@ public partial class CloudGamePanel : UserControl
 
     private async void OnDiagnostic(object sender, RoutedEventArgs e) => await RunExclusiveAsync(_runDiagnostic);
     private async void OnSelfTest(object sender, RoutedEventArgs e) => await RunExclusiveAsync(_runSelfTest);
+
+    private async void OnPageSnapshot(object sender, RoutedEventArgs e) => await RunExclusiveAsync(async () =>
+    {
+        if (_host is null) return;
+        var path = await CloudPageSnapshot.SaveAsync(_host, "手动点击「网页快照」");
+        ShowBanner(path is null ? "网页快照保存失败，详见日志。" : $"已保存网页快照：{path}", error: path is null);
+    });
 
     private async Task RunExclusiveAsync(Func<Task>? action)
     {

@@ -21,6 +21,16 @@
      <TextBlock Text="任务和自检运行期间，网页固定按 1920×1080 渲染再缩放显示，云游戏画面与识别基准一致；你自己玩时网页按实际大小显示，转视角灵敏度和 Edge 一样" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
     </StackPanel>
    </CheckBox>
+   <TextBlock Text="一条龙「启动游戏」：剩余时长检查" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,6" />
+   <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+    <TextBlock Text="免费时长少于" VerticalAlignment="Center" Margin="0,0,10,0" />
+    <Slider x:Name="MinFreeMinutesSlider" Minimum="0" Maximum="300" Width="220" Value="{Binding CloudMinFreeMinutes}" SmallChange="10" LargeChange="30"
+            TickFrequency="10" IsSnapToTickEnabled="True" VerticalAlignment="Center" AutomationProperties.Name="免费时长少于多少分钟时不启动" />
+    <TextBlock Text="{Binding CloudMinFreeMinutesText}" VerticalAlignment="Center" Margin="10,0,6,0" MinWidth="56" />
+    <TextBlock Text="时不启动" VerticalAlignment="Center" />
+   </StackPanel>
+   <TextBlock Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12"
+              Text="官方规则：启动后先用畅玩卡，再用免费时长，免费时长用完会自动扣付费时长。畅玩卡未生效且免费时长少于这个数时，助手不点「开始游戏」并提示你。助手从不点击加速、开通、充值等付费按钮。设为 0 = 不检查。" />
    <TextBlock Text="浏览器数据保存在助手自己的目录，不使用系统 Edge 的配置。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" />
    <WrapPanel>
     <Button x:Name="ClearCacheButton" Content="清理缓存（保留登录）" Click="OnClearCache" Padding="12,6" Margin="0,0,8,6" />

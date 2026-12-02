@@ -25,7 +25,8 @@ public sealed record CommissionLayout(int SchemaVersion, string Version, Diction
     }
 }
 
-public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader ocr, TemplateCatalog templates, CommissionLayout layout) : ICommissionRecognizer
+public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader ocr, TemplateCatalog templates, CommissionLayout layout,
+    CloudGame.CloudTolerances? cloud = null) : ICommissionRecognizer
 {
     public static string Normalize(string text)
     {
@@ -512,6 +513,13 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
             var keyRegion = layout.Regions["auto-key"];
             var keyWords = await Text("auto-key", 3, keyRegion, keepLowConfidence: true);
             var shortcut = IsAutoBattleShortcut(keyWords, keyRegion);
+            // A slightly blurred streamed label can be lost in the tight box; retry in a slightly larger one.
+            if (!shortcut && cloud?.WideAutoKeyRetry == true)
+            {
+                var wider = new PixelRegion(keyRegion.X - 6, keyRegion.Y - 6, keyRegion.Width + 12, keyRegion.Height + 12);
+                foreach (var scale in new[] { 3, 2 })
+                    if (!shortcut) shortcut = IsAutoBattleShortcut(await Text($"auto-key-wide-x{scale}", scale, wider, keepLowConfidence: true), wider);
+            }
             diagnostic.Add("auto-key-confirmed=" + shortcut);
             if (shortcut || Match("dungeon-goal") || Match("dungeon-goal-crisis") || Match("dungeon-goal-story") || InvestigationVisible())
             {

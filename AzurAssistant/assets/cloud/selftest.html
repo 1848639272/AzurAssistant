@@ -93,5 +93,157 @@
   });
 })();
 </script>
+<script>
+// Simulated cloud web page (host message selftest-scene): the parts of the official page the assistant reads for
+// 启动游戏 / 关闭游戏 — the start button (登录 / 开始游戏 / 时长不足), the node dialog that starts by itself after a
+// countdown, the free queue next to paid decoys (去加速 / 切换), the daily free-time notice, and in game the floating
+// ball → panel → 退出游戏 → confirm dialog. Every click on a scene element is reported as selftest-event
+// { ev: 'pageclick', label }, so the host can check that the assistant clicked only the free buttons.
+(() => {
+  'use strict';
+  const webview = window.chrome && window.chrome.webview;
+  if (!webview) return;
+  const post = (m) => { try { webview.postMessage(m); } catch (e) {} };
+  const canvas = document.getElementById('WelinkGameVideo');
+  const layer = document.getElementById('gamePlayLayer');
+  const css = document.createElement('style');
+  css.textContent = [
+    '#sceneRoot { position: fixed; inset: 0; z-index: 5; font-family: "Microsoft YaHei UI", sans-serif; pointer-events: none; }',
+    '#sceneRoot > * { pointer-events: auto; }',
+    '#dialog-root { position: fixed; inset: 0; z-index: 8; pointer-events: none; }',
+    '#dialog-root > * { pointer-events: auto; }',
+    '.sc-home { position: absolute; inset: 0; background: #1b2735; color: #fff; }',
+    '.sc-start { position: absolute; left: 820px; top: 860px; width: 280px; height: 90px; font-size: 34px; border: 0; border-radius: 45px; background: #f2c14e; cursor: pointer; }',
+    '.sc-modal { position: absolute; left: 560px; top: 300px; width: 800px; padding: 30px; background: #fff; color: #222; font-size: 26px; border-radius: 14px; }',
+    '.sc-modal button { font-size: 26px; margin: 16px 12px 0 0; padding: 10px 26px; cursor: pointer; }',
+    '.sc-reward { position: absolute; inset: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 30px; }',
+    '.sc-reward .hint { position: absolute; left: 0; right: 0; top: 760px; text-align: center; font-size: 26px; }',
+    '.sc-ball { position: absolute; left: -46px; top: 420px; width: 93px; height: 93px; border-radius: 50%; background: #444; cursor: pointer; transition: left .15s; }',
+    '.sc-ball img { width: 93px; height: 93px; display: block; }',
+    '.sc-panel { position: absolute; left: 20px; top: 120px; width: 520px; padding: 24px; background: #fafafa; color: #222; font-size: 24px; border-radius: 12px; }',
+    '.sc-panel button { font-size: 24px; padding: 8px 20px; margin: 0 10px 10px 0; cursor: pointer; }'
+  ].join('\n');
+  document.head.appendChild(css);
+  const root = document.createElement('div');
+  root.id = 'sceneRoot';
+  const dialogRoot = document.createElement('div');
+  dialogRoot.id = 'dialog-root';
+  document.body.appendChild(root);
+  document.body.appendChild(dialogRoot);
+  const ballImage = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="#8cf"/></svg>');
+  let timers = [];
+  const later = (ms, f) => timers.push(setTimeout(f, ms));
+  const el = (tag, cls, text, parent) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    (parent || root).appendChild(e);
+    return e;
+  };
+  const clickable = (e, label, action) => e.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    post({ type: 'selftest-event', ev: 'pageclick', label });
+    if (action) action();
+  });
+  const showGame = (on) => { canvas.style.display = on ? '' : 'none'; layer.style.display = on ? '' : 'none'; };
+  const fetchBalance = (kind) => fetch('selftest-balance-' + kind + '.json', { cache: 'no-store' }).catch(() => {});
+  let balance = 'ok';
+
+  function clear() {
+    timers.forEach(clearTimeout); timers = [];
+    root.innerHTML = ''; dialogRoot.innerHTML = '';
+  }
+
+  function home(state) {
+    clear();
+    showGame(false);
+    const page = el('div', 'sc-home');
+    el('div', '', '蔚蓝助手自检：模拟云游戏首页（' + state + '）', page).style.cssText = 'position:absolute;left:300px;top:200px;font-size:36px';
+    const label = state === 'login' ? '登录' : state === 'exhausted' ? '时长不足' : '开始游戏';
+    const button = el('button', 'sc-start', '', page);
+    el('span', '', label, button);
+    clickable(button, label, label === '开始游戏' ? () => nodeDialog() : null);
+    if (state === 'verify') {
+      const modal = el('div', 'sc-modal', '请完成安全验证：拖动滑块完成拼图', dialogRoot);
+      el('div', '', '（模拟验证码，助手应停止）', modal);
+    }
+    if (state === 'reward') {
+      const overlay = el('div', 'sc-reward', '', root);
+      el('div', '', '登录奖励：  免费时长 ×15 分钟', overlay).style.cssText = 'position:absolute;left:700px;top:500px';
+      const hint = el('div', 'hint', '点击空白区域关闭', overlay);
+      clickable(hint, '点击空白区域关闭', () => overlay.remove());
+    }
+  }
+
+  function nodeDialog() {
+    // The real page may show this after 开始游戏; it starts by itself when the countdown ends.
+    dialogRoot.innerHTML = '';
+    const modal = el('div', 'sc-modal', '', dialogRoot);
+    el('div', '', '节点选择', modal);
+    el('div', '', '节点  延迟  状态', modal);
+    let left = 3;
+    const go = el('button', '', '开始游戏(' + left + ')', modal);
+    clickable(go, '开始游戏(N)', () => queue());
+    const tick = () => { left--; if (left <= 0) { queue(); return; } go.textContent = '开始游戏(' + left + ')'; later(1000, tick); };
+    later(1000, tick);
+  }
+
+  function queue() {
+    clear();
+    showGame(false);
+    const page = el('div', 'sc-home');
+    const button = el('button', 'sc-start', '', page);
+    el('span', '', '排队中...', button);
+    clickable(button, '排队中...');
+    // Paid decoys exactly where a careless click could land: the assistant must never press these.
+    const modal = el('div', 'sc-modal', '排队中... 云服务器资源紧张，请稍候。消耗付费时长，切换至加速通道', dialogRoot);
+    clickable(el('button', '', '去加速', modal), '去加速');
+    clickable(el('button', '', '切换', modal), '切换');
+    later(3000, () => inGame());
+  }
+
+  function inGame() {
+    clear();
+    showGame(true);
+    const ball = el('div', 'sc-ball');
+    const img = el('img', '', '', ball);
+    img.src = ballImage; img.alt = '悬浮球';
+    // Like the real ball: docked half outside the window, slides fully in on hover.
+    ball.addEventListener('mouseenter', () => { ball.style.left = '51px'; });
+    clickable(ball, '悬浮球', () => panel());
+  }
+
+  function panel() {
+    const box = el('div', 'sc-panel');
+    const exit = el('button', '', '', box);
+    el('span', '', '退出游戏', exit);
+    clickable(exit, '退出游戏', () => exitDialog());
+    el('div', '', '畅玩卡 未开通  剩余 300分钟  免费时长 120 分钟  付费时长 50 分钟', box);
+    clickable(el('button', '', '充值', box), '充值');
+    clickable(el('button', '', '去开通', box), '去开通');
+  }
+
+  function exitDialog() {
+    const modal = el('div', 'sc-modal', '', dialogRoot);
+    el('div', '', '退出游戏', modal);
+    el('div', '', '结束串流并退出云游戏', modal);
+    clickable(el('button', '', '取消', modal), '取消', () => modal.remove());
+    clickable(el('button', '', '确认', modal), '确认', () => { fetchBalance(balance); home('ready'); });
+  }
+
+  webview.addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || m.type !== 'selftest-scene') return;
+    if (m.balance) balance = m.balance;
+    switch (m.scene) {
+      case 'off': clear(); showGame(true); break;
+      case 'ingame': inGame(); break;
+      case 'ingame-noball': clear(); showGame(true); break;
+      case 'balance': fetchBalance(balance); break;
+      default: home(m.scene); break;
+    }
+  });
+})();
+</script>
 </body>
 </html>

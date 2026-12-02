@@ -181,6 +181,7 @@ public sealed partial class CloudGameHost : IDisposable
             _core.SetVirtualHostNameToFolderMapping(CloudGameOptions.SelfTestHost, CloudGameOptions.AssetDirectory,
                 CoreWebView2HostResourceAccessKind.Deny);
             await _core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(Path.Combine(CloudGameOptions.AssetDirectory, "bridge.js")));
+            InitializePageFeatures();
             InitializeKeepAlive();
             _core.WebMessageReceived += OnWebMessage;
             _core.NavigationStarting += OnNavigationStarting;
@@ -228,7 +229,7 @@ public sealed partial class CloudGameHost : IDisposable
                 _log($"已拦截网页的后退/前进跳转（例如鼠标侧键），避免串流被意外结束：{e.Uri}");
                 return;
             }
-            endedStream = _wasStreaming && !_hostNavigation && !IsSelfTestActive;
+            endedStream = _wasStreaming && !_hostNavigation && !IsSelfTestActive && Now >= _expectedEndUntil;
             _wasStreaming = false;
             _gameMissingSince = null;
             _viewport = null;
@@ -261,6 +262,7 @@ public sealed partial class CloudGameHost : IDisposable
 
     internal void RaiseFatal(string reason)
     {
+        if (!reason.StartsWith("浏览器进程异常", StringComparison.Ordinal) && SuppressExpectedFatal(reason)) return;
         lock (_gate)
         {
             if (_fatal is not null) return;

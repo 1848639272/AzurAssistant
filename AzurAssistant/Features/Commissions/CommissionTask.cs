@@ -9,7 +9,7 @@ internal sealed record CommissionPreparation(CommissionFrame? Ready, int UnitCos
 public sealed class CommissionTask(CommissionKind kind, CommissionOptions options, ICommissionRecognizer recognizer,
     CommissionLayout layout, WeeklyProgressStore weekly, DailyUiTiming? timing = null, TimeSpan? battleTimeout = null,
     TimeSpan? loadingTimeout = null, CommissionActionTiming? actionTiming = null, bool keepMenuOpen = false,
-    CombatMenuRecovery? combat = null) : IGameTask
+    CombatMenuRecovery? combat = null, CloudGame.CloudTolerances? cloud = null) : IGameTask
 {
     public string Id => kind switch { CommissionKind.Daily => "daily-commissions", CommissionKind.Weekly => "weekly-echoes",
         CommissionKind.Story => "story-commissions", _ => "crisis-raids" };
@@ -633,7 +633,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         {
             var current = await s.WaitAsync("确认收尾页面及返回按钮", CanFinish, token,
                 read: afterWeeklyResult ? CommissionRead.WeeklyExit : CommissionRead.Details,
-                timeout: afterWeeklyResult && step == 0 ? loadingTimeout ?? TimeSpan.FromSeconds(90) : null);
+                // The cloud stream shows a long loading screen after every dungeon, not only 往厄残影.
+                timeout: step == 0 && (afterWeeklyResult || cloud?.LongDungeonExit == true) ? loadingTimeout ?? TimeSpan.FromSeconds(90) : null);
             if (current.Ui.Page == CommissionPage.World) return "已返回大世界";
             if (current.Ui.Page == CommissionPage.Menu && keepMenuOpen) return "已保留主菜单";
             if (current.Ui.Page == CommissionPage.Menu) await s.KeyAsync(current, GameKey.Escape, "关闭主菜单", token);

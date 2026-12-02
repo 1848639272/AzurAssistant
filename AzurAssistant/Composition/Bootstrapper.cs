@@ -41,12 +41,13 @@ public static class Bootstrapper
         var commissionSettings = new CommissionSettingsStore(Path.Combine(dataDirectory, "commissions.json"));
         var weekly = new WeeklyProgressStore(Path.Combine(dataDirectory, "weekly-progress.json"));
         var routesDirectory = Path.Combine(AppContext.BaseDirectory, "routes");
-        var cloudDaily = cloud is null ? null : new CloudGameComposition(cloud);
-        var features = new FeatureCatalog(commissionSettings, weekly, async (timeout, token) =>
+        var cloudDaily = cloud is null ? null : new CloudGameComposition(cloud, preview, () => settings.Current, log.Write);
+        // Cloud mode closes and restarts the game through the web page instead of AzurPromilia.exe.
+        var features = new FeatureCatalog(commissionSettings, weekly, cloudDaily is not null ? cloudDaily.CloseGameAsync : async (timeout, token) =>
         {
             await preview.StopAsync();
             await GameCloser.CloseAsync(log.Write, timeout, token);
-        }, options => new JourneyRestartConnection(preview, () => GameWindow.FindIfPresent("AzurPromilia"), async (context, token) =>
+        }, cloudDaily is not null ? cloudDaily.CreateReconnect : options => new JourneyRestartConnection(preview, () => GameWindow.FindIfPresent("AzurPromilia"), async (context, token) =>
         {
             var path = options.GameExecutablePath;
             if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !File.Exists(path)
@@ -59,7 +60,9 @@ public static class Bootstrapper
             var timing = ResponseTiming.FromLowPerformanceMode(options.LowPerformanceMode);
             await launcher.RunAsync(path, context.Log, context.Execution, context.Input, StartJourneyTask.RestartTimeout,
                 timing.Scale(TimeSpan.FromMilliseconds(250)), token);
-        }).ReconnectAsync, routesDirectory, pickupPreferences: () => settings.Current.PickupAllowlist);
+        }).ReconnectAsync, routesDirectory, pickupPreferences: () => settings.Current.PickupAllowlist,
+            exitGameMessage: cloudDaily is null ? null : CloudGameCloser.DoneMessage,
+            cloudTolerances: cloudDaily?.Tolerances);
         var runner = new TaskRunner(preview, input, log, frameInterruption: new FrameInterruptionPolicy(
             features.IsSpecialDungeonNoticeVisible, TimeSpan.FromSeconds(15), "检测到特殊副本提醒，至少等待 15 秒，确认横幅消失后继续"));
         MainWindow? window = null;
@@ -77,13 +80,15 @@ public static class Bootstrapper
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>
             {
+                if (cloudDaily is not null) result = await cloudDaily.OnDailyCompletedAsync(result);
                 var activeWindow = window;
                 if (activeWindow is null) return;
                 await activeWindow.Dispatcher.InvokeAsync(() => CompleteAutomaticExitAsync(Task.FromResult<TaskResult?>(result),
                     () => activeWindow.ViewModel.RestartRequested, activeWindow.ViewModel.StopAsync,
                     code => System.Windows.Application.Current.Shutdown(code), log.Write,
                     onlyIfRequested: !commandLineExit)).Task.Unwrap();
-            }, validateStart: cloudDaily is null ? null : cloudDaily.ValidateStart);
+            }, validateStart: cloudDaily is null ? null : cloudDaily.ValidateStart,
+            launchGame: cloudDaily is null ? null : cloudDaily.LaunchAsync, launchGameBudget: cloudDaily is null ? null : CloudGameComposition.LaunchBudget);
         TaskHotkeys? hotkeys = null;
         window = new MainWindow(new MainViewModel(preview, log, runner, null, () =>
         {

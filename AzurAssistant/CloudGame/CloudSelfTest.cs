@@ -56,6 +56,7 @@ internal sealed partial class CloudSelfTest(CloudGameHost host, Action<string> l
             results.Add(await DragAsync(source, input, token));
             results.Add(await StreamSwitchAsync(token));
             results.Add(await CoveredAsync(source, token));
+            results.AddRange(await PageScenesAsync(token));
             results.Add(await DisconnectDetectionAsync(token));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { results.Add("自检已取消"); }
@@ -65,7 +66,10 @@ internal sealed partial class CloudSelfTest(CloudGameHost host, Action<string> l
             host.SelfTestEvent -= Event;
             prompt(null);
             try { await host.PostToPageAsync(new { type = "selftest-hide" }); } catch (InvalidOperationException) { }
+            try { await host.PostToPageAsync(new { type = "selftest-scene", scene = "off" }); } catch (InvalidOperationException) { }
             try { await host.PostToPageAsync(new { type = "selftest-stream", w = 1920, h = 1080, ms = 0 }); } catch (InvalidOperationException) { }
+            host.ClearTimeBalance();
+            host.ClearExpectedStreamEnd();
             host.ClearFatal();
             host.IsSelfTestActive = false;
             try { await host.SetAutomationModeAsync(false); } catch (InvalidOperationException) { }

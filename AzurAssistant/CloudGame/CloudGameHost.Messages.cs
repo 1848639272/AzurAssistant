@@ -210,7 +210,9 @@ public sealed partial class CloudGameHost
             else
             {
                 _lastDecoded = -1;
-                if (_wasStreaming) _gameMissingSince ??= now;
+                // The assistant ended (or restarts) the stream itself: the old stream is simply over.
+                if (now < _expectedEndUntil) { _wasStreaming = false; _gameMissingSince = null; }
+                else if (_wasStreaming) _gameMissingSince ??= now;
             }
             if (raf != _lastAnimationFrames) { _lastAnimationFrames = raf; _lastAnimationChange = now; }
 

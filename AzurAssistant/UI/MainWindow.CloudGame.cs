@@ -23,6 +23,7 @@ public partial class MainWindow
         if (host is null) return;
         _cloud = host;
         _cloudLogDirectory = logDirectory;
+        host.LogDirectory = logDirectory;
         _cloudLog = log;
 
         // A permanent 16:9 panel on the right; about 1600×860 on a 1080p work area.
@@ -49,12 +50,14 @@ public partial class MainWindow
         ChooseGameExecutableButton.ToolTip = "云游戏模式不需要游戏启动器。";
         var notice = new TextBlock
         {
-            Text = "云游戏模式：请先在右侧面板进入游戏，再运行一条龙。" +
+            Text = "云游戏模式：勾选「启动游戏」后，助手会自己点网页上的「开始游戏」（只走免费通道，免费时长不足时不启动）；" +
+                   "「关闭游戏」会点悬浮球里的「退出游戏」结束云游戏。没勾「启动游戏」时，请先在右侧面板进入游戏。" +
                    "任务运行中 90 秒没有操作时，助手会短按一次 Alt 防止被踢（约 5 分钟无操作会被踢）。",
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new Thickness(0, 0, 0, 10)
         };
         notice.SetResourceReference(TextBlock.ForegroundProperty, "WarningInk");
         DailyPage.Children.Insert(1, notice);
+        ApplyCloudDailyTexts();
 
         // Log which copy runs: a machine may hold more than one installed copy.
         var build = ReadBuildNumber();
@@ -75,6 +78,21 @@ public partial class MainWindow
 
     internal void RestartForModeChange() => ViewModel.RestartElevated();
 
+    /// <summary>The 一条龙 rows describe the local client; in cloud mode they act on the web page instead.</summary>
+    private void ApplyCloudDailyTexts()
+    {
+        const string launch = "打开云游戏网页并点「开始游戏」，等排队，直到出现游戏画面；已在游戏中则跳过";
+        if (LaunchGameOption.Content is StackPanel { Children.Count: > 1 } content && content.Children[1] is TextBlock hint)
+        {
+            System.Windows.Data.BindingOperations.ClearAllBindings(hint);
+            hint.Text = launch;
+            hint.ToolTip = launch;
+        }
+        EnterGameOption.ToolTip = "从游戏标题画面点「开始旅程」进入大世界，处理登录奖励、礼赠和月卡";
+        ExitGameOption.ToolTip = "一条龙结束后点悬浮球 →「退出游戏」→「确认」结束云游戏（停止消耗时长）；中途失败时也会结束，手动停止时不结束";
+        CloseAssistantAfterExitGameOption.Content = "云游戏结束后同时关闭蔚蓝助手（只在一条龙全部成功时）";
+    }
+
     /// <summary>Applies the log store's 7-day retention to logs/cloud, removing only our own file names.</summary>
     private static void CleanCloudLogs(string logDirectory, Action<string> log)
     {
@@ -82,7 +100,7 @@ public partial class MainWindow
         if (!Directory.Exists(directory)) return;
         var oldest = DateTime.Now.Date.AddDays(-6);
         var removed = 0;
-        foreach (var pattern in new[] { "cloud-diagnostic-*" })
+        foreach (var pattern in new[] { "page-snapshot-*", "cloud-diagnostic-*" })
             foreach (var path in Directory.EnumerateFiles(directory, pattern, SearchOption.TopDirectoryOnly))
             {
                 try
@@ -94,7 +112,7 @@ public partial class MainWindow
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
-        if (removed > 0) log($"已清理 logs\\cloud 中 7 天前的识别诊断文件 {removed} 个");
+        if (removed > 0) log($"已清理 logs\\cloud 中 7 天前的网页快照和识别诊断文件 {removed} 个");
     }
 
     private static long ReadBuildNumber()

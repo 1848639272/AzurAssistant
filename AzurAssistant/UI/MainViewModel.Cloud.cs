@@ -48,4 +48,15 @@ public sealed partial class MainViewModel
     internal void SaveCloudMuted(bool muted) => SaveSettings(Settings with { CloudGameMuted = muted });
     internal void SaveCloudPanelWidth(int width) { if (width > 0 && width != Settings.CloudPanelWidth) SaveSettings(Settings with { CloudPanelWidth = width }); }
     internal bool IsAnyTaskRunning => IsBusy;
+
+    public int CloudMinFreeMinutes
+    {
+        get => Math.Max(0, Settings.CloudMinFreeMinutes);
+        set
+        {
+            var v = Math.Clamp((int)Math.Round(value / 10d) * 10, 0, 300);
+            if (v != CloudMinFreeMinutes && SaveSettings(Settings with { CloudMinFreeMinutes = v })) Notify(nameof(CloudMinFreeMinutesText));
+        }
+    }
+    public string CloudMinFreeMinutesText => CloudMinFreeMinutes == 0 ? "不检查" : $"{CloudMinFreeMinutes} 分钟";
 }

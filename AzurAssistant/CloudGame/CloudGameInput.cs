@@ -31,6 +31,7 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         token.ThrowIfCancellationRequested();
         await WaitThroughReconnectAsync(token);
         host.EnsureInputReady();
+        host.RunTouchedGame = true;
         // Focus emulation on before any key is sent; the window ends automatic mode once no task runs.
         await host.EnterRunModeAsync();
     }

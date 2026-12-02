@@ -36,7 +36,8 @@ public sealed record CloudPageRules(
     CloudTextRule[] Fatal,
     CloudTextRule[] Transient,
     CloudTextRule[] NotInGame,
-    string[]? InputElementIds = null)
+    string[]? InputElementIds = null,
+    CloudPageTexts? Page = null)
 {
     /// <summary>
     /// The element the player's keyboard switch is attached to (first one present wins). The Welink SDK forwards
@@ -49,9 +50,32 @@ public sealed record CloudPageRules(
         var path = Path.Combine(CloudGameOptions.AssetDirectory, "page-rules.json");
         var rules = JsonSerializer.Deserialize<CloudPageRules>(File.ReadAllText(path))
             ?? throw new InvalidDataException("云游戏页面规则为空。");
-        if (rules.SchemaVersion != 1 || string.IsNullOrWhiteSpace(rules.CloudGameUrl) || rules.TrustedOrigins is not { Length: > 0 }
+        if (rules.SchemaVersion is not (1 or 2) || string.IsNullOrWhiteSpace(rules.CloudGameUrl) || rules.TrustedOrigins is not { Length: > 0 }
             || rules.GameElementIds is null || rules.Fatal is null || rules.Transient is null || rules.NotInGame is null)
             throw new InvalidDataException("云游戏页面规则格式不受支持：" + path);
+        if (rules.Page is null) throw new InvalidDataException("云游戏页面规则缺少网页按钮规则（Page，规则版本 2）：" + path);
         return rules;
     }
 }
+
+/// <summary>Texts of the cloud web page itself, kept in page-rules.json so a page update only needs that file changed.</summary>
+public sealed record CloudPageTexts(
+    string[] ShopPaths,
+    string[] LoginTexts,
+    string[] LoginFormTexts,
+    string[] StartTexts,
+    string NodeDialogTitle,
+    string NodeStartPattern,
+    string[] TimeExhaustedTexts,
+    string[] QueueTexts,
+    string[] PaidQueueTexts,
+    string[] QueueFailedTexts,
+    string[] VerificationTexts,
+    string[] DailyRewardTexts,
+    string DailyRewardHint,
+    string[] DismissTexts,
+    string FloatingBallAlt,
+    string ExitEntryText,
+    string ExitDialogText,
+    string[] ExitConfirmTexts,
+    string[] DenyWords);

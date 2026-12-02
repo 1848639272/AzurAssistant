@@ -4,7 +4,8 @@ using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.HomeCenter;
 
-internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatalog templates, PpOcrReader ocr) : IDailyUiRecognizer
+internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatalog templates, PpOcrReader ocr,
+    CloudGame.CloudTolerances? cloud = null) : IDailyUiRecognizer
 {
     private static readonly string[] SlotStates = ["slot-ready", "slot-idle", "slot-occupied"];
     private readonly BuildingNumberReader buildings = new(templates, ocr);
@@ -32,7 +33,10 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
         targets.Clear();
         if (Find("title"))
         {
-            if (!Find("close") || !Find("panel-level")) return Page(DailyPage.Unknown);
+            if (!Find("close")) return Page(DailyPage.Unknown);
+            // A pile without a stationed Kibo shows 「+ 派驻」 instead of 「孵化效率」; the slot column identifies the page then.
+            if (!Find("panel-level") && !(cloud?.HatcheryWithoutStationedPet == true && SlotColumnVisible(frame)))
+                return Page(DailyPage.Unknown);
             Find("finish");
             Find("start");
             Find("cancel-egg");
@@ -52,6 +56,9 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
         return Page(DailyPage.Buildings);
     }
 
+    private bool SlotColumnVisible(FrameSnapshot frame) => Enumerable.Range(0, 4).All(row =>
+        SlotStates.Any(state => templates.Match(frame, state, new PixelRegion(286, 550 + row * 99, 143, 92)) is not null));
+
     private void ReadEggs(FrameSnapshot frame, Dictionary<string,ClientPoint> targets)
     {
         var candidates = new List<(int Index, ClientPoint Point, bool Selected)>();
@@ -66,9 +73,9 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
                 // An unreadable earlier card cannot be skipped in favour of spending on a later one.
                 break;
             }
-            if (templates.Match(frame, "egg-ready", cell) is not null)
+            if (Badge(frame, "egg-ready", cell))
             { targets[$"ready-egg-{index}"] = new(x, y); continue; }
-            if (templates.Match(frame, "egg-running", cell) is not null || templates.Match(frame, "egg-queued", cell) is not null) continue;
+            if (Badge(frame, "egg-running", cell) || Badge(frame, "egg-queued", cell)) continue;
             var point = new ClientPoint(x,y);
             candidates.Add((index, point, SelectedRim(frame, x, y)));
         }
@@ -79,6 +86,11 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
             && !targets.ContainsKey("finish") && targets.TryGetValue("start", out var start))
             targets[$"start-egg-{first.Index}"] = start;
     }
+
+    /// <summary>Streamed badges score just below the template threshold, far above eggs without one.</summary>
+    private bool Badge(FrameSnapshot frame, string id, PixelRegion cell) =>
+        templates.Match(frame, id, out var score, cell) is not null
+        || cloud?.HatcheryBadgeThreshold is { } threshold && score >= threshold;
 
     private static bool EmptyCell(FrameSnapshot frame, int x, int y)
     {

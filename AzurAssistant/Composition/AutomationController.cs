@@ -22,7 +22,7 @@ public sealed class AutomationController(
     Func<RouteDefinition, bool, Action<NavigationStatus>, IGameTask>? createRoute = null,
     Func<Action<NavigationStatus>, IRouteRecordingTask>? createRouteRecording = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
-    Func<string, AssistantSettings, string?>? validateStart = null)
+    Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -127,7 +127,8 @@ public sealed class AutomationController(
         var requiresGameInput = snapshot.CustomRoutes || snapshot.LaunchGame || snapshot.EnterGame || DailyFeatureOrder.Choices.Any(c => c.Selected(snapshot));
         if (!(requiresGameInput || snapshot.ExitGame))
         return RejectStart("请先在一条龙页面选择功能。");
-        if (snapshot.LaunchGame && (string.IsNullOrWhiteSpace(snapshot.GameExecutablePath)
+        // Cloud mode launches from the web page and needs no launcher path.
+        if (snapshot.LaunchGame && launchGameBudget is null && (string.IsNullOrWhiteSpace(snapshot.GameExecutablePath)
             || !Path.IsPathFullyQualified(snapshot.GameExecutablePath) || !File.Exists(snapshot.GameExecutablePath)
             || !string.Equals(Path.GetExtension(snapshot.GameExecutablePath), ".exe", StringComparison.OrdinalIgnoreCase)))
         return RejectStart("请先在设置中选择有效的游戏启动器（.exe）。");
@@ -136,6 +137,7 @@ public sealed class AutomationController(
             + TimeSpan.FromSeconds(snapshot.ExitGame ? snapshot.ExitGameDelaySeconds : 0);
         if (snapshot.CustomRoutes) timeout += TimeSpan.FromMinutes(180d * snapshot.DailyRoutes.Count);
         if (snapshot.EnterGame) timeout += StartJourneyTask.UpdateTimeout + StartJourneyTask.RestartTimeout;
+        if (snapshot.LaunchGame && launchGameBudget is { } launchBudget) timeout += launchBudget;
         _dailyCompletionPending = true;
         var started = Start(() => createDaily(snapshot), new TaskRunOptions(timeout,
             RequiresGameInput: requiresGameInput, ResponseTiming: response, RecoverForeground: requiresGameInput,

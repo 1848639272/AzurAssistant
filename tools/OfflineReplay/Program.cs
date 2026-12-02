@@ -12,13 +12,14 @@ using OpenCvSharp;
 // Offline replay: runs the assistant's recognizers on saved 1920×1080 screenshots. Nothing is clicked or written.
 //
 //   OfflineReplay <kind> <png>...      kind: daily | battle-pass | commission | dining | hatchery | notice | restriction | all
+//   OfflineReplay cloud[:<kind>] <png>...      the same with the cloud-mode tolerances on
 //   OfflineReplay settings <settings.json>    print every field as SettingsStore loads it
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 // Decimal points whatever the machine's regional settings: "(1255,6,709,2)" was ambiguous.
 System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
 System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
-if (args.Length < 2) { Console.Error.WriteLine("用法：OfflineReplay <daily|battle-pass|commission|dining|hatchery|notice|restriction|all|settings> <文件>..."); return 2; }
+if (args.Length < 2) { Console.Error.WriteLine("用法：OfflineReplay <daily|battle-pass|commission|dining|hatchery|notice|restriction|all|cloud|settings> <文件>..."); return 2; }
 var kind = args[0];
 if (kind == "settings") return PrintSettings(args[1]);
 if (kind == "templates")
@@ -91,16 +92,27 @@ var root = AppContext.BaseDirectory;
 TemplateCatalog Catalog(string name) => new(Path.Combine(root, "assets", name));
 using var ocr = new PpOcrReader();
 var daily = new DailyUiRecognizer(Catalog("daily"), new WorldHudReader(ocr));
+var cloud = kind == "cloud" || kind.StartsWith("cloud:");
+#if UPSTREAM
+// Built against an untouched upstream checkout (-p:ReplayUpstream=true) for the local-mode comparison.
+if (cloud) { Console.Error.WriteLine("官方版本没有云模式修正。"); return 2; }
 BattlePassRecognizer BattlePass() => BattlePassRecognizer.Load(daily);
 DiningSatietyReader Dining() => new(ocr);
 CommissionRecognizer Commissions() => new(daily, ocr, Catalog("commissions"), CommissionLayout.Load());
 HatcheryRecognizer Hatchery() => new(daily, Catalog("hatchery"), ocr);
-var kinds = kind == "all" ? new[] { "daily", "battle-pass", "commission", "dining", "hatchery", "notice", "restriction" } : [kind];
+#else
+var tolerances = cloud ? AzurAssistant.CloudGame.CloudTolerances.Cloud : null;
+BattlePassRecognizer BattlePass() => BattlePassRecognizer.Load(daily, tolerances);
+DiningSatietyReader Dining() => new(ocr);
+CommissionRecognizer Commissions() => new(daily, ocr, Catalog("commissions"), CommissionLayout.Load(), tolerances);
+HatcheryRecognizer Hatchery() => new(daily, Catalog("hatchery"), ocr, tolerances);
+#endif
+var kinds = kind.StartsWith("cloud:") ? [kind[6..]] : kind is "all" or "cloud" ? new[] { "daily", "battle-pass", "commission", "dining", "hatchery", "notice", "restriction" } : [kind];
 var failures = 0;
 foreach (var file in args.Skip(1))
 {
     var frame = Load(file);
-    Console.WriteLine($"=== {Path.GetFileName(file)}");
+    Console.WriteLine($"=== {Path.GetFileName(file)} {(cloud ? "（云模式修正开）" : "（官方原样）")}");
     foreach (var k in kinds)
     {
         try { Console.WriteLine($"  [{k}] {await ReplayAsync(k, frame)}"); }
