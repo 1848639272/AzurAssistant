@@ -53,9 +53,6 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
         return Page(DailyPage.Buildings);
     }
 
-    private bool SlotColumnVisible(FrameSnapshot frame) => Enumerable.Range(0, 4).All(row =>
-        SlotStates.Any(state => templates.Match(frame, state, new PixelRegion(286, 550 + row * 99, 143, 92)) is not null));
-
     private void ReadEggs(FrameSnapshot frame, Dictionary<string,ClientPoint> targets)
     {
         var candidates = new List<(int Index, ClientPoint Point, bool Selected)>();

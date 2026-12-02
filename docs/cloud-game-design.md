@@ -152,8 +152,6 @@ flowchart LR
 | 没有豪华版的账号，通行证上「解锁豪华版游记」认不出（按钮半透明） | `DeluxeLockedButton`：奖励页、任务页各一张模板，只用来判断「没有可领取」，任务从不点它 | 原模板 0.39–0.48（门槛 0.80），新模板 0.99–1.00 |
 | 离开任何副本都有超过 25 秒的加载画面 | `LongDungeonExit`：第一次等待用加载时限；作者只对往厄残影这样做 | 日常委托离开副本时超时 |
 | 孵化桩蛋上的「孵化中 / 排队 / 可收取」小角标略糊 | `HatcheryBadgeThreshold` = 0.75（作者 0.85） | 孵化中 0.840；没有角标的蛋最高 0.42 |
-| 孵化桩没有派驻奇波时页面认不出（**不是画质问题，本地也会遇到**） | `HatcheryWithoutStationedPet`：没有「孵化效率」标签时，左侧四个孵化格都认得出也接受 | 原来认成 Unknown（`panel-level` 0.39，其他模板 0.93–1.00） |
-| 家园中枢处理孵化桩的一两分钟里产出气泡又冒出来，挡住卡片编号和名字；站着工作奇波的卡片立绘被挡住，永远确认不了（**本地也会遇到**） | `HatcheryRecollect`：停止之前再「一键收取」一次，再检查孵化桩 | NO.3 林果园立绘 0.58–0.70，3 帧里只有 1 帧读得出名字 |
 
 模板得分在云画面上普遍是 0.94–1.00，大部分识别不需要修正；受影响的是小字 OCR、细描边和半透明按钮。
 
@@ -166,7 +164,7 @@ flowchart LR
 | `Composition/FeatureCatalog.cs` | 可选参数 `exitGameMessage`、`cloudTolerances`，转交给下面的识别器和任务 | 不传，原样 |
 | `Features/BattlePass/BattlePassRecognizer.cs`（+ `recognition.json` 两个条目、两张图） | `DeluxeLockedButton` | 参数为空；本地代码不查这两个条目 |
 | `Features/Commissions/CommissionRecognizer.cs`、`CommissionTask.cs` | `WideAutoKeyRetry`、`LongDungeonExit` | 参数为空，原样 |
-| `Features/HomeCenter/HatcheryRecognizer.cs`、`HomeCenterTask.cs` | 两个孵化桩修正、`recollectBuildings` | 参数为空 / `false`，原样 |
+| `Features/HomeCenter/HatcheryRecognizer.cs` | `HatcheryBadgeThreshold` | 参数为空，原样 |
 | `Features/ExitGame/ExitGameTask.cs` | 完成文字可替换 | 不传，原文字 |
 | `Runtime/AssistantSettings.cs` | `CloudMinFreeMinutes` 等字段 | 不读取 |
 

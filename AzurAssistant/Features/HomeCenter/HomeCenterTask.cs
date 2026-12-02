@@ -5,7 +5,7 @@ namespace AzurAssistant.Features.HomeCenter;
 
 public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatietyReader dining, DailyUiTiming? timing = null,
     bool keepMenuOpen = false, bool cakesOnly = false, bool collectHatched = false, bool startHatching = false,
-    CombatMenuRecovery? combat = null, bool recollectBuildings = false) : IGameTask
+    CombatMenuRecovery? combat = null) : IGameTask
 {
     public string Id => "home-center";
     public string Name => "家园中枢";
@@ -120,18 +120,8 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                         current = await navigator.WaitAsync("确认建筑收取入口", token, "buildings-claim-label", DailyPage.Buildings);
                     return await CollectAsync(current, "buildings-claim-label", "建筑", offsetY: 98);
                 });
-                HatcheryWorkflow? again = null;
-                try { buildings = await hatchery.RunAsync(buildings, token); }
-                catch (UiStepException ex) when (recollectBuildings && ex.Message.StartsWith("复查后仍未确认生产建筑：", StringComparison.Ordinal))
-                {
-                    // Yield bubbles that appeared meanwhile can cover the NO. labels; collect them and check the piles again.
-                    context.Log($"[云模式] {ex.Message}：产物气泡可能挡住了编号和名字，再收取一次建筑产出后重新检查孵化桩");
-                    buildings = await navigator.WaitAsync("确认生产建筑列表已显示", token, "buildings-claim-label", DailyPage.Buildings);
-                    buildings = await CollectAsync(buildings, "buildings-claim-label", "建筑", offsetY: 98);
-                    again = new HatcheryWorkflow(navigator, collectHatched, startHatching);
-                    buildings = await again.RunAsync(buildings, token);
-                }
-                collectionOutcomes.Add($"孵化桩已处理 {hatchery.Piles + (again?.Piles ?? 0)} 个，收取 {hatchery.Collected + (again?.Collected ?? 0)}，开始孵化 {hatchery.Started + (again?.Started ?? 0)}");
+                buildings = await hatchery.RunAsync(buildings, token);
+                collectionOutcomes.Add($"孵化桩已处理 {hatchery.Piles} 个，收取 {hatchery.Collected}，开始孵化 {hatchery.Started}");
             }
             center = await navigator.TransitionAsync(buildings, "buildings-back", "返回家园中枢", token, "home-ranch", pages: [DailyPage.HomeCenter]);
             if (center.Ui.Has("home-ranch-locked"))
