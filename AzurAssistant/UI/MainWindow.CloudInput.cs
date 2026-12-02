@@ -55,7 +55,6 @@ public partial class MainWindow
         _shield?.Refresh();
     }
 
-
     private Task SafeAutomationAsync(bool on) => SafeControlModeAsync(on ? CloudControlMode.Automation : CloudControlMode.Manual);
 
     private async Task SafeControlModeAsync(CloudControlMode mode)
