@@ -45,7 +45,8 @@ internal sealed class CloudGameComposition
         RealtimeDiagnostics = new CloudRealtimeDiagnostics(host, () => _settings().CloudRealtimeSamples, log);
         Tolerances = CloudTolerances.Cloud with
         {
-            WrapRealtimeRecognizer = RealtimeDiagnostics.Wrap
+            WrapRealtimeRecognizer = RealtimeDiagnostics.Wrap,
+            SaveDiagnosticFrame = (frame, tag, frameLog) => CloudDiagnosticFrames.SaveAsync(host.LogDirectory, frame, tag, frameLog)
         };
     }
 
