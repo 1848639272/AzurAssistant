@@ -332,7 +332,7 @@ $T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineR
 
 - `OfflineReplay navigation <截图…>`：页面、地图、位置和匹配质量、朝向（作者的读法和云模式读法）、走跑提示，地区地图上还有角色箭头。`cloud:navigation` 打开云模式读法。
 - `OfflineReplay route <路线文件…>`：像路线导入一样校验路线文件，显示保存格式，从不写入。
-- `OfflineReplay movement-retry`（不需要截图）：用替身画面和脚本化的走跑提示跑作者的 `NavigationSession` 切换走跑：漏读提示时先停步核对，核对读到就不再按；读不到再按，再按也读不出才停步。
+- `OfflineReplay movement-retry`（不需要截图）：用替身画面和脚本化的走跑提示跑作者的 `NavigationSession` 切换走跑，检查作者的核对逻辑：提示漏读时先停步，在静止的新画面上核对当前是走还是跑，仍不对才再按一次 Ctrl；本地和云模式结果相同（云模式只放宽提示文字的读法，见「视频画面下的识别」）。
 - 朝向模板：`arrow-extract labels.csv <图片目录> <输出目录>` 从真实画面切出小地图中心的箭头样本，`arrow-eval <样本目录>` 做留一法误差，`arrow-build <样本目录> <输出.png>` 生成模板。样本在 `tools/OfflineReplay/arrow-samples`。
 - 自检增加转向、短步、看门狗、二段跳的时间（网页按键日志里 W 按住时两次空格各约 25 ms、按下相隔约 50 ms）和延迟测量。
 - **NavBench**：`tools/NavBench/nav-bench.html` 加载真实的 `mousefix.js` 和 `overlay.js`，不用助手和云游戏检查：转视角时 `__azurAssistMove` 把要求的移动量以每个不超过 ±127 的事件准确交给输入层，模拟的 SDK 累加器得到总和；按住的键不续期时网页自己松开，按时松开的不会。需要用 http 服务打开仓库根目录（`file://` 加载不了脚本），再打开 `/tools/NavBench/nav-bench.html`。
@@ -347,6 +347,7 @@ $T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineR
 - 全屏是无边框铺满；Win 键、Alt+Tab 不交给游戏。
 - 实时辅助捡蛋后点掉奖励画面的那一下，如果正好被输入保护拦下（用户正在操作），奖励画面要用户自己关。
 - 导航测试和运行路线期间不能收起侧栏、全屏。
+- 滚轮已在自检页上验证（事件个数、方向、可信）；真实游戏里网页是否把滚轮原样转给游戏，需要在使用中确认。路线自动采集遇到多行交互时靠它切换选项。
 
 ## 关键实测数据
 
