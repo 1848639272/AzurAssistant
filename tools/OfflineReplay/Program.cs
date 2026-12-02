@@ -25,7 +25,7 @@ Console.OutputEncoding = System.Text.Encoding.UTF8;
 // Decimal points whatever the machine's regional settings: "(1255,6,709,2)" was ambiguous.
 System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
 System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
-if (args.Length < 2 && !(args.Length == 1 && (args[0] == "movement-retry" || args[0] == "network-resume"))) { Console.Error.WriteLine("用法：OfflineReplay <daily|battle-pass|commission|dining|hatchery|notice|restriction|realtime|navigation|all|cloud|settings|route> <文件>..."); return 2; }
+if (args.Length < 2 && !(args.Length == 1 && args[0] is "network-resume" or "movement-retry")) { Console.Error.WriteLine("用法：OfflineReplay <daily|battle-pass|commission|dining|hatchery|notice|restriction|realtime|navigation|all|cloud|settings|route> <文件>..."); return 2; }
 var kind = args[0];
 #if !UPSTREAM
 if (kind == "movement-retry")
