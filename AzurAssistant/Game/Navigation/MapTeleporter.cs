@@ -25,7 +25,7 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         string? Displayed(NavigationObservation o) => o.DisplayedMapId ?? o.Position?.MapId
             ?? (recognizer.Maps.Count == 1 && o.Page != NavigationPage.WorldMap ? recognizer.Layout.MapId : null);
         var current = await WaitAsync(o => o.Page != NavigationPage.Unknown, "确认传送起点", token,
-            stability: NavigationStability.Target);
+            recognizer.StartConfirmTimeout?.TotalSeconds ?? 12, stability: NavigationStability.Target);
         if (current.Page == NavigationPage.MainMenu) current = await session.EnsureWorldAsync(token);
         for (var transition = 0; transition < 6; transition++)
         {
@@ -105,7 +105,8 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         try
         {
             var arrived = await WaitAsync(o => o.Page == NavigationPage.World && o.Position is { } p && destination.Contains(p)
-                && (landing is null || p.DistanceTo(landing) <= target.ArrivalRadius), "验证传送后地图与落点", token, 60, 700,
+                && (landing is null || p.DistanceTo(landing) <= target.ArrivalRadius), "验证传送后地图与落点", token,
+                recognizer.TeleportArrivalTimeout?.TotalSeconds ?? 60, 700,
                 NavigationStability.Stationary);
             context.Log($"传送到达 {destination.Name} ({arrived.Position!.X:F1}, {arrived.Position.Y:F1})");
         }
