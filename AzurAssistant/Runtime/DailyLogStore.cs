@@ -107,10 +107,16 @@ public sealed class DailyLogStore
             try { File.Delete(path); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new IOException($"无法清理 {Path.GetFileName(path)}", ex); }
         }
-        foreach (var path in Directory.EnumerateFiles(DirectoryPath, FailureScreenshotStore.FilePrefix + "*", SearchOption.TopDirectoryOnly))
+        CleanupPrefixedEvidence(FailureScreenshotStore.FilePrefix, oldestKept);
+        CleanupPrefixedEvidence(DiagnosticScreenshotStore.FilePrefix, oldestKept);
+    }
+
+    private void CleanupPrefixedEvidence(string prefix, DateOnly oldestKept)
+    {
+        foreach (var path in Directory.EnumerateFiles(DirectoryPath, prefix + "*", SearchOption.TopDirectoryOnly))
         {
             var name = Path.GetFileName(path);
-            var dateStart = FailureScreenshotStore.FilePrefix.Length;
+            var dateStart = prefix.Length;
             if (!(name.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
                 || name.EndsWith(".png.tmp", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".json.tmp", StringComparison.OrdinalIgnoreCase))
                 || name.Length < dateStart + 11 || name[dateStart + 10] != '-'

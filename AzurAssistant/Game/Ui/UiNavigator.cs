@@ -28,6 +28,14 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
     internal void ForgetFailedAction(DailyPage page, string? target) => _failedActions.Remove((page, target));
     private static TimeSpan Now => TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
     private static bool Fresh(FrameSnapshot frame) => Now - frame.SystemTimestamp is var age && age >= TimeSpan.Zero && age < TimeSpan.FromSeconds(1);
+    internal TimeSpan? LastSendFrameAge { get; private set; }
+    internal bool LastSendClickIssued { get; private set; }
+    internal ObservedUi? LastObservedUi { get; private set; }
+    internal string DescribeLastSend()
+    {
+        var age = LastSendFrameAge is { } value ? $"{value.TotalMilliseconds:0}ms" : "未知";
+        return $"帧龄 {age}，已发出点击={(LastSendClickIssued ? "是" : "否")}";
+    }
 
     public async Task<ObservedUi> WaitAsync(string step, CancellationToken token, string? target = null, params DailyPage[] pages)
         => await WaitCoreAsync(step, token, target, pages);
@@ -79,6 +87,9 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         Func<ObservedUi, CancellationToken, Task<bool>>? accept = null, TimeSpan? timeout = null, params DailyPage[] pages)
     {
         if (_failedActions.Contains((source.Ui.Page, actionTarget))) throw new UiStepException($"{step}：此前操作未完成");
+        LastSendFrameAge = null;
+        LastSendClickIssued = false;
+        LastObservedUi = source;
         var watch = combat is not null && (source.Ui.Page == DailyPage.Menu && actionTarget is not null
             || source.Ui.Page == DailyPage.World && actionTarget is null && pages.Contains(DailyPage.Menu));
         source = await SendAsync(source, actionTarget, step, token, offsetY);
@@ -137,6 +148,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                 await context.Execution.WaitAsync(deadline.Token);
                 if (!context.Execution.IsObservationCurrent(frame)) { previous = null; canRetry = false; continue; }
                 var current = new ObservedUi(frame, ui);
+                LastObservedUi = current;
                 if (ui.Page != DailyPage.Menu) _menu.Clear();
                 if (checkRefusal && !early &&
                     ui.Page is DailyPage.World or DailyPage.Menu && !pages.Contains(ui.Page))
@@ -217,6 +229,8 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                     accept: (current, _) => Task.FromResult(expected.Frame.SameClientSurface(current.Frame) && SameEvidence(expected, current)));
             }
             token.ThrowIfCancellationRequested();
+            LastSendFrameAge = Now - source.Frame.SystemTimestamp;
+            LastSendClickIssued = false;
             if (!Fresh(source.Frame)) throw new UiStepException("识别帧已过期，请重新观察页面");
             _menu.Clear();
             try
@@ -225,6 +239,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                 {
                     context.Log(action);
                     await context.Input.PressKeyAsync(source.Frame, GameKey.Escape, token);
+                    LastSendClickIssued = true;
                 }
                 else
                 {
@@ -233,6 +248,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                     point = point with { Y = point.Y + offsetY };
                     context.Log(action);
                     await context.Input.ClickAsync(source.Frame, point, token);
+                    LastSendClickIssued = true;
                 }
             }
             catch (ObservationInvalidatedException) when (permitRefresh) { continue; }

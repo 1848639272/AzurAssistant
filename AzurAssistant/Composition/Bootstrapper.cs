@@ -18,7 +18,7 @@ public static class Bootstrapper
         bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true)
     {
         var log = startupLog ?? new DailyLogStore(Path.Combine(DataRoot(), "logs"));
-        log.Write("蔚蓝助手 v1.0.0_rc5_20261202 已就绪");
+        log.Write("蔚蓝助手 v1.0.0_rc5_20261202 已就绪；" + BuildStamp.DescribeRunningAssembly());
         var preview = new CapturePreviewService(
             () => new ReferenceSpaceFrameSource(new WindowsGraphicsFrameSource(GameWindow.Find("AzurPromilia"))), log.Write);
         var launcher = new LauncherPreparation();
@@ -27,6 +27,9 @@ public static class Bootstrapper
             timing.Scale(TimeSpan.FromSeconds(3)), timing.Scale(TimeSpan.FromMilliseconds(200)), timing.Scale(TimeSpan.FromMilliseconds(40))));
         var settings = new SettingsStore(settingsPath ?? Path.Combine(DataRoot(), "settings.json"),
             preferences => PickupAllowlistCatalog.Default.Normalize(preferences));
+        log.Write(settings.Error is null
+            ? HomeSettingsLog.Describe(settings.Current)
+            : settings.Error + "；" + HomeSettingsLog.Describe(settings.Current));
         var dataDirectory = Path.GetDirectoryName(settingsPath ?? Path.Combine(DataRoot(), "settings.json"))!;
         var commissionSettings = new CommissionSettingsStore(Path.Combine(dataDirectory, "commissions.json"));
         var weekly = new WeeklyProgressStore(Path.Combine(dataDirectory, "weekly-progress.json"));
@@ -48,7 +51,7 @@ public static class Bootstrapper
             var timing = ResponseTiming.FromLowPerformanceMode(options.LowPerformanceMode);
             await launcher.RunAsync(path, context.Log, context.Execution, context.Input, StartJourneyTask.RestartTimeout,
                 timing.Scale(TimeSpan.FromMilliseconds(250)), token);
-        }).ReconnectAsync, routesDirectory, pickupPreferences: () => settings.Current.PickupAllowlist);
+        }).ReconnectAsync, routesDirectory, pickupPreferences: () => settings.Current.PickupAllowlist, logDirectory: log.DirectoryPath);
         var runner = new TaskRunner(preview, input, log, frameInterruption: new FrameInterruptionPolicy(
             features.IsSpecialDungeonNoticeVisible, TimeSpan.FromSeconds(10), "特殊副本提醒挡住当前目标，10 秒后复查")
             { Locate = features.LocateSpecialDungeonNotice });

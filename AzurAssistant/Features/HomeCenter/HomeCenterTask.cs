@@ -1,4 +1,5 @@
 using AzurAssistant.Contracts;
+using AzurAssistant.Runtime;
 using AzurAssistant.Game.Ui;
 using AzurAssistant.Vision;
 
@@ -7,7 +8,7 @@ namespace AzurAssistant.Features.HomeCenter;
 public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatietyReader dining, DailyUiTiming? timing = null,
     bool keepMenuOpen = false, bool cakesOnly = false, bool collectHatched = false, bool startHatching = false,
     CombatMenuRecovery? combat = null, HomeProductionOptions? production = null, PpOcrReader? ocr = null,
-    bool diningEnabled = true, bool hatcheryEnabled = true) : IGameTask
+    bool diningEnabled = true, bool hatcheryEnabled = true, string? logDirectory = null) : IGameTask
 {
     public string Id => "home-center";
     public string Name => "家园中枢";
@@ -25,10 +26,17 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
         var plan = production ?? new(false, false, false, false, new HashSet<string>());
         var diningOutcome = "餐桌未执行";
         void Sub(string? name) => context.SetSubLog(name);
+        context.Log("本轮家园中枢使用："
+            + $"餐桌={HomeSettingsLog.On(diningEnabled)}（只做波波饼={HomeSettingsLog.On(cakesOnly)}），"
+            + $"孵化={HomeSettingsLog.On(hatcheryEnabled)}（收取={HomeSettingsLog.On(collectHatched)}，开始={HomeSettingsLog.On(startHatching)}），"
+            + $"添种={HomeSettingsLog.On(plan.AddSeeds)}，"
+            + $"制作材料={HomeSettingsLog.On(plan.CraftMaterials)}，制作食物={HomeSettingsLog.On(plan.CraftFood)}，制作商品={HomeSettingsLog.On(plan.CraftGoods)}，"
+            + $"禁用建筑={HomeSettingsLog.Join(plan.DisabledBuildings is null ? [] : plan.DisabledBuildings.ToList())}，未勾选配方={HomeSettingsLog.Join(plan.DisabledRecipes.ToList())}");
 
         async Task<ObservedUi> CollectAsync(ObservedUi source, string target, string name, int offsetY = 0)
         {
             pendingClaim = name + "收取";
+            context.Log($"准备收取{name}产出；{DescribeVisibleBuildings(source)}");
             var attempt = context.Execution.Elapsed;
             Task<bool> AcceptResult(ObservedUi observed, CancellationToken cancellation) => Task.FromResult(
                 observed.Ui.Page != source.Ui.Page || (observed.Ui.Has(target)
@@ -47,7 +55,8 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 return reward;
             }
             collectionOutcomes.Add(name + "已确认收获");
-            context.Log($"已确认{name}收获物品");
+            var rewardTargets = string.Join("、", reward.Ui.Targets.Keys.OrderBy(key => key, StringComparer.Ordinal));
+            context.Log($"已确认{name}收获物品；现有识别未提供收获物品名称，仅确认出现收获弹窗；弹窗目标={((rewardTargets.Length == 0) ? "无" : rewardTargets)}");
             var returned = await navigator.TransitionAsync(reward, "home-reward-close", $"关闭{name}收获结果", token,
                 pages: [source.Ui.Page, DailyPage.HomeLevelUp]);
             if (returned.Ui.Page == DailyPage.HomeLevelUp)
@@ -157,14 +166,18 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             }
             var table = await navigator.TransitionAsync(center, "home-dining", "打开奇波餐桌并确认饱腹值", token,
                 cakesOnly ? "dining-close" : "dining-add", accept: ReadBaseline, pages: [DailyPage.DiningTable]);
-            var before = baseline!;
+            var before = baseline;
+            if (before is null)
+                context.Log("餐桌打开后饱腹值读不到");
+            else
+                context.Log($"餐桌打开时饱腹值 {before.Current}/{before.Capacity}");
             diningOutcome = "餐桌饱腹值已满，无需补充";
-            if (before.Current < before.Capacity && cakesOnly)
+            if (before is not null && before.Current < before.Capacity && cakesOnly)
             {
                 (table, diningOutcome) = await FeedCakesAsync(table, before, navigator, context, token);
                 context.Log(diningOutcome);
             }
-            else if (before.Current < before.Capacity)
+            else if (before is not null && before.Current < before.Capacity)
             {
                 pendingClaim = "餐桌补充";
                 previous = null;
@@ -196,7 +209,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                     context.Log($"{diningOutcome}（{confirmed.Current}/{confirmed.Capacity}）；不重复添加，关闭后继续建筑与牧场");
                 }
             }
-            else context.Log($"餐桌饱腹值已满 {before.Current}/{before.Capacity}，无需补充");
+            else if (before is not null) context.Log($"餐桌饱腹值已满 {before.Current}/{before.Capacity}，无需补充");
             center = await navigator.TransitionAsync(table, "dining-close", "关闭奇波餐桌", token, "home-buildings", pages: [DailyPage.HomeCenter]);
             diningDiagnostic = "";
         }
@@ -242,10 +255,9 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 Sub("制作");
                 if (ocr is null) throw new InvalidOperationException("家园制作需要 OCR 识别器。");
                 buildings = await EnsureBuildingsAsync();
-                var craft = new HomeCraftWorkflow(navigator, ocr, plan, context);
+                var craft = new HomeCraftWorkflow(navigator, ocr, plan, context, logDirectory);
                 buildings = await craft.RunAsync(buildings, token);
                 collectionOutcomes.Add(craft.Summary);
-                context.Log(craft.Summary);
             }
             catch (UiStepException error)
             {
@@ -362,7 +374,19 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             added++;
             stationaryDrags = 0;
         }
-        return (table, added == 0 ? "已查至食材列表右端，未发现波波饼" : $"已添加波波饼，饱腹值 {satiety.Current}/{satiety.Capacity}");
+        return (table, added == 0
+            ? $"已查至食材列表右端，未发现波波饼（饱腹值 {satiety.Current}/{satiety.Capacity}）"
+            : $"已添加波波饼，饱腹值 {satiety.Current}/{satiety.Capacity}");
+    }
+
+    private static string DescribeVisibleBuildings(ObservedUi page)
+    {
+        var numbers = page.Ui.Targets.Keys
+            .Where(key => key.StartsWith("building-no:", StringComparison.Ordinal))
+            .Select(key => "NO." + key["building-no:".Length..])
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+        return numbers.Length == 0 ? "当时列表未见建筑编号（现有识别未给出）" : "当时列表可见 " + string.Join("、", numbers);
     }
 
     private static bool SameShelf(FrameSnapshot left, FrameSnapshot right)

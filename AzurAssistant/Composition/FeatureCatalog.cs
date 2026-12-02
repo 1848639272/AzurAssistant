@@ -24,6 +24,7 @@ namespace AzurAssistant.Composition;
 public sealed class FeatureCatalog : IDisposable
 {
     private readonly string _routesDirectory;
+    private readonly string? _logDirectory;
     private readonly PpOcrReader _ocr = new();
     private readonly Lazy<TemplateCatalog> _dailyTemplates = new(() =>
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "daily")));
@@ -50,13 +51,14 @@ public sealed class FeatureCatalog : IDisposable
     public FeatureCatalog(CommissionSettingsStore? commissionSettings = null, WeeklyProgressStore? weekly = null,
         Func<TimeSpan, CancellationToken, Task>? closeGame = null,
         Func<AssistantSettings, Func<FrameSnapshot, TaskContext, CancellationToken, Task<FrameSnapshot>>>? reconnect = null, string? routesDirectory = null,
-        Func<PickupPreferences>? pickupPreferences = null)
+        Func<PickupPreferences>? pickupPreferences = null, string? logDirectory = null)
     {
         _commissionSettings = commissionSettings ?? new(Path.Combine(AppContext.BaseDirectory, "commissions.json"));
         _weekly = weekly ?? new(Path.Combine(AppContext.BaseDirectory, "weekly-progress.json"));
         _closeGame = closeGame;
         _reconnect = reconnect;
         _routesDirectory = routesDirectory ?? Path.Combine(AppContext.BaseDirectory, "routes");
+        _logDirectory = logDirectory;
         _specialDungeonNotice = new(() => new SpecialDungeonNoticeReader(_dailyTemplates.Value));
         _daily = new(() => new DailyUiRecognizer(_dailyTemplates.Value,
             new WorldHudReader(_ocr)));
@@ -190,7 +192,7 @@ public sealed class FeatureCatalog : IDisposable
         if (production.Any) recognizer = new HomeCraftRecognizer(recognizer, _dailyTemplates.Value, _homeCraftTemplates.Value);
         return new HomeCenterTask(recognizer, _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly,
             settings.HomeCollectHatched, settings.HomeStartHatching, combat, production, _ocr,
-            settings.HomeDining, settings.HomeHatchery);
+            settings.HomeDining, settings.HomeHatchery, _logDirectory);
     }
 
     private static bool WindowClosed(FrameSnapshot frame) => !GameWindow.Exists(frame.WindowHandle, frame.ProcessId);

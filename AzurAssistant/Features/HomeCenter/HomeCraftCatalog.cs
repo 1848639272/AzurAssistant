@@ -146,17 +146,27 @@ internal static class HomeCraftCatalog
         return new(x, y, width, height);
     }
 
+    internal const int DimmedMedianLumaLimit = 200;
+    internal const double DimmedLightFractionLimit = 0.35;
+
     // Wide material cards veil uncraftable recipes in grey (fill luma about 194)
     // while available cards stay cream (about 206-235). Sample low-saturation
     // fill around the OCR label and skip the card instead of clicking it.
     public static bool RecipeLooksDimmed(FrameSnapshot frame, ClientPoint label)
+        => InspectRecipeDimmed(frame, label).Dimmed;
+
+    internal static RecipeDimmedInspection InspectRecipeDimmed(FrameSnapshot frame, ClientPoint label)
     {
+        var sampleLeft = label.X - 32;
+        var sampleTop = label.Y - 16;
+        const int sampleWidth = 64;
+        const int sampleHeight = 32;
         if (frame.Width != 1920 || frame.Height != 1080 || frame.Pixels.Length < frame.Stride * frame.Height)
-            return false;
-        return FillLooksDimmed(frame, label.X - 32, label.Y - 16, 64, 32);
+            return RecipeDimmedInspection.Unmeasured(label, sampleLeft, sampleTop, sampleWidth, sampleHeight, "画面不是1920x1080或像素不足，按不变暗处理");
+        return FillLooksDimmed(frame, label, sampleLeft, sampleTop, sampleWidth, sampleHeight);
     }
 
-    private static bool FillLooksDimmed(FrameSnapshot frame, int x, int y, int width, int height)
+    private static RecipeDimmedInspection FillLooksDimmed(FrameSnapshot frame, ClientPoint label, int x, int y, int width, int height)
     {
         var pixels = frame.Pixels.Span;
         var stride = frame.Stride;
@@ -164,7 +174,8 @@ internal static class HomeCraftCatalog
         var top = Math.Max(0, y);
         var right = Math.Min(frame.Width, x + width);
         var bottom = Math.Min(frame.Height, y + height);
-        if (right - left < 8 || bottom - top < 8) return false;
+        if (right - left < 8 || bottom - top < 8)
+            return RecipeDimmedInspection.Unmeasured(label, left, top, right - left, bottom - top, "采样区域过小，按不变暗处理");
         var lumas = new List<int>();
         var light = 0;
         for (var py = top; py < bottom; py++)
@@ -181,9 +192,32 @@ internal static class HomeCraftCatalog
             lumas.Add(luma);
             if (luma > 200 && sat < 45) light++;
         }
-        if (lumas.Count < 30) return false;
+        if (lumas.Count < 30)
+            return RecipeDimmedInspection.Unmeasured(label, left, top, right - left, bottom - top, $"有效样本 {lumas.Count} 个（不足 30），按不变暗处理");
         lumas.Sort();
         var median = lumas[lumas.Count / 2];
-        return median <= 200 && (double)light / lumas.Count < 0.35;
+        var lightFraction = (double)light / lumas.Count;
+        var dimmed = median <= DimmedMedianLumaLimit && lightFraction < DimmedLightFractionLimit;
+        return new(dimmed, true, left, top, right - left, bottom - top, label.X, label.Y, lumas.Count, median, lightFraction, null);
+    }
+}
+
+internal readonly record struct RecipeDimmedInspection(
+    bool Dimmed, bool Measured, int SampleLeft, int SampleTop, int SampleWidth, int SampleHeight,
+    int LabelX, int LabelY, int SampleCount, int? MedianLuma, double? LightFraction, string? UnmeasuredReason)
+{
+    public static RecipeDimmedInspection Unmeasured(ClientPoint label, int left, int top, int width, int height, string reason)
+        => new(false, false, left, top, width, height, label.X, label.Y, 0, null, null, reason);
+
+    public string Describe()
+    {
+        var region = $"标签 ({LabelX},{LabelY})，采样 {SampleWidth}x{SampleHeight} 于 ({SampleLeft},{SampleTop})，样本 {SampleCount}";
+        if (!Measured)
+            return $"{region}；{UnmeasuredReason}；判定为不变暗";
+        var medianOver = MedianLuma <= HomeCraftCatalog.DimmedMedianLumaLimit;
+        var lightOver = LightFraction < HomeCraftCatalog.DimmedLightFractionLimit;
+        return $"{region}；中位数亮度 {MedianLuma}（阈值 ≤{HomeCraftCatalog.DimmedMedianLumaLimit}，{(medianOver ? "过线" : "未过线")}），"
+            + $"高亮底比例 {LightFraction:0.###}（阈值 <{HomeCraftCatalog.DimmedLightFractionLimit}，{(lightOver ? "过线" : "未过线")}）；"
+            + $"判定为{(Dimmed ? "变暗" : "不变暗")}";
     }
 }

@@ -1,10 +1,14 @@
+using System.Diagnostics;
+using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Ui;
+using AzurAssistant.Runtime;
 using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.HomeCenter;
 
-internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, HomeProductionOptions options, TaskContext context)
+internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, HomeProductionOptions options, TaskContext context,
+    string? diagnosticDirectory = null)
 {
     private readonly List<string> _outcomes = [];
     public string Summary => _outcomes.Count == 0 ? "未制作" : string.Join("；", _outcomes);
@@ -15,6 +19,8 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         if (pending.Count == 0) return buildings;
         context.SetSubLog("制作");
         var remaining = pending.Select(b => b.Number).ToHashSet();
+        try
+        {
         // Down to the bottom, then back to the top. Skip any building still unfound at the top.
         for (var pass = 0; pass < 2 && remaining.Count > 0; pass++)
         {
@@ -35,12 +41,25 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                     openedNow = true;
                     break;
                 }
-                if (openedNow) { stationary = 0; continue; }
-                if (stationary >= 2) break;
+                if (openedNow)
+                {
+                    stationary = 0;
+                    if (remaining.Count == 0) context.Log("关闭生产建筑后已无待查找的设施");
+                    else context.Log(DescribeSearchIntent(pending, remaining, pass, down, afterClose: true));
+                    continue;
+                }
+                if (stationary >= 2)
+                {
+                    context.Log(pass == 0
+                        ? $"本轮已到列表边界，准备进入第 2/2 轮向上查找；{DescribeRemaining(pending, remaining)}"
+                        : $"已两轮找完；{DescribeRemaining(pending, remaining)}");
+                    break;
+                }
                 if (++drags > 60) throw new UiStepException("生产建筑列表在限定次数内未到达边界");
                 var labels = Numbered(buildings, "building-no:");
                 var dragStart = new ClientPoint(stationary == 0 ? 1120 : 790, down ? 785 : 445);
                 var dragEnd = dragStart with { Y = dragStart.Y + (down ? -distance : distance) };
+                context.Log(DescribeSearchIntent(pending, remaining, pass, down, afterClose: false));
                 buildings = await navigator.DragRowAsync(buildings, dragStart, dragEnd, down ? "向下查找生产建筑" : "向上查找生产建筑", token);
                 if (!buildings.Ui.Has("shelf"))
                     buildings = await navigator.WaitAsync("确认翻页后的生产建筑编号", token, "shelf", DailyPage.Buildings);
@@ -56,6 +75,11 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
             context.Log(message);
         }
         return buildings;
+        }
+        finally
+        {
+            context.Log("制作小结：" + Summary);
+        }
     }
 
     private static Dictionary<int, ClientPoint> Numbered(ObservedUi page, string prefix) =>
@@ -86,10 +110,16 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
             production = await ClaimFinishedAsync(production, token);
             var started = 0;
             var skipped = new List<string>();
+            var recorded = false;
+            try
+            {
             var categoryReady = true;
             (production, categoryReady) = await SelectCategoryAsync(production, building, token);
             if (!categoryReady)
+            {
                 skipped.Add($"未确认{building.CategoryTab}分类，未查找配方");
+                context.Log($"未确认分类「{building.CategoryTab}」，未查找配方");
+            }
             else foreach (var recipe in building.Recipes)
             {
                 if (!options.RecipeEnabled(building, recipe))
@@ -101,18 +131,21 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 if (Count(production, "idle-") == 0)
                 {
                     skipped.Add("队列已满，停止本建筑后续配方");
+                    context.Log("队列已满，停止本建筑后续配方");
                     break;
                 }
                 (production, var found) = await FindRecipeAsync(production, building, recipe, token);
                 if (found is null)
                 {
                     skipped.Add("未找到" + recipe);
+                    context.Log($"未找到「{recipe}」");
                     continue;
                 }
-                if (HomeCraftCatalog.RecipeLooksDimmed(production.Frame, found.Value))
+                var dimmed = HomeCraftCatalog.InspectRecipeDimmed(production.Frame, found.Value);
+                if (dimmed.Dimmed)
                 {
                     skipped.Add(recipe + "变暗，当前不可制作");
-                    context.Log($"跳过「{recipe}」：配方变暗，当前不可制作，不点击");
+                    context.Log($"跳过「{recipe}」：配方变暗，当前不可制作，不点击；{dimmed.Describe()}；{SaveProductionShot(production, building.Name, recipe, "dimmed")}");
                     continue;
                 }
                 var skippedBefore = skipped.Count;
@@ -125,16 +158,28 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
             var detail = started > 0 ? $"已开始 {started} 项" : "没有开始新的制作";
             if (skipped.Count > 0) detail += "，跳过：" + string.Join("、", skipped);
             _outcomes.Add($"{building.Name}：{detail}");
+            recorded = true;
             context.SetSubLog("制作");
             // FindRecipe / category OCR can age the opening frame past Fresh(<1s). SendAsync
             // would then throw 「识别帧已过期」 on close and mark the whole building unfinished.
             production = await navigator.WaitAsync("配方处理完后取新鲜制作页再关闭", token, "close", DailyPage.HomeProduction);
             return await navigator.TransitionAsync(production, "close", $"关闭 {building.Name}", token, "shelf", pages: [DailyPage.Buildings]);
+            }
+            finally
+            {
+                if (!recorded)
+                {
+                    var detail = started > 0 ? $"已开始 {started} 项" : "没有开始新的制作";
+                    if (skipped.Count > 0) detail += "，跳过：" + string.Join("、", skipped);
+                    _outcomes.Add($"{building.Name}：中断（{detail}）");
+                }
+            }
         }
         catch (UiStepException error)
         {
             context.Log($"{building.Name}未完成：{error.Message}；关闭后继续查找其他生产建筑");
-            _outcomes.Add($"{building.Name}：未完成（{error.Message}）");
+            if (!_outcomes.Exists(entry => entry.StartsWith(building.Name + "：", StringComparison.Ordinal)))
+                _outcomes.Add($"{building.Name}：未完成（{error.Message}）");
             context.SetSubLog("制作");
             return await CloseProductionOrRethrowAsync(building, token, error);
         }
@@ -180,47 +225,60 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 skipped.Add("未找到" + recipe);
                 return production;
             }
-            if (HomeCraftCatalog.RecipeLooksDimmed(production.Frame, found.Value))
+            var relocatedDimmed = HomeCraftCatalog.InspectRecipeDimmed(production.Frame, found.Value);
+            if (relocatedDimmed.Dimmed)
             {
                 skipped.Add(recipe + "变暗，当前不可制作");
-                context.Log($"跳过「{recipe}」：配方变暗，当前不可制作，不点击");
+                context.Log($"跳过「{recipe}」：配方变暗，当前不可制作，不点击；{relocatedDimmed.Describe()}；{SaveProductionShot(production, building.Name, recipe, "dimmed")}");
                 return production;
             }
             var recipeTarget = "recipe:" + building.RecipeKey(recipe);
             var withTarget = WithTarget(production, recipeTarget, found.Value);
+            var confirmTimeout = TimeSpan.FromSeconds(10);
+            string? lastDetail = null;
+            var sawDetailOcr = false;
+            var confirmStarted = Stopwatch.GetTimestamp();
+            context.Log($"开始确认配方「{recipe}」，超时 {confirmTimeout.TotalSeconds:0.#} 秒");
+            string Elapsed() => $"{Stopwatch.GetElapsedTime(confirmStarted).TotalSeconds:0.00} 秒";
+            string DetailText() => !sawDetailOcr ? "无详情 OCR" : string.IsNullOrEmpty(lastDetail) ? "（空）" : lastDetail;
+            string EndNote(string result, ObservedUi page)
+                => $"确认配方「{recipe}」结束，已耗时 {Elapsed()}，结果={result}；{navigator.DescribeLastSend()}；详情 OCR={DetailText()}；{SaveProductionShot(page, building.Name, recipe, "select-failed")}";
             try
             {
-                string? lastDetail = null;
-                return await navigator.TransitionAsync(withTarget, recipeTarget, "选择配方「" + recipe + "」", token,
+                var confirmed = await navigator.TransitionAsync(withTarget, recipeTarget, "选择配方「" + recipe + "」", token,
                     accept: async (current, ct) =>
                     {
                         if (current.Ui.Page != DailyPage.HomeProduction) return false;
                         var text = await ReadTextAsync(current, HomeCraftCatalog.DetailTitleRegion, ct);
+                        sawDetailOcr = true;
                         var ok = HomeCraftCatalog.NamesMatch(text, recipe);
                         if (!ok && text != lastDetail)
                         {
                             lastDetail = text;
-                            context.Log($"详情标题未确认「{recipe}」，识别为「{(string.IsNullOrEmpty(text) ? "（空）" : text)}」");
+                            context.Log($"详情标题未确认「{recipe}」，识别为「{(string.IsNullOrEmpty(text) ? "（空）" : text)}」；已耗时 {Elapsed()}");
                         }
+                        else lastDetail = text;
                         return ok;
                     },
-                    timeout: TimeSpan.FromSeconds(10),
+                    timeout: confirmTimeout,
                     pages: [DailyPage.HomeProduction]);
+                context.Log($"确认配方「{recipe}」结束，已耗时 {Elapsed()}，结果=成功；{navigator.DescribeLastSend()}；详情 OCR={DetailText()}");
+                return confirmed;
             }
             catch (UiStepException ex) when (ex.Message.Contains("识别帧已过期", StringComparison.Ordinal) && attempt == 0)
             {
-                context.Log("选择配方时识别帧已过期，重新取帧后再试一次");
+                context.Log("选择配方时识别帧已过期，重新取帧后再试一次；" + EndNote("识别帧已过期，将重试", navigator.LastObservedUi ?? withTarget));
                 last = ex;
             }
             catch (UiStepException ex)
             {
                 skipped.Add(recipe + "选择未能确认");
-                context.Log($"选择配方「{recipe}」未能确认，跳过该配方：{ex.Message}");
+                context.Log($"选择配方「{recipe}」未能确认，跳过该配方：{ex.Message}；" + EndNote("未能确认", navigator.LastObservedUi ?? withTarget));
                 return await navigator.WaitAsync("确认仍在制作界面", token, "close", DailyPage.HomeProduction);
             }
         }
         skipped.Add(recipe + "选择未能确认");
-        context.Log($"选择配方「{recipe}」在重新取帧后仍失败，跳过该配方：{last?.Message}");
+        context.Log($"选择配方「{recipe}」在重新取帧后仍失败，跳过该配方：{last?.Message}；确认结束，已无更多重试；{navigator.DescribeLastSend()}；详情 OCR=无详情 OCR；{SaveProductionShot(navigator.LastObservedUi ?? production, building.Name, recipe, "select-failed")}");
         return await navigator.WaitAsync("确认仍在制作界面", token, "close", DailyPage.HomeProduction);
     }
 
@@ -475,5 +533,28 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
     {
         var targets = new Dictionary<string, ClientPoint>(page.Ui.Targets) { [key] = point };
         return page with { Ui = page.Ui with { Targets = targets, EvidenceKey = page.Ui.EvidenceKey, Diagnostic = page.Ui.Diagnostic } };
+    }
+
+    private static string DescribeRemaining(IReadOnlyList<HomeBuilding> pending, HashSet<int> remaining)
+    {
+        var names = pending.Where(building => remaining.Contains(building.Number))
+            .Select(building => $"NO.{building.Number} {building.Name}")
+            .ToArray();
+        return names.Length == 0 ? "已无待打开的生产建筑" : "尚未打开 " + string.Join("、", names);
+    }
+
+    private static string DescribeSearchIntent(IReadOnlyList<HomeBuilding> pending, HashSet<int> remaining, int pass, bool down, bool afterClose)
+    {
+        var when = afterClose ? "关闭生产建筑后准备继续查找" : "准备拖动查找生产建筑";
+        var direction = down ? "向下" : "向上";
+        return $"{when}：第 {pass + 1}/2 轮，方向{direction}；{DescribeRemaining(pending, remaining)}";
+    }
+
+    private string SaveProductionShot(ObservedUi page, string building, string recipe, string reason)
+    {
+        if (string.IsNullOrWhiteSpace(diagnosticDirectory))
+            return "未配置日志目录，未保存制作页截图";
+        var path = DiagnosticScreenshotStore.TrySave(diagnosticDirectory, page.Frame, building, recipe, reason, out var error);
+        return path is null ? $"制作页截图保存失败：{error}" : $"制作页截图 {path}";
     }
 }
