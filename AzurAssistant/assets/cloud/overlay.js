@@ -1,6 +1,6 @@
 // AzurAssistant cloud-game overlay, injected into the top-level page: the UID mask of the real-time assist, the status
-// border and the floating log, drawn on top of the game picture and placed by the game element's own position, so it
-// lines up in every layout.
+// border, the floating log and a notice line, drawn on top of the game picture and placed by the game element's own
+// position, so it lines up in every layout.
 //   · pointer-events: none — clicks, the mouse lock and the assistant's "is this button on top" check pass through;
 //   · a sibling of <body>: the assistant reads <body> text for queue / kick / time messages, and log lines must never
 //     be taken for those;
@@ -16,8 +16,10 @@
   let gameIds = ['WelinkGameVideo'];
   let uid = null;      // { src, x, y, w, h } in 1920×1080 reference pixels
   let status = null;   // { color, heading, lines: [...newest first], scale }
-  let root = null, mask = null, border = null, panel = null, content = null, heading = null, list = null;
-  const active = () => !!(uid || status);
+  let notice = null;   // { text, color, ms, id, until } — one line, e.g. 「已记录第 5 个点」
+  let noticeTimer = 0, noticeReported = -1;
+  let root = null, mask = null, border = null, panel = null, content = null, heading = null, list = null, note = null;
+  const active = () => !!(uid || status || notice);
   let frame = 0;
   let lastKey = '';
 
@@ -78,7 +80,11 @@
     heading.style.cssText = 'font-weight:500;margin-bottom:1px;';
     content.append(list, heading);
     panel.append(content);
-    root.append(border, panel, mask);
+    note = document.createElement('div');
+    note.style.cssText = 'position:fixed;display:none;pointer-events:none;box-sizing:border-box;white-space:nowrap;overflow:hidden;'
+      + 'text-overflow:ellipsis;text-align:center;color:#fff;border-radius:6px;padding:0 14px;'
+      + 'font:600 16px/32px "Microsoft YaHei UI","Segoe UI",sans-serif;text-shadow:0 1px 2px rgba(0,0,0,.6);box-shadow:0 2px 10px rgba(0,0,0,.35);';
+    root.append(border, panel, mask, note);
     mask.addEventListener('load', () => { reported = ''; });
     mask.addEventListener('error', () => { reported = ''; });
     document.documentElement.appendChild(root);
@@ -144,9 +150,36 @@
       }
       Object.assign(border.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
       layoutPanel(r);
+      layoutNote(r);
     }
     report(game);
+    reportNote();
     schedule();
+  }
+
+  // The notice line: centred near the top of the game picture, scaled with it (readable in normal, collapsed, full screen).
+  function layoutNote(r) {
+    if (!notice) return;
+    const fit = Math.max(.6, Math.min(1.6, Math.min(r.width / 1920, r.height / 1080) * 1.6));
+    const width = Math.min(r.width * .8, 900 * fit);
+    Object.assign(note.style, {
+      left: (r.left + (r.width - width) / 2) + 'px', top: (r.top + r.height * .12) + 'px', width: width + 'px',
+      fontSize: (16 * fit) + 'px', lineHeight: (32 * fit) + 'px'
+    });
+  }
+
+  // Reports once per notice whether the line is really the topmost thing at its centre (self-test, diagnostics).
+  function reportNote() {
+    // Not in the same task that created the overlay: the top layer is only hit-tested after the next rendering update.
+    if (!notice || noticeReported === notice.id || note.style.display === 'none' || performance.now() - notice.at < 50) return;
+    const r = note.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    noticeReported = notice.id;
+    let onTop = false;
+    note.style.pointerEvents = 'auto'; root.style.pointerEvents = 'auto';
+    try { onTop = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === note; } catch (e) { }
+    note.style.pointerEvents = 'none'; root.style.pointerEvents = 'none';
+    webview.postMessage({ type: 'notice-state', shown: true, onTop, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) });
   }
 
   function layoutPanel(r) {
@@ -177,8 +210,19 @@
       // Newest last (at the bottom); older lines are cut off at the top.
       list.replaceChildren(...status.lines.slice(0, 40).reverse().map(line));
     }
+    note.style.display = notice ? '' : 'none';
+    if (notice) { note.textContent = String(notice.text || ''); note.style.background = notice.color || '#3A4650'; }
     lastKey = '';
     place();
+  }
+
+  function showNotice(n) {
+    clearTimeout(noticeTimer);
+    if (!n || !n.text) { notice = null; apply(); return; }
+    notice = { text: n.text, color: n.color, id: n.id || Date.now(), at: performance.now() };
+    apply();
+    raise();
+    noticeTimer = setTimeout(() => { notice = null; apply(); }, Math.max(500, Math.min(60000, Number(n.ms) || 3000)));
   }
 
   webview.addEventListener('message', (event) => {
@@ -187,6 +231,7 @@
     if (Array.isArray(m.gameIds) && m.gameIds.length) gameIds = m.gameIds;
     if ('uid' in m) uid = m.uid || null;
     if ('status' in m) status = m.status || null;
+    if ('notice' in m) { showNotice(m.notice); return; }
     apply();
   });
 })();

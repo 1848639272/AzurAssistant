@@ -56,32 +56,38 @@ public sealed partial class MainViewModel
 
     public string CloudCollapseHotkeyText => Settings.CloudCollapseHotkey;
     public string CloudFullscreenHotkeyText => Settings.CloudFullscreenHotkey;
+    /// <summary>The effective 「记录当前点」 key; F7 when unset.</summary>
+    public string CloudRecordPointHotkeyText => CloudHotkeys.RecordPoint.Text;
     private string? _cloudHotkeyError;
     public string? CloudHotkeyError { get => _cloudHotkeyError; private set { _cloudHotkeyError = value; Notify(nameof(CloudHotkeyError)); Notify(nameof(HasCloudHotkeyError)); } }
     public bool HasCloudHotkeyError => !string.IsNullOrEmpty(_cloudHotkeyError);
     internal event Action? CloudHotkeysChanged;
 
-    /// <summary>The cloud shortcuts in effect; invalid or conflicting saved values fall back to F8 / F11.</summary>
+    /// <summary>The cloud shortcuts in effect; invalid or conflicting saved values fall back to F8 / F11 / F7.</summary>
     internal CloudGame.CloudHotkeySet CloudHotkeys =>
-        CloudGame.CloudHotkeySet.TryParse(Settings.CloudCollapseHotkey, Settings.CloudFullscreenHotkey,
+        CloudGame.CloudHotkeySet.TryParse(Settings.CloudCollapseHotkey, Settings.CloudFullscreenHotkey, Settings.CloudRecordPointHotkey,
             Settings.PauseHotkey, Settings.StopHotkey, out var set, out _) ? set : CloudGame.CloudHotkeySet.Default;
 
-    /// <summary>Saves one cloud shortcut ("collapse" or "fullscreen") after checking it against the others.</summary>
+    /// <summary>Saves one cloud shortcut ("collapse", "fullscreen", "record") after checking it against the others.</summary>
     internal bool RecordCloudHotkey(string target, string value)
     {
         var c = target == "collapse" ? value : Settings.CloudCollapseHotkey;
         var f = target == "fullscreen" ? value : Settings.CloudFullscreenHotkey;
-        if (!CloudGame.CloudHotkeySet.TryParse(c, f, Settings.PauseHotkey, Settings.StopHotkey, out var set, out var error))
+        var r = target == "record" ? value : Settings.CloudRecordPointHotkey;
+        if (!CloudGame.CloudHotkeySet.TryParse(c, f, r, Settings.PauseHotkey, Settings.StopHotkey, out var set, out var error))
         { CloudHotkeyError = error; return false; }
         CloudHotkeyError = null;
-        if (SaveSettings(Settings with { CloudCollapseHotkey = set.Collapse.Text, CloudFullscreenHotkey = set.Fullscreen.Text }))
+        if (SaveSettings(Settings with { CloudCollapseHotkey = set.Collapse.Text, CloudFullscreenHotkey = set.Fullscreen.Text, CloudRecordPointHotkey = set.RecordPoint.Text }))
         {
             Notify(nameof(CloudCollapseHotkeyText));
             Notify(nameof(CloudFullscreenHotkeyText));
+            Notify(nameof(CloudRecordPointHotkeyText));
             CloudHotkeysChanged?.Invoke();
         }
         return true;
     }
+
+    internal bool IsRouteRecordingRunning => automation?.IsRecording == true;
 
     public bool CloudNavigationSamples
     {

@@ -106,6 +106,8 @@ public sealed record AssistantSettings
     public string CloudCaptureMode { get; init; } = "auto";
     /// <summary>Saves hard frames (UID blacked out) to logs\cloud for offline replay.</summary>
     public bool CloudRealtimeSamples { get; init; } = true;
+    /// <summary>Registered only while a recording draft is open.</summary>
+    public string CloudRecordPointHotkey { get; init; } = "F7";
     public bool CloudNavigationSamples { get; init; } = true;
 
     [System.Text.Json.Serialization.JsonIgnore]

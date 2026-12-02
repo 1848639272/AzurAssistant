@@ -18,9 +18,10 @@ public partial class MainWindow
     private DispatcherTimer? _cloudInputTimer;
     /// <summary>A 一条龙 task or the self-test runs: manual input is blocked.</summary>
     private bool _cloudBusy;
-    /// <summary>The real-time assist runs: the user keeps playing (coexist mode).</summary>
+    /// <summary>The real-time assist or a route recording runs: the user keeps playing (coexist mode).</summary>
     private bool _cloudCoexist;
     private string? _cloudCoexistKind;
+    private bool _sawTakeover;
     private bool _cloudSelfTestRunning;
     private bool _previewPausedForPlay;
     private DateTime _lastRefocusLog;
@@ -39,6 +40,7 @@ public partial class MainWindow
         DpiChanged += (_, e) => host.WindowDpiScale = e.NewDpi.DpiScaleX;
         Activated += (_, _) => host.SetWindowActive(true);
         Deactivated += (_, _) => host.SetWindowActive(false);
+        InitializeCloudRecording(host);
         _cloudInputTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Normal, (_, _) => CloudInputTick(), Dispatcher);
         _cloudInputTimer.Start();
     }
@@ -48,6 +50,7 @@ public partial class MainWindow
     {
         if (_cloud is null || _closing) return;
         UpdateCloudBusy();
+        SyncRecordHotkey();
         _cloud.SetWindowActive(IsActive && WindowState != WindowState.Minimized);
         RefreshCloudCursorClip();
         if (_cloudBusy)
@@ -92,7 +95,12 @@ public partial class MainWindow
     {
         if (_cloud is null) return;
         var realtime = ViewModel.IsRealtimeRunning && !_cloudSelfTestRunning;
-        var coexistKind = realtime ? "realtime" : null;
+        // Route recording runs next to manual play, except during a takeover.
+        var recording = ViewModel.IsRouteRecordingRunning && !_cloudSelfTestRunning;
+        var takeover = _cloud.Takeover;
+        var takeoverEnded = _sawTakeover && takeover is null;
+        _sawTakeover = takeover is not null;
+        var coexistKind = takeover is not null ? null : realtime ? "realtime" : recording ? "recording" : null;
         var coexist = coexistKind is not null;
         var busy = ViewModel.IsAnyTaskRunning && !coexist || _cloudSelfTestRunning;
         if (coexistKind != _cloudCoexistKind)
@@ -100,7 +108,8 @@ public partial class MainWindow
             var previous = _cloudCoexistKind;
             _cloudCoexistKind = coexistKind;
             _cloudCoexist = coexist;
-            OnCloudCoexistChanged(coexistKind ?? previous, coexist);
+            // A takeover inside a recording is not the end of the coexist run (its own notices are on the picture).
+            if (takeover is null && !takeoverEnded) OnCloudCoexistChanged(coexistKind ?? previous, coexist);
             CloudTaskHotkeysChanged?.Invoke();
         }
         var blocking = busy && !SelfTestCoexist || _cloud.AutomationMode;
@@ -108,10 +117,17 @@ public partial class MainWindow
         {
             if (blocking)
             {
-                _shield.SetBlocking(true, $"🔒 自动任务运行中，手动操作已屏蔽 · 按 {ViewModel.EffectiveStopHotkey} 停止");
+                _shield.SetBlocking(true, takeover is not null
+                    ? $"🔒 助手接管：{takeover} · 按 {ViewModel.EffectiveStopHotkey} 停止录制"
+                    : $"🔒 自动任务运行中，手动操作已屏蔽 · 按 {ViewModel.EffectiveStopHotkey} 停止");
                 MoveKeyboardOutOfGame(null);
             }
             else if (SelfTestCoexist) _shield.SetBlocking(false, "");
+            else if (coexistKind == "recording")
+            {
+                _shield.SetBlocking(false, "");
+                _shield.ShowToast("已交还控制，可以继续游玩", TimeSpan.FromSeconds(3));
+            }
             else
             {
                 _shield.SetBlocking(false, "");

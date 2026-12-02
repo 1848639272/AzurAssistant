@@ -7,10 +7,21 @@ namespace AzurAssistant.UI;
 /// <summary>The real-time assist runs while the user keeps playing, so it shows a notice instead of the task shield.</summary>
 public partial class MainWindow
 {
-    /// <summary>The real-time assist started or ended (seen by the 0.25 s input tick).</summary>
+    /// <summary>The real-time assist or a route recording started or ended (seen by the 0.25 s input tick).</summary>
     private void OnCloudCoexistChanged(string? kind, bool running)
     {
         if (_cloud is null) return;
+        if (kind == "recording")
+        {
+            if (running)
+            {
+                _shield?.ShowToast($"路线录制中，可以继续游玩 · 按 {ViewModel.CloudRecordPointHotkeyText} 记录当前点", TimeSpan.FromSeconds(4));
+                LogCloud($"路线录制运行中：手动操作不屏蔽；「记录当前点」快捷键 {ViewModel.CloudRecordPointHotkeyText}，" +
+                    $"暂停 / 停止快捷键（{ViewModel.EffectivePauseHotkey} / {ViewModel.EffectiveStopHotkey}）在录制期间由助手占用");
+            }
+            else _shield?.ShowToast("路线录制会话已结束", TimeSpan.FromSeconds(3));
+            return;
+        }
         if (running)
         {
             _shield?.ShowToast($"实时辅助已开启，可以继续游玩 · 按 {ViewModel.EffectivePauseHotkey} 暂停、{ViewModel.EffectiveStopHotkey} 停止", TimeSpan.FromSeconds(4));

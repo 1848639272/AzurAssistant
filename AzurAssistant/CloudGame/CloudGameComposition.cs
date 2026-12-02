@@ -27,6 +27,7 @@ internal sealed class CloudGameComposition
         "realtime",
         "navigation",
         "route",
+        "recording",
     ];
     /// <summary>The message <c>TaskRunner</c> gives a run the user stopped (F10 or 停止); such a run keeps the game open.</summary>
     private const string UserStoppedMessage = "功能已取消";
@@ -55,6 +56,16 @@ internal sealed class CloudGameComposition
     }
 
     internal CloudNavigationDiagnostics NavigationDiagnostics { get; }
+
+    /// <summary>Upstream's route recording wrapped for the coexist run.</summary>
+    public Features.Routes.IRouteRecordingTask CreateRouteRecording(Func<Features.Routes.IRouteRecordingTask> create) =>
+        new CloudRouteRecording(_host, create, TeleportName, _log);
+
+    private static readonly Lazy<IReadOnlyList<Game.Navigation.NavigationMap>> Maps = new(() =>
+        Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps);
+
+    private static string? TeleportName(string? mapId, string teleportId) =>
+        Maps.Value.Where(m => mapId is null || m.Id == mapId).SelectMany(m => m.Teleports).FirstOrDefault(t => t.Id == teleportId)?.Name;
 
     public CloudTolerances Tolerances { get; }
     internal CloudRealtimeDiagnostics RealtimeDiagnostics { get; }
@@ -96,7 +107,7 @@ internal sealed class CloudGameComposition
             case "realtime":
                 _host.NavigationRun = false;
                 return ValidateRealtime();
-            case "navigation" or "route":
+            case "navigation" or "route" or "recording":
                 return ValidateNavigation(kind);
         }
         _host.NextRunMode = CloudControlMode.Automation;
@@ -157,16 +168,19 @@ internal sealed class CloudGameComposition
         return null;
     }
 
-    /// <summary>导航测试 and 运行路线 run in automatic mode and need the game picture now.</summary>
+    /// <summary>导航测试 and 运行路线 run in automatic mode, 路线录制 next to manual play; all need the game picture now.</summary>
     private string? ValidateNavigation(string kind)
     {
-        var name = kind == "navigation" ? "导航测试" : "运行路线";
-        if (!_host.IsInitialized) return $"云游戏面板尚未就绪，请稍候再运行{name}。";
+        var name = kind switch { "navigation" => "导航测试", "route" => "运行路线", _ => "路线录制" };
+        if (!_host.IsInitialized) return $"云游戏面板尚未就绪，请稍候再{(kind == "recording" ? "开始" : "运行")}{name}。";
         try { _host.EnsureInputReady(); }
         catch (InvalidOperationException ex) { return ex.Message; }
-        _host.NextRunMode = CloudControlMode.Automation;
-        _host.NavigationRun = true;
-        Log($"{name}：屏蔽手动操作（和一条龙一样），运行中显示（收起 / 全屏）暂时不能切换");
+        var recording = kind == "recording";
+        _host.NextRunMode = recording ? CloudControlMode.Coexist : CloudControlMode.Automation;
+        _host.NavigationRun = !recording;
+        Log(recording
+            ? "路线录制：可以照常游玩（不屏蔽手动操作，画面固定 1080p）；按「记录当前点」快捷键记录，「前往目标传送点」时助手会接管几秒"
+            : $"{name}：屏蔽手动操作（和一条龙一样），运行中显示（收起 / 全屏）暂时不能切换");
         return null;
     }
 

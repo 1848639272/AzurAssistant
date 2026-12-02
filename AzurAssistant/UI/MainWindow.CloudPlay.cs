@@ -96,6 +96,9 @@ public partial class MainWindow
                 handled = true;
                 SetCloudFullscreen(!_cloudFullscreen);
                 break;
+            case CloudNative.WmHotkey when TryHandleRecordHotkey(wParam):
+                handled = true;
+                break;
         }
         return 0;
     }
@@ -142,7 +145,7 @@ public partial class MainWindow
     private void OnCloudPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (_cloud is null || e.IsRepeat || IsCapturingHotkey || _cloudHotkeyCapture) return;
-        if (!_collapseHotkeyFailed && !_fullscreenHotkeyFailed) return;
+        if (!_collapseHotkeyFailed && !_fullscreenHotkeyFailed && !_recordHotkeyFailed) return;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var modifiers = Keyboard.Modifiers;
         uint flags = 0;
@@ -151,6 +154,7 @@ public partial class MainWindow
         if ((modifiers & ModifierKeys.Shift) != 0) flags |= HotkeyBinding.Shift;
         var vk = (uint)KeyInterop.VirtualKeyFromKey(key);
         var keys = ViewModel.CloudHotkeys;
+        if (TryHandleRecordKey(flags, vk)) { e.Handled = true; return; }
         if (_collapseHotkeyFailed && CloudHotkeySet.Matches(keys.Collapse, flags, vk)) { e.Handled = true; ToggleCloudCollapsed(); }
         else if (_fullscreenHotkeyFailed && CloudHotkeySet.Matches(keys.Fullscreen, flags, vk)) { e.Handled = true; SetCloudFullscreen(!_cloudFullscreen); }
     }

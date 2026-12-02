@@ -13,7 +13,9 @@ internal sealed partial class CloudSelfTest
             await TurnAsync(source, input, token),
             await StepAsync(source, input, token),
             await WatchdogAsync(token),
-            await LatencyAsync(source, input, token)
+            await LatencyAsync(source, input, token),
+            await TakeoverAsync(token),
+            await NoticeAsync(token)
         };
         return results;
     }
@@ -164,5 +166,61 @@ internal sealed partial class CloudSelfTest
         catch (TimeoutException) { return "延迟测量 FAIL（3 秒内没有测得画面变化）"; }
         catch (Exception ex) when (ex is not OperationCanceledException) { return $"延迟测量 FAIL（{ex.Message}）"; }
         finally { try { await host.PostToPageAsync(new { type = "selftest-latency", on = false }); } catch (InvalidOperationException) { } }
+    }
+
+    /// <summary>The recording takeover: coexist → automatic (shield) → coexist, without marking the game area as changed.</summary>
+    private async Task<string> TakeoverAsync(CancellationToken token)
+    {
+        var failures = new List<string>();
+        var next = host.NextRunMode;
+        host.SelfTestHoldsMode = true;
+        try
+        {
+            host.NextRunMode = CloudControlMode.Coexist;
+            await host.SetControlModeAsync(CloudControlMode.Coexist);
+            await WaitUntilAsync(() => !host.IsScaleSettling, TimeSpan.FromSeconds(5), "等待画面缩放稳定", token);
+            var version = host.ViewportVersion;
+            await host.BeginTakeoverAsync("自检：模拟传送");
+            await Task.Delay(400, token);
+            if (!host.AutomationMode) failures.Add("接管时不是自动模式");
+            if (host.Takeover is null) failures.Add("接管状态没有记下");
+            if (layout is not null && !layout.IsShieldBlocking()) failures.Add("接管时没有遮罩");
+            if (host.IsScaleSettling || host.ViewportVersion != version) failures.Add("接管时画面区域被标记为变化");
+            await host.EndTakeoverAsync("自检：交还控制", true);
+            await Task.Delay(400, token);
+            if (!host.CoexistMode) failures.Add("交还后不是共存模式");
+            if (host.ViewportVersion != version) failures.Add("交还时画面区域被标记为变化");
+            return failures.Count == 0 ? "接管切换 PASS（共存 → 自动（遮罩）→ 共存，画面区域不变）" : $"接管切换 FAIL（{string.Join("，", failures)}）";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return $"接管切换 FAIL（{ex.Message}）"; }
+        finally
+        {
+            host.NextRunMode = next;
+            try { await host.SetControlModeAsync(CloudControlMode.Automation); } catch (InvalidOperationException) { }
+            host.SelfTestHoldsMode = false;
+        }
+    }
+
+    /// <summary>The notice line is drawn on top of the game picture in every layout.</summary>
+    private async Task<string> NoticeAsync(CancellationToken token)
+    {
+        var failures = new List<string>();
+        foreach (var name in layout is null ? ["normal"] : new[] { "normal", "collapsed", "fullscreen" })
+        {
+            if (layout is not null) await layout.SetLayoutAsync(name);
+            await Task.Delay(500, token);
+            host.ShowGameNotice($"自检：覆盖层提示（{name}）", CloudNoticeKind.Info, TimeSpan.FromSeconds(2));
+            try
+            {
+                await WaitUntilAsync(() => host.NoticeState is { Shown: true }, TimeSpan.FromSeconds(3), "等待提示显示", token);
+                if (host.NoticeState is not { OnTop: true }) failures.Add($"{name} 被挡住");
+            }
+            catch (TimeoutException) { failures.Add($"{name} 没有显示"); }
+            host.ResetNoticeState();
+        }
+        if (layout is not null) await layout.SetLayoutAsync("normal");
+        // The next item reads a frame: wait until the restored layout has settled.
+        await WaitUntilAsync(() => !host.IsScaleSettling, TimeSpan.FromSeconds(5), "等待画面缩放稳定", token);
+        return failures.Count == 0 ? "覆盖层提示 PASS（普通、收起、全屏都显示在最上面）" : $"覆盖层提示 FAIL（{string.Join("，", failures)}）";
     }
 }

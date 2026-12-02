@@ -65,6 +65,7 @@ public sealed partial class CloudGameHost
             case "inputfocus": OnInputFocus(message); break;
             case "overlay-state": OnOverlayState(message); break;
             case "assist-watchdog": OnAssistWatchdog(message); break;
+            case "notice-state": OnNoticeState(message); break;
         }
     }
 

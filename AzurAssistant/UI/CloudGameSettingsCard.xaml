@@ -33,11 +33,16 @@
              Style="{StaticResource CompactTextBox}" Width="130" Margin="0,0,0,8" AutomationProperties.Name="全屏快捷键"
              ToolTip="点一下后按下新的快捷键：可单独使用 F 键，或同时按住 Ctrl / Alt；可附加 Shift"
              PreviewKeyDown="OnHotkeyKeyDown" GotKeyboardFocus="OnHotkeyFocus" LostKeyboardFocus="OnHotkeyFocus" />
+    <TextBlock Text="记录当前点（录制路线时）" VerticalAlignment="Center" Margin="24,0,10,8" />
+    <TextBox x:Name="RecordPointHotkeyBox" Tag="record" Text="{Binding CloudRecordPointHotkeyText, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False"
+             Style="{StaticResource CompactTextBox}" Width="130" Margin="0,0,0,8" AutomationProperties.Name="记录当前点快捷键"
+             ToolTip="点一下后按下新的快捷键：可单独使用 F 键，或同时按住 Ctrl / Alt；可附加 Shift"
+             PreviewKeyDown="OnHotkeyKeyDown" GotKeyboardFocus="OnHotkeyFocus" LostKeyboardFocus="OnHotkeyFocus" />
    </WrapPanel>
    <TextBlock Text="{Binding CloudHotkeyError}" Visibility="{Binding HasCloudHotkeyError, Converter={StaticResource BoolVisibility}}"
               Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
    <TextBlock Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12"
-              Text="这两个快捷键只在助手窗口在前台时生效，按下时游戏收不到这个键，其他按键都照常交给游戏。下方「快捷键」里的暂停 / 停止（默认 F9 / F10）在云游戏模式下只在任务和实时辅助运行时占用，空闲时这两个键会交给游戏。四个快捷键不能重复。" />
+              Text="这三个快捷键只在助手窗口在前台时生效，按下时游戏收不到这个键，其他按键都照常交给游戏。「记录当前点」只在路线录制时占用（普通、收起、全屏都能用），平时交给游戏。下方「快捷键」里的暂停 / 停止（默认 F9 / F10）在云游戏模式下只在任务、实时辅助和路线录制运行时占用，空闲时这两个键会交给游戏。五个快捷键不能重复。" />
    <TextBlock Text="转视角灵敏度" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,6" />
    <CheckBox x:Name="RawMouseOption" IsChecked="{Binding CloudRawMouseFix}" Foreground="{DynamicResource Ink}" Margin="0,0,0,6"
              Content="由助手锁定鼠标并用真实鼠标数据转视角（推荐）：修正镜头乱转，也不再弹出「按 Esc 显示光标」提示" />

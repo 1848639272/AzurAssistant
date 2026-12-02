@@ -18,7 +18,8 @@ public partial class CloudGameSettingsCard : UserControl
 
     /// <summary>While a box has focus the cloud shortcuts are released, so pressing them records instead of toggling.</summary>
     private void OnHotkeyFocus(object sender, KeyboardFocusChangedEventArgs e) =>
-        Owner?.SetCloudHotkeyCapture(CollapseHotkeyBox.IsKeyboardFocusWithin || FullscreenHotkeyBox.IsKeyboardFocusWithin);
+        Owner?.SetCloudHotkeyCapture(CollapseHotkeyBox.IsKeyboardFocusWithin || FullscreenHotkeyBox.IsKeyboardFocusWithin
+            || RecordPointHotkeyBox.IsKeyboardFocusWithin);
 
     private void OnHotkeyKeyDown(object sender, KeyEventArgs e)
     {

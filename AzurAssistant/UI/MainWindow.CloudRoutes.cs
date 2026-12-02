@@ -11,7 +11,7 @@ public partial class MainWindow
     private bool CloudLayoutLockedForNavigation()
     {
         if (_cloud is null || _cloudSelfTestRunning) return false;
-        var locked = _cloudBusy && _cloud.NavigationRun;
+        var locked = _cloudBusy && _cloud.NavigationRun || _cloud.Takeover is not null;
         if (!locked) return false;
         if (DateTime.UtcNow - _lastLayoutLockToast > TimeSpan.FromSeconds(2))
         {
@@ -27,6 +27,8 @@ public partial class MainWindow
     private void AddCloudRoutesNotice()
     {
         RouteMountHint.TextWrapping = TextWrapping.Wrap;
-        RouteMountHint.Text += "\n云游戏模式：运行路线和导航测试时屏蔽手动操作（和一条龙一样），运行中不能收起或全屏。";
+        RouteMountHint.Text += "\n云游戏模式：运行路线和导航测试时屏蔽手动操作（和一条龙一样），运行中不能收起或全屏。" +
+            $"录制时可以照常游玩，按 {ViewModel.CloudRecordPointHotkeyText} 记录当前点（普通、收起、全屏都可以），画面上会提示结果；" +
+            "「前往目标传送点」时助手接管几秒，完成后交还。";
     }
 }
