@@ -16,7 +16,7 @@ namespace AzurAssistant.UI;
 internal sealed class CloudNotifier(string iconDirectory, Func<bool> enabled, Func<bool> sound, Action<CloudNotification> inApp, Action<string> log) : IDisposable
 {
     internal const string AppId = "AzurAssistant.CloudEdition";
-    internal const string DisplayName = "蔚蓝助手（云游戏版）";
+    internal const string DisplayName = "蔚蓝助手";
     private readonly Action<string> _log = CloudLog.WithPrefix(log);
     private ToastNotifier? _notifier;
     private bool _registrationTried;
