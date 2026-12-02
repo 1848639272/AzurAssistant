@@ -3,7 +3,7 @@ using AzurAssistant.Contracts;
 namespace AzurAssistant.Game.Navigation;
 
 /// <summary>Uses independent local-map observations during a sustained loss of minimap terrain.</summary>
-internal sealed class MapAssistedTravel(TaskContext context, NavigationSession session, NavigationPickup? pickup = null)
+internal sealed class MapAssistedTravel(TaskContext context, NavigationSession session)
 {
     // Reserve half the normal waypoint tolerance for map-to-ground projection uncertainty.
     internal const double ArrivalRadius = 2;
@@ -35,14 +35,6 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                 if (step >= 16) throw new NavigationException("小地图持续缺少地形，分段复核已达上限，已原地停止。");
 
                 var world = await session.WorldForInputAsync(anchor.World.Frame, token);
-                if (pickup?.ShouldStop(world.Frame) == true && await pickup.InteractAsync(world.Frame, token) is { } kind)
-                {
-                    var before = anchor;
-                    anchor = await session.RecoverLocalAnchorAsync(before.Position, world.Frame, 14, before.Generation, token);
-                    if (kind != AzurAssistant.Game.Interaction.PickupKind.Gather && distance <= 8 && anchor.Position.DistanceTo(target) <= 10)
-                        return (anchor, null);
-                    continue;
-                }
                 if (anchor.FacingDegrees is not { } facing || world.FacingDegrees is not { } hud
                     || Math.Abs(CameraSteering.Difference(hud, facing)) > 12)
                     throw new NavigationException("大图与大世界箭头未同时确认相同朝向，已停止移动。");
@@ -73,7 +65,7 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                     // Two independent map-checked steps already established that W is obstructed in this direction.
                     using var forward = await context.Input.BeginKeyHoldAsync(world.Frame, GameKey.Forward, token);
                     await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(80), token);
-                    await forward.JumpAsync(world.Frame, token);
+                    await session.JumpAsync(forward, world.Frame, token);
                     jumpAttempts++;
                     reachable = 52;
                     context.Log("地区地图复核前进受阻，保持 W 并尝试二段跳");

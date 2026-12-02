@@ -3,7 +3,8 @@ using AzurAssistant.Game.Ui;
 
 namespace AzurAssistant.Features.HomeCenter;
 
-internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool incubate)
+internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool incubate,
+    Func<ObservedUi, Task<ObservedUi>>? collectObscuringOutput = null)
 {
     public int Piles { get; private set; }
     public int Collected { get; private set; }
@@ -16,6 +17,8 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
         if (!collect && !incubate) return buildings;
         var inspected = new HashSet<int>();
         var processedPiles = new HashSet<int>();
+        var seenNumbers = new HashSet<int>();
+        var retriedCollection = false;
         var highestSeen = 0;
         int? lastNumberAtBottom = null;
         // The list can reopen at any offset. Shorter passes recover cards clipped at a
@@ -33,8 +36,23 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                 var labels = NumberedTargets(buildings, "building-no:");
                 if (labels.Count == 0) throw new UiStepException("未能确认生产建筑编号");
                 highestSeen = Math.Max(highestSeen, labels.Keys.Max());
+                seenNumbers.UnionWith(labels.Where(p => p.Value.Y + 204 <= 932).Select(p => p.Key));
 
                 var checkedCards = NumberedTargets(buildings, "building-checked:");
+                var obscuredCard = labels.Any(entry =>
+                {
+                    // A later card in the same row also establishes the first card's number when
+                    // the banner covers its printed header. A clipped row is checked after scrolling.
+                    var number = entry.Key - (entry.Key - 1) % 4;
+                    var y = entry.Value.Y;
+                    return y + 204 <= 932 && !inspected.Contains(number) && !checkedCards.ContainsKey(number)
+                        && buildings.Frame.DeferIfObscured(207, y - 12, 206, 216);
+                });
+                if (obscuredCard)
+                {
+                    buildings = await navigator.WaitAsync("重新确认被遮挡的建筑", token, "shelf", DailyPage.Buildings);
+                    continue;
+                }
                 var piles = buildings.Ui.Targets.Keys.Where(k => k.StartsWith("pile-", StringComparison.Ordinal))
                     .ToDictionary(k => int.Parse(k.AsSpan(k.IndexOf(':') + 1)), k => k);
                 int? next = null;
@@ -67,6 +85,13 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                     var unbound = buildings.Ui.Has("building-unbound");
                     if (down) lastNumberAtBottom = unbound ? null : labels.Keys.Max();
                     if (!unbound && lastNumberAtBottom == highestSeen && inspected.Count == highestSeen) return buildings;
+                    // A complete card remained unreadable when we reached an edge. Clear new
+                    // yield bubbles once before the next pass, retaining confirmed IDs.
+                    if (!retriedCollection && collectObscuringOutput != null && pass < 2 && seenNumbers.Any(n => !inspected.Contains(n)))
+                    {
+                        retriedCollection = true;
+                        buildings = await collectObscuringOutput(buildings);
+                    }
                     break;
                 }
                 if (++drags > 60) throw new UiStepException("生产建筑列表在限定次数内未到达边界");
@@ -149,6 +174,15 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     private static string? First(ObservedUi pile, string prefix) => pile.Ui.Targets.Keys.FirstOrDefault(k =>
         k.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(k.AsSpan(prefix.Length), out _));
     private static int Count(ObservedUi page, string prefix) => page.Ui.Targets.Keys.Count(k => k.StartsWith(prefix, StringComparison.Ordinal));
-    private static bool SlotsKnown(ObservedUi page) => page.Ui.Page == DailyPage.Hatchery && Enumerable.Range(0,4).All(row =>
-        new[] { "slot-idle-", "slot-ready-", "slot-occupied-" }.Count(key => page.Ui.Has(key + row)) == 1);
+    private static bool SlotsKnown(ObservedUi page)
+    {
+        if (page.Ui.Page != DailyPage.Hatchery) return false;
+        for (var row = 0; row < 4; row++)
+        {
+            if (new[] { "slot-idle-", "slot-ready-", "slot-occupied-" }.Count(key => page.Ui.Has(key + row)) == 1) continue;
+            page.Frame.DeferIfObscured(286, 550 + row * 99, 143, 92);
+            return false;
+        }
+        return true;
+    }
 }

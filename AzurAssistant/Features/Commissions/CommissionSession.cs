@@ -16,6 +16,7 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
     private TimeSpan _after = Now;
     private long _lastId;
     private FrameSnapshot? _identity;
+    private readonly MainMenuEvidence _menu = MainMenuEvidence.For(context);
     private static TimeSpan Now => TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
     private static bool Fresh(FrameSnapshot frame, TimeSpan? maximumAge = null) => Now - frame.SystemTimestamp is var age
         && age >= TimeSpan.Zero && age < (maximumAge ?? TimeSpan.FromSeconds(1));
@@ -50,11 +51,17 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
                 if (!context.Execution.IsObservationCurrent(frame)) { previous = null; continue; }
                 last = $"{ui.Page}；识别耗时 {(Now - recognitionStarted).TotalMilliseconds:F0}ms；帧龄 {(Now - frame.SystemTimestamp).TotalMilliseconds:F0}ms；{ui.EvidenceKey}；{ui.Diagnostic}";
                 var current = new CommissionFrame(frame, ui, read);
+                if (ui.Page != CommissionPage.Menu) _menu.Clear();
                 if (observeEntry is not null) await observeEntry(current, deadline.Token);
                 if (Fresh(frame, maxFrameAge) && ui.Page != CommissionPage.Unknown && accept(ui))
                 {
-                    if (previous is null || !Same(previous.Ui, ui)) { previous = current; stableAt = frame.SystemTimestamp; }
-                    else if (frame.SystemTimestamp - stableAt >= timing.StableDuration) return current;
+                    var reuseMenu = ui.Page == CommissionPage.Menu && _menu.CanReuse(frame, context.Execution);
+                    if (!reuseMenu && (previous is null || !Same(previous.Ui, ui))) { previous = current; stableAt = frame.SystemTimestamp; }
+                    else if (reuseMenu || frame.SystemTimestamp - stableAt >= timing.StableDuration)
+                    {
+                        if (ui.Page == CommissionPage.Menu) _menu.Remember(frame, context.Execution);
+                        return current;
+                    }
                 }
                 else previous = null;
                 var poll = autoBattlePollInterval is { } battlePoll && Fresh(frame, maxFrameAge)
@@ -112,6 +119,8 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
     private async Task<CommissionFrame> OpenEntryAsync(CommissionFrame source, string? target, string step, string confirm,
         CommissionPage destination, CombatMenuRecovery? recovery, CancellationToken token)
     {
+        if (source.Ui.Page == CommissionPage.Menu && target is not null)
+            source = await WaitAsync("核对主菜单委托入口", ui => ui.Page == CommissionPage.Menu && ui.Targets.ContainsKey(target), token);
         var sent = await PerformAsync(source, step, token, current => target is null
             ? context.Input.PressKeyAsync(current.Frame, GameKey.Escape, token)
             : ClickTargetAsync(current, target, step, token));
@@ -182,6 +191,7 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
             CheckIdentity(source.Frame);
             if (!Fresh(source.Frame, maximumAge)) throw new CommissionStepException(step + "：观察过期");
             var generation = context.Execution.Generation;
+            _menu.Clear();
             try { context.Log(step); await action(source); return (source, generation); }
             catch (ObservationInvalidatedException) { /* Re-observe only when the input gate confirms nothing was sent. */ }
         }

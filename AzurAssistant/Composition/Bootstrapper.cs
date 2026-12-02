@@ -19,7 +19,7 @@ public static class Bootstrapper
         bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true)
     {
         var log = startupLog ?? new DailyLogStore(Path.Combine(DataRoot(), "logs"));
-        log.Write("蔚蓝助手 v1.0.0_rc4_20261130 已就绪");
+        log.Write("蔚蓝助手 v1.0.0_rc5_20261202 已就绪");
         var settings = new SettingsStore(settingsPath ?? Path.Combine(DataRoot(), "settings.json"),
             preferences => PickupAllowlistCatalog.Default.Normalize(preferences));
         // The game mode is fixed at start-up; the local client path is unchanged.
@@ -64,7 +64,8 @@ public static class Bootstrapper
             exitGameMessage: cloudDaily is null ? null : CloudGameCloser.DoneMessage,
             cloudTolerances: cloudDaily?.Tolerances);
         var runner = new TaskRunner(preview, input, log, frameInterruption: new FrameInterruptionPolicy(
-            features.IsSpecialDungeonNoticeVisible, TimeSpan.FromSeconds(15), "检测到特殊副本提醒，至少等待 15 秒，确认横幅消失后继续"));
+            features.IsSpecialDungeonNoticeVisible, TimeSpan.FromSeconds(10), "特殊副本提醒挡住当前目标，10 秒后复查")
+            { Locate = features.LocateSpecialDungeonNotice });
         MainWindow? window = null;
         var commandLineExit = exitAfterDaily && runDailyFromCommandLine && enableStartupActions;
         var automation = new AutomationController(preview, runner, settings, log,
@@ -78,7 +79,11 @@ public static class Bootstrapper
                 return snapshot.HideUid ? new UidOverlayTask(actions, preview, System.Windows.Application.Current.Dispatcher) : actions!;
             }, enableStartupActions: enableStartupActions,
             commissionSettings: commissionSettings, weeklyProgress: weekly, createNavigation: features.CreateNavigation,
-            createRoute: (route, pickup, report) => pickup ? features.WithExtraRewards(features.CreateRoute(route, true, report)) : features.CreateRoute(route, false, report), createRouteRecording: features.CreateRouteRecording,
+            createRoute: (route, report) =>
+            {
+                var task = features.CreateRoute(route, report);
+                return route.AutoPickup == true ? features.WithExtraRewards(task) : task;
+            }, createRouteRecording: features.CreateRouteRecording,
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>
             {

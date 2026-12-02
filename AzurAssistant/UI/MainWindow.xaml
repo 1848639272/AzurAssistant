@@ -35,13 +35,14 @@
    <TextBlock Text="{Binding Converter={StaticResource DifficultyLabel}}" FontFamily="Segoe UI, Microsoft YaHei UI" />
   </DataTemplate>
   <DataTemplate x:Key="SavedRouteChoice">
-   <DockPanel LastChildFill="True">
-    <Path DockPanel.Dock="Left" Width="17" Height="17" Margin="0,0,6,0" VerticalAlignment="Center"
+   <Grid HorizontalAlignment="Left" VerticalAlignment="Center">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip="{Binding Name}"/>
+    <Path Grid.Column="1" Width="17" Height="17" Margin="6,0,0,0" VerticalAlignment="Center"
           Data="M8,2 L11,0.8 14,2.5 11,5.3 Z M1,10 L4.5,7.5 Q5.3,7 6.4,7.3 L10,8.7 Q11.3,9.4 10.3,10.4 L6.6,10 M10.1,10.4 L14.4,7.5 Q16,6.9 16,8.5 L10.8,13 Q9.8,14 8.1,13.8 L4.2,13 L2.5,14"
           Stroke="{DynamicResource Ink}" StrokeThickness="1.3" StrokeLineJoin="Round" Stretch="Uniform"
-          Visibility="{Binding DefaultsToPickup, Converter={StaticResource BoolVisibility}}" ToolTip="默认沿途拾取" AutomationProperties.Name="默认沿途拾取"/>
-    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
-   </DockPanel>
+          Visibility="{Binding DefaultsToPickup, Converter={StaticResource BoolVisibility}}" ToolTip="已开启自动采集" AutomationProperties.Name="已开启自动采集"/>
+   </Grid>
   </DataTemplate>
   <DataTemplate x:Key="StoryChapterTemplate">
    <TextBlock Text="{Binding Name}" />
@@ -262,7 +263,7 @@
     <StackPanel Grid.Row="3" Margin="5,0,0,0">
      <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,0,0,16" />
      <TextBlock Text="AZUR ASSISTANT" Foreground="{DynamicResource Subtle}" FontSize="10" FontWeight="SemiBold" />
-     <TextBlock Text="v1.0.0_rc4_20261130" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
+     <TextBlock Text="v1.0.0_rc5_20261202" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
     </StackPanel>
    </Grid>
   </Border>
@@ -359,11 +360,11 @@
          <StackPanel><CheckBox x:Name="CustomRoutesOption" Content="自定义路线" IsChecked="{Binding CustomRoutes}" Style="{StaticResource FeatureOption}"/>
           <StackPanel Visibility="{Binding CustomRoutes, Converter={StaticResource BoolVisibility}}" Margin="0,12,0,0">
            <DockPanel Margin="0,0,0,8"><Button x:Name="AddDailyRouteButton" DockPanel.Dock="Right" Content="添加路线" Click="OnAddDailyRoute" Margin="8,0,0,0"/>
-            <ComboBox ItemsSource="{Binding SavedRoutes}" SelectedItem="{Binding SelectedRoute}" ItemTemplate="{StaticResource SavedRouteChoice}" AutomationProperties.Name="选择已保存路线"/></DockPanel>
-           <ItemsControl ItemsSource="{Binding DailyRouteRows}"><ItemsControl.ItemTemplate><DataTemplate>
+            <ComboBox x:Name="DailyRouteSelector" ItemsSource="{Binding SavedRoutes}" SelectedItem="{Binding SelectedRoute}" ItemTemplate="{StaticResource SavedRouteChoice}" AutomationProperties.Name="选择已保存路线"/></DockPanel>
+           <ItemsControl x:Name="DailyRouteQueue" ItemsSource="{Binding DailyRouteRows}"><ItemsControl.ItemTemplate><DataTemplate>
             <Grid Margin="0,3"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-             <TextBlock Text="{Binding Label}" TextWrapping="Wrap" VerticalAlignment="Center"/>
-             <WrapPanel Grid.Column="1"><CheckBox Content="拾取辅助" IsChecked="{Binding AutoPickup}" VerticalAlignment="Center" Margin="5,0" ToolTip="沿途采集、挖矿和砍树"/>
+             <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource SavedRouteChoice}" Margin="0,0,6,0"/>
+             <WrapPanel Grid.Column="1">
               <Button Content="↑" Tag="up" Click="OnMoveDailyRoute" ToolTip="上移" Padding="6,3"/><Button Content="↓" Tag="down" Click="OnMoveDailyRoute" ToolTip="下移" Padding="6,3"/>
               <Button Content="删除" Click="OnRemoveDailyRoute" Padding="7,3" Margin="5,0,0,0"/></WrapPanel>
             </Grid>
@@ -570,11 +571,15 @@
            <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
           <Button x:Name="RouteRecordButton" Content="路线录制" Click="OnBeginRouteRecording" IsEnabled="{Binding CanBeginRoute}" Style="{StaticResource RoutePrimary}"/>
-          <Button Grid.Column="2" x:Name="RouteImportButton" Content="路线导入" Click="OnImportRoute" IsEnabled="{Binding CanBeginRoute}" Style="{StaticResource RouteAction}"/>
+          <Button Grid.Column="2" x:Name="RouteImportButton" Content="{Binding RouteImportLabel}" Click="OnRouteImportMenu" IsEnabled="{Binding CanImportRoute}" Style="{StaticResource RouteAction}">
+           <Button.ContextMenu><ContextMenu>
+            <MenuItem Header="选择路线文件…" Click="OnImportRoute"/>
+            <MenuItem Header="选择路线文件夹…" Click="OnImportRouteFolder"/>
+           </ContextMenu></Button.ContextMenu>
+          </Button>
           <ComboBox Grid.Row="2" Grid.ColumnSpan="3" x:Name="RouteSelector" ItemsSource="{Binding SavedRoutes}" ItemTemplate="{StaticResource SavedRouteChoice}" SelectedItem="{Binding SelectedRoute}" ToolTip="{Binding SelectedRoute.Name}" IsEnabled="{Binding CanBeginRoute}" Style="{StaticResource RouteChoice}" AutomationProperties.Name="已保存路线"/>
           <Button Grid.Row="2" Grid.Column="4" x:Name="RouteFolderButton" HorizontalAlignment="Left" Content="M1,4 L6.5,4 8,6 15,6 15,14 1,14 Z M1,7.5 L15,7.5" Style="{StaticResource RouteIcon}" Width="34" Height="34" Click="OnOpenRouteDirectory" AutomationProperties.Name="打开路线文件夹" ToolTip="打开路线文件夹"/>
           <Button Grid.Row="4" x:Name="RouteRunButton" Content="运行路线" Click="OnRunRoute" IsEnabled="{Binding CanRunRoute}" Style="{StaticResource RoutePrimary}"/>
-          <CheckBox Grid.Row="4" Grid.Column="2" Grid.ColumnSpan="3" x:Name="RouteAutoPickupBox" Content="拾取辅助（采集物、挖矿、砍树）" ToolTip="沿途拾取白名单内采集物，并按工具图标砍树和挖矿。" IsChecked="{Binding RouteAutoPickup}" IsEnabled="{Binding CanRunRoute}" VerticalAlignment="Center" HorizontalAlignment="Left"/>
           <Button Grid.Row="6" x:Name="RouteEditButton" Content="编辑路线" Click="OnEditRoute" IsEnabled="{Binding CanRunRoute}" Style="{StaticResource RouteAction}"/>
           <Button Grid.Row="6" Grid.Column="2" x:Name="RouteExportButton" Content="导出路线" Click="OnExportRoute" IsEnabled="{Binding CanRunRoute}" Style="{StaticResource RouteAction}"/>
           <Button Grid.Row="6" Grid.Column="4" x:Name="RouteDeleteButton" Content="删除路线" Click="OnDeleteRoute" IsEnabled="{Binding CanRunRoute}" Style="{StaticResource RouteAction}"/>
@@ -583,16 +588,29 @@
          <Grid Grid.Row="1" x:Name="RouteRecordingPanel" VerticalAlignment="Top" Visibility="{Binding IsRouteDraftOpen, Converter={StaticResource BoolVisibility}}">
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <Grid.RowDefinitions>
-           <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+           <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
-          <Button x:Name="RouteCaptureButton" Content="记录当前点" Click="OnCaptureRoutePoint" IsEnabled="{Binding CanCaptureRoutePoint}" Style="{StaticResource RouteAction}"/>
-          <Button Grid.Column="2" Content="前往目标传送点" Click="OnRecordTeleport" IsEnabled="{Binding CanRecordTeleport}" Style="{StaticResource RouteAction}"/>
-          <CheckBox Grid.Column="4" x:Name="RouteDraftPickupBox" Content="默认拾取" IsEnabled="{Binding CanChangeDraft}" IsChecked="{Binding DraftPickup}"
-                    VerticalAlignment="Center" ToolTip="保存到路线文件。选中这条路线时自动勾选沿途拾取，也可在运行前调整。"/>
-          <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Text="路线名称" FontWeight="SemiBold" Margin="0,22,0,6"/>
-          <TextBox Grid.Row="2" Grid.ColumnSpan="3" x:Name="RouteNameBox" Text="{Binding RouteName, UpdateSourceTrigger=PropertyChanged}" Height="34" MaxLength="80" Padding="8,4" IsEnabled="{Binding CanChangeDraft}"/>
-          <Button Grid.Row="3" x:Name="RouteSaveButton" Content="保存路线" Click="OnSaveRecordedRoute" IsEnabled="{Binding CanSaveRoute}" Style="{StaticResource RoutePrimary}" Margin="0,20,0,0"/>
-          <Button Grid.Row="3" Grid.Column="2" Content="取消修改" IsEnabled="{Binding CanCancelDraft}" Click="OnCancelRouteRecording" Style="{StaticResource RouteAction}" Margin="0,20,0,0"/>
+          <CheckBox Grid.ColumnSpan="5" x:Name="RouteDraftPickupBox" Content="开启自动采集" IsEnabled="{Binding CanChangeDraft}" IsChecked="{Binding DraftPickup}"
+                    Visibility="{Binding IsRecordingRoute, Converter={StaticResource BoolVisibility}}"
+                    HorizontalAlignment="Left" Margin="0,0,0,10" ToolTip="保存后，手动运行和一条龙都会在到点停稳后采集、挖矿和砍树。"/>
+          <Button Grid.Row="1" x:Name="RouteCaptureButton" Content="记录当前点" Click="OnCaptureRoutePoint" IsEnabled="{Binding CanCaptureRoutePoint}" Style="{StaticResource RouteAction}"/>
+          <Button Grid.Row="1" Grid.Column="2" Content="前往目标传送点" Click="OnRecordTeleport" IsEnabled="{Binding CanRecordTeleport}" Style="{StaticResource RouteAction}"/>
+          <TextBlock Grid.Row="2" Grid.ColumnSpan="3" Text="路线名称" FontWeight="SemiBold" Margin="0,12,0,6"/>
+          <TextBox Grid.Row="3" Grid.ColumnSpan="3" x:Name="RouteNameBox" Text="{Binding RouteName, UpdateSourceTrigger=PropertyChanged}" Height="34" MaxLength="80" Padding="8,4" IsEnabled="{Binding CanChangeDraft}"/>
+          <Button Grid.Row="4" x:Name="RouteSaveButton" Content="保存路线" Click="OnSaveRecordedRoute" IsEnabled="{Binding CanSaveRoute}" Style="{StaticResource RoutePrimary}" Margin="0,12,0,0"/>
+          <Button Grid.Row="4" Grid.Column="2" Content="取消修改" IsEnabled="{Binding CanCancelDraft}" Click="OnCancelRouteRecording" Style="{StaticResource RouteAction}" Margin="0,12,0,0"/>
+          <Border x:Name="RouteFeaturesPanel" Grid.Row="1" Grid.RowSpan="4" Grid.Column="4"
+                  Visibility="{Binding IsEditingSavedRoute, Converter={StaticResource BoolVisibility}}"
+                  BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="9" Padding="8">
+           <StackPanel>
+            <TextBlock Text="路线功能" FontWeight="SemiBold" Margin="2,0,0,8"/>
+            <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="5,0">
+             <CheckBox x:Name="RouteEditPickupBox" Content="自动采集" Style="{StaticResource FeatureOption}" MinHeight="36"
+                       IsEnabled="{Binding CanChangeDraft}" IsChecked="{Binding DraftPickup}"
+                       ToolTip="{Binding ToolTip, ElementName=RouteDraftPickupBox}"/>
+            </Border>
+           </StackPanel>
+          </Border>
          </Grid>
        </Grid>
 
