@@ -11,6 +11,20 @@
   #gamePlayLayer { position: absolute; left: 0; top: 0; width: 100vw; height: 100vh; z-index: 1; outline: none; }
   #dialog { position: absolute; z-index: 2; left: 50%; top: 40%; transform: translate(-50%, -50%); display: none;
     background: #fff; color: #222; font: 28px "Microsoft YaHei UI", sans-serif; padding: 28px 40px; border-radius: 12px; }
+  /* Play lab (?lab=1): prompts above the input layer; only the buttons and the text box take the mouse. */
+  #lab { position: fixed; inset: 0; z-index: 3; pointer-events: none; font-family: "Microsoft YaHei UI", sans-serif; color: #fff; }
+  #labPanel { position: absolute; left: 50%; top: 40px; transform: translateX(-50%); width: 1500px; background: rgba(20, 24, 30, 0.92);
+    border-radius: 18px; padding: 30px 44px; box-sizing: border-box; }
+  #labStep { font-size: 26px; color: #9ecbff; }
+  #labText { font-size: 44px; line-height: 1.45; margin: 12px 0; }
+  #labDetail { font-size: 26px; line-height: 1.5; color: #ffd27a; white-space: pre-wrap; }
+  #labStatus { font-size: 22px; color: #bbb; margin-top: 10px; }
+  #labSkip { pointer-events: auto; position: absolute; right: 44px; top: 30px; font-size: 24px; padding: 10px 22px; }
+  #labButton { pointer-events: auto; position: absolute; left: 50%; top: 620px; transform: translateX(-50%); font-size: 48px; padding: 30px 90px;
+    border-radius: 16px; border: 0; background: #2e7d32; color: #fff; display: none; }
+  #labInput { pointer-events: auto; position: absolute; left: 50%; top: 620px; transform: translateX(-50%); width: 800px; font-size: 48px; padding: 16px;
+    display: none; }
+  #labSummary { font-size: 30px; line-height: 1.6; white-space: pre-wrap; }
 </style>
 </head>
 <body>
@@ -18,6 +32,18 @@
   <canvas id="WelinkGameVideo" width="1920" height="1080"></canvas>
   <div id="gamePlayLayer" tabindex="-1"></div>
   <div id="dialog"></div>
+</div>
+<div id="lab" hidden>
+  <div id="labPanel">
+    <button id="labSkip">跳过此步</button>
+    <div id="labStep"></div>
+    <div id="labText"></div>
+    <div id="labDetail"></div>
+    <div id="labStatus"></div>
+    <div id="labSummary"></div>
+  </div>
+  <button id="labButton">确认</button>
+  <input id="labInput" autocomplete="off" placeholder="在这里输入">
 </div>
 <script>
 (() => {
@@ -91,6 +117,331 @@
       if (m.ms > 0) setTimeout(() => { canvas.width = 1920; canvas.height = 1080; }, m.ms);
     }
   });
+})();
+</script>
+<script>
+// Play lab (?lab=1): guides the user through real mouse / keyboard steps and imitates the Welink SDK's pointer lock:
+// lock on click while "the game hides the cursor", unlock while Alt is held, re-lock without a click when Alt is
+// released, and count every unlock the page did not ask for (the SDK answers those by sending Esc to the game).
+// Also opens directly in Edge (file:///…/selftest.html?lab=1) for comparison; steps that need the assistant are skipped.
+(() => {
+  'use strict';
+  const params = new URLSearchParams(location.search);
+  if (params.get('lab') !== '1') return;
+  const webview = window.chrome && window.chrome.webview;
+  const hasHost = !!webview && params.get('host') === '1';
+  const keyCollapse = params.get('collapse') || 'F8';
+  const keyFull = params.get('full') || 'F11';
+  const send = (ev, data) => { if (webview) try { webview.postMessage(Object.assign({ type: 'selftest-event', ev }, data || {})); } catch (e) {} };
+  const $ = (id) => document.getElementById(id);
+  const layer = $('gamePlayLayer');
+  const lab = $('lab');
+  lab.hidden = false;
+  // The lab is laid out for 1920 CSS pixels; in manual play the page has its real (smaller) size.
+  const fit = () => { lab.style.zoom = String(Math.min(1, innerWidth / 1920)); };
+  fit();
+  addEventListener('resize', fit);
+
+  // Measurements: event delay (OS event time → page handler), frame intervals, page stalls.
+  const delays = { move: [], key: [], down: [] };
+  const sample = (kind, e) => { const d = performance.now() - e.timeStamp; if (d >= 0 && d < 2000 && delays[kind].length < 50000) delays[kind].push(d); };
+  const frameGaps = [];
+  let lastFrame = 0;
+  const onFrame = (t) => { if (lastFrame && frameGaps.length < 200000) frameGaps.push(t - lastFrame); lastFrame = t; requestAnimationFrame(onFrame); };
+  requestAnimationFrame(onFrame);
+  let longTasks = -1, longMs = 0;
+  try { new PerformanceObserver((l) => { for (const e of l.getEntries()) { longTasks++; longMs += e.duration; } }).observe({ type: 'longtask' }); longTasks = 0; } catch (e) {}
+  const pct = (a, p) => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * p))]; };
+  const ms = (v) => isNaN(v) ? '—' : v.toFixed(1) + ' ms';
+
+  let wantLock = false;    // "the game hides the cursor"
+  let pageExit = false;    // the page itself released the lock (Alt, IME step)
+  let promiseApi = false;
+  let lastEsc = -1e9;
+  const stats = { ok: 0, rejected: 0, reasons: [], unexpected: 0, blurs: 0 };
+  let stepUnexpected = 0, stepBlurs = 0;
+  const locked = () => document.pointerLockElement === layer;
+  function reject(text, why) {
+    stats.rejected++;
+    if (stats.reasons.length < 5) stats.reasons.push(text);
+    note('锁定被拒绝：' + text);
+    send('lab-log', { text: '指针锁定被拒绝（' + why + '）：' + text });
+  }
+  function requestLock(why) {
+    try {
+      const p = layer.requestPointerLock();
+      if (p && p.then) { promiseApi = true; p.catch((err) => reject(String(err && err.name ? err.name + ': ' + err.message : err), why)); }
+    } catch (err) { reject(String(err), why); }
+  }
+  document.addEventListener('pointerlockerror', () => { if (!promiseApi) reject('pointerlockerror', '事件'); });
+  let wasLocked = false;
+  document.addEventListener('pointerlockchange', () => {
+    const before = wasLocked;
+    wasLocked = locked();
+    if (locked()) stats.ok++;
+    else if (before && !pageExit && wantLock) {
+      const esc = performance.now() - lastEsc < 400;
+      stats.unexpected++; stepUnexpected++;
+      note(esc ? '按了 Esc，锁定解除（游戏里会收到 Esc）' : '锁定意外解除！（游戏里会被补发 Esc、角色停下）');
+      send('lab-log', { text: (esc ? '按 Esc 解除锁定' : '锁定意外解除') + '，步骤「' + (steps[index] ? steps[index].name : '') + '」' });
+    }
+    pageExit = false;
+    render();
+  });
+  layer.addEventListener('mousedown', () => { if (wantLock && !locked()) requestLock('点击画面'); });
+  window.addEventListener('blur', () => { stats.blurs++; stepBlurs++; render(); });
+
+  let index = -1;
+  let notes = [];
+  const note = (text) => { notes.push(text); if (notes.length > 4) notes.shift(); render(); };
+  const results = [];
+  const hostMeasures = [];
+  let state = {};
+  function finish(result, detail) {
+    const step = steps[index];
+    results.push({ name: step.name, result, detail });
+    send('lab-step', { index: index + 1, name: step.name, result, detail });
+    next();
+  }
+  function next() {
+    index++;
+    notes = []; state = {}; stepUnexpected = 0; stepBlurs = 0;
+    $('labButton').style.display = 'none';
+    while (index < steps.length && steps[index].skip && steps[index].skip()) {
+      results.push({ name: steps[index].name, result: 'skip', detail: steps[index].skipReason });
+      send('lab-step', { index: index + 1, name: steps[index].name, result: 'skip', detail: steps[index].skipReason });
+      index++;
+    }
+    if (index >= steps.length) { done(); return; }
+    if (steps[index].start) steps[index].start();
+    render();
+  }
+  function render() {
+    const step = steps[index];
+    if (!step) return;
+    $('labStep').textContent = '第 ' + (index + 1) + ' / ' + steps.length + ' 步：' + step.name + (hasHost ? '' : '（普通浏览器对比模式）');
+    $('labText').textContent = typeof step.text === 'function' ? step.text() : step.text;
+    $('labDetail').textContent = notes.join('\n');
+    $('labStatus').textContent = '鼠标：' + (locked() ? '已锁定（看不到鼠标是正常的）' : '未锁定') + ' · 锁定成功 ' + stats.ok + ' 次 · 被拒绝 ' + stats.rejected +
+      ' 次 · 意外解除 ' + stats.unexpected + ' 次 · 窗口失焦 ' + stats.blurs + ' 次' + (locked() ? ' · 要跳过此步：先按 Esc 让鼠标出现' : '');
+  }
+  $('labSkip').addEventListener('click', () => { if (index < steps.length) finish('skip', '用户跳过'); });
+
+  const steps = [
+    {
+      name: '普通移动（未锁定）',
+      text: '先不要点击。把鼠标放到画面左边，然后匀速向右移动到画面右边，停下。',
+      start() { state = { sum: 0, dx: 0, last: null, started: false, idle: null }; },
+      move(e) {
+        if (locked()) return;
+        if (!state.started) { state.started = true; send('lab-measure', { phase: 'start', kind: 'free' }); }
+        state.sum += e.movementX;
+        if (state.last !== null) state.dx += e.clientX - state.last;
+        state.last = e.clientX;
+        clearTimeout(state.idle);
+        if (state.dx > innerWidth * 0.45) state.idle = setTimeout(() => {
+          send('lab-measure', { phase: 'end', kind: 'free', movementX: state.sum });
+          finish('pass', 'movementX 合计 ' + state.sum.toFixed(0) + '，画面坐标移动 ' + state.dx.toFixed(0) + '（比例 ' + (state.sum / state.dx).toFixed(3) + '）');
+        }, 700);
+      }
+    },
+    {
+      name: '点击锁定',
+      text: '用鼠标左键点一下画面中央。鼠标消失就表示锁定成功（和游戏里转视角时一样）。',
+      start() { wantLock = true; state.tries = 0; },
+      lockChange() { if (locked()) finish('pass', '点击后锁定成功'); },
+      down() { if (!locked() && ++state.tries >= 4) finish('fail', '点了 ' + state.tries + ' 次仍未锁定：' + (stats.reasons.join('；') || '浏览器没有给出原因')); }
+    },
+    {
+      name: '转视角',
+      text: '保持锁定，像转视角一样把鼠标向右匀速移动约 15 厘米，然后停下。',
+      start() { state = { sum: 0, active: 0, last: 0, started: false, idle: null }; },
+      move(e) {
+        if (!locked()) { note('鼠标没有锁定：请先点一下画面'); return; }
+        const now = performance.now();
+        if (!state.started) { state.started = true; send('lab-measure', { phase: 'start', kind: 'locked' }); }
+        if (state.last && now - state.last < 100) state.active += now - state.last;
+        state.last = now;
+        state.sum += e.movementX;
+        clearTimeout(state.idle);
+        if (state.active > 600) state.idle = setTimeout(() => {
+          send('lab-measure', { phase: 'end', kind: 'locked', movementX: state.sum });
+          const ok = Math.abs(state.sum) > 0 && stepUnexpected === 0;
+          finish(ok ? 'pass' : 'fail', 'movementX 合计 ' + state.sum.toFixed(0) + (stepUnexpected ? '，途中锁定丢失 ' + stepUnexpected + ' 次' : '') +
+            (hasHost ? '' : '（普通浏览器）'));
+        }, 800);
+      }
+    },
+    {
+      name: 'Alt 显示鼠标',
+      text: '按住 Alt 键不放（鼠标会出现）→ 用鼠标点一下下面绿色的「确认」→ 松开 Alt（鼠标会再次消失）。',
+      start() { wantLock = true; state = { clicked: false, released: false }; $('labButton').style.display = 'block'; },
+      altDown() { if (locked()) { wantLock = false; pageExit = true; document.exitPointerLock(); } state.altHeld = true; },
+      altUp() {
+        state.altHeld = false;
+        if (!state.clicked) return;
+        wantLock = true; state.released = performance.now();
+        requestLock('松开 Alt');
+        setTimeout(() => {
+          if (index < 0 || steps[index].name !== 'Alt 显示鼠标') return;
+          const ok = locked() && stepUnexpected === 0 && stepBlurs === 0;
+          finish(ok ? 'pass' : 'fail', (locked() ? '松开 Alt 后不用点击就重新锁定' : '松开 Alt 后没有重新锁定') +
+            (stepUnexpected ? '；锁定意外解除 ' + stepUnexpected + ' 次' : '') + (stepBlurs ? '；窗口失焦 ' + stepBlurs + ' 次（可能进入了窗口菜单模式）' : ''));
+        }, 1500);
+      },
+      button() { if (state.altHeld) { state.clicked = true; note('已点击「确认」，现在松开 Alt'); } else note('请按住 Alt 再点'); }
+    },
+    {
+      name: '按住 W',
+      text: '按住 W 键约 1 秒，再松开。',
+      start() { wantLock = true; state = { down: 0, repeats: 0 }; },
+      key(e, down) {
+        if (e.code !== 'KeyW') return;
+        if (down) { if (e.repeat) state.repeats++; else state.down = performance.now(); return; }
+        if (!state.down) return;
+        const held = performance.now() - state.down;
+        const ok = held > 400 && locked() && stepUnexpected === 0;
+        finish(ok ? 'pass' : 'fail', '按住 ' + (held / 1000).toFixed(1) + ' 秒，重复 ' + state.repeats + ' 次，' + (locked() ? '锁定保持' : '锁定已丢失'));
+      }
+    },
+    {
+      name: '鼠标按键和滚轮',
+      text: '依次：左键、右键、中键各按一下，滚轮向上、向下各滚一下。有侧键的话也按一下侧键。',
+      start() { wantLock = true; state = { seen: new Set(), menu: 0 }; },
+      down(e) { state.seen.add('b' + e.button); this.check(); },
+      wheel(e) { state.seen.add(e.deltaY < 0 ? 'up' : 'dn'); this.check(); },
+      check() {
+        const need = ['b0', 'b2', 'b1', 'up', 'dn'];
+        const missing = need.filter((k) => !state.seen.has(k));
+        const names = { b0: '左键', b2: '右键', b1: '中键', up: '滚轮上', dn: '滚轮下' };
+        $('labText').textContent = missing.length ? '还差：' + missing.map((k) => names[k]).join('、') : '完成';
+        if (!missing.length) setTimeout(() => {
+          if (steps[index] !== this) return;
+          const side = state.seen.has('b3') || state.seen.has('b4');
+          finish(stepUnexpected === 0 ? 'pass' : 'fail', '五项都收到' + (side ? '，侧键也收到（页面没有被后退）' : '，未测侧键') +
+            (stepUnexpected ? '；锁定丢失 ' + stepUnexpected + ' 次' : ''));
+        }, 1200);
+      }
+    },
+    {
+      name: '收起和全屏',
+      text: () => '按 ' + keyCollapse + ' 两次（收起→展开），再按 ' + keyFull + ' 两次（全屏→退出）。每次间隔约 1 秒。已切换 ' + (state.layouts || 0) + ' / 4 次',
+      skip: () => !hasHost, skipReason: '普通浏览器里没有助手的收起和全屏',
+      start() { wantLock = true; state = { layouts: 0, fullscreen: false, keysSeen: 0 }; },
+      layout(name) {
+        state.layouts++;
+        if (name === 'fullscreen') state.fullscreen = true;
+        render();
+        if (state.layouts >= 4) setTimeout(() => {
+          if (steps[index] !== this) return;
+          const ok = stepUnexpected === 0 && state.keysSeen === 0;
+          finish(ok ? 'pass' : 'fail', '切换 ' + state.layouts + ' 次' + (state.fullscreen ? '（含全屏）' : '（没有全屏）') +
+            (stepUnexpected ? '；切换时锁定丢失 ' + stepUnexpected + ' 次' : '；锁定始终保持或未锁定') +
+            (state.keysSeen ? '；网页收到了快捷键 ' + state.keysSeen + ' 次（不应该收到）' : ''));
+        }, 1500);
+      },
+      key(e, down) { if (down && (e.key === keyCollapse || e.key === keyFull)) state.keysSeen++; }
+    },
+    {
+      name: '其他 F 键',
+      text: () => '依次按 F7、F9、F10（助手空闲时它们应该交给游戏）。已收到：' + ([...(state.seen || [])].join('、') || '无'),
+      start() { state = { seen: new Set() }; },
+      key(e, down) {
+        if (!down || !['F7', 'F9', 'F10'].includes(e.key)) return;
+        state.seen.add(e.key);
+        render();
+        if (state.seen.size === 3) finish('pass', 'F7、F9、F10 都收到了');
+      }
+    },
+    {
+      name: '中文输入',
+      text: '切换到中文输入法，在下面的输入框里打「你好」，然后按回车。',
+      start() {
+        wantLock = false;
+        if (locked()) { pageExit = true; document.exitPointerLock(); }
+        state = { compositions: 0 };
+        const input = $('labInput');
+        input.value = '';
+        input.style.display = 'block';
+        setTimeout(() => input.focus(), 50);
+      }
+    }
+  ];
+
+  function done() {
+    wantLock = false;
+    if (locked()) { pageExit = true; document.exitPointerLock(); }
+    $('labInput').style.display = 'none';
+    $('labButton').style.display = 'none';
+    $('labSkip').style.display = 'none';
+    const passed = results.filter((r) => r.result === 'pass').length;
+    const counted = results.filter((r) => r.result !== 'skip').length;
+    const gaps = frameGaps.slice(30);
+    const text = '通过 ' + passed + ' / ' + counted + ' 步（' + (hasHost ? '蔚蓝助手' : '普通浏览器') + '）；' +
+      '锁定成功 ' + stats.ok + ' 次，被拒绝 ' + stats.rejected + ' 次' + (stats.reasons.length ? '（' + stats.reasons.join('；') + '）' : '') +
+      '，意外解除 ' + stats.unexpected + ' 次，窗口失焦 ' + stats.blurs + ' 次；' +
+      '输入延迟（系统事件→网页，中位 / 95%）：鼠标移动 ' + ms(pct(delays.move, 0.5)) + ' / ' + ms(pct(delays.move, 0.95)) +
+      '，按键 ' + ms(pct(delays.key, 0.5)) + ' / ' + ms(pct(delays.key, 0.95)) +
+      '，点击 ' + ms(pct(delays.down, 0.5)) + ' / ' + ms(pct(delays.down, 0.95)) + '；' +
+      '画面帧间隔 中位 ' + ms(pct(gaps, 0.5)) + '，95% ' + ms(pct(gaps, 0.95)) + '，超过 50 ms 的 ' + gaps.filter((g) => g > 50).length + ' 次；' +
+      '网页主线程卡顿 ' + (longTasks < 0 ? '无法统计' : longTasks + ' 次共 ' + longMs.toFixed(0) + ' ms') +
+      '；页面 ' + innerWidth + '×' + innerHeight + '，像素比 ' + devicePixelRatio +
+      (hostMeasures.length ? '；' + hostMeasures.join('；') : '');
+    $('labStep').textContent = '操作自检完成';
+    $('labText').textContent = hasHost ? '结果已记录到日志，可以关闭弹窗。' : '请把这一页截图，和助手里的结果对比。';
+    $('labDetail').textContent = results.map((r, i) => (i + 1) + '. ' + r.name + '：' + ({ pass: '通过', fail: '未通过', skip: '跳过' })[r.result] + '（' + r.detail + '）').join('\n');
+    $('labStatus').textContent = '';
+    $('labSummary').textContent = text;
+    send('lab-summary', { text });
+  }
+
+  const current = () => steps[index];
+  document.addEventListener('mousemove', (e) => { sample('move', e); const s = current(); if (s && s.move) s.move(e); }, true);
+  document.addEventListener('mousedown', (e) => {
+    sample('down', e);
+    if (e.target === $('labSkip') || e.target === $('labButton') || e.target === $('labInput')) return;
+    const s = current(); if (s && s.down) s.down(e);
+    if (!hasHost && (e.button === 3 || e.button === 4)) e.preventDefault();
+  }, true);
+  document.addEventListener('mouseup', (e) => { if (!hasHost && (e.button === 3 || e.button === 4)) e.preventDefault(); }, true);
+  document.addEventListener('wheel', (e) => { const s = current(); if (s && s.wheel) s.wheel(e); }, { capture: true, passive: true });
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+  document.addEventListener('keydown', (e) => {
+    if (e.target === $('labInput')) {
+      if (e.key === 'Enter' && !e.isComposing) {
+        const value = $('labInput').value;
+        const s = current();
+        if (s && s.name === '中文输入') finish(value.includes('你好') ? 'pass' : 'fail', '输入框内容「' + value + '」，输入法组字 ' + state.compositions + ' 次');
+      }
+      return;
+    }
+    sample('key', e);
+    if (e.key === 'Escape') lastEsc = performance.now();
+    // Like the SDK: the browser must not act on F keys, Tab or Alt combinations.
+    if (/^F([1-9]|10)$/.test(e.key) || e.key === 'Tab' || e.key === 'Alt' || e.altKey) e.preventDefault();
+    const s = current();
+    if (!s) return;
+    if (e.key === 'Alt' && !e.repeat && s.altDown) s.altDown();
+    if (s.key) s.key(e, true);
+  }, true);
+  document.addEventListener('keyup', (e) => {
+    if (e.target === $('labInput')) return;
+    const s = current();
+    if (!s) return;
+    if (e.key === 'Alt' && s.altUp) s.altUp();
+    if (s.key) s.key(e, false);
+  }, true);
+  $('labInput').addEventListener('compositionend', () => { state.compositions = (state.compositions || 0) + 1; });
+  $('labButton').addEventListener('click', () => { const s = current(); if (s && s.button) s.button(); });
+  document.addEventListener('pointerlockchange', () => { const s = current(); if (s && s.lockChange) s.lockChange(); });
+  if (webview) webview.addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || typeof m !== 'object') return;
+    if (m.type === 'lab-layout') { const s = current(); if (s && s.layout) s.layout(m.layout); }
+    else if (m.type === 'lab-host-measure') { hostMeasures.push(m.text); note('助手测量：' + m.text); }
+  });
+  send('lab-ready', {});
+  next();
 })();
 </script>
 <script>

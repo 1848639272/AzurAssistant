@@ -34,6 +34,7 @@ public sealed partial class CloudGameHost
             case "hello":
                 lock (_gate) _awaitingHello = false;
                 SendRulesAndBuffer();
+                SendMouseFix();
                 break;
             case "state":
                 bool stale;
@@ -55,6 +56,9 @@ public sealed partial class CloudGameHost
             case "capture-fallback":
                 _log($"截图：网页后台线程读取画面不可用（{Str(message, "reason")}），已改回网页主线程读取（旧方式，每帧会让网页卡 20–50 毫秒）");
                 break;
+            case "mousefix-stats": OnMouseFixStats(message); break;
+            case "vlock-request": OnVirtualLockRequest(message); break;
+            case "vlock-release": OnVirtualLockReleased(); break;
         }
     }
 
@@ -98,11 +102,14 @@ public sealed partial class CloudGameHost
             case "error":
                 _log($"指针锁定：被浏览器拒绝（pointerlockerror，网页焦点={pageFocus}，当前元素 {Str(m, "active")}，" +
                     $"距上次鼠标按下 {Number(m, "sinceDown") / 1000:0.0} 秒）{Context()}");
+                _ = AssistPointerLockAsync(Number(m, "sinceDown"), Str(m, "last"));
                 break;
             case "rejected":
                 _log($"指针锁定：请求被拒绝，原因：{Str(m, "text")}（网页焦点={pageFocus}）{Context()}");
+                _ = AssistPointerLockAsync(Number(m, "sinceDown"), Str(m, "last"));
                 break;
         }
+        if (changedTo == true) _assistAttempts = 0;
         if (changedTo is { } value) PointerLockChanged?.Invoke(value);
     }
 
@@ -258,5 +265,7 @@ public sealed partial class CloudGameHost
             _lastVisibility = visibility;
         }
         SetStatus(new CloudPageStatus(stage, description, game, url, visibility, focused, Num(m, "innerWidth"), Num(m, "innerHeight"), Num(m, "dpr"), raf));
+        if (Num(m, "dpr") > 0 && _appliedScale <= 0) _pageDpr = Num(m, "dpr");
+        if (stage == CloudPageStage.Streaming && !_sensitivityApplied) { _sensitivityApplied = true; _ = ApplyMouseSensitivityAsync("进入游戏画面"); }
     }
 }

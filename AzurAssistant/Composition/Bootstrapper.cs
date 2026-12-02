@@ -116,9 +116,12 @@ public static class Bootstrapper
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidDataException or NullReferenceException)
         { log.Write($"更新配置读取失败：{ex.Message}"); window.ViewModel.SetUpdateStatus(false, "更新配置读取失败，请重新安装完整包。"); }
         var pendingHotkeyErrors = new List<string>();
+        var reportedHotkeyErrors = new HashSet<string>();
         void ReportHotkeyFailure(string message)
         {
             log.Write(message);
+            // Cloud mode registers the keys at every task start; report each failure once.
+            if (cloud is not null && !reportedHotkeyErrors.Add(message)) return;
             if (!window.IsLoaded) { pendingHotkeyErrors.Add(message); return; }
             // Registration can run during keyboard focus routing; show diagnostics after that route settles.
             window.Dispatcher.BeginInvoke(() => window.ShowHotkeyFailure(message));
@@ -129,8 +132,19 @@ public static class Bootstrapper
             hotkeys = new TaskHotkeys(new System.Windows.Interop.WindowInteropHelper(window).Handle,
                 automation.Settings.PauseHotkey, automation.Settings.StopHotkey,
                 window.TogglePauseFromHotkeyAsync, window.ViewModel.StopTaskAsync, ReportHotkeyFailure);
+            SyncHotkeys(afterCapture: false);
         };
-        window.HotkeyCaptureChanged += suspended => hotkeys?.SetSuspended(suspended);
+        // Cloud mode holds the pause / stop keys only while a task runs, so the game receives them otherwise.
+        void SyncHotkeys(bool afterCapture)
+        {
+            if (hotkeys is null) return;
+            var suspend = window.IsCapturingHotkey || window.CloudTaskHotkeysIdle;
+            // A rebind registers the keys even while suspended.
+            if (afterCapture && suspend) hotkeys.SetSuspended(false);
+            hotkeys.SetSuspended(suspend);
+        }
+        window.HotkeyCaptureChanged += capturing => SyncHotkeys(afterCapture: !capturing);
+        window.CloudTaskHotkeysChanged += () => SyncHotkeys(afterCapture: false);
         window.Loaded += (_, _) =>
         {
             if (pendingHotkeyErrors.Count == 0) return;

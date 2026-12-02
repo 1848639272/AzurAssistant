@@ -93,6 +93,13 @@ public sealed record AssistantSettings
     public bool CloudLock1080p { get; init; } = true;
     public bool CloudGameMuted { get; init; }
     public int CloudPanelWidth { get; init; } = 640;
+    public bool CloudSidebarCollapsed { get; init; }
+    public string CloudCollapseHotkey { get; init; } = "F8";
+    public string CloudFullscreenHotkey { get; init; } = "F11";
+    /// <summary>Turn the camera from raw mouse input instead of the browser's locked movement.</summary>
+    public bool CloudRawMouseFix { get; init; } = true;
+    /// <summary>1 (or 0 = unset) turns as fast as Edge.</summary>
+    public double CloudMouseSensitivity { get; init; }
     /// <summary>启动游戏 refuses below this many free minutes without a pass card; 0 = no check.</summary>
     public int CloudMinFreeMinutes { get; init; } = 30;
 

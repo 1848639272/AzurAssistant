@@ -49,6 +49,63 @@ public sealed partial class MainViewModel
     internal void SaveCloudPanelWidth(int width) { if (width > 0 && width != Settings.CloudPanelWidth) SaveSettings(Settings with { CloudPanelWidth = width }); }
     internal bool IsAnyTaskRunning => IsBusy;
 
+    internal bool CloudSidebarCollapsedSetting => Settings.CloudSidebarCollapsed;
+    internal void SaveCloudSidebarCollapsed(bool collapsed) { if (collapsed != Settings.CloudSidebarCollapsed) SaveSettings(Settings with { CloudSidebarCollapsed = collapsed }); }
+
+    public string CloudCollapseHotkeyText => Settings.CloudCollapseHotkey;
+    public string CloudFullscreenHotkeyText => Settings.CloudFullscreenHotkey;
+    private string? _cloudHotkeyError;
+    public string? CloudHotkeyError { get => _cloudHotkeyError; private set { _cloudHotkeyError = value; Notify(nameof(CloudHotkeyError)); Notify(nameof(HasCloudHotkeyError)); } }
+    public bool HasCloudHotkeyError => !string.IsNullOrEmpty(_cloudHotkeyError);
+    internal event Action? CloudHotkeysChanged;
+
+    /// <summary>The cloud shortcuts in effect; invalid or conflicting saved values fall back to F8 / F11.</summary>
+    internal CloudGame.CloudHotkeySet CloudHotkeys =>
+        CloudGame.CloudHotkeySet.TryParse(Settings.CloudCollapseHotkey, Settings.CloudFullscreenHotkey,
+            Settings.PauseHotkey, Settings.StopHotkey, out var set, out _) ? set : CloudGame.CloudHotkeySet.Default;
+
+    /// <summary>Saves one cloud shortcut ("collapse" or "fullscreen") after checking it against the others.</summary>
+    internal bool RecordCloudHotkey(string target, string value)
+    {
+        var c = target == "collapse" ? value : Settings.CloudCollapseHotkey;
+        var f = target == "fullscreen" ? value : Settings.CloudFullscreenHotkey;
+        if (!CloudGame.CloudHotkeySet.TryParse(c, f, Settings.PauseHotkey, Settings.StopHotkey, out var set, out var error))
+        { CloudHotkeyError = error; return false; }
+        CloudHotkeyError = null;
+        if (SaveSettings(Settings with { CloudCollapseHotkey = set.Collapse.Text, CloudFullscreenHotkey = set.Fullscreen.Text }))
+        {
+            Notify(nameof(CloudCollapseHotkeyText));
+            Notify(nameof(CloudFullscreenHotkeyText));
+            CloudHotkeysChanged?.Invoke();
+        }
+        return true;
+    }
+
+
+    internal void ShowCloudHotkeyError(string? error) => CloudHotkeyError = error;
+
+    internal event Action? CloudTurningChanged;
+
+    public bool CloudRawMouseFix
+    {
+        get => Settings.CloudRawMouseFix;
+        set { if (value != Settings.CloudRawMouseFix && SaveSettings(Settings with { CloudRawMouseFix = value })) CloudTurningChanged?.Invoke(); }
+    }
+
+    /// <summary>Speed factor on the slider (0.1–3).</summary>
+    public double CloudMouseFactor
+    {
+        get => Settings.CloudMouseSensitivity > 0 ? Settings.CloudMouseSensitivity : 1;
+        set
+        {
+            var v = Math.Round(Math.Clamp(value, 0.1, 3), 2);
+            if (Math.Abs(v - CloudMouseFactor) < 0.001) return;
+            if (SaveSettings(Settings with { CloudMouseSensitivity = v })) { Notify(nameof(CloudMouseFactorText)); CloudTurningChanged?.Invoke(); }
+        }
+    }
+
+    public string CloudMouseFactorText => $"×{CloudMouseFactor:0.00}";
+
     public int CloudMinFreeMinutes
     {
         get => Math.Max(0, Settings.CloudMinFreeMinutes);

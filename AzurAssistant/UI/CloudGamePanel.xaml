@@ -3,15 +3,30 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:AzurAssistant.UI"
              xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf">
+ <UserControl.Resources>
+  <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets" />
+   <Setter Property="FontSize" Value="14" />
+   <Setter Property="Padding" Value="8,5" />
+   <Setter Property="Margin" Value="0,0,6,0" />
+  </Style>
+ </UserControl.Resources>
  <Grid x:Name="Root" Background="{DynamicResource SidebarBackground}">
   <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
   <DockPanel x:Name="Toolbar" Margin="12,10,12,8">
+   <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,10,0">
+    <Button x:Name="CollapseButton" Style="{StaticResource IconButton}" Content="&#xE76B;" Click="OnCollapse" ToolTip="收起侧栏（F8）"
+            AutomationProperties.Name="收起或展开侧栏" />
+    <Button x:Name="FullscreenButton" Style="{StaticResource IconButton}" Content="&#xE740;" Click="OnFullscreen" ToolTip="全屏（F11）"
+            AutomationProperties.Name="全屏" />
+   </StackPanel>
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
     <Button x:Name="LogsButton" Content="日志" Click="OnOpenLogs" Padding="10,5" Margin="0,0,6,0" ToolTip="打开这次运行写日志的文件夹" />
     <Button x:Name="ReloadButton" Content="刷新" Click="OnReload" Padding="10,5" Margin="0,0,6,0" ToolTip="刷新云游戏页面（会断开正在进行的云游戏）" />
     <ToggleButton x:Name="MuteButton" Content="静音" Click="OnMute" Padding="10,5" Margin="0,0,6,0" ToolTip="静音云游戏声音" />
     <Button x:Name="DiagnosticButton" Content="识别诊断" Click="OnDiagnostic" Padding="10,5" Margin="0,0,6,0" ToolTip="保存当前画面和全部模板得分，用于评估画质对识别的影响" />
     <Button x:Name="PageSnapshotButton" Content="网页快照" Click="OnPageSnapshot" Padding="10,5" Margin="0,0,6,0" ToolTip="保存网页上所有可见按钮、弹窗的文字和位置，以及整页截图（日志文件夹 cloud 里的 page-snapshot 文件），用于排查「启动游戏」「关闭游戏」。只读，不点击" />
+    <Button x:Name="PlayLabButton" Content="操作自检" Click="OnPlayLab" Padding="10,5" Margin="0,0,6,0" ToolTip="打开离线操作实验页，按提示用真鼠标、键盘检查转视角、Alt、按键、全屏和中文输入（不消耗云游戏时长）" />
     <Button x:Name="SelfTestButton" Content="运行自检" Click="OnSelfTest" Padding="10,5" ToolTip="打开离线自检页，检查截图、点击、按键和遮挡时的表现（不消耗云游戏时长）" />
    </StackPanel>
    <TextBlock Text="云游戏" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />

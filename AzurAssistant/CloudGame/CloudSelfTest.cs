@@ -6,8 +6,8 @@ using AzurAssistant.Contracts;
 
 namespace AzurAssistant.CloudGame;
 
-/// <summary>Window hook for the self-test: whether the task shield is up.</summary>
-internal sealed record CloudSelfTestLayout(Func<bool> IsShieldBlocking);
+/// <summary>Window hooks for the display-state checks: switch the layout, and whether the task shield is up.</summary>
+internal sealed record CloudSelfTestLayout(Func<string, Task> SetLayoutAsync, Func<bool> IsShieldBlocking, Func<string> CurrentLayout);
 
 /// <summary>Offline check of the whole cloud pipeline on assets/cloud/selftest.html; never touches the cloud game.</summary>
 internal sealed partial class CloudSelfTest(CloudGameHost host, Action<string> log, Func<bool> isWindowCovered, Action<string?> prompt,
@@ -52,7 +52,11 @@ internal sealed partial class CloudSelfTest(CloudGameHost host, Action<string> l
             results.Add(await MovementAsync(token));
             results.Add(_blurCount == 0 && host.Status.PageFocused ? "焦点仿真 PASS" : $"焦点仿真 FAIL（失焦 {_blurCount} 次，页面焦点={host.Status.PageFocused}）");
             if (layout is not null)
+            {
                 results.Add(layout.IsShieldBlocking() ? "任务遮罩 PASS（自检期间已盖住画面）" : "任务遮罩 FAIL（自检期间没有出现）");
+                results.Add(await ScaleGuardAsync(source, input, token));
+                results.Add(await LayoutClicksAsync(source, input, token));
+            }
             results.Add(await DragAsync(source, input, token));
             results.Add(await StreamSwitchAsync(token));
             results.Add(await CoveredAsync(source, token));

@@ -69,9 +69,10 @@ public partial class MainWindow
         AppDomain.CurrentDomain.UnhandledException += (_, e) => LogCloud($"程序出现未处理的错误，即将关闭：{e.ExceptionObject}");
         Dispatcher.UnhandledException += (_, e) => LogCloud($"界面线程出现未处理的错误：{e.Exception}");
         CloudGamePanel.Attach(host, ViewModel.CloudLock1080p, ViewModel.CloudGameMutedSetting, ViewModel.SaveCloudMuted,
-            RunCloudDiagnosticAsync, RunCloudSelfTestAsync);
+            RunCloudDiagnosticAsync, RunCloudSelfTestAsync, RunCloudPlayLabAsync);
         ViewModel.CloudLock1080pChanged += value => _ = host.SetLock1080pAsync(value);
         InitializeCloudShield();
+        InitializeCloudLayout();
         InitializeCloudInput(host, preview);
         Loaded += (_, _) => RunRequestedCloudSelfTest();
     }
@@ -186,7 +187,8 @@ public partial class MainWindow
     {
         await ViewModel.StopAsync();
         var test = new CloudSelfTest(_cloud!, _cloudLog!, IsCloudPanelCovered, text => Dispatcher.Invoke(() => CloudGamePanel.ShowPrompt(text)),
-            new CloudSelfTestLayout(() => Dispatcher.Invoke(() => IsCloudShieldBlocking)));
+            new CloudSelfTestLayout(SetCloudLayoutForTestAsync, () => Dispatcher.Invoke(() => IsCloudShieldBlocking),
+                () => Dispatcher.Invoke(() => CloudLayoutName)));
         _cloudSelfTestRunning = true;
         try { return await test.RunAsync(CancellationToken.None); }
         finally { _cloudSelfTestRunning = false; }
@@ -217,6 +219,40 @@ public partial class MainWindow
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         Close();
     }
+
+    /// <summary>Switches to "normal", "collapsed" or "fullscreen" for the self-test and waits for the layout to settle.</summary>
+    private async Task SetCloudLayoutForTestAsync(string layout)
+    {
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (layout == "fullscreen") SetCloudFullscreen(true);
+            else
+            {
+                SetCloudFullscreen(false);
+                if ((layout == "collapsed") != _cloudCollapsed) SetCloudCollapsed(layout == "collapsed", save: false);
+            }
+        });
+        await Task.Delay(300);
+    }
+
+    private async Task RunCloudPlayLabAsync()
+    {
+        if (_cloud is null || _cloudLog is null) return;
+        if (ViewModel.IsAnyTaskRunning) { ShowCloudMessage("请先停止正在运行的任务，再运行操作自检。"); return; }
+        if (_cloud.IsStreaming && MessageBox.Show(this, "操作自检会离开云游戏页面，正在进行的云游戏会断开。确定继续吗？", "操作自检",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        await ViewModel.StopAsync();
+        var lab = new CloudPlayLab(_cloud, _cloudLog, _rawMouse, () => VisualTreeHelperDpi(),
+            () => BlockedKeyMenuCount, () => ViewModel.CloudHotkeys);
+        void Layout(string name) => lab.NotifyLayout(name);
+        CloudLayoutChanged += Layout;
+        string summary;
+        try { summary = await lab.RunAsync(CancellationToken.None); }
+        finally { CloudLayoutChanged -= Layout; }
+        MessageBox.Show(this, summary, "云游戏操作自检结果", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private double VisualTreeHelperDpi() => System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;
 
     /// <summary>True when another program's window lies over the centre of the game panel (the shield is ours).</summary>
     private bool IsCloudPanelCovered()

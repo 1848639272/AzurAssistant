@@ -10,7 +10,7 @@ namespace AzurAssistant.UI;
 
 /// <summary>
 /// Cloud mode input: a shield while a task runs, and no home-page preview during manual play (each capture stalls the
-/// page).
+/// page). Manual play in the panel: MainWindow.CloudPlay.cs.
 /// </summary>
 public partial class MainWindow
 {
@@ -22,11 +22,15 @@ public partial class MainWindow
     private bool _previewPausedForPlay;
     private DateTime _lastRefocusLog;
 
+    /// <summary>Nothing runs, so the global pause / stop keys are released for the game.</summary>
+    internal bool CloudTaskHotkeysIdle => _cloud is not null && !_cloudBusy;
+    internal event Action? CloudTaskHotkeysChanged;
     internal bool IsCloudShieldBlocking => _shield?.IsBlocking == true;
 
     private void InitializeCloudInput(CloudGameHost host, CapturePreviewService? preview)
     {
         _cloudPreview = preview;
+        InitializeCloudPlay(host);
         host.ControlModeChanged += _ => UpdateCloudBusy();
         _cloudInputTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Normal, (_, _) => CloudInputTick(), Dispatcher);
         _cloudInputTimer.Start();
@@ -37,6 +41,7 @@ public partial class MainWindow
     {
         if (_cloud is null || _closing) return;
         UpdateCloudBusy();
+        RefreshCloudCursorClip();
         if (_cloudBusy)
         {
             if (!_cloud.AutomationMode) _ = SafeAutomationAsync(true);
@@ -84,7 +89,9 @@ public partial class MainWindow
                 LogCloud("任务已结束，已撤掉屏蔽，可以继续手动游玩");
             }
         }
+        if (busy == _cloudBusy) return;
         _cloudBusy = busy;
+        CloudTaskHotkeysChanged?.Invoke();
     }
 
     /// <summary>Keeps keys away from the game while a task runs; the task's own input goes through CDP and is unaffected.</summary>

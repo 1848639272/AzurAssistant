@@ -126,7 +126,7 @@ public sealed partial class CloudGameHost
         var emulatedBefore = EmulationWanted;
         var previous = ControlMode;
         ControlMode = mode;
-        if (mode == CloudControlMode.Automation) _automationLockNoted = false;
+        if (mode == CloudControlMode.Automation) { _automationLockNoted = false; ExitVirtualLock(); }
         _log(mode switch
         {
             CloudControlMode.Automation => "自动模式：开始（任务或自检正在操作游戏，已暂时屏蔽手动操作）",
@@ -160,6 +160,8 @@ public sealed partial class CloudGameHost
     });
 
     private long _stateReports;
+
+    internal bool IsPlayLabActive { get; set; }
 
     /// <summary>Browser-side warnings (interventions, violations) that mention pointer lock go to the log.</summary>
     private async Task ListenToBrowserWarningsAsync()

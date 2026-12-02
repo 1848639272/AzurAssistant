@@ -181,6 +181,7 @@ public sealed partial class CloudGameHost : IDisposable
             _core.SetVirtualHostNameToFolderMapping(CloudGameOptions.SelfTestHost, CloudGameOptions.AssetDirectory,
                 CoreWebView2HostResourceAccessKind.Deny);
             await _core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(Path.Combine(CloudGameOptions.AssetDirectory, "bridge.js")));
+            await _core.AddScriptToExecuteOnDocumentCreatedAsync(File.ReadAllText(Path.Combine(CloudGameOptions.AssetDirectory, "mousefix.js")));
             InitializePageFeatures();
             InitializeKeepAlive();
             _core.WebMessageReceived += OnWebMessage;
@@ -239,7 +240,9 @@ public sealed partial class CloudGameHost : IDisposable
             _hostNavigation = false;
             _awaitingHello = true;
             _cleanNotInGameSince = null;
+            _sensitivityApplied = false;
         }
+        OnVirtualLockReleased();
         if (endedStream) RaiseFatal($"云游戏页面发生跳转或刷新，串流已结束（{e.Uri}）");
     }
 

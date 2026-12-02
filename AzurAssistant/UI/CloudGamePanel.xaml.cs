@@ -16,9 +16,18 @@ public partial class CloudGamePanel : UserControl
     private Action<bool>? _saveMuted;
     private Func<Task>? _runDiagnostic;
     private Func<Task>? _runSelfTest;
+    private Func<Task>? _runPlayLab;
     private Window? _window;
     private bool _busy;
     private bool _errorShown;
+    private bool _fullscreen;
+
+    /// <summary>Toolbar icons; the main window owns the layout.</summary>
+    internal Action? CollapseRequested { get; set; }
+    internal Action? FullscreenRequested { get; set; }
+    /// <summary>The red banner text, or null when it goes away; full screen shows it elsewhere.</summary>
+    internal event Action<string?>? ErrorBannerChanged;
+    internal string? CurrentError => _errorShown ? BannerText.Text : null;
 
     public CloudGamePanel()
     {
@@ -30,12 +39,14 @@ public partial class CloudGamePanel : UserControl
 
     private static Brush Freeze(Brush brush) { brush.Freeze(); return brush; }
 
-    internal void Attach(CloudGameHost host, bool lock1080p, bool muted, Action<bool> saveMuted, Func<Task> runDiagnostic, Func<Task> runSelfTest)
+    internal void Attach(CloudGameHost host, bool lock1080p, bool muted, Action<bool> saveMuted, Func<Task> runDiagnostic, Func<Task> runSelfTest,
+        Func<Task> runPlayLab)
     {
         _host = host;
         _saveMuted = saveMuted;
         _runDiagnostic = runDiagnostic;
         _runSelfTest = runSelfTest;
+        _runPlayLab = runPlayLab;
         MuteButton.IsChecked = muted;
         host.FatalRaised += reason => Dispatcher.BeginInvoke(() =>
         {
@@ -82,7 +93,25 @@ public partial class CloudGamePanel : UserControl
         var visibility = s.Visibility == "hidden" ? " · 网页不可见！" : "";
         var pointer = _host.AutomationMode ? " · 自动任务运行中（手动操作已屏蔽）"
             : _host.PointerLocked ? " · 鼠标已锁定（按 Esc 显示鼠标）" : "";
-        StatusText.Text = $"状态：{s.Description}{game}{lockText} · 截图：{_host.CaptureMethod}{visibility}{pointer} · {_build}";
+        StatusText.Text = $"状态：{s.Description}{game}{lockText} · 截图：{_host.CaptureMethod}{visibility}{pointer} · 转视角 ×{_host.MouseSensitivity:0.##}（{_host.MouseSensitivitySource}） · {_build}";
+    }
+
+    /// <summary>Updates the toolbar icons and switches the full-screen presentation (no toolbar, banner or status line).</summary>
+    internal void SetLayoutState(bool collapsed, bool fullscreen, string collapseKey, string fullscreenKey)
+    {
+        CollapseButton.Content = collapsed ? "" : "";
+        CollapseButton.ToolTip = collapsed ? $"展开侧栏（{collapseKey}）" : $"收起侧栏（{collapseKey}）";
+        FullscreenButton.Content = fullscreen ? "" : "";
+        FullscreenButton.ToolTip = fullscreen ? $"退出全屏（{fullscreenKey}）" : $"全屏（{fullscreenKey}）";
+        if (_fullscreen == fullscreen) return;
+        _fullscreen = fullscreen;
+        var shown = fullscreen ? Visibility.Collapsed : Visibility.Visible;
+        Toolbar.Visibility = shown;
+        StatusArea.Visibility = shown;
+        Banner.Visibility = fullscreen || BannerText.Text.Length == 0 || !_bannerOpen ? Visibility.Collapsed : Visibility.Visible;
+        ViewFrame.Margin = fullscreen ? new Thickness(0) : new Thickness(12, 0, 12, 0);
+        if (fullscreen) Root.Background = Brushes.Black;
+        else Root.SetResourceReference(Panel.BackgroundProperty, "SidebarBackground");
     }
 
     private string _build = "";
@@ -107,12 +136,16 @@ public partial class CloudGamePanel : UserControl
         { ShowBanner("无法打开日志文件夹：" + ex.Message, error: false); }
     }
 
+    private bool _bannerOpen;
+
     internal void ShowBanner(string text, bool error)
     {
         BannerText.Text = text;
         Banner.Background = error ? ErrorBrush : PromptBrush;
-        Banner.Visibility = Visibility.Visible;
+        _bannerOpen = true;
+        Banner.Visibility = _fullscreen ? Visibility.Collapsed : Visibility.Visible;
         _errorShown = error;
+        if (error) ErrorBannerChanged?.Invoke(text);
     }
 
     internal void ShowPrompt(string? text)
@@ -124,8 +157,15 @@ public partial class CloudGamePanel : UserControl
     private void HideBanner()
     {
         Banner.Visibility = Visibility.Collapsed;
+        _bannerOpen = false;
+        var wasError = _errorShown;
         _errorShown = false;
+        if (wasError) ErrorBannerChanged?.Invoke(null);
     }
+
+    private void OnCollapse(object sender, RoutedEventArgs e) => CollapseRequested?.Invoke();
+    private void OnFullscreen(object sender, RoutedEventArgs e) => FullscreenRequested?.Invoke();
+    private async void OnPlayLab(object sender, RoutedEventArgs e) => await RunExclusiveAsync(_runPlayLab);
 
     /// <summary>The game picture in physical screen pixels, or null when it is not laid out.</summary>
     internal CloudNative.Rect? ViewScreenRect()
@@ -168,12 +208,12 @@ public partial class CloudGamePanel : UserControl
     {
         if (_busy || action is null) return;
         _busy = true;
-        DiagnosticButton.IsEnabled = SelfTestButton.IsEnabled = ReloadButton.IsEnabled = false;
+        DiagnosticButton.IsEnabled = SelfTestButton.IsEnabled = ReloadButton.IsEnabled = PlayLabButton.IsEnabled = false;
         try { await action(); }
         finally
         {
             _busy = false;
-            DiagnosticButton.IsEnabled = SelfTestButton.IsEnabled = ReloadButton.IsEnabled = true;
+            DiagnosticButton.IsEnabled = SelfTestButton.IsEnabled = ReloadButton.IsEnabled = PlayLabButton.IsEnabled = true;
         }
     }
 

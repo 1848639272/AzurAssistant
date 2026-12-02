@@ -6,7 +6,7 @@ using AzurAssistant.Contracts;
 
 namespace AzurAssistant.CloudGame;
 
-/// <summary>Input checks: click, keys, movement.</summary>
+/// <summary>Input checks: click, keys, movement, scale guard, layout clicks.</summary>
 internal sealed partial class CloudSelfTest
 {
     private async Task<string> ClickAsync(CloudFrameSource source, CloudGameInput input, CancellationToken token)
@@ -65,6 +65,57 @@ internal sealed partial class CloudSelfTest
             values.Add(move.GetProperty("mx").GetDouble().ToString("0.#", CultureInfo.InvariantCulture));
         }
         return $"movementX 实测 [{string.Join(",", values)}]（每步移动 20，仅供参考）";
+    }
+
+    /// <summary>An observation from before a size change must not be clicked: input has to wait and observe again.</summary>
+    private async Task<string> ScaleGuardAsync(CloudFrameSource source, CloudGameInput input, CancellationToken token)
+    {
+        var original = layout!.CurrentLayout();
+        var frame = await source.ReadAsync(token);
+        await layout.SetLayoutAsync(original == "collapsed" ? "normal" : "collapsed");
+        string result;
+        try
+        {
+            await input.ClickAsync(frame, new ClientPoint(960, 540), token);
+            result = "缩放变化保护 FAIL（窗口布局变化后仍用旧画面点击了）";
+        }
+        catch (InputUnavailableException) { result = "缩放变化保护 PASS（布局变化后旧画面被拒绝，等待重新观察）"; }
+        await layout.SetLayoutAsync(original);
+        await WaitUntilAsync(() => !host.IsScaleSettling, TimeSpan.FromSeconds(5), "等待画面缩放稳定", token);
+        return result;
+    }
+
+    /// <summary>Click accuracy in each display state (normal, collapsed, full screen).</summary>
+    private async Task<string> LayoutClicksAsync(CloudFrameSource source, CloudGameInput input, CancellationToken token)
+    {
+        var parts = new List<string>();
+        var ok = true;
+        var original = layout!.CurrentLayout();
+        try
+        {
+            foreach (var (name, label) in new[] { ("collapsed", "收起"), ("fullscreen", "全屏"), ("normal", "普通") })
+            {
+                await layout!.SetLayoutAsync(name);
+                await WaitUntilAsync(() => !host.IsScaleSettling, TimeSpan.FromSeconds(5), "等待画面缩放稳定", token);
+                var tolerance = Math.Max(1.5, 1 / host.InputScale + 0.5);
+                var worst = 0.0;
+                foreach (var (x, y) in new[] { (120, 120), (960, 540), (1800, 960) })
+                {
+                    var frame = await source.ReadAsync(token);
+                    Drain();
+                    await input.ClickAsync(frame, new ClientPoint(x, y), token);
+                    if (await NextEventAsync("down", TimeSpan.FromSeconds(2), token) is not { } down) { worst = double.PositiveInfinity; continue; }
+                    worst = Math.Max(worst, Math.Max(Math.Abs(down.GetProperty("x").GetDouble() - (x + 0.5)), Math.Abs(down.GetProperty("y").GetDouble() - (y + 0.5))));
+                }
+                if (worst > tolerance) ok = false;
+                parts.Add(double.IsInfinity(worst) ? $"{label}未收到点击" : $"{label}误差 {worst:0.#}px（缩放 {host.InputScale:0.###}）");
+            }
+        }
+        finally
+        {
+            try { await layout!.SetLayoutAsync(original); } catch (InvalidOperationException) { }
+        }
+        return $"显示切换后点击 {(ok ? "PASS" : "FAIL")}（{string.Join("，", parts)}）";
     }
 
     private static int Counter(FrameSnapshot frame)
