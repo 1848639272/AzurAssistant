@@ -1,10 +1,12 @@
 <!doctype html>
 <!--
-  Developer check (not shipped, not part of the installer). Loads the real assets/cloud/mousefix.js with a stand-in for the WebView2 host interface and checks, without the assistant or the cloud game:
+  Developer check (not shipped, not part of the installer). Loads the real assets/cloud/mousefix.js and
+  overlay.js with a stand-in for the WebView2 host interface and checks, without the assistant or the cloud game:
   1. camera turns: window.__azurAssistMove delivers exactly the requested movement to the game input element, in events
      of at most ±127, without buttons or modifiers, and an SDK-like accumulator (as in Welink SDK 5.17.0) gets the sum;
   2. the key watchdog: a held key that is not renewed is released by the page (keyup with the right keyCode, and a
-     report to the host); a key released by the host in time is not.
+     report to the host); a key released by the host in time is not;
+  3. the overlay notice line: shown above a page element with the highest z-index, report says it is on top.
   Serve the repository root over http (file:// cannot load the scripts) and open /tools/NavBench/nav-bench.html.
 -->
 <html lang="zh-CN">
@@ -15,6 +17,7 @@
   body { margin: 0; font: 14px/1.5 "Microsoft YaHei UI", "Segoe UI", sans-serif; background: #111; color: #eee; }
   #stage { position: relative; width: 960px; height: 540px; }
   #WelinkGameVideo { position: absolute; inset: 0; width: 960px; height: 540px; background: #234; }
+  #cover { position: absolute; left: 100px; top: 40px; width: 760px; height: 160px; background: rgba(255,0,0,.15); z-index: 2147483647; }
   #out { padding: 12px 16px; white-space: pre-wrap; }
 </style>
 <script>
@@ -29,9 +32,10 @@
   window.__send = (data) => window.__listeners.forEach(fn => fn({ data }));
 </script>
 <script src="../../AzurAssistant/assets/cloud/mousefix.js"></script>
+<script src="../../AzurAssistant/assets/cloud/overlay.js"></script>
 </head>
 <body>
-<div id="stage"><canvas id="WelinkGameVideo" width="1920" height="1080"></canvas></div>
+<div id="stage"><canvas id="WelinkGameVideo" width="1920" height="1080"></canvas><div id="cover"></div></div>
 <div id="out">运行中…</div>
 <script>
 (async () => {
@@ -81,6 +85,17 @@
   window.__send({ type: 'assist-release' });
   await sleep(400);
   check('助手松开后看门狗不再动作', ups.length === 0, `松开 ${ups.length} 次`);
+
+  // 3. Notice line above an element with the highest z-index.
+  window.__posted.length = 0;
+  window.__send({ type: 'overlay', gameIds: ['WelinkGameVideo'], notice: { text: '已记录第 5 个点（1255.6, 709.2，朝向 284°）', color: '#2E9E5B', ms: 1500, id: 42 } });
+  await sleep(300);
+  const state = window.__posted.find(m => m.type === 'notice-state');
+  check('提示行显示在最上面', !!state && state.onTop, JSON.stringify(state));
+  await sleep(1500);
+  const hidden = [...document.documentElement.children].some(el => el.hasAttribute && el.hasAttribute('data-azur-overlay')
+    && getComputedStyle(el).visibility === 'hidden');
+  check('提示到时消失', hidden);
 
   out.textContent = results.join('\n');
   window.__results = results;
