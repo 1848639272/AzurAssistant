@@ -81,7 +81,6 @@ public sealed partial class MainViewModel
         return true;
     }
 
-
     internal void ShowCloudHotkeyError(string? error) => CloudHotkeyError = error;
 
     internal event Action? CloudTurningChanged;

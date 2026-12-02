@@ -130,7 +130,6 @@
     }));
   });
 
-
   setInterval(() => {
     if (!browserCount && !fixedCount) return;
     post({ type: 'mousefix-stats', browserSum, browserCount, fixedSum, fixedCount, dpr: window.devicePixelRatio, enabled, virtual });
