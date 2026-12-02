@@ -1,0 +1,233 @@
+using System.Diagnostics;
+using AzurAssistant.Contracts;
+
+namespace AzurAssistant.CloudGame;
+
+/// <summary>Keyboard and mouse inside the embedded browser through CDP Input.* events. It never moves the system cursor
+/// or needs the foreground. Frame age and viewport checks match the local backend.</summary>
+internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, IGameWindowFocus
+{
+    private static TimeSpan Now => TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
+    private static readonly TimeSpan PressDuration = TimeSpan.FromMilliseconds(60);
+    private readonly object _gate = new();
+    private bool _leftHeld;
+    private (double X, double Y) _leftAt;
+    private readonly HashSet<GameKey> _heldKeys = [];
+
+    // IGameWindowFocus: the browser needs no foreground
+
+    public uint? LastInputTick => null;
+    public bool IsOtherProcessForeground => false;
+    public bool IsTargetForeground => host.IsReadyForInput;
+    public bool HasInputFocus(nint handle, int processId) => handle == host.SurfaceHandle && processId == Environment.ProcessId && host.IsReadyForInput;
+    /// <summary>A changed game element or stream size invalidates the observation, so callers observe again. A panel
+    /// resize in progress counts as moved until the new scale is in place.</summary>
+    public bool HasMovedSince(FrameSnapshot frame) => frame.WindowHandle == host.SurfaceHandle
+        && (frame.ViewportVersion != host.ViewportVersion || host.IsScaleSettling);
+    public string DescribeForeground() => $"云游戏模式：键鼠在内置浏览器内部发送，不需要前台。页面状态：{host.Status.Description}。";
+
+    public async Task PrepareForObservationAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        await WaitThroughReconnectAsync(token);
+        host.EnsureInputReady();
+        // Focus emulation on before any key is sent; the window ends automatic mode once no task runs.
+        await host.EnterRunModeAsync();
+    }
+
+    /// <summary>A short 「网络重连中」 between two tasks must not end the whole run: wait up to a minute for the stream to
+    /// come back before the readiness check.</summary>
+    private async Task WaitThroughReconnectAsync(CancellationToken token)
+    {
+        if (host.Status.Stage != CloudPageStage.Reconnecting || host.FatalReason is not null) return;
+        host.Log("网络重连中，任务开始前最多等待 60 秒");
+        var started = Stopwatch.GetTimestamp();
+        while (host.Status.Stage == CloudPageStage.Reconnecting && host.FatalReason is null
+            && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(60))
+            await Task.Delay(250, token);
+        host.Log(host.IsStreaming ? "网络重连已恢复" : $"等待重连结束：{host.Status.Description}");
+    }
+
+    public async Task ActivateAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        ReleaseAll();
+        host.EnsureInputReady();
+        await host.EnterRunModeAsync();
+    }
+
+    public Task<bool> TryActivateWindowAsync(nint window, int processId, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return Task.FromResult(HasInputFocus(window, processId));
+    }
+
+    private (double X, double Y) Map(FrameSnapshot frame, ClientPoint point, TimeSpan maxAge)
+    {
+        host.EnsureInputReady();
+        if (frame.WindowHandle != host.SurfaceHandle || frame.ProcessId != Environment.ProcessId)
+            throw new InvalidOperationException("观察帧不是来自当前云游戏画面，已停止输入。");
+        var age = Now - frame.SystemTimestamp;
+        if (age < TimeSpan.Zero || age > maxAge)
+            throw new InputUnavailableException("观察帧已过期，等待重新观察。");
+        if (host.IsScaleSettling) throw new InputUnavailableException("云游戏画面大小正在变化，等待重新观察。");
+        if (host.KeepAliveBusy) throw new InputUnavailableException("防挂机按键进行中，等待重新观察。");
+        var viewport = host.Viewport;
+        if (viewport is null || frame.ViewportVersion != host.ViewportVersion)
+            throw new InputUnavailableException("云游戏画面区域已变化，等待重新观察。");
+        if (point.X < 0 || point.Y < 0 || point.X >= frame.Width || point.Y >= frame.Height)
+            throw new InvalidOperationException("点击位置超出游戏画面。");
+        // Reference pixel centre → CSS pixel inside the game element (object-fit: fill, so the mapping is linear).
+        return (viewport.X + (point.X + 0.5) * viewport.CssWidth / frame.Width,
+            viewport.Y + (point.Y + 0.5) * viewport.CssHeight / frame.Height);
+    }
+
+    private (double X, double Y) Approach((double X, double Y) target)
+    {
+        var viewport = host.Viewport!;
+        // The Welink player ignores mouse moves without movement; arrive from a few view pixels away (the page is
+        // scaled down, so 3 view pixels are about 9 page pixels at a 0.32 scale), staying inside the element.
+        var offset = Math.Max(2, 3 / host.InputScale);
+        var x = target.X - offset >= viewport.X ? target.X - offset : target.X + offset;
+        return (x, target.Y);
+    }
+
+    public async Task ClickAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+    {
+        RequireNoHeldInput();
+        token.ThrowIfCancellationRequested();
+        var target = Map(frame, point, TimeSpan.FromSeconds(1));
+        var from = Approach(target);
+        await host.MouseAsync("mouseMoved", from.X, from.Y);
+        await host.MouseAsync("mouseMoved", target.X, target.Y);
+        token.ThrowIfCancellationRequested();
+        target = Map(frame, point, TimeSpan.FromSeconds(1));
+        await PressLeftAsync(target, token);
+    }
+
+    public async Task ClickCurrentAsync(FrameSnapshot frame, CancellationToken token)
+    {
+        RequireNoHeldInput();
+        token.ThrowIfCancellationRequested();
+        Map(frame, new ClientPoint(0, 0), TimeSpan.FromSeconds(1));
+        var pointer = host.LastPointer ?? throw new InputUnavailableException("云游戏中还没有鼠标位置，无法原位点击。");
+        await PressLeftAsync(pointer, token);
+    }
+
+    private async Task PressLeftAsync((double X, double Y) at, CancellationToken token)
+    {
+        lock (_gate) { _leftHeld = true; _leftAt = at; }
+        try
+        {
+            await host.MouseAsync("mousePressed", at.X, at.Y, "left", 1, 1);
+            host.NoteInput();
+            await Task.Delay(PressDuration, token);
+        }
+        finally { await ReleaseLeftAsync(); }
+    }
+
+    private async Task ReleaseLeftAsync()
+    {
+        (double X, double Y) at;
+        lock (_gate)
+        {
+            if (!_leftHeld) return;
+            _leftHeld = false;
+            at = _leftAt;
+        }
+        await host.MouseAsync("mouseReleased", at.X, at.Y, "left", 0, 1);
+    }
+
+    /// <summary>Still time before a drag releases. The game derives list inertia from the release speed and over the stream
+    /// the last moves can arrive bunched, so the cloud holds longer than the local backend's 120 ms.</summary>
+    private static readonly TimeSpan DragEndHold = TimeSpan.FromMilliseconds(400);
+
+    public async Task DragAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, CancellationToken token)
+    {
+        RequireNoHeldInput();
+        token.ThrowIfCancellationRequested();
+        var start = Map(frame, from, TimeSpan.FromSeconds(1));
+        Map(frame, to, TimeSpan.FromSeconds(1));
+        var approach = Approach(start);
+        await host.MouseAsync("mouseMoved", approach.X, approach.Y);
+        await host.MouseAsync("mouseMoved", start.X, start.Y);
+        var watch = Stopwatch.StartNew();
+        var completed = false;
+        lock (_gate) { _leftHeld = true; _leftAt = start; }
+        try
+        {
+            await host.MouseAsync("mousePressed", start.X, start.Y, "left", 1, 1);
+            host.NoteInput();
+            for (var i = 1; i <= 8; i++)
+            {
+                await Task.Delay(40, token);
+                var eased = 1 - Math.Pow(1 - i / 8d, 3);
+                var point = new ClientPoint(from.X + (int)Math.Round((to.X - from.X) * eased), from.Y + (int)Math.Round((to.Y - from.Y) * eased));
+                var at = Map(frame, point, TimeSpan.FromSeconds(3));
+                lock (_gate) _leftAt = at;
+                await host.MouseAsync("mouseMoved", at.X, at.Y, "left", 1);
+            }
+            var moved = watch.Elapsed;
+            // Hold still before release so inertial lists do not skip the next visible items.
+            await Task.Delay(DragEndHold, token);
+            completed = true;
+            host.Log($"拖动：({from.X},{from.Y})→({to.X},{to.Y})，移动 {moved.TotalMilliseconds:0} ms，松开前停顿 {(watch.Elapsed - moved).TotalMilliseconds:0} ms");
+        }
+        catch (InputUnavailableException error) { throw new InterruptedDragException("拖动中云游戏画面失效，已松开鼠标。", error); }
+        finally
+        {
+            await ReleaseLeftAsync();
+            if (!completed) host.Log($"拖动中断：({from.X},{from.Y})→({to.X},{to.Y})，{watch.Elapsed.TotalMilliseconds:0} ms 时已松开");
+        }
+    }
+
+    public async Task PressKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
+    {
+        RequireNoHeldInput();
+        token.ThrowIfCancellationRequested();
+        var mapped = CloudKeyMap.For(key);
+        Map(frame, new ClientPoint(0, 0), TimeSpan.FromSeconds(1));
+        // The page drops keys unless its input layer was just focused (see CloudGameHost.EnableKeyboardAsync).
+        await host.EnableKeyboardAsync();
+        token.ThrowIfCancellationRequested();
+        lock (_gate) _heldKeys.Add(key);
+        try
+        {
+            await host.KeyAsync("keyDown", mapped);
+            host.NoteInput();
+            await Task.Delay(PressDuration, token);
+        }
+        finally
+        {
+            lock (_gate) _heldKeys.Remove(key);
+            await host.KeyAsync("keyUp", mapped);
+        }
+    }
+
+    private void RequireNoHeldInput()
+    {
+        lock (_gate)
+            if (_leftHeld || _heldKeys.Count > 0) throw new InvalidOperationException("上一次云游戏输入尚未释放。");
+    }
+
+    public void ReleaseAll()
+    {
+        bool left;
+        (double X, double Y) at;
+        GameKey[] keys;
+        lock (_gate)
+        {
+            left = _leftHeld;
+            at = _leftAt;
+            keys = [.. _heldKeys];
+            _leftHeld = false;
+            _heldKeys.Clear();
+        }
+        if (!left && keys.Length == 0) return;
+        host.PostRelease(calls =>
+        {
+            if (left) calls.Add(host.MouseReleaseCall(at.X, at.Y));
+            foreach (var key in keys) calls.Add(CloudGameHost.KeyUpCall(CloudKeyMap.For(key)));
+        });
+    }
+}

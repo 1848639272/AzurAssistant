@@ -1,0 +1,104 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using AzurAssistant.Contracts;
+
+namespace AzurAssistant.CloudGame;
+
+/// <summary>Input through CDP: mouse, keyboard focus, keys and release calls.</summary>
+public sealed partial class CloudGameHost
+{
+    internal (double X, double Y)? LastPointer { get; private set; }
+
+    /// <summary>CDP mouse coordinates are in the scaled view, not in the emulated 1920×1080 page: with the 1080p lock a
+    /// page point (x, y) is sent as (x·scale, y·scale).</summary>
+    internal double InputScale => _appliedScale > 0 ? _appliedScale : 1;
+
+    /// <summary>True while the page is actually shown as a scaled 1920×1080 page (tasks only).</summary>
+    public bool Is1080pApplied => _appliedScale > 0;
+
+    /// <summary>Sends a mouse event at page CSS coordinates.</summary>
+    internal Task MouseAsync(string type, double x, double y, string button = "none", int buttons = 0, int clickCount = 0)
+    {
+        LastPointer = (x, y);
+        var scale = InputScale;
+        return OnUi(() => _core!.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", JsonSerializer.Serialize(new
+        { type, x = x * scale, y = y * scale, button, buttons, clickCount, pointerType = "mouse" })));
+    }
+
+    private string? _lastKeyboardTargetResult;
+
+    /// <summary>Turns the player's keyboard forwarding on. The Welink SDK only forwards keys after its input layer receives
+    /// "focus" (or "mouseenter") and stops on "blur"/"mouseleave"; blurring then focusing fires a fresh focus event.</summary>
+    internal async Task EnableKeyboardAsync()
+    {
+        var ids = JsonSerializer.Serialize(_rules.KeyboardTargets);
+        var expression = $$"""
+            (() => {
+              const el = {{ids}}.map(id => document.getElementById(id)).find(Boolean);
+              if (!el) return 'missing';
+              let fired = false;
+              const seen = () => { fired = true; };
+              el.addEventListener('focus', seen);
+              try {
+                if (document.activeElement === el) el.blur();
+                el.focus({ preventScroll: true });
+              } finally { el.removeEventListener('focus', seen); }
+              // Without page focus Chromium moves focus silently; the SDK only needs its focus handler to run.
+              if (!fired) el.dispatchEvent(new FocusEvent('focus'));
+              return (fired ? 'ok:' : 'dispatched:') + el.id;
+            })()
+            """;
+        var json = await OnUi(() => _core!.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+            JsonSerializer.Serialize(new { expression, returnByValue = true })));
+        string result;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            result = document.RootElement.TryGetProperty("result", out var r) && r.TryGetProperty("value", out var v)
+                ? v.GetString() ?? "unknown" : "unknown";
+        }
+        catch (JsonException) { result = "unknown"; }
+        if (result == _lastKeyboardTargetResult) return;
+        _lastKeyboardTargetResult = result;
+        _log(result.StartsWith("ok:", StringComparison.Ordinal) ? $"键盘输入目标：{result[3..]}（焦点事件）"
+            : result.StartsWith("dispatched:", StringComparison.Ordinal) ? $"键盘输入目标：{result[11..]}（页面无焦点，已补发焦点事件）"
+            : $"警告：无法激活网页的键盘输入（{result}），按键可能不会被游戏收到");
+    }
+
+    internal Task KeyAsync(string type, CloudKey key, bool autoRepeat = false) =>
+        OnUi(() => _core!.CallDevToolsProtocolMethodAsync("Input.dispatchKeyEvent", KeyJson(type, key, autoRepeat)));
+
+    private static string KeyJson(string type, CloudKey key, bool autoRepeat) => JsonSerializer.Serialize(new
+    {
+        type, key = key.Key, code = key.Code, windowsVirtualKeyCode = key.VirtualKey, nativeVirtualKeyCode = key.VirtualKey,
+        autoRepeat, location = key.Location, modifiers = type == "keyUp" ? 0 : key.Modifiers
+    });
+
+    /// <summary>Best-effort release that never blocks the caller (used by synchronous ReleaseAll).</summary>
+    internal void PostRelease(Action<List<(string Method, string Json)>> build)
+    {
+        var calls = new List<(string Method, string Json)>();
+        build(calls);
+        if (calls.Count == 0 || _dispatcher is null || _core is null) return;
+        _dispatcher.InvokeAsync(async () =>
+        {
+            foreach (var (method, json) in calls)
+            {
+                try { await _core.CallDevToolsProtocolMethodAsync(method, json); }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException) { _log($"释放输入失败：{ex.Message}"); }
+            }
+        });
+    }
+
+    internal (string, string) MouseReleaseCall(double x, double y) => ("Input.dispatchMouseEvent", JsonSerializer.Serialize(new
+    { type = "mouseReleased", x = x * InputScale, y = y * InputScale, button = "left", buttons = 0, clickCount = 1, pointerType = "mouse" }));
+    internal static (string, string) KeyUpCall(CloudKey key) => ("Input.dispatchKeyEvent", KeyJson("keyUp", key, false));
+}
