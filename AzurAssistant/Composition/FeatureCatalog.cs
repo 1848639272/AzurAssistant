@@ -108,7 +108,7 @@ public sealed class FeatureCatalog : IDisposable
             throw new InvalidOperationException(error);
         var commissionOptions = _commissionSettings.Current;
         if (settings.EnterGame) tasks.Add(new StartJourneyTask(_journey.Value,
-            recognitionTimeout: response.Scale(StartJourneyTask.InitialPageTimeout), entryTimeout: response.Scale(TimeSpan.FromSeconds(60)),
+            recognitionTimeout: response.Scale(StartJourneyTask.InitialPageTimeout), entryTimeout: response.Scale(_cloud?.EnterGameTimeout ?? TimeSpan.FromSeconds(60)),
             timing: timing, updateTimeout: StartJourneyTask.UpdateTimeout, reconnect: _reconnect?.Invoke(settings), windowClosed: WindowClosed));
         var menuTasks = DailyFeatureOrder.Resolve(settings.DailyTaskOrder).Where(c => c.Selected(settings)).ToArray();
         var scheduled = new IGameTask[menuTasks.Length];

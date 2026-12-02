@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using AzurAssistant.Contracts;
 using AzurAssistant.UI;
 
 namespace AzurAssistant.CloudGame;
@@ -24,6 +25,24 @@ internal static class CloudDiagnosticFrames
         var path = Path.Combine(directory, $"{prefix}-{DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture)}-{reason}.png");
         using (var output = File.Create(path)) encoder.Save(output);
         return path;
+    }
+
+    /// <summary>
+    /// Keeps the frame an upstream task gave up on (for example the crisis list a target was not found on) and logs where.
+    /// A disk problem is only logged: the task continues exactly as upstream.
+    /// </summary>
+    public static async Task SaveAsync(string? logs, FrameSnapshot frame, string prefix, Action<string> log)
+    {
+        if (logs is null) return;
+        try
+        {
+            var path = await Task.Run(() => Save(frame.Pixels.ToArray(), frame.Width, frame.Height, frame.Stride, logs, prefix, "not-found"));
+            log(CloudLog.Prefix + $"未找到目标，已保存当时的画面（可离线重放）：{path}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException)
+        {
+            log(CloudLog.Prefix + $"保存画面（{prefix}）失败：{ex.Message}");
+        }
     }
 
     /// <summary>Deletes all but the newest <paramref name="keep"/> files named <paramref name="pattern"/> in <paramref name="directory"/>

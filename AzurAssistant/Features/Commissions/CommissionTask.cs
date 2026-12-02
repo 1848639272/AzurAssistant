@@ -237,6 +237,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                     throw new CommissionStepException("结算后晶钥石数量与预期不一致，停止后续领取");
                 if (available == 0) { context.Log($"{resourceName} 已用完，结束{typeName}"); break; }
                 var selected = await TrySelectCrisisTargetAsync(s, name, token);
+                // Cloud mode keeps the list the name was not found on, so a misread can be checked offline.
+                if (selected is null && cloud?.SaveDiagnosticFrame is { } save) await save(await context.Frames.ReadAfterAsync(TimeSpan.Zero, token), "crisis-list", context.Log);
                 if (selected is null)
                 { unavailable.Add(name); context.Log($"未找到指定副本「{name}」，停止该类查找，继续其他已配置副本"); break; }
                 var entry = await PrepareCrisisEntryAsync(s, selected, token);
