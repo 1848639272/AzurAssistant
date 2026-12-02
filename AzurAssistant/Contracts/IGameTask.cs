@@ -94,6 +94,8 @@ public interface IGameInput
     Task HoldKeyAsync(FrameSnapshot observation, GameKey key, TimeSpan duration, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持短步移动。");
     /// <summary>A bounded relative pointer movement without pressing a button, guarded by the same observation and lease.</summary>
+    Task ScrollAsync(FrameSnapshot frame, int notches, CancellationToken token)
+        => throw new NotSupportedException();
     Task MovePointerRelativeAsync(FrameSnapshot observation, int horizontal, int vertical, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持相对转向。");
     Task<IContinuousKeyHold> BeginKeyHoldAsync(FrameSnapshot observation, GameKey key, CancellationToken token)

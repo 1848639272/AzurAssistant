@@ -18,7 +18,7 @@ using OpenCvSharp;
 //   OfflineReplay settings <settings.json>    print every field as SettingsStore loads it
 //   OfflineReplay route <json>...      validate route files like 路线导入 and print the saved form
 //   OfflineReplay arrow-extract | arrow-eval | arrow-build ...   minimap facing template (ArrowTemplate.cs)
-//   OfflineReplay movement-retry      walk / run toast retry check (OfflineMovementRetry.cs, no files needed)
+//   OfflineReplay movement-retry      walk / run toast re-check after a missed toast (OfflineMovementRetry.cs, no files needed)
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 // Decimal points whatever the machine's regional settings: "(1255,6,709,2)" was ambiguous.

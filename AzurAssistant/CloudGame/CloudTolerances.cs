@@ -14,9 +14,6 @@ public sealed record CloudTolerances
     /// <summary>Leaving any dungeon shows a loading screen of over 25 s; upstream allows the long wait after 往厄残影 only.</summary>
     public bool LongDungeonExit { get; init; } = true;
 
-    /// <summary>A hatchery pile without a stationed Kibo has no 「孵化效率」 label; the four hatch slots identify the page instead.</summary>
-    public bool HatcheryWithoutStationedPet { get; init; } = true;
-
     /// <summary>Egg badge threshold: on the video stream a badge can score just under upstream's 0.85.</summary>
     public double? HatcheryBadgeThreshold { get; init; } = 0.75;
 
@@ -31,18 +28,6 @@ public sealed record CloudTolerances
 
     /// <summary>The loading screen after a teleport can outlast upstream's 60 s on the cloud machine; a limit, not a wait.</summary>
     public TimeSpan? TeleportArrivalTimeout { get; init; } = TimeSpan.FromMinutes(3);
-
-    /// <summary>
-    /// Upstream stops the route when it cannot read the 步行 / 奔跑 toast within 4 s after Ctrl. Press Ctrl once more
-    /// instead (once per switch): the new toast tells the mode either way, and upstream's loop corrects a wrong one.
-    /// </summary>
-    public TimeSpan? MovementToggleRetryDelay { get; init; } = TimeSpan.FromSeconds(3);
-
-    /// <summary>
-    /// 家园中枢: output bubbles that reappear while the hatchery piles are processed can hide a card's label and name, so
-    /// upstream stops on a card it never confirms. Collect the building outputs once more and check the piles again first.
-    /// </summary>
-    public bool HatcheryRecollect { get; init; } = true;
 
     /// <summary>「实时辅助识别记录」: records what upstream's real-time recognizer sees without changing an observation.</summary>
     internal Func<Features.Realtime.IRealtimeRecognizer, Vision.PpOcrReader, Game.Interaction.InteractionAssets,

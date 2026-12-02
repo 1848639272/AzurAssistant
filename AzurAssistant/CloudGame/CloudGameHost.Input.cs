@@ -35,6 +35,15 @@ public sealed partial class CloudGameHost
         { type, x = x * scale, y = y * scale, button, buttons, clickCount, modifiers, pointerType = "mouse" })));
     }
 
+    /// <summary>Sends one wheel event at page CSS coordinates without moving the pointer; deltaY follows DOM WheelEvent
+    /// (positive scrolls down).</summary>
+    internal Task WheelAsync(double x, double y, double deltaY, int modifiers = 0)
+    {
+        var scale = InputScale;
+        return OnUi(() => _core!.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", JsonSerializer.Serialize(new
+        { type = "mouseWheel", x = x * scale, y = y * scale, deltaX = 0, deltaY, button = "none", buttons = 0, modifiers, pointerType = "mouse" })));
+    }
+
     private string? _lastKeyboardTargetResult;
 
     /// <summary>Turns the player's keyboard forwarding on. The Welink SDK only forwards keys after its input layer receives

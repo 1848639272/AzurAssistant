@@ -130,7 +130,10 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             return await WaitAsync(o => { sawUsableFrame = true; return o.Position is not null; }, step, token, 5, stableMilliseconds, NavigationStability.Stationary,
                 minimapOnly: true, observationOnly: observationOnly, requestFreshFrame: requestFreshFrame);
         }
-        catch (NavigationWaitTimeoutException ex) when (sawUsableFrame) { throw new MinimapUnavailableException(ex.Message); }
+        // When an input check expires, even a stream of slow matches can leave the
+        // predicate uncalled. Recovery obtains its own fresh HUD before opening the map.
+        catch (NavigationWaitTimeoutException ex) when (sawUsableFrame || requestFreshFrame)
+        { throw new MinimapUnavailableException(ex.Message); }
     }
 
     public static double TravelRecoveryRadius(NavigationObservation last, double speed)
@@ -195,6 +198,15 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         throw new NavigationException("路线准备连续被暂停恢复打断，请重新开始。");
     }
 
+    private TimeSpan _earliestCtrl;
+
+    public async Task JumpAsync(IContinuousKeyHold hold, FrameSnapshot frame, CancellationToken token)
+    {
+        // A partial double tap can also leave the character airborne.
+        try { await hold.JumpAsync(frame, token); }
+        finally { _earliestCtrl = context.Execution.Elapsed + TimeSpan.FromSeconds(2); }
+    }
+
     public async Task<NavigationObservation> SetMovementModeAsync(MovementMode desired, CancellationToken token)
     {
         if (desired == MovementMode.Unknown) throw new ArgumentOutOfRangeException(nameof(desired));
@@ -207,15 +219,16 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             _movementMode = await recognizer.ReadMovementModeAsync(current.Frame, token);
             if (_movementMode != MovementMode.Unknown) _modeConfirmedAt = context.Execution.Elapsed;
         }
-        var retryDelay = recognizer.MovementToggleRetryDelay;
-        var attempts = 2;
-        for (var attempt = 0; _movementMode != desired && attempt < attempts; attempt++)
+        var resynchronized = false;
+        for (var attempt = 0; _movementMode != desired && attempt < 3; attempt++)
         {
             if (_modeConfirmedAt is { } confirmed)
             {
                 var remaining = TimeSpan.FromSeconds(1) - (context.Execution.Elapsed - confirmed);
                 if (remaining > TimeSpan.Zero) await context.Execution.DelayAsync(remaining, token);
             }
+            var landing = _earliestCtrl - context.Execution.Elapsed;
+            if (landing > TimeSpan.Zero) await context.Execution.DelayAsync(landing, token);
             _after = Now;
             current = await LocateMinimapAsync("按Ctrl前重新确认位置", token, requestFreshFrame: true);
             if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
@@ -248,13 +261,13 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
-                if (retryDelay is not { } wait) throw new NavigationException("Ctrl后未确认步行/奔跑状态文字；已停止，不盲目再次切换。");
-                // Once per switch: the missed toast has gone and the next Ctrl shows a new one.
-                retryDelay = null;
-                attempts++;
-                context.Log($"[云模式] Ctrl后未读到步行/奔跑提示文字，等待 {wait.TotalSeconds:0} 秒后再按一次 Ctrl（只重试一次）");
-                await context.Execution.DelayAsync(wait, token);
-                _modeConfirmedAt = null;
+                if (resynchronized || attempt == 2) throw new NavigationException("再次切换后仍未读到移动状态，已停步。");
+                resynchronized = true;
+                context.Log("未读到 Ctrl 提示，停步重新定位并核对移动状态");
+                current = await LocateMinimapAsync("重新同步移动状态", token, requestFreshFrame: true);
+                if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
+                _movementMode = await recognizer.ReadMovementModeAsync(current.Frame, token);
+                if (_movementMode != MovementMode.Unknown) _modeConfirmedAt = context.Execution.Elapsed;
             }
         }
         if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();

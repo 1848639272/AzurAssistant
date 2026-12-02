@@ -186,6 +186,8 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                 if (projected.X is > 95 and < 1730 && projected.Y is > 160 and < 915)
                 {
                     var search = new PixelRegion((int)projected.X - 40, (int)projected.Y - 48, 80, 96);
+                    if (frame.DeferIfObscured(search.X, search.Y, search.Width, search.Height))
+                        return new(frame, NavigationPage.OtherMap, Diagnostic: "传送点被提醒遮挡");
                     var found = _templates.Match(frame, expected.IconTemplate, out var score, search)?.Center;
                     iconDiagnostic = $"；目标图标得分 {score:F3}";
                     if (found is null && expected.IconTemplate == "map-node-icon")
@@ -670,6 +672,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             if (offset != 0 && _templates.Match(frame,"overlap-row-divider",new(anchor.X - 12, y - 24, 24, 48)) is null) continue;
             var x = anchor.X + 6;
             var roi = new PixelRegion(x, y - 22, Math.Min(350,frame.Width-x), 45);
+            if (frame.DeferIfObscured(roi.X, roi.Y, roi.Width, roi.Height)) return (null, null);
             if (expected?.OverlapTemplate is { } label && _templates.Match(frame,label,roi) is { } match)
                 return (match.Center,expected.Name);
             var text = await _ocr.ReadAsync(frame, token, roi, 2);
