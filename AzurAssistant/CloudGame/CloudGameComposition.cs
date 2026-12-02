@@ -51,7 +51,8 @@ internal sealed class CloudGameComposition
         Tolerances = CloudTolerances.Cloud with
         {
             WrapRealtimeRecognizer = RealtimeDiagnostics.Wrap,
-            WrapNavigationRecognizer = NavigationDiagnostics.Wrap
+            WrapNavigationRecognizer = NavigationDiagnostics.Wrap,
+            SaveDiagnosticFrame = (frame, tag, frameLog) => CloudDiagnosticFrames.SaveAsync(host.LogDirectory, frame, tag, frameLog)
         };
     }
 
