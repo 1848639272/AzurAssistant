@@ -238,6 +238,52 @@ flowchart LR
 | `Composition/FeatureCatalog.cs` | `CreateRealtime` 里云模式把识别器交给 `WrapRealtimeRecognizer`（约 3 行） | `_cloud` 为 `null`，原来的识别器 |
 | `Runtime/AssistantSettings.cs` | `CloudCaptureMode`、`CloudRealtimeSamples` | 不读取 |
 
+## 导航和路线
+
+导航测试、运行路线、一条龙的自定义路线在云模式下可用。作者的导航、路线、拾取代码不改，云模式提供导航需要的输入（短步、长按 W、二段跳、相对转向），并补两处视频画面上读不准的识别。
+
+### 输入
+
+- **相对转向：直接派发 `movementX`。** SDK 把每个鼠标事件的 `movementX`（限制在 ±127）累加进发给服务器的相对移动计数，锁定与否都一样。所以 `MovePointerRelativeAsync` 在输入层上直接派发带精确 `movementX` 的 mousemove（拆成 ±127 以内的几个事件），由 `mousefix.js` 的 `__azurAssistMove` 发出。这样既不需要指针锁定（内置浏览器的锁定移动量是错的，见「手动游玩」），也不经过浏览器的坐标和缩放换算，1080p 锁定、显示缩放和布局都不影响转多少。作者的 `CoordinateMover` 自己校准每单位转多少度。
+- **短步、长按**（`CloudKeyHold`、`CloudGameInput.Navigation`）：和本地输入同样的限制（WASD 之一，40–400 ms，观察不超过 500 ms，所有退出路径都松开）。W 持续按住时同一视口的新帧续期，800 ms 没有新帧就自动松开。网页里另有看门狗：最后一次续期 1.2 秒后网页自己发松开，防止助手界面线程卡住、松开发不出去。按住键时不做防挂机（防挂机会让输入层失焦再获焦，网页会因此松开所有键）。
+- **二段跳**（`JumpAsync`）：和作者的 `WindowsGameInput` 一样，两次空格各按 25 ms，按下相隔 50 ms。
+
+### 延迟补偿
+
+云游戏「按键到画面变化」约 0.1–0.2 秒，本地只有一两帧。作者的导航在每次路线开始和传送后按一次空格再等 3 秒；`CloudLatencyProbe` 借这一下：按键前截一次画面中心，然后连续截 1.5 秒，取第一张明显不同的。最近 5 次的中位数（限制在 80–250 ms，测到之前用 150 ms）作为短步和转向发出后的额外等待，让作者后面固定的等待从「效果已经在画面上」开始算。
+
+### 视频画面下的识别
+
+`FeatureCatalog` 在云模式下把导航识别器交给 `WrapNavigationRecognizer`（`CloudNavigationDiagnostics`），它记录识别情况，并替换两项在视频上读不准的结果：
+
+- **小地图朝向：为什么用彩色模板。** 作者的读法对严格橙色像素拟合实心轮廓；画面上 15 像素的箭头又软又淡，常贴着图标或浅色路面，读出率很低，有时读反 180°（离线：33 个读出 4 个，其中 2 个反向）。读不出时每次转向要等 2.6 秒才退回到用短步位移判断方向，路线很慢。只放宽颜色同样读不出。`CloudFacingReader` 改为直接拿彩色画面和模板 `assets/cloud/minimap-arrow.png` 比：模板由 33 个已知朝向的真实画面箭头（含浅色路面和白色地面上的）转到朝北后平均而成，掩码是箭头本体和描边；每 3° 一个旋转，得分 ≥ 0.45 且比相差 45° 以上的所有旋转高至少 0.10 才接受。带掩码的匹配由 `CloudTemplateMatch` 自己算（OpenCV 的带掩码 `CCoeffNormed` 每次约 2.5 ms，一帧要试 120 个旋转），每帧几毫秒。
+- **地区地图上的角色箭头**（`CloudMapMarkerReader`）：作者只保留箭头棕色描边（红比绿高至少 20）；画面上细描边掉色，红只比绿高 6–15，什么也找不到。只放宽颜色时真箭头 0.79、其他位置最高 0.70，分不开。现在在亮黄色填充处找候选，周围用作者的箭头图（彩色、只取描边掩码）每 5° 比较：真箭头 0.78，最好的其他位置 0.36；只有一处 ≥ 0.60 且其他都 < 0.50 才接受。只在作者的读法没找到时补认。
+- **走跑提示**：作者读不出时，同样的 OCR 结果平均置信度 ≥ 0.70 也接受（作者 0.80），但文字必须正好是「已切换至步行状态」或「已切换至奔跑状态」。
+
+和实时辅助一样，这个包装类实现 `INavigationRecognizer` 的每个成员，包括带默认实现的那些；作者给接口加成员时要同步。
+
+### 流程修正
+
+| 问题 | 修正 | 本地模式 |
+|---|---|---|
+| 视频小地图在移动窗口内确认不了位置（读取失败或耗时 0.7–1.4 秒），按住 W 在作者的 1.8 秒受阻检查能起跳之前就结束了，被栅栏挡住时停在「连续三次原地重获坐标」 | `LastResortJump`（只用于路线）：停止之前用作者自己的越障动作（按住 W + 二段跳）试一次，之后再卡住照常停止 | `RouteTask` / `CoordinateMover` 参数 `lastResortJump` 为 `false` |
+| 云端电脑传送后的加载画面可能超过作者的 60 秒（另一次只要 4 秒），路线停在「验证传送后地图与落点」 | `INavigationRecognizer` 加默认为 `null` 的 `TeleportArrivalTimeout`，`MapTeleporter` 用它代替固定的 60 秒；云模式的包装返回 3 分钟（上限，不是固定等待） | 作者的识别器不实现它，仍是 60 秒 |
+| 按 Ctrl 切换走跑后 4 秒内读不出提示，作者停止路线；云画面上偶发 | 默认为 `null` 的 `MovementToggleRetryDelay`：云模式等 3 秒再按一次 Ctrl，读新提示是哪种状态，需要时再切；每次切换只重试一次 | 为 `null`，仍立即停止 |
+
+### 导航期间固定布局
+
+作者的导航一旦发现游戏区域大小变化就停止。云模式下收起侧栏、全屏、码流分辨率变化都会改变它，所以导航测试和运行路线（包括带自定义路线的一条龙）在 Automation 模式下运行，期间暂停收起和全屏。面板「跳跃测试」让角色向前走约半秒并做一次二段跳，网页只能确认发出了两次空格，游戏是否跳了两次由用户看。
+
+### 对作者文件的改动
+
+| 文件 | 改动 | 本地模式 |
+|---|---|---|
+| `Composition/FeatureCatalog.cs` | 导航识别器经过 `WrapNavigationRecognizer`；路线传 `lastResortJump` | `_cloud` 为 `null`，原来的识别器、`false` |
+| `Features/Routes/RouteTask.cs`、`Game/Navigation/CoordinateMover.cs` | 可选参数 `lastResortJump` | 默认 `false`，原样 |
+| `Game/Navigation/MapPosition.cs`（`INavigationRecognizer`）、`MapTeleporter.cs` | `TeleportArrivalTimeout` | 默认 `null`，60 秒 |
+| `Game/Navigation/NavigationSession.cs` | `MovementToggleRetryDelay` | 默认 `null`，立即停止 |
+| `Runtime/AssistantSettings.cs` | `CloudNavigationSamples` | 不读取 |
+
 ## 开发工具
 
 这些工具都不打进安装包。
@@ -285,6 +331,15 @@ $T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineR
 - 自检增加共存模式：用户状态（在游戏里、按着的键、鼠标锁定）是模拟的，不依赖真实键盘；自检页放了一个 `z-index` 最高的元素，要求 UID 遮罩仍在最上层。
 - **CaptureBench**：`tools/CaptureBench/capture-bench.html` 加载真实的 `bridge.js` 和一个模拟的 WebView2 宿主接口，画一个 1920×1080 的 WebGL 画布，分别用主线程和 worker 截图，报告各自阻塞页面主线程多久、两者读出的像素是否完全相同。用任意 Chromium 浏览器（Edge、内置浏览器）打开。
 
+### 导航相关
+
+- `OfflineReplay navigation <截图…>`：页面、地图、位置和匹配质量、朝向（作者的读法和云模式读法）、走跑提示，地区地图上还有角色箭头。`cloud:navigation` 打开云模式读法。
+- `OfflineReplay route <路线文件…>`：像路线导入一样校验路线文件，显示保存格式，从不写入。
+- `OfflineReplay movement-retry`（不需要截图）：用替身画面和脚本化的走跑提示跑作者的 `NavigationSession` 切换走跑：不设重试时漏读提示仍停止；设了重试时再按一次 Ctrl，必要时再切换。
+- 朝向模板：`arrow-extract labels.csv <图片目录> <输出目录>` 从真实画面切出小地图中心的箭头样本，`arrow-eval <样本目录>` 做留一法误差，`arrow-build <样本目录> <输出.png>` 生成模板。样本在 `tools/OfflineReplay/arrow-samples`。
+- 自检增加转向、短步、看门狗、二段跳的时间（网页按键日志里 W 按住时两次空格各约 25 ms、按下相隔约 50 ms）和延迟测量。
+- **NavBench**：`tools/NavBench/nav-bench.html` 加载真实的 `mousefix.js` 和 `overlay.js`，不用助手和云游戏检查：转视角时 `__azurAssistMove` 把要求的移动量以每个不超过 ±127 的事件准确交给输入层，模拟的 SDK 累加器得到总和；按住的键不续期时网页自己松开，按时松开的不会。需要用 http 服务打开仓库根目录（`file://` 加载不了脚本），再打开 `/tools/NavBench/nav-bench.html`。
+
 ## 已知限制
 
 - 助手窗口不能最小化、不能收进托盘：隐藏的浏览器停止绘制，任务拿不到画面。
@@ -294,6 +349,7 @@ $T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineR
 - 免费时长只在启动前检查一次；运行中途用完由网页结束会话。遇到登录、验证、时长不足时启动器停止，不尝试处理。
 - 全屏是无边框铺满；Win 键、Alt+Tab 不交给游戏。
 - 实时辅助捡蛋后点掉奖励画面的那一下，如果正好被输入保护拦下（用户正在操作），奖励画面要用户自己关。
+- 导航测试和运行路线期间不能收起侧栏、全屏。
 
 ## 关键实测数据
 
@@ -303,6 +359,10 @@ $T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineR
 - **加载**：点「开始游戏」到出现画面约 6–15 秒；离开副本的加载画面超过 25 秒。
 - **识别**：云画面上模板得分普遍 0.94–1.00；受影响的是小字 OCR（「F1」）、半透明按钮（豪华版游记 0.39–0.48）、小角标（0.840）。
 - **转视角**：锁定时内置浏览器报告的移动量是 Edge 的 60–700 倍，单个事件最多约 1000 像素。
+- **延迟**：按键到画面变化约 0.1–0.2 秒；补偿等待限制在 80–250 ms。
+- **传送加载**：2–60 秒以上（一次超过 60 秒，一次只要 4 秒）。
+- **朝向**：33 个标注箭头留一法全部在 20° 内（30 个在 10° 内）；另外 57 张画面接受 56 张，目视方向都对，被拒的那张不是大世界画面。作者的读法在同样的箭头上 33 个只读出 4 个，其中 2 个反向。
+- **地区地图角色箭头**：真箭头 0.78，最好的其他位置 0.36。
 
 ---
 
