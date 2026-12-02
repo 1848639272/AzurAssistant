@@ -112,6 +112,66 @@ internal static class HomeCraftCatalog
         return b.Contains(a, StringComparison.Ordinal) && a.Length >= Math.Min(b.Length, 3);
     }
 
+    // Character fragments of one name sit almost flush. Two cards on the same row are
+    // much farther apart (the live smelter names were about 170 px apart).
+    internal const int SameLabelHorizontalGap = 32;
+    internal const int SameLabelVerticalGap = 16;
+
+    public static RecipeLabel? LocateRecipeLabel(IReadOnlyList<TextRegion> blocks, string expected)
+    {
+        var items = blocks.Where(b => b.Text.Length > 0).OrderBy(b => b.Y).ThenBy(b => b.X).ToArray();
+        RecipeLabel? best = null;
+        var bestDistance = int.MaxValue;
+        var bestWidth = int.MaxValue;
+        var expectedLength = CanonicalName(expected).Length;
+        void Consider(string text, double left, double top, double right, double bottom)
+        {
+            if (!NamesMatch(text, expected)) return;
+            var label = RecipeLabel.FromBox(left, top, right, bottom);
+            var distance = Math.Abs(CanonicalName(text).Length - expectedLength);
+            if (distance > bestDistance) return;
+            if (distance == bestDistance && label.Width >= bestWidth) return;
+            best = label;
+            bestDistance = distance;
+            bestWidth = label.Width;
+        }
+        foreach (var block in items)
+            Consider(block.Text, block.X, block.Y, block.X + block.Width, block.Y + block.Height);
+        for (var i = 0; i < items.Length; i++)
+        {
+            var merged = Compact(items[i].Text);
+            var minX = items[i].X;
+            var minY = items[i].Y;
+            var maxX = items[i].X + items[i].Width;
+            var maxY = items[i].Y + items[i].Height;
+            for (var j = i + 1; j < items.Length; j++)
+            {
+                if (!SameLabelFragment(minX, minY, maxX, maxY, items[j])) break;
+                merged += Compact(items[j].Text);
+                minX = Math.Min(minX, items[j].X);
+                minY = Math.Min(minY, items[j].Y);
+                maxX = Math.Max(maxX, items[j].X + items[j].Width);
+                maxY = Math.Max(maxY, items[j].Y + items[j].Height);
+                Consider(merged, minX, minY, maxX, maxY);
+            }
+        }
+        return best;
+    }
+
+    internal static bool SameLabelFragment(double minX, double minY, double maxX, double maxY, TextRegion next)
+    {
+        var nextRight = next.X + next.Width;
+        var nextBottom = next.Y + next.Height;
+        var horizontalGap = next.X - maxX;
+        var verticalGap = next.Y - maxY;
+        var sameLine = next.Y < maxY + 8 && nextBottom > minY - 8;
+        var sameColumn = next.X < maxX + 8 && nextRight > minX - 8;
+        if (sameLine && horizontalGap <= SameLabelHorizontalGap && horizontalGap >= -8) return true;
+        if (sameColumn && verticalGap <= SameLabelVerticalGap && verticalGap >= -8
+            && Math.Abs(next.X - minX) <= 40) return true;
+        return false;
+    }
+
     public static int? ParseOwnedCount(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
@@ -151,19 +211,35 @@ internal static class HomeCraftCatalog
 
     // Wide material cards veil uncraftable recipes in grey (fill luma about 194)
     // while available cards stay cream (about 206-235). Sample low-saturation
-    // fill around the OCR label and skip the card instead of clicking it.
+    // fill around the recipe name, staying on that card's own background and
+    // not reaching the artwork to the right of the title. Thresholds unchanged.
     public static bool RecipeLooksDimmed(FrameSnapshot frame, ClientPoint label)
         => InspectRecipeDimmed(frame, label).Dimmed;
 
     internal static RecipeDimmedInspection InspectRecipeDimmed(FrameSnapshot frame, ClientPoint label)
+        => InspectRecipeDimmed(frame, RecipeLabel.FromPoint(label));
+
+    internal static RecipeDimmedInspection InspectRecipeDimmed(FrameSnapshot frame, RecipeLabel label)
     {
-        var sampleLeft = label.X - 32;
-        var sampleTop = label.Y - 16;
-        const int sampleWidth = 64;
-        const int sampleHeight = 32;
+        var sample = NameFillSample(label);
         if (frame.Width != 1920 || frame.Height != 1080 || frame.Pixels.Length < frame.Stride * frame.Height)
-            return RecipeDimmedInspection.Unmeasured(label, sampleLeft, sampleTop, sampleWidth, sampleHeight, "画面不是1920x1080或像素不足，按不变暗处理");
-        return FillLooksDimmed(frame, label, sampleLeft, sampleTop, sampleWidth, sampleHeight);
+            return RecipeDimmedInspection.Unmeasured(label.Point, sample.X, sample.Y, sample.Width, sample.Height, "画面不是1920x1080或像素不足，按不变暗处理");
+        return FillLooksDimmed(frame, label.Point, sample.X, sample.Y, sample.Width, sample.Height);
+    }
+
+    // Probe the cream margin around the name. Do not extend far to the right,
+    // where the item icon sits on material cards.
+    internal static PixelRegion NameFillSample(RecipeLabel label)
+    {
+        var left = label.Left - 32;
+        var top = label.Top - 12;
+        var right = label.Left + label.Width;
+        var bottom = label.Top + label.Height + 12;
+        if (right - left < 24) right = left + 24;
+        if (bottom - top < 24) bottom = top + 24;
+        if (left < 0) left = 0;
+        if (top < 0) top = 0;
+        return new(left, top, right - left, bottom - top);
     }
 
     private static RecipeDimmedInspection FillLooksDimmed(FrameSnapshot frame, ClientPoint label, int x, int y, int width, int height)
@@ -200,6 +276,26 @@ internal static class HomeCraftCatalog
         var dimmed = median <= DimmedMedianLumaLimit && lightFraction < DimmedLightFractionLimit;
         return new(dimmed, true, left, top, right - left, bottom - top, label.X, label.Y, lumas.Count, median, lightFraction, null);
     }
+}
+
+internal readonly record struct RecipeLabel(ClientPoint Point, int Left, int Top, int Width, int Height)
+{
+    public static RecipeLabel FromPoint(ClientPoint point)
+        => new(point, point.X, point.Y, 1, 1);
+
+    public static RecipeLabel FromBox(double left, double top, double right, double bottom)
+    {
+        var l = (int)Math.Round(Math.Min(left, right));
+        var t = (int)Math.Round(Math.Min(top, bottom));
+        var r = (int)Math.Round(Math.Max(left, right));
+        var b = (int)Math.Round(Math.Max(top, bottom));
+        var width = Math.Max(1, r - l);
+        var height = Math.Max(1, b - t);
+        var point = new ClientPoint((int)Math.Round((left + right) / 2), (int)Math.Round((top + bottom) / 2));
+        return new(point, l, t, width, height);
+    }
+
+    public RecipeLabel Shift(int dx, int dy) => new(new(Point.X + dx, Point.Y + dy), Left + dx, Top + dy, Width, Height);
 }
 
 internal readonly record struct RecipeDimmedInspection(

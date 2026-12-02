@@ -138,7 +138,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 if (found is null)
                 {
                     skipped.Add("未找到" + recipe);
-                    context.Log($"未找到「{recipe}」");
+                    context.Log($"未找到「{recipe}」；{SaveProductionShot(production, building.Name, recipe, "not-found")}");
                     continue;
                 }
                 var dimmed = HomeCraftCatalog.InspectRecipeDimmed(production.Frame, found.Value);
@@ -210,22 +210,34 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         {
             var step = attempt == 0 ? "重新观察制作页后再选择配方" : "识别帧已过期，再次观察制作页后重试选择配方";
             production = await navigator.WaitAsync(step, token, "close", DailyPage.HomeProduction);
-            var found = await FindLabelAsync(production, list, recipe, token);
+            if (await DetailTitleMatchesAsync(production, recipe, token))
+            {
+                context.Log($"右侧详情已是「{recipe}」，不再点击配方卡，取新鲜制作页后直接开始生产");
+                return await navigator.WaitAsync("详情已确认后取新鲜制作页再开始生产", token, "close", DailyPage.HomeProduction);
+            }
+            var search = production;
+            var found = await FindRecipeLabelAsync(search, list, recipe, token);
             if (found is null)
             {
                 skipped.Add("未找到" + recipe);
+                context.Log($"未找到「{recipe}」；{SaveProductionShot(production, building.Name, recipe, "not-found")}");
                 return production;
             }
-            // OCR can itself age the frame past Fresh(<1s). Re-observe, relocate the label
-            // on that fresh frame, then click. Do not reuse coordinates from the previous frame.
+            // Locating uses OCR and ages the search frame past Fresh(<1s). Take a new
+            // click frame and re-establish the label on it without a second list OCR.
+            // Do not click coordinates from the search frame unless that fresh page
+            // still has the same list or the name patch is found again.
             production = await navigator.WaitAsync("取新鲜制作页后点击配方", token, "close", DailyPage.HomeProduction);
-            found = await FindLabelAsync(production, list, recipe, token);
-            if (found is null)
+            var located = RelocateLabelOnFreshFrame(search, production, found.Value, list);
+            if (located is null)
             {
+                context.Log($"新鲜画面上未能重新确认「{recipe}」的位置，不再沿用上一帧坐标");
+                if (attempt == 0) continue;
                 skipped.Add("未找到" + recipe);
+                context.Log($"未找到「{recipe}」；{SaveProductionShot(production, building.Name, recipe, "not-found")}");
                 return production;
             }
-            var relocatedDimmed = HomeCraftCatalog.InspectRecipeDimmed(production.Frame, found.Value);
+            var relocatedDimmed = HomeCraftCatalog.InspectRecipeDimmed(production.Frame, located.Value);
             if (relocatedDimmed.Dimmed)
             {
                 skipped.Add(recipe + "变暗，当前不可制作");
@@ -233,7 +245,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 return production;
             }
             var recipeTarget = "recipe:" + building.RecipeKey(recipe);
-            var withTarget = WithTarget(production, recipeTarget, found.Value);
+            var withTarget = WithTarget(production, recipeTarget, located.Value.Point);
             var confirmTimeout = TimeSpan.FromSeconds(10);
             string? lastDetail = null;
             var sawDetailOcr = false;
@@ -361,11 +373,11 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         return (production, false);
     }
 
-    private async Task<(ObservedUi Page, ClientPoint? Point)> FindRecipeAsync(ObservedUi production, HomeBuilding building,
+    private async Task<(ObservedUi Page, RecipeLabel? Label)> FindRecipeAsync(ObservedUi production, HomeBuilding building,
         string recipe, CancellationToken token)
     {
         var list = HomeCraftCatalog.ListRegion(building);
-        if (await FindLabelAsync(production, list, recipe, token) is { } visible) return (production, visible);
+        if (await FindRecipeLabelAsync(production, list, recipe, token) is { } visible) return (production, visible);
         if (!building.Scrolls) return (production, null);
         foreach (var down in new[] { true, false, true })
         {
@@ -376,7 +388,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 var from = new ClientPoint(850, down ? 800 : 380);
                 var to = new ClientPoint(850, down ? 380 : 800);
                 production = await navigator.DragRowAsync(production, from, to, down ? "向下查找配方" : "向上查找配方", token);
-                if (await FindLabelAsync(production, list, recipe, token) is { } found) return (production, found);
+                if (await FindRecipeLabelAsync(production, list, recipe, token) is { } found) return (production, found);
                 if (SameList(previous, production, list) && ++stationary >= 2) break;
                 if (!SameList(previous, production, list)) stationary = 0;
             }
@@ -415,6 +427,9 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         if (owned is null)
             context.Log($"未能识别「{recipe}」的拥有数量，本轮不按上限跳过");
 
+        // Owned-count OCR ages the incoming frame. Click MAX / 开始生产 on a fresh
+        // observation of those already-recognized buttons, not the OCR frame.
+        production = await navigator.WaitAsync("持有数量识别后取新鲜制作页再设数量", token, "close", DailyPage.HomeProduction);
         if (production.Ui.Has("max"))
             production = await navigator.TransitionAsync(production, "max", "将数量设为 MAX", token, pages: [DailyPage.HomeProduction]);
 
@@ -432,6 +447,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 context.Log($"「{recipe}」持有 {have} + 本次可制作 {make}，上限 {limit}，本轮只点一次开始生产");
         }
 
+        production = await navigator.WaitAsync("可制作数量识别后取新鲜制作页再开始生产", token, "close", DailyPage.HomeProduction);
         if (!production.Ui.Has("start"))
         {
             skipped.Add(recipe + "无法开始生产");
@@ -478,6 +494,9 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
     private async Task<bool> TitleMatchesAsync(ObservedUi page, string expected, CancellationToken token)
         => HomeCraftCatalog.NamesMatch(await ReadTextAsync(page, HomeCraftCatalog.TitleRegion, token), expected);
 
+    private async Task<bool> DetailTitleMatchesAsync(ObservedUi page, string expected, CancellationToken token)
+        => HomeCraftCatalog.NamesMatch(await ReadTextAsync(page, HomeCraftCatalog.DetailTitleRegion, token), expected);
+
     private async Task<string> ReadTextAsync(ObservedUi page, PixelRegion region, CancellationToken token)
     {
         var blocks = await ocr.ReadAsync(page.Frame, token, region, 2);
@@ -486,47 +505,86 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
     }
 
     private async Task<ClientPoint?> FindLabelAsync(ObservedUi page, PixelRegion region, string expected, CancellationToken token)
+        => (await FindRecipeLabelAsync(page, region, expected, token))?.Point;
+
+    private async Task<RecipeLabel?> FindRecipeLabelAsync(ObservedUi page, PixelRegion region, string expected, CancellationToken token)
     {
         var blocks = await ocr.ReadAsync(page.Frame, token, region, 2);
         if (blocks.Count == 0) blocks = await ocr.ReadAsync(page.Frame, token, region, 2, OcrPreprocessing.WhiteText);
-        return Locate(blocks, expected);
+        return HomeCraftCatalog.LocateRecipeLabel(blocks, expected);
     }
 
-    private static ClientPoint? Locate(IReadOnlyList<TextRegion> blocks, string expected)
+    private static RecipeLabel? RelocateLabelOnFreshFrame(ObservedUi search, ObservedUi fresh, RecipeLabel label, PixelRegion list)
     {
-        var items = blocks.Where(b => b.Text.Length > 0).OrderBy(b => b.Y).ThenBy(b => b.X).ToArray();
-        ClientPoint? best = null;
-        var bestLength = 0;
-        void Consider(string text, double left, double top, double right, double bottom)
+        if (SameList(search, fresh, list) || NamePatchSimilar(search.Frame, fresh.Frame, label))
+            return label;
+        return MatchNamePatch(search.Frame, fresh.Frame, label);
+    }
+
+    private static bool NamePatchSimilar(FrameSnapshot left, FrameSnapshot right, RecipeLabel label)
+    {
+        if (!left.SameClientSurface(right) || left.Width != 1920 || left.Height != 1080) return false;
+        var a = left.Pixels.Span;
+        var b = right.Pixels.Span;
+        var leftBound = Math.Max(0, label.Left - 4);
+        var top = Math.Max(0, label.Top - 4);
+        var rightBound = Math.Min(left.Width, label.Left + label.Width + 4);
+        var bottom = Math.Min(left.Height, label.Top + label.Height + 4);
+        if (rightBound - leftBound < 4 || bottom - top < 4) return false;
+        var changed = 0;
+        var total = 0;
+        for (var y = top; y < bottom; y += 2)
+        for (var x = leftBound; x < rightBound; x += 2)
         {
-            if (!HomeCraftCatalog.NamesMatch(text, expected)) return;
-            var length = HomeCraftCatalog.Compact(text).Length;
-            if (length <= bestLength) return;
-            bestLength = length;
-            best = new((int)Math.Round((left + right) / 2), (int)Math.Round((top + bottom) / 2));
+            var i = y * left.Stride + x * 4;
+            if (Math.Abs(a[i] - b[i]) + Math.Abs(a[i + 1] - b[i + 1]) + Math.Abs(a[i + 2] - b[i + 2]) > 60) changed++;
+            total++;
         }
-        foreach (var block in items)
-            Consider(block.Text, block.X, block.Y, block.X + block.Width, block.Y + block.Height);
-        for (var i = 0; i < items.Length; i++)
+        return total > 0 && changed < total * .08;
+    }
+
+    private static RecipeLabel? MatchNamePatch(FrameSnapshot search, FrameSnapshot fresh, RecipeLabel label)
+    {
+        if (!search.SameClientSurface(fresh) || search.Width != 1920 || search.Height != 1080) return null;
+        var templateLeft = Math.Max(0, label.Left);
+        var templateTop = Math.Max(0, label.Top);
+        var templateWidth = Math.Clamp(label.Width, 8, 160);
+        var templateHeight = Math.Clamp(label.Height, 8, 64);
+        if (templateLeft + templateWidth > search.Width || templateTop + templateHeight > search.Height) return null;
+        var source = search.Pixels.Span;
+        var dest = fresh.Pixels.Span;
+        var window = 80;
+        var minX = Math.Max(0, templateLeft - window);
+        var minY = Math.Max(0, templateTop - window);
+        var maxX = Math.Min(fresh.Width - templateWidth, templateLeft + window);
+        var maxY = Math.Min(fresh.Height - templateHeight, templateTop + window);
+        if (maxX < minX || maxY < minY) return null;
+        var bestScore = long.MaxValue;
+        var bestX = templateLeft;
+        var bestY = templateTop;
+        var pixels = (long)templateWidth * templateHeight;
+        for (var y = minY; y <= maxY; y += 2)
+        for (var x = minX; x <= maxX; x += 2)
         {
-            var merged = HomeCraftCatalog.Compact(items[i].Text);
-            var minX = items[i].X;
-            var minY = items[i].Y;
-            var maxX = items[i].X + items[i].Width;
-            var maxY = items[i].Y + items[i].Height;
-            for (var j = i + 1; j < items.Length; j++)
+            long score = 0;
+            for (var py = 0; py < templateHeight; py += 2)
+            for (var px = 0; px < templateWidth; px += 2)
             {
-                if (items[j].Y - maxY > 36 || items[j].X - maxX > 48 && items[j].X + items[j].Width < minX - 8) break;
-                if (Math.Abs(items[j].X - minX) > 80 && items[j].Y > maxY + 8) continue;
-                merged += HomeCraftCatalog.Compact(items[j].Text);
-                minX = Math.Min(minX, items[j].X);
-                minY = Math.Min(minY, items[j].Y);
-                maxX = Math.Max(maxX, items[j].X + items[j].Width);
-                maxY = Math.Max(maxY, items[j].Y + items[j].Height);
-                Consider(merged, minX, minY, maxX, maxY);
+                var si = (templateTop + py) * search.Stride + (templateLeft + px) * 4;
+                var di = (y + py) * fresh.Stride + (x + px) * 4;
+                score += Math.Abs(source[si] - dest[di]) + Math.Abs(source[si + 1] - dest[di + 1])
+                    + Math.Abs(source[si + 2] - dest[di + 2]);
+            }
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestX = x;
+                bestY = y;
             }
         }
-        return best;
+        var samples = Math.Max(1, ((templateWidth + 1) / 2) * ((templateHeight + 1) / 2));
+        if (bestScore / samples > 45) return null;
+        return label.Shift(bestX - templateLeft, bestY - templateTop);
     }
 
     private static ObservedUi WithTarget(ObservedUi page, string key, ClientPoint point)
