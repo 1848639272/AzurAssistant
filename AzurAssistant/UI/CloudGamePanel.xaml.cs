@@ -1,0 +1,164 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using AzurAssistant.CloudGame;
+
+namespace AzurAssistant.UI;
+
+/// <summary>The cloud game area. Never collapsed: a hidden browser stops painting and the task loses its frames.</summary>
+public partial class CloudGamePanel : UserControl
+{
+    private static readonly Brush ErrorBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xC6, 0x28, 0x28)));
+    private static readonly Brush PromptBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x8D, 0x5A, 0x00)));
+    private readonly DispatcherTimer _timer;
+    private CloudGameHost? _host;
+    private Action<bool>? _saveMuted;
+    private Window? _window;
+    private bool _errorShown;
+
+    public CloudGamePanel()
+    {
+        InitializeComponent();
+        View.DefaultBackgroundColor = System.Drawing.Color.Black;
+        _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) => RefreshStatus(), Dispatcher);
+        Loaded += OnLoaded;
+    }
+
+    private static Brush Freeze(Brush brush) { brush.Freeze(); return brush; }
+
+    internal void Attach(CloudGameHost host, bool lock1080p, bool muted, Action<bool> saveMuted)
+    {
+        _host = host;
+        _saveMuted = saveMuted;
+        MuteButton.IsChecked = muted;
+        host.FatalRaised += reason => Dispatcher.BeginInvoke(() =>
+        {
+            ShowBanner($"云游戏已断开：{reason}。正在运行的任务会停止。请在下方页面处理后重新进入游戏。", error: true);
+            if (Window.GetWindow(this) is MainWindow main) main.FlashForAttention();
+        });
+        _ = host.InitializeAsync(View, lock1080p, muted);
+        _timer.Start();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (_window is not null) return;
+        _window = Window.GetWindow(this);
+        if (_window is null) return;
+        _window.StateChanged += (_, _) => UpdateHostVisibility();
+        _window.IsVisibleChanged += (_, _) => UpdateHostVisibility();
+    }
+
+    private void UpdateHostVisibility()
+    {
+        if (_host is null || _window is null) return;
+        var hidden = _window.WindowState == WindowState.Minimized || !_window.IsVisible;
+        if (hidden == _host.IsHostMinimized) return;
+        _host.IsHostMinimized = hidden;
+        if (hidden) ShowBanner("助手窗口已最小化：云游戏画面会暂停，任务无法继续。云游戏模式下窗口可以被其他窗口遮挡，但请不要最小化。", error: true);
+        else if (_errorShown && _host.FatalReason is null) HideBanner();
+    }
+
+    private void RefreshStatus()
+    {
+        if (_host is null) return;
+        var s = _host.Status;
+        var game = s.Game is { } g ? $" · 画面 {g.Width}×{g.Height}（{g.Kind}）" : "";
+        var lockText = (s.InnerWidth > 0 ? $" · 网页 {s.InnerWidth:0}×{s.InnerHeight:0}" : "") +
+            (_host.Is1080pApplied ? "（1080p 锁定中）" : _host.Lock1080p ? "（实际大小，任务时锁定 1080p）" : "（未锁定 1080p）");
+        var visibility = s.Visibility == "hidden" ? " · 网页不可见！" : "";
+        var pointer = _host.AutomationMode ? " · 自动任务运行中（手动操作已屏蔽）"
+            : _host.PointerLocked ? " · 鼠标已锁定（按 Esc 显示鼠标）" : "";
+        StatusText.Text = $"状态：{s.Description}{game}{lockText} · 截图：{_host.CaptureMethod}{visibility}{pointer} · {_build}";
+    }
+
+    private string _build = "";
+    private string? _logDirectory;
+
+    internal void SetBuildInfo(string build, string logDirectory)
+    {
+        _build = build;
+        _logDirectory = logDirectory;
+        LogsButton.ToolTip = "打开这次运行写日志的文件夹：" + logDirectory;
+    }
+
+    private void OnOpenLogs(object sender, RoutedEventArgs e)
+    {
+        if (_logDirectory is null) return;
+        try
+        {
+            System.IO.Directory.CreateDirectory(_logDirectory);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_logDirectory) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        { ShowBanner("无法打开日志文件夹：" + ex.Message, error: false); }
+    }
+
+    internal void ShowBanner(string text, bool error)
+    {
+        BannerText.Text = text;
+        Banner.Background = error ? ErrorBrush : PromptBrush;
+        Banner.Visibility = Visibility.Visible;
+        _errorShown = error;
+    }
+
+    private void HideBanner()
+    {
+        Banner.Visibility = Visibility.Collapsed;
+        _errorShown = false;
+    }
+
+    /// <summary>The game picture in physical screen pixels, or null when it is not laid out.</summary>
+    internal CloudNative.Rect? ViewScreenRect()
+    {
+        if (!View.IsVisible || View.ActualWidth < 1 || View.ActualHeight < 1 || PresentationSource.FromVisual(View) is null) return null;
+        var a = View.PointToScreen(new Point(0, 0));
+        var b = View.PointToScreen(new Point(View.ActualWidth, View.ActualHeight));
+        return new CloudNative.Rect { Left = (int)Math.Round(a.X), Top = (int)Math.Round(a.Y), Right = (int)Math.Round(b.X), Bottom = (int)Math.Round(b.Y) };
+    }
+
+    private void OnDismissBanner(object sender, RoutedEventArgs e) => HideBanner();
+
+    private async void OnReload(object sender, RoutedEventArgs e)
+    {
+        if (_host is null) return;
+        if (_host.IsStreaming && MessageBox.Show(Window.GetWindow(this)!, "刷新页面会断开正在进行的云游戏，确定要刷新吗？", "蔚蓝助手",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        try { await _host.ReloadAsync(); }
+        catch (InvalidOperationException ex) { ShowBanner(ex.Message, error: true); }
+    }
+
+    private void OnMute(object sender, RoutedEventArgs e)
+    {
+        var muted = MuteButton.IsChecked == true;
+        _host?.SetMuted(muted);
+        _saveMuted?.Invoke(muted);
+    }
+}
+
+/// <summary>Arranges its child at the largest centred 16:9 rectangle.</summary>
+public sealed class AspectRatioBox : Decorator
+{
+    private static Size Fit(Size available)
+    {
+        var width = double.IsInfinity(available.Width) ? 960 : available.Width;
+        var height = width * 9 / 16;
+        if (!double.IsInfinity(available.Height) && height > available.Height) { height = available.Height; width = height * 16 / 9; }
+        return new Size(Math.Max(0, Math.Floor(width)), Math.Max(0, Math.Floor(height)));
+    }
+
+    protected override Size MeasureOverride(Size constraint)
+    {
+        var size = Fit(constraint);
+        Child?.Measure(size);
+        return size;
+    }
+
+    protected override Size ArrangeOverride(Size arrangeSize)
+    {
+        var size = Fit(arrangeSize);
+        Child?.Arrange(new Rect((arrangeSize.Width - size.Width) / 2, (arrangeSize.Height - size.Height) / 2, size.Width, size.Height));
+        return arrangeSize;
+    }
+}
