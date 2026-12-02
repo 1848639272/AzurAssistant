@@ -267,7 +267,6 @@ flowchart LR
 |---|---|---|
 | 视频小地图在移动窗口内确认不了位置（读取失败或耗时 0.7–1.4 秒），按住 W 在作者的 1.8 秒受阻检查能起跳之前就结束了，被栅栏挡住时停在「连续三次原地重获坐标」 | `LastResortJump`（只用于路线）：停止之前用作者自己的越障动作（按住 W + 二段跳）试一次，之后再卡住照常停止 | `RouteTask` / `CoordinateMover` 参数 `lastResortJump` 为 `false` |
 | 云端电脑传送后的加载画面可能超过作者的 60 秒（另一次只要 4 秒），路线停在「验证传送后地图与落点」 | `INavigationRecognizer` 加默认为 `null` 的 `TeleportArrivalTimeout`，`MapTeleporter` 用它代替固定的 60 秒；云模式的包装返回 3 分钟（上限，不是固定等待） | 作者的识别器不实现它，仍是 60 秒 |
-| 按 Ctrl 切换走跑后 4 秒内读不出提示，作者停止路线；云画面上偶发 | 默认为 `null` 的 `MovementToggleRetryDelay`：云模式等 3 秒再按一次 Ctrl，读新提示是哪种状态，需要时再切；每次切换只重试一次 | 为 `null`，仍立即停止 |
 
 ### 导航期间固定布局
 
@@ -280,7 +279,6 @@ flowchart LR
 | `Composition/FeatureCatalog.cs` | 导航识别器经过 `WrapNavigationRecognizer`；路线传 `lastResortJump` | `_cloud` 为 `null`，原来的识别器、`false` |
 | `Features/Routes/RouteTask.cs`、`Game/Navigation/CoordinateMover.cs` | 可选参数 `lastResortJump` | 默认 `false`，原样 |
 | `Game/Navigation/MapPosition.cs`（`INavigationRecognizer`）、`MapTeleporter.cs` | `TeleportArrivalTimeout` | 默认 `null`，60 秒 |
-| `Game/Navigation/NavigationSession.cs` | `MovementToggleRetryDelay` | 默认 `null`，立即停止 |
 | `Runtime/AssistantSettings.cs` | `CloudNavigationSamples` | 不读取 |
 
 ## 开发工具
@@ -334,7 +332,7 @@ $T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineR
 
 - `OfflineReplay navigation <截图…>`：页面、地图、位置和匹配质量、朝向（作者的读法和云模式读法）、走跑提示，地区地图上还有角色箭头。`cloud:navigation` 打开云模式读法。
 - `OfflineReplay route <路线文件…>`：像路线导入一样校验路线文件，显示保存格式，从不写入。
-- `OfflineReplay movement-retry`（不需要截图）：用替身画面和脚本化的走跑提示跑作者的 `NavigationSession` 切换走跑：不设重试时漏读提示仍停止；设了重试时再按一次 Ctrl，必要时再切换。
+- `OfflineReplay movement-retry`（不需要截图）：用替身画面和脚本化的走跑提示跑作者的 `NavigationSession` 切换走跑：漏读提示时先停步核对，核对读到就不再按；读不到再按，再按也读不出才停步。
 - 朝向模板：`arrow-extract labels.csv <图片目录> <输出目录>` 从真实画面切出小地图中心的箭头样本，`arrow-eval <样本目录>` 做留一法误差，`arrow-build <样本目录> <输出.png>` 生成模板。样本在 `tools/OfflineReplay/arrow-samples`。
 - 自检增加转向、短步、看门狗、二段跳的时间（网页按键日志里 W 按住时两次空格各约 25 ms、按下相隔约 50 ms）和延迟测量。
 - **NavBench**：`tools/NavBench/nav-bench.html` 加载真实的 `mousefix.js` 和 `overlay.js`，不用助手和云游戏检查：转视角时 `__azurAssistMove` 把要求的移动量以每个不超过 ±127 的事件准确交给输入层，模拟的 SDK 累加器得到总和；按住的键不续期时网页自己松开，按时松开的不会。需要用 http 服务打开仓库根目录（`file://` 加载不了脚本），再打开 `/tools/NavBench/nav-bench.html`。
