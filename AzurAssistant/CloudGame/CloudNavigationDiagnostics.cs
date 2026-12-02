@@ -271,6 +271,7 @@ internal sealed class CloudNavigationDiagnostics(CloudGameHost host, Func<bool> 
         public void BeginLocalization(MapPosition? landingHint = null) => inner.BeginLocalization(landingHint);
         public void FinishLanding() => inner.FinishLanding();
         public TimeSpan? TeleportArrivalTimeout => CloudTolerances.Cloud.TeleportArrivalTimeout;
+        public TimeSpan? StartConfirmTimeout => CloudTolerances.Cloud.StartConfirmTimeout;
 
         public async Task<NavigationObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
         {
