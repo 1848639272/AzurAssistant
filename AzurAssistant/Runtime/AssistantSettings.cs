@@ -32,6 +32,13 @@ public sealed class DailyRouteListConverter : JsonConverter<DailyRouteList>
         JsonSerializer.Serialize(writer, value.ToArray(), options);
 }
 
+public static class GameModes
+{
+    public const string Local = "Local";
+    public const string Cloud = "Cloud";
+    public static bool IsCloud(string? mode) => string.Equals(mode, Cloud, StringComparison.OrdinalIgnoreCase);
+}
+
 public sealed record AssistantSettings
 {
     public int SchemaVersion { get; init; } = 1;
@@ -79,6 +86,18 @@ public sealed record AssistantSettings
     public bool RealtimeFastMode { get; init; }
     public bool AutoTeleport { get; init; }
     public bool HideUid { get; init; }
+
+    /// <summary>"Local" or "Cloud" (official web cloud game); applied on the next start.</summary>
+    public string GameMode { get; init; } = GameModes.Local;
+    /// <summary>A fixed 1920×1080 page viewport keeps the stream at the recognition reference size.</summary>
+    public bool CloudLock1080p { get; init; } = true;
+    public bool CloudGameMuted { get; init; }
+    public int CloudPanelWidth { get; init; } = 640;
+    /// <summary>启动游戏 refuses below this many free minutes without a pass card; 0 = no check.</summary>
+    public int CloudMinFreeMinutes { get; init; } = 30;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsCloudMode => GameModes.IsCloud(GameMode);
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasRealtimeSelection => HasRealtimeActions || HideUid;

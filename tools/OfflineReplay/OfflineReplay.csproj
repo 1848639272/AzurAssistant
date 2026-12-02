@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Developer tool only: not part of AzurAssistant.sln, the release script or the installer. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <!-- -p:ReplayUpstream=true builds against an untouched upstream checkout (local-mode comparison). -->
+  <PropertyGroup Condition="'$(ReplayUpstream)' == 'true'">
+    <DefineConstants>$(DefineConstants);UPSTREAM</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\AzurAssistant\AzurAssistant.csproj" />
+  </ItemGroup>
+</Project>
