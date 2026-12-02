@@ -16,6 +16,13 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
     public string Name => kind switch { CommissionKind.Daily => "日常委托", CommissionKind.Weekly => "往厄残影",
         CommissionKind.Story => "主线委托", _ => "危机讨伐" };
     private CommissionActionTiming ActionTiming => actionTiming ?? CommissionActionTiming.Default;
+    /// <summary>Claims confirmed before a cloud disconnect interrupted this commission.</summary>
+    private int PriorClaims(string? type, TaskContext context)
+    {
+        var prior = cloud?.PriorCommissionClaims?.Invoke(kind, type) ?? 0;
+        if (prior > 0) context.Log($"[云模式] 断开前已确认领取 {prior} 份{(type is null ? "" : "（" + type + "）")}，继续计入领取上限");
+        return prior;
+    }
     private string TeamName => kind == CommissionKind.Story ? options.StoryTeamName : options.TeamName;
     private string SoloName => kind switch { CommissionKind.Weekly => options.WeeklyDungeon,
         CommissionKind.Story => options.StoryDungeon, _ => options.DailyDungeon };
@@ -57,8 +64,9 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             : await PrepareSoloAsync(s, context, token, updateWeeklyProgress: true);
         if (preparation.Ready is null) return new(true, preparation.SkipReason!);
         var cost = preparation.UnitCost;
+        var claims = PriorClaims(null, context);
+        if (cloud is not null && SoloClaimLimit is { } priorLimit && claims >= priorLimit) return new(true, $"{Name}断开前已领取 {claims} 份，达到上限，跳过");
         await s.ClickAsync(preparation.Ready, "start", "开始委托", token);
-        var claims = 0;
         int? lastRemainingStamina = null;
         int? lastWeeklyRemaining = null;
         for (var run = 0; run < 40; run++)
@@ -226,7 +234,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                 : options.CrisisNormalClaimLimitEnabled ? options.CrisisNormalClaimLimit : null;
             var resourceName = resource == RewardResource.BlueKey ? "蓝色异辉晶钥石" : "黄色晶钥石";
             var typeName = resource == RewardResource.BlueKey ? "惊喜副本" : "普通副本";
-            var typeClaims = 0;
+            var typeClaims = PriorClaims(typeName, context);
+            claims += typeClaims;
             int? expectedRemaining = null;
             for (var run = 0; run < 40; run++)
             {

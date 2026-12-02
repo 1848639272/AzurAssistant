@@ -92,7 +92,7 @@
    <CheckBox x:Name="NotificationsOption" IsChecked="{Binding CloudNotifications}" Foreground="{DynamicResource Ink}" Margin="0,0,0,8">
     <StackPanel>
      <TextBlock Text="系统通知（屏幕右下角）" FontWeight="SemiBold" />
-     <TextBlock Text="一条龙、运行路线、导航测试时：任务停止、网络太差已暂停、一条龙完成，都会弹出 Windows 通知。勿扰模式下横幅不弹，只进通知中心；想让它照样弹出，在 Windows 设置 → 系统 → 通知 → 设置优先通知 里添加「蔚蓝助手（云游戏版）」（发过一次通知后才会出现在列表里）。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+     <TextBlock Text="一条龙、运行路线、导航测试时：断开并自动重进、重进成功、任务停止、网络太差已暂停、一条龙完成，都会弹出 Windows 通知。勿扰模式下横幅不弹，只进通知中心；想让它照样弹出，在 Windows 设置 → 系统 → 通知 → 设置优先通知 里添加「蔚蓝助手（云游戏版）」（发过一次通知后才会出现在列表里）。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
     </StackPanel>
    </CheckBox>
    <CheckBox x:Name="NotificationSoundOption" IsChecked="{Binding CloudNotificationSound}" Foreground="{DynamicResource Ink}" Margin="0,0,0,12">

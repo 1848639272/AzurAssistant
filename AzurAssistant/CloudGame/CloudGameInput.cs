@@ -55,9 +55,9 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
     {
         token.ThrowIfCancellationRequested();
         ReleaseAll();
-        // Continuing the user's pause while the stream is down in a guarded run must not end the run here; the run
-        // supervisor stops it with the reason (or the network pause waits) right after.
-        if (host.NetworkGuardActive && host.Status.Stage is CloudPageStage.NotInGame or CloudPageStage.Reconnecting) return;
+        // Continuing the user's pause while the stream is down in a guarded run must not end the run; the run supervisor
+        // re-enters the game (or the network pause waits) right after.
+        if (host.NetworkGuardActive && (host.FatalResumable || host.Status.Stage is CloudPageStage.NotInGame or CloudPageStage.Reconnecting)) return;
         host.EnsureInputReady();
         await host.EnterRunModeAsync();
     }

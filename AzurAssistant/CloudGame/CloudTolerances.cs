@@ -53,4 +53,7 @@ public sealed record CloudTolerances
     /// minimap facing arrow and the movement-mode notice.
     /// </summary>
     internal Func<Game.Navigation.INavigationRecognizer, Vision.PpOcrReader, Game.Navigation.INavigationRecognizer>? WrapNavigationRecognizer { get; init; }
+
+    /// <summary>Claims a commission confirmed before a disconnect (by kind and crisis type); null starts from 0 like upstream.</summary>
+    internal Func<Features.Commissions.CommissionKind, string?, int>? PriorCommissionClaims { get; init; }
 }

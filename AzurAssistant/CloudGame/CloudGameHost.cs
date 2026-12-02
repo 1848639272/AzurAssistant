@@ -134,6 +134,9 @@ public sealed partial class CloudGameHost : IDisposable
     /// <remarks>Includes the network simulation while it is on.</remarks>
     public CloudPageStatus Status { get { lock (_gate) return Simulator.Overlay(_status); } }
     public string? FatalReason { get { lock (_gate) return _fatal; } }
+    /// <summary>Whether the current failure allows an automatic re-entry (not for time used up or risk control).</summary>
+    internal bool FatalResumable { get { lock (_gate) return _fatal is not null && _fatalResumable; } }
+    private bool _fatalResumable;
     internal long ViewportVersion { get { lock (_gate) return _viewportVersion; } }
     internal CloudGameElement? Viewport { get { lock (_gate) return _viewport; } }
     public bool IsStreaming { get { lock (_gate) return _fatal is null && Simulator.Overlay(_status).Stage == CloudPageStage.Streaming; } }
@@ -277,13 +280,16 @@ public sealed partial class CloudGameHost : IDisposable
         StatusChanged?.Invoke();
     }
 
-    internal void RaiseFatal(string reason)
+    /// <param name="resumable">Whether a task may re-enter the game afterwards. Page rules mark each text;
+    /// the assistant's own findings (picture gone, page jump, browser crash) are resumable.</param>
+    internal void RaiseFatal(string reason, bool resumable = true)
     {
         if (!reason.StartsWith("浏览器进程异常", StringComparison.Ordinal) && SuppressExpectedFatal(reason)) return;
         lock (_gate)
         {
             if (_fatal is not null) return;
             _fatal = reason;
+            _fatalResumable = resumable;
             _fatalAt = Now;
             _fatalUid = _viewport?.Uid ?? -1;
             if (_status.Stage != CloudPageStage.NotReady) _status = _status with { Stage = CloudPageStage.Ended, Description = "已结束：" + reason };

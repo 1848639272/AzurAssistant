@@ -25,6 +25,7 @@ internal sealed partial class CloudSelfTest
         {
             results.Add(await PageNetworkAsync(token));
             results.AddRange(await PauseGateAsync(token));
+            results.Add(await SupervisorAsync(token));
             results.Add(await SimulationNoClickAsync(token));
             results.Add(await NotificationAsync(token));
         }
@@ -147,6 +148,63 @@ internal sealed partial class CloudSelfTest
     }
 
     private static string Yes(bool value) => value ? "是" : "否";
+
+    // Run supervisor with stand-in tasks
+
+    private sealed class StandIn(string name, List<string> done, HashSet<string> triggers, CloudGameHost host) : IGameTask
+    {
+        public string Id => name;
+        public string Name => name;
+        public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
+        {
+            done.Add(name);
+            if (triggers.Remove(name))
+            {
+                done[^1] = name + "✗";
+                host.Simulator.Start(CloudSimEffect.Disconnect, TimeSpan.Zero);
+                await Task.Delay(Timeout.Infinite, token);
+            }
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token);
+            return new(true, name + "完成");
+        }
+    }
+
+    private async Task<string> SupervisorAsync(CancellationToken token)
+    {
+        var settings = new AssistantSettings { GameMode = GameModes.Cloud, EnterGame = true, ClaimMail = true, HomeCenter = true };
+        var preview = new CapturePreviewService(() => new CloudFrameSource(host));
+        var composition = new CloudGameComposition(host, preview, () => settings, log);
+        var done = new List<string>();
+        var triggers = new HashSet<string> { "家园中枢" };
+        IGameTask Daily(AssistantSettings s)
+        {
+            var tasks = new List<IGameTask>();
+            if (s.EnterGame) tasks.Add(new StandIn("进入游戏", done, triggers, host));
+            foreach (var choice in Composition.DailyFeatureOrder.Resolve(s.DailyTaskOrder).Where(c => c.Selected(s)))
+                tasks.Add(new StandIn(choice.Name, done, triggers, host));
+            return new TaskSequence(tasks);
+        }
+        var task = composition.SuperviseDaily(settings, Daily, (_, _) => throw new InvalidOperationException("自检没有路线"));
+        using var execution = new TaskPauseController();
+        var context = new TaskContext(preview, new CloudGameInput(host), log, null, execution).ForTask(task.Name);
+        preview.Start();
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+            limit.CancelAfter(TimeSpan.FromSeconds(60));
+            var result = await task.ExecuteAsync(context, limit.Token);
+            var order = string.Join(" ", done);
+            var ok = result.Success && order == "进入游戏 领取邮件 家园中枢✗ 家园中枢";
+            return $"断开后自动重进 {(ok ? "PASS" : "FAIL")}（模拟断开、模拟重进，不点网页按钮；顺序：{order}；结果：{result.Message}）";
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or TimeoutException)
+        { return $"断开后自动重进 FAIL（{ex.Message}；已执行：{string.Join(" ", done)}）"; }
+        finally
+        {
+            host.Simulator.ClearEffects();
+            await preview.StopAsync();
+        }
+    }
 
     private async Task<string> SimulationNoClickAsync(CancellationToken token)
     {

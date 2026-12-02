@@ -233,6 +233,16 @@ public partial class CloudGamePanel : UserControl
         RefreshSimulation();
     }
 
+    private void OnRealDisconnectTest(object sender, RoutedEventArgs e)
+    {
+        if (_host is null) return;
+        if (MessageBox.Show(Window.GetWindow(this)!,
+                "真实断开测试会真的通过悬浮球「退出游戏」结束本次云游戏，然后由助手重新点「开始游戏」（只点免费按钮，可能要排队）、进入游戏，" +
+                "并从中断的地方接着做。这算 1 次真实的自动重进（每次运行最多 2 次）。\n\n确定要做吗？", "蔚蓝助手 · 真实断开测试",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (_host.Simulator.RequestRealDisconnect() is { } refusal) ShowBanner("真实断开测试：" + refusal, error: false);
+    }
+
     private void RefreshSimulation()
     {
         if (_host is null) return;

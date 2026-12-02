@@ -160,7 +160,7 @@ internal sealed class CloudNetworkGuard : IAsyncDisposable
         if (notify)
             _host.Notify(_kind == CloudPauseKind.Render ? "画面停止刷新，任务已暂停" : "网络太差，任务已暂停等待",
                 $"{_runName}：{_reasons}。已等待 {paused.TotalSeconds:0} 秒" +
-                (_kind == CloudPauseKind.Render ? "，请不要最小化助手窗口" : $"，恢复后自动继续；{T.DisconnectAfter.TotalSeconds:0} 秒仍未恢复任务会停止"),
+                (_kind == CloudPauseKind.Render ? "，请不要最小化助手窗口" : $"，恢复后自动继续；{T.DisconnectAfter.TotalSeconds:0} 秒仍未恢复会重新进入游戏"),
                 CloudNotifyKind.Warning);
         if (escalate)
         {

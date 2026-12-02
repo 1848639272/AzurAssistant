@@ -6,7 +6,7 @@ internal enum CloudSimEffect { Latency, Freeze, LowRes, Blur, Reconnecting, Disc
 
 /// <summary>
 /// Network simulation for testing: it changes what the assistant sees, never the real network. While it is on, the
-/// launcher clicks nothing on the page.
+/// launcher clicks nothing on the page, except for the 「真实断开测试」 the user confirms.
 /// </summary>
 internal sealed class CloudNetworkSimulator(CloudGameHost host, Action<string> log)
 {
@@ -22,6 +22,8 @@ internal sealed class CloudNetworkSimulator(CloudGameHost host, Action<string> l
     private bool _active;
     private TimeSpan _latencyUntil, _freezeUntil, _lowResUntil, _blurUntil, _reconnectingUntil;
     private TimeSpan? _disconnectAt;
+    private bool _realDisconnectRequested;
+    private int _realClicks;
     private CloudCapture? _frozen;
     private readonly Queue<CloudCapture> _delayed = new();
 
@@ -67,7 +69,7 @@ internal sealed class CloudNetworkSimulator(CloudGameHost host, Action<string> l
                     break;
             }
         }
-        var length = effect == CloudSimEffect.Disconnect ? "（任务随之停止）" : $"（{duration.TotalSeconds:0} 秒）";
+        var length = effect == CloudSimEffect.Disconnect ? "（等待模拟重进）" : $"（{duration.TotalSeconds:0} 秒）";
         _log($"【模拟】开始：{name}{length}");
         host.ShowGameNotice($"【网络模拟】{name}{length}", CloudNoticeKind.Info, TimeSpan.FromSeconds(4));
         Changed?.Invoke();
@@ -88,9 +90,10 @@ internal sealed class CloudNetworkSimulator(CloudGameHost host, Action<string> l
         _disconnectAt = null;
         _frozen = null;
         _delayed.Clear();
+        _realDisconnectRequested = false;
     }
 
-    /// <summary>The guarded run ended: a simulated disconnect ends with it.</summary>
+    /// <summary>The guarded run ended: a simulated disconnect still waiting for its re-entry ends with it.</summary>
     public void EndSimulatedDisconnect()
     {
         bool cleared;
@@ -104,15 +107,43 @@ internal sealed class CloudNetworkSimulator(CloudGameHost host, Action<string> l
         Changed?.Invoke();
     }
 
-    /// <summary>While the simulation is on the launcher clicks nothing.</summary>
-    internal bool BlocksLaunch => Active;
+    /// <summary>The 「真实断开测试」 button: the run supervisor ends the game for real and enters it again.</summary>
+    public string? RequestRealDisconnect()
+    {
+        if (!host.NetworkGuardActive) return "只有一条龙或运行路线正在运行时才能做真实断开测试。";
+        if (!host.IsStreaming) return "云游戏当前不在游戏画面中。";
+        lock (_gate) _realDisconnectRequested = true;
+        _log("真实断开测试：你已确认，助手将通过「退出游戏」真的结束本次云游戏，再真实地重新进入（只点免费按钮，算 1 次真实重进）");
+        return null;
+    }
+
+    internal bool TakeRealDisconnect() { lock (_gate) { var r = _realDisconnectRequested; _realDisconnectRequested = false; return r; } }
+
+    /// <summary>The run supervisor's re-entry after a real disconnect test may click (free buttons, the usual checks).</summary>
+    internal IDisposable AllowRealClicks()
+    {
+        Interlocked.Increment(ref _realClicks);
+        return new Release(() => Interlocked.Decrement(ref _realClicks));
+    }
+
+    /// <summary>While the simulation is on the launcher clicks nothing, except inside <see cref="AllowRealClicks"/>.</summary>
+    internal bool BlocksLaunch => Active && Volatile.Read(ref _realClicks) == 0;
+
+    private sealed class Release(Action action) : IDisposable
+    {
+        private Action? _action = action;
+        public void Dispose() => Interlocked.Exchange(ref _action, null)?.Invoke();
+    }
 
     // What the assistant sees
 
     private bool On(TimeSpan until) => _active && Now < until;
 
-    /// <summary>A simulated disconnect is in progress (it lasts until the guarded run ends).</summary>
+    /// <summary>A simulated disconnect is waiting for its (simulated) re-entry.</summary>
     internal string? DisconnectReason { get { lock (_gate) return _active && _disconnectAt is not null ? "【模拟】云游戏连接已断开" : null; } }
+
+    /// <summary>A simulated outage (disconnect or 「网络重连中」) is in progress: a re-entry for it only pretends.</summary>
+    internal bool OutageActive { get { lock (_gate) return _active && (_disconnectAt is not null || Now < _reconnectingUntil); } }
 
     internal CloudPageStatus Overlay(CloudPageStatus real)
     {
@@ -226,6 +257,16 @@ internal sealed class CloudNetworkSimulator(CloudGameHost host, Action<string> l
         return target;
     }
 
+    /// <summary>A simulated re-entry: nothing on the page is clicked; the simulated outage ends after a few seconds.</summary>
+    public async Task SimulateRelaunchAsync(CancellationToken token)
+    {
+        _log("【模拟】重进：不点任何网页按钮，3 秒后当作已重新进入游戏");
+        await Task.Delay(TimeSpan.FromSeconds(3), token);
+        lock (_gate) { _disconnectAt = null; _reconnectingUntil = TimeSpan.Zero; }
+        _log("【模拟】重进完成（真实游戏一直在运行）");
+        Changed?.Invoke();
+    }
+
     public string Describe()
     {
         lock (_gate)
@@ -239,7 +280,7 @@ internal sealed class CloudNetworkSimulator(CloudGameHost host, Action<string> l
             Add("降到 720p", _lowResUntil);
             Add("画面变糊", _blurUntil);
             Add("网络重连中", _reconnectingUntil);
-            if (_disconnectAt is not null) parts.Add("断开回到首页");
+            if (_disconnectAt is not null) parts.Add("断开回到首页（等待模拟重进）");
             return "网络模拟中（测试用，只模拟助手看到的效果）" + (parts.Count > 0 ? "：" + string.Join("、", parts) : "：当前没有模拟效果");
         }
     }

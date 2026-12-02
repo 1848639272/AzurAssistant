@@ -22,7 +22,7 @@ public sealed class AutomationController(
     Func<RouteDefinition, bool, Action<NavigationStatus>, IGameTask>? createRoute = null,
     Func<Action<NavigationStatus>, IRouteRecordingTask>? createRouteRecording = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
-    Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null)
+    Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -138,6 +138,7 @@ public sealed class AutomationController(
         if (snapshot.CustomRoutes) timeout += TimeSpan.FromMinutes(180d * snapshot.DailyRoutes.Count);
         if (snapshot.EnterGame) timeout += StartJourneyTask.UpdateTimeout + StartJourneyTask.RestartTimeout;
         if (snapshot.LaunchGame && launchGameBudget is { } launchBudget) timeout += launchBudget;
+        if (resumeBudget is { } resume) timeout += resume;
         _dailyCompletionPending = true;
         var started = Start(() => createDaily(snapshot), new TaskRunOptions(timeout,
             RequiresGameInput: requiresGameInput, ResponseTiming: response, RecoverForeground: requiresGameInput,
@@ -223,7 +224,7 @@ public sealed class AutomationController(
             if (ModeError("route") is { } modeError) return RejectStart(modeError);
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在启动路线"));
             return Start(() => createRoute(route, autoPickup, status => Volatile.Write(ref _navigationStatus, status)),
-                new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, route.Points.Sum(p => p.TeleportId is null ? 3 : 5) + 1)), RecoverForeground: true,
+                new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, route.Points.Sum(p => p.TeleportId is null ? 3 : 5) + 1)) + (resumeBudget ?? TimeSpan.Zero), RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
         }
     }

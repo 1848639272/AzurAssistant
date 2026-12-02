@@ -65,7 +65,7 @@ internal sealed partial class CloudSelfTest(CloudGameHost host, Action<string> l
             results.Add(await DragAsync(source, input, token));
             results.Add(await StreamSwitchAsync(token));
             results.Add(await CoveredAsync(source, token));
-            // Network pause, simulation and notification (CloudSelfTest.Network.cs).
+            // Network pause, re-entry, simulation and notification (CloudSelfTest.Network.cs).
             results.AddRange(await NetworkAsync(token));
             results.AddRange(await PageScenesAsync(token));
             results.Add(await DisconnectDetectionAsync(token));

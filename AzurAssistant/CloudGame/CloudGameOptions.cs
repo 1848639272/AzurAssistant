@@ -25,7 +25,9 @@ public static class CloudGameOptions
     public static string DataDirectory(string dataRoot) => Path.Combine(dataRoot, "cloudgame-data");
 }
 
-public sealed record CloudTextRule(string Text, string Reason);
+/// <param name="Resumable">A disconnect the assistant may re-enter after during a 一条龙 or route (time used up, risk
+/// control and unknown texts are not).</param>
+public sealed record CloudTextRule(string Text, string Reason, bool Resumable = false);
 
 public sealed record CloudPageRules(
     int SchemaVersion,

@@ -30,7 +30,7 @@ internal sealed class CloudGameLauncher(CloudGameHost host, Func<int> minimumFre
             _log("启动游戏：已在游戏中，跳过启动");
             return;
         }
-        // The network simulation never clicks the page.
+        // The network simulation never clicks the page (a simulated re-entry only pretends).
         if (host.Simulator.BlocksLaunch)
             throw new InvalidOperationException("【模拟】网络模拟开启时助手不点「开始游戏」等网页按钮。请先在云游戏面板关闭「网络模拟」。");
         // The 1080p lock and the task shield first, so page positions do not change between a scan and a click.

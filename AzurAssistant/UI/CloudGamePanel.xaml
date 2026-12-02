@@ -48,6 +48,8 @@
      <Button Content="网络重连中（100 秒）" Tag="Reconnecting:100" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
      <Button Content="断开回到首页" Tag="Disconnect:0" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
      <Button Content="结束模拟效果" Click="OnSimulationClear" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="真实断开测试…" Click="OnRealDisconnectTest" Padding="8,3" Margin="0,0,6,4" Foreground="#C62828"
+             ToolTip="真的通过「退出游戏」结束本次云游戏，再由助手真实地重新点「开始游戏」、进入游戏并接着做（只点免费按钮，算 1 次真实重进）。只在一条龙或路线运行时可用" />
     </WrapPanel>
    </StackPanel>
   </Border>

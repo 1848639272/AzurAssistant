@@ -203,7 +203,7 @@ public sealed partial class CloudGameHost
         if (fatal.Length > 0)
         {
             var rule = _rules.Fatal.First(r => r.Text == fatal[0].Text);
-            RaiseFatal($"{rule.Reason}（页面提示：{fatal[0].Snippet}）");
+            RaiseFatal($"{rule.Reason}（页面提示：{fatal[0].Snippet}）", rule.Resumable);
         }
         else if (disconnected.Length > 0 && (_wasStreaming || game is not null))
             RaiseFatal($"云游戏连接已断开（页面提示：{disconnected}）");

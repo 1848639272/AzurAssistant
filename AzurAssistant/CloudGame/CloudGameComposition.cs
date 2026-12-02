@@ -51,7 +51,8 @@ internal sealed class CloudGameComposition
         Tolerances = CloudTolerances.Cloud with
         {
             WrapRealtimeRecognizer = RealtimeDiagnostics.Wrap,
-            WrapNavigationRecognizer = NavigationDiagnostics.Wrap
+            WrapNavigationRecognizer = NavigationDiagnostics.Wrap,
+            PriorCommissionClaims = (kind, type) => _activeRun?.Progress.ClaimsFor(kind, type) ?? 0
         };
     }
 
@@ -67,18 +68,45 @@ internal sealed class CloudGameComposition
     private static string? TeleportName(string? mapId, string teleportId) =>
         Maps.Value.Where(m => mapId is null || m.Id == mapId).SelectMany(m => m.Teleports).FirstOrDefault(t => t.Id == teleportId)?.Name;
 
-    private CloudRunSupervisor? _lastRun;
+    /// <summary>Extra run time for the re-entries (进入游戏 and the repeated part count; the queue does not).</summary>
+    public static TimeSpan ResumeBudget => TimeSpan.FromMinutes(15);
 
-    /// <summary>A 一条龙 inside the run supervisor (network pause, stop on a disconnect).</summary>
-    public IGameTask SuperviseDaily(IGameTask task) => new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Daily, task, _log);
+    private CloudRunSupervisor? _activeRun, _lastRun;
 
-    /// <summary>A route run inside the cloud run supervisor.</summary>
-    public IGameTask SuperviseRoute(IGameTask task) => new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Route, task, _log);
+    /// <summary>A 一条龙 inside the run supervisor; <paramref name="create"/> also builds the rest of the run after a re-entry.</summary>
+    public IGameTask SuperviseDaily(AssistantSettings snapshot, Func<AssistantSettings, IGameTask> create,
+        Func<Features.Routes.RouteDefinition, bool, IGameTask> createRoute) =>
+        new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Daily, create(snapshot), snapshot, create, _log, createDailyRoute: createRoute);
 
-    /// <summary>A navigation test inside the cloud run supervisor.</summary>
-    public IGameTask SuperviseNavigation(IGameTask task) => new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Navigation, task, _log);
+    /// <summary>A route run inside the cloud run supervisor; <paramref name="create"/> makes upstream's route task.</summary>
+    public IGameTask SuperviseRoute(Features.Routes.RouteDefinition route, Func<Features.Routes.RouteDefinition, IGameTask> create,
+        Func<AssistantSettings, IGameTask> createDaily) =>
+        new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Route, create(route), _settings(), createDaily, _log, route, create);
 
-    internal void BeginRun(CloudRunSupervisor run) => _lastRun = run;
+    /// <summary>A navigation test inside the cloud run supervisor (pause only, no re-entry).</summary>
+    public IGameTask SuperviseNavigation(IGameTask task, Func<AssistantSettings, IGameTask> createDaily) =>
+        new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Navigation, task, _settings(), createDaily, _log);
+
+    internal void BeginRun(CloudRunSupervisor run) => _activeRun = _lastRun = run;
+    internal void EndRun(CloudRunSupervisor run) { if (_activeRun == run) _activeRun = null; }
+
+    /// <summary>OfflineReplay network-resume: route definitions without route files.</summary>
+    internal Func<DailyRouteChoice, Features.Routes.RouteDefinition?>? RouteReaderOverride { get; set; }
+
+    private static readonly string RoutesDirectory = System.IO.Path.Combine(AppContext.BaseDirectory, "routes");
+
+    /// <summary>One 一条龙 custom route as upstream reads it (null when the file cannot be read any more).</summary>
+    internal Features.Routes.RouteDefinition? ReadDailyRoute(DailyRouteChoice choice)
+    {
+        if (RouteReaderOverride is { } reader) return reader(choice);
+        try
+        {
+            var store = new Features.Routes.RouteStore(RoutesDirectory, Maps.Value);
+            return store.Read(System.IO.Path.Combine(store.DirectoryPath, choice.File));
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        { Log($"续做时读取路线“{choice.Name}”失败：{ex.Message}"); return null; }
+    }
 
     public CloudTolerances Tolerances { get; }
     internal CloudRealtimeDiagnostics RealtimeDiagnostics { get; }
@@ -212,7 +240,7 @@ internal sealed class CloudGameComposition
         var run = _lastRun;
         if (result.Message == UserStoppedMessage) return;
         if (result.Success)
-            _host.Notify("一条龙完成", result.Message, CloudNotifyKind.Success);
+            _host.Notify("一条龙完成", result.Message + (run?.Relaunches > 0 ? $"（中途自动重进 {run.Relaunches} 次）" : ""), CloudNotifyKind.Success);
         else if (run?.StopNotified != true) _host.Notify("一条龙没有全部完成", result.Message, CloudNotifyKind.Critical);
     }
 

@@ -72,8 +72,9 @@ public static class Bootstrapper
         Func<Features.Routes.RouteDefinition, bool, Action<Game.Navigation.NavigationStatus>, IGameTask> createRoute =
             (route, pickup, report) => pickup ? features.WithExtraRewards(features.CreateRoute(route, true, report)) : features.CreateRoute(route, false, report);
         var automation = new AutomationController(preview, runner, settings, log,
-            // Cloud mode wraps runs in a supervisor that pauses on network trouble and stops after a disconnect.
-            cloudDaily is null ? createDaily : snapshot => cloudDaily.SuperviseDaily(createDaily(snapshot)),
+            // Cloud mode wraps runs in a supervisor that pauses on network trouble and re-enters after a disconnect.
+            cloudDaily is null ? createDaily : snapshot => cloudDaily.SuperviseDaily(snapshot, createDaily,
+                (route, pickup) => features.WithExtraRewards(features.CreateRoute(route, pickup, _ => { }), snapshot, daily: true)),
             snapshot =>
             {
                 var actions = snapshot.HasRealtimeActions ? features.WithExtraRewards(features.CreateRealtime(snapshot), snapshot) : null;
@@ -82,8 +83,8 @@ public static class Bootstrapper
                 return snapshot.HideUid ? new UidOverlayTask(actions, preview, System.Windows.Application.Current.Dispatcher) : actions!;
             }, enableStartupActions: enableStartupActions,
             commissionSettings: commissionSettings, weeklyProgress: weekly,
-            createNavigation: cloudDaily is null ? features.CreateNavigation : (request, report) => cloudDaily.SuperviseNavigation(features.CreateNavigation(request, report)),
-            createRoute: cloudDaily is null ? createRoute : (route, pickup, report) => cloudDaily.SuperviseRoute(createRoute(route, pickup, report)),
+            createNavigation: cloudDaily is null ? features.CreateNavigation : (request, report) => cloudDaily.SuperviseNavigation(features.CreateNavigation(request, report), createDaily),
+            createRoute: cloudDaily is null ? createRoute : (route, pickup, report) => cloudDaily.SuperviseRoute(route, r => createRoute(r, pickup, report), createDaily),
             createRouteRecording: cloudDaily is null ? features.CreateRouteRecording : report => cloudDaily.CreateRouteRecording(() => features.CreateRouteRecording(report)),
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>
@@ -96,7 +97,8 @@ public static class Bootstrapper
                     code => System.Windows.Application.Current.Shutdown(code), log.Write,
                     onlyIfRequested: !commandLineExit)).Task.Unwrap();
             }, validateStart: cloudDaily is null ? null : cloudDaily.ValidateStart,
-            launchGame: cloudDaily is null ? null : cloudDaily.LaunchAsync, launchGameBudget: cloudDaily is null ? null : CloudGameComposition.LaunchBudget);
+            launchGame: cloudDaily is null ? null : cloudDaily.LaunchAsync, launchGameBudget: cloudDaily is null ? null : CloudGameComposition.LaunchBudget,
+            resumeBudget: cloudDaily is null ? null : CloudGameComposition.ResumeBudget);
         TaskHotkeys? hotkeys = null;
         window = new MainWindow(new MainViewModel(preview, log, runner, null, () =>
         {

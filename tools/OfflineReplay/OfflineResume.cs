@@ -2,20 +2,123 @@
 using System.IO;
 using System.Reflection;
 using AzurAssistant.CloudGame;
+using AzurAssistant.Composition;
 using AzurAssistant.Contracts;
+using AzurAssistant.Features.Commissions;
+using AzurAssistant.Features.Routes;
 using AzurAssistant.Runtime;
 
 /// <summary>
-/// network-resume: the page network line parser, the network simulation's picture effects on a self-test-like frame
-/// and the monitor and pause gate from a cold start.
+/// network-resume: the run supervisor, pause gate and network simulation around upstream's real TaskSequence with
+/// stand-in tasks. Simulated disconnects must skip finished items, repeat the interrupted one, resume a route at its
+/// point, carry commission claims over and re-enter at most twice. Also checks the page network line parser.
 /// </summary>
 static class OfflineResume
 {
+    private sealed class Run
+    {
+        public readonly List<string> Done = [];
+        public readonly HashSet<string> Triggers = [];
+        public readonly List<string> Logs = [];
+        public CloudGameHost Host = null!;
+        public CloudGameComposition Composition = null!;
+        public int SeenPriorClaims = -1;
+
+        /// <summary>Records one piece of work; on a trigger (once) simulates a disconnect and waits to be interrupted.</summary>
+        public async Task StepAsync(string name, CancellationToken token, bool failIfTriggered = true)
+        {
+            Done.Add(name);
+            if (!Triggers.Remove(name)) return;
+            Done[^1] = name + "✗";
+            if (Host.Simulator.Start(CloudSimEffect.Disconnect, TimeSpan.Zero) is { } refusal) throw new InvalidOperationException(refusal);
+            await Task.Delay(Timeout.Infinite, token);
+        }
+    }
+
+    private sealed class Step(Run run, string name) : IGameTask
+    {
+        public string Id => name;
+        public string Name => name;
+        public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
+        {
+            await run.StepAsync(name, token);
+            return new(true, name + "完成");
+        }
+    }
+
+    /// <summary>Stand-in 日常委托: claims one portion at a time up to 4 and logs like upstream's CommissionTask.</summary>
+    private sealed class Commission(Run run) : IGameTask
+    {
+        public string Id => "daily-commissions";
+        public string Name => "日常委托";
+        public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
+        {
+            var claims = run.Composition.Tolerances.PriorCommissionClaims!(CommissionKind.Daily, null);
+            run.SeenPriorClaims = Math.Max(run.SeenPriorClaims, claims);
+            while (claims < 4)
+            {
+                claims++;
+                context.Log($"本次消耗 10 体力，剩余体力 50（按领取前 60 计算）；本次已领取 {claims} 份 / 上限 4 份");
+                await run.StepAsync($"日常委托#{claims}", token);
+            }
+            return new(true, $"日常委托完成，已确认领取 {claims} 次");
+        }
+    }
+
+    /// <summary>Stand-in route: logs every point like upstream's RouteTask.</summary>
+    private sealed class Route(Run run, RouteDefinition route) : IGameTask
+    {
+        public string Id => "route-run";
+        public string Name => "运行路线 · " + route.Name;
+        public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
+        {
+            for (var i = 0; i < route.Points.Count; i++)
+            {
+                context.Log($"路线 {route.Name}：{i + 1}/{route.Points.Count}，{route.Points[i].Name}");
+                var key = $"{route.Name}:{route.Points[i].Name}";
+                // 「R1:P3~」: the point fails right after a network pause.
+                if (run.Triggers.Remove(key + "~"))
+                {
+                    run.Done.Add(key + "~");
+                    run.Host.NetworkPaused = true;
+                    _ = Task.Delay(500).ContinueWith(_ => run.Host.NetworkPaused = false);
+                    return new(false, "Ctrl后未确认步行/奔跑状态文字；已停止，不盲目再次切换。");
+                }
+                await run.StepAsync(key, token);
+            }
+            return new(true, $"路线“{route.Name}”的 {route.Points.Count} 个点位已完成");
+        }
+    }
+
+    /// <summary>
+    /// Stand-in for ExitGameTask, logging 「开始：关闭游戏」 like it. The trigger 「关闭游戏→首页」 returns the page to its
+    /// start page meanwhile, as a real 退出游戏 does; that is not a disconnect.
+    /// </summary>
+    private sealed class Exit(Run run) : IGameTask
+    {
+        public string Id => "exit-game";
+        public string Name => "关闭游戏";
+        public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
+        {
+            context.Log("开始：关闭游戏");
+            run.Done.Add("关闭游戏");
+            if (run.Triggers.Remove("关闭游戏→首页") && run.Host.Simulator.Start(CloudSimEffect.Disconnect, TimeSpan.Zero) is { } refusal)
+                throw new InvalidOperationException(refusal);
+            await Task.Delay(1500, token);
+            return new(true, "关闭游戏完成：已结束云游戏");
+        }
+    }
+
     private sealed class NoInput : IGameInput
     {
         public Task ActivateAsync(CancellationToken token) => Task.CompletedTask;
         public Task ClickAsync(FrameSnapshot observation, ClientPoint point, CancellationToken token) => Task.CompletedTask;
         public void ReleaseAll() { }
+    }
+
+    private sealed class NoFrames : IFrameFeed
+    {
+        public Task<FrameSnapshot> ReadAfterAsync(TimeSpan timestamp, CancellationToken token) => throw new NotSupportedException();
     }
 
     private sealed class IdleSource : IFrameSource
@@ -27,6 +130,12 @@ static class OfflineResume
         }
         public void Dispose() { }
     }
+
+    private static readonly RouteMap Map = new("200000", 0, "v1");
+    private static RoutePoint Walk(string name) => new(name, 100, 100, Map, 0);
+    private static readonly RouteDefinition R1 = new(RouteDefinition.CurrentSchema, "R1", Map, null,
+        [new RoutePoint("P1", null, null, Map, TeleportId: "village-star-node"), Walk("P2"), Walk("P3"), Walk("P4")]);
+    private static readonly RouteDefinition R2 = new(RouteDefinition.CurrentSchema, "R2", Map, null, [Walk("Q1"), Walk("Q2")]);
 
     public static async Task<int> RunAsync()
     {
@@ -54,11 +163,65 @@ static class OfflineResume
 
         failures += await ColdStartAsync(m0, Check);
 
-        Console.WriteLine("== 按带宽推测画质");
+        Console.WriteLine("== 路线续走的起点");
+        Check(CloudRunProgress.RemainingRoute(R1, 3, false, out var s3)?.Points[0].Name == "P3" && s3 == 3, "从第 3 点继续");
+        Check(CloudRunProgress.RemainingRoute(R1, 3, true, out var st)?.Points[0].Name == "P1" && st == 1, "退回最近的传送点（第 1 点）");
+        Check(CloudRunProgress.RemainingRoute(R2, 2, true, out _) is null, "前面没有传送点时为空");
+
+        var settings = new AssistantSettings
+        {
+            GameMode = GameModes.Cloud, EnterGame = true, ClaimMail = true, Shop = true, HomeCenter = true, ClaimBattlePass = true,
+            DailyCommissions = true, CustomRoutes = true, ExitGame = true,
+            DailyRoutes = new DailyRouteList([new DailyRouteChoice("r1.json", "R1", true), new DailyRouteChoice("r2.json", "R2", false)])
+        };
+
+        Console.WriteLine("== 一条龙：家园中枢中断（第 1 次重进），路线 R1 在去第 3 点的路上中断（第 2 次重进），先回到第 2 点；模拟重进后不再走「进入游戏」");
+        var a = await DailyAsync(settings, ["家园中枢", "R1:P3"]);
+        Check(string.Join(" ", a.Done) == "进入游戏 领取邮件 商城 家园中枢✗ 家园中枢 通行证领取 日常委托#1 日常委托#2 日常委托#3 日常委托#4 R1:P1 R1:P2 R1:P3✗ " +
+            "R1:P2 R1:P3 R1:P4 R2:Q1 R2:Q2 关闭游戏", "顺序：" + string.Join(" ", a.Done));
+        Check(a.Result.Success && a.Result.Message == "日常一条龙完成", "结果：" + a.Result.Message);
+
+        Console.WriteLine("== 一条龙：日常委托领取 2 份后中断，带上已领取份数；R2 两次中断后超过次数");
+        var b = await DailyAsync(settings, ["日常委托#2", "R2:Q1", "R2:Q2"]);
+        Check(b.SeenPriorClaims == 2, $"重做的委托从已领取 {b.SeenPriorClaims} 份开始");
+        Check(string.Join(" ", b.Done).StartsWith("进入游戏 领取邮件 商城 家园中枢 通行证领取 日常委托#1 日常委托#2✗ 日常委托#3 日常委托#4 R1:P1", StringComparison.Ordinal),
+            "顺序：" + string.Join(" ", b.Done));
+        Check(!b.Result.Success && b.Result.Message.Contains("已自动重进 2 次后又断开", StringComparison.Ordinal), "结果：" + b.Result.Message);
+
+        Console.WriteLine("== 一条龙：路线 R1 去第 3 点时在网络暂停后不久失败，先回第 2 点再续走；最后「关闭游戏」回到首页不算断开");
+        var d = await DailyAsync(settings, ["R1:P3~", "关闭游戏→首页"]);
+        Check(string.Join(" ", d.Done) == "进入游戏 领取邮件 商城 家园中枢 通行证领取 日常委托#1 日常委托#2 日常委托#3 日常委托#4 R1:P1 R1:P2 R1:P3~ " +
+            "R1:P2 R1:P3 R1:P4 R2:Q1 R2:Q2 关闭游戏", "顺序：" + string.Join(" ", d.Done));
+        Check(d.Result.Success && d.Result.Message == "日常一条龙完成", "结果：" + d.Result.Message);
+
+        Console.WriteLine("== 进度：作者「关闭游戏」的开始行；按带宽推测画质");
+        var progress = new CloudRunProgress();
+        progress.Observe("[关闭游戏] 开始：关闭游戏");
+        Check(progress.ExitStarted, "「[关闭游戏] 开始：关闭游戏」算作关闭游戏已开始");
         Check(CloudNetworkMonitor.QualityFromBandwidth(Enumerable.Repeat(0.9, 30)) == "超清", "0.9 MB/s → 超清");
         Check(CloudNetworkMonitor.QualityFromBandwidth(Enumerable.Repeat(1.5, 30)) == "原画", "1.5 MB/s → 原画");
         Check(CloudNetworkMonitor.QualityFromBandwidth(Enumerable.Repeat(0.4, 30)) is null, "0.4 MB/s 不推测（加载画面也会这样）");
         Check(CloudNetworkMonitor.QualityFromBandwidth(Enumerable.Repeat(1.5, 5)) is null, "数据不到 20 个不推测");
+
+        Console.WriteLine("== 单独运行路线：去第 3 点时中断，先回到第 2 点");
+        var c = await RouteAsync(settings, R1, ["R1:P3"]);
+        Check(string.Join(" ", c.Done) == "R1:P1 R1:P2 R1:P3✗ R1:P2 R1:P3 R1:P4", "顺序：" + string.Join(" ", c.Done));
+        Check(c.Result.Success, "结果：" + c.Result.Message);
+
+        Console.WriteLine("== 单独运行路线：续走的一段里再次中断（第二次不能写成「从头开始」）");
+        var e = await RouteAsync(settings, R1, ["R1:P3", "R1:P4"]);
+        Check(string.Join(" ", e.Done) == "R1:P1 R1:P2 R1:P3✗ R1:P2 R1:P3 R1:P4✗ R1:P3 R1:P4", "顺序：" + string.Join(" ", e.Done));
+        Check(e.Result.Success, "结果：" + e.Result.Message);
+        lock (e.Run.Logs)
+        {
+            Check(!e.Run.Logs.Any(l => l.Contains("从头开始", StringComparison.Ordinal)), "日志里没有「从头开始」");
+            Check(e.Run.Logs.Any(l => l.Contains("在去第 4 个点的路上中断，先回到第 3 个点", StringComparison.Ordinal)), "第二次写的是「在去第 4 个点的路上中断，先回到第 3 个点」");
+        }
+
+        Console.WriteLine("== 单独运行路线：第 3 次断开后停止，模拟的「回到首页」随之结束（之后仍能认出云游戏）");
+        var f = await RouteAsync(settings, R1, ["R1:P2", "R1:P3", "R1:P4"]);
+        Check(!f.Result.Success && f.Result.Message.Contains("已自动重进 2 次后又断开", StringComparison.Ordinal), "结果：" + f.Result.Message);
+        Check(f.Run.Host.Simulator.DisconnectReason is null, "停止后不再显示模拟的断开：" + (f.Run.Host.Simulator.DisconnectReason ?? "无"));
 
         await OfflineMovementRetry.RunAsync(Check);
 
@@ -180,5 +343,60 @@ static class OfflineResume
         return new CloudCapture(pixels, false, 1920, 1080, 1, TimeSpan.FromSeconds(1));
     }
 
+    private static (Run Run, CloudGameHost Host, CloudGameComposition Composition, CapturePreviewService Preview) Setup(AssistantSettings settings, string[] triggers)
+    {
+        var run = new Run();
+        foreach (var t in triggers) run.Triggers.Add(t);
+        void Log(string message) { lock (run.Logs) run.Logs.Add(message); Console.WriteLine("    " + message); }
+        var host = new CloudGameHost(Path.GetTempPath(), Log);
+        var preview = new CapturePreviewService(() => new IdleSource());
+        var composition = new CloudGameComposition(host, preview, () => settings, Log)
+        {
+            RouteReaderOverride = choice => choice.File == "r1.json" ? R1 : R2
+        };
+        run.Host = host;
+        run.Composition = composition;
+        host.Simulator.SetActive(true);
+        return (run, host, composition, preview);
+    }
+
+    /// <summary>Upstream's composition shape: 进入游戏, the selected menu items in order, the routes, 关闭游戏 as the tail.</summary>
+    private static Func<AssistantSettings, IGameTask> Daily(Run run) => s =>
+    {
+        var tasks = new List<IGameTask>();
+        if (s.EnterGame) tasks.Add(new Step(run, "进入游戏"));
+        foreach (var choice in DailyFeatureOrder.Resolve(s.DailyTaskOrder).Where(c => c.Selected(s)))
+            tasks.Add(choice.Id == "daily-commissions" ? new Commission(run) : new Step(run, choice.Name));
+        if (s.CustomRoutes) foreach (var r in s.DailyRoutes) tasks.Add(new Route(run, r.File == "r1.json" ? R1 : R2));
+        var exit = s.ExitGame ? new Exit(run) : null;
+        return new TaskSequence(tasks, afterTasks: exit is null ? null : (context, token) => exit.ExecuteAsync(context, token), afterTaskName: exit?.Name);
+    };
+
+    private static async Task<(List<string> Done, TaskResult Result, int SeenPriorClaims)> DailyAsync(AssistantSettings settings, string[] triggers)
+    {
+        var (run, _, composition, preview) = Setup(settings, triggers);
+        var create = Daily(run);
+        var task = composition.SuperviseDaily(settings, create, (route, _) => new Route(run, route));
+        var result = await ExecuteAsync(task);
+        await preview.StopAsync();
+        return (run.Done, result, run.SeenPriorClaims);
+    }
+
+    private static async Task<(List<string> Done, TaskResult Result, Run Run)> RouteAsync(AssistantSettings settings, RouteDefinition route, string[] triggers)
+    {
+        var (run, _, composition, preview) = Setup(settings, triggers);
+        var task = composition.SuperviseRoute(route, r => new Route(run, r), Daily(run));
+        var result = await ExecuteAsync(task);
+        await preview.StopAsync();
+        return (run.Done, result, run);
+    }
+
+    private static async Task<TaskResult> ExecuteAsync(IGameTask task)
+    {
+        using var execution = new TaskPauseController();
+        var context = new TaskContext(new NoFrames(), new NoInput(), message => Console.WriteLine("    " + message), null, execution).ForTask(task.Name);
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        return await task.ExecuteAsync(context, limit.Token);
+    }
 }
 #endif
