@@ -223,13 +223,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             {
                 Sub(collectHatched ? "孵化收取" : "孵化开始");
                 buildings = await EnsureBuildingsAsync();
-                var hatchery = new HatcheryWorkflow(navigator, collectHatched, startHatching, async current =>
-                {
-                    context.Log("仍有建筑未能辨认，收取一次新产出后复查编号");
-                    if (!current.Ui.Has("buildings-claim-label"))
-                        current = await navigator.WaitAsync("确认建筑收取入口", token, "buildings-claim-label", DailyPage.Buildings);
-                    return await CollectAsync(current, "buildings-claim-label", "建筑", offsetY: 98);
-                }, context);
+                var hatchery = new HatcheryWorkflow(navigator, collectHatched, startHatching, context);
                 buildings = await hatchery.RunAsync(buildings, token);
                 collectionOutcomes.Add($"孵化桩已处理 {hatchery.Piles} 个，收取 {hatchery.Collected}，开始孵化 {hatchery.Started}");
             }
