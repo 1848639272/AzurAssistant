@@ -1,0 +1,191 @@
+using System.IO;
+using System.Text.Json;
+using AzurAssistant.Contracts;
+using AzurAssistant.Features.BattlePass;
+using AzurAssistant.Features.Commissions;
+using AzurAssistant.Features.HomeCenter;
+using AzurAssistant.Game.Ui;
+using AzurAssistant.Runtime;
+using AzurAssistant.Vision;
+using OpenCvSharp;
+
+// Offline replay: runs the assistant's recognizers on saved 1920×1080 screenshots. Nothing is clicked or written.
+//
+//   OfflineReplay <kind> <png>...      kind: daily | battle-pass | commission | dining | hatchery | notice | restriction | all
+//   OfflineReplay cloud[:<kind>] <png>...      the same with the cloud-mode tolerances on
+//   OfflineReplay settings <settings.json>    print every field as SettingsStore loads it
+
+Console.OutputEncoding = System.Text.Encoding.UTF8;
+// Decimal points whatever the machine's regional settings: "(1255,6,709,2)" was ambiguous.
+System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+if (args.Length < 2) { Console.Error.WriteLine("用法：OfflineReplay <daily|battle-pass|commission|dining|hatchery|notice|restriction|all|cloud|settings> <文件>..."); return 2; }
+var kind = args[0];
+if (kind == "settings") return PrintSettings(args[1]);
+if (kind == "templates")
+{
+    // OfflineReplay templates <assets folder name> <id,id,...> <png>...   prints each template's score and threshold result
+    var catalog = new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", args[1]));
+    foreach (var file in args.Skip(3))
+    {
+        var frame = Load(file);
+        Console.WriteLine($"=== {Path.GetFileName(file)}");
+        foreach (var id in args[2].Split(','))
+            Console.WriteLine($"  {id}: {(catalog.Match(frame, id, out var score) is { } m ? $"命中 ({m.Center.X},{m.Center.Y})" : "未命中")} 得分 {score:F3}");
+    }
+    return 0;
+}
+if (kind == "templates-at")
+{
+    // OfflineReplay templates-at <assets folder name> <id,id,...> <x,y,w,h> <png>...   same, inside one search region
+    var catalog = new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", args[1]));
+    var r = args[3].Split(',').Select(int.Parse).ToArray();
+    var region = new PixelRegion(r[0], r[1], r[2], r[3]);
+    foreach (var file in args.Skip(4))
+    {
+        var frame = Load(file);
+        Console.WriteLine($"=== {Path.GetFileName(file)}");
+        foreach (var id in args[2].Split(','))
+            Console.WriteLine($"  {id}: {(catalog.Match(frame, id, out var score, region) is { } m ? $"命中 ({m.Center.X},{m.Center.Y})" : "未命中")} 得分 {score:F3}");
+    }
+    return 0;
+}
+if (kind == "ocr-at")
+{
+    // OfflineReplay ocr-at <x,y,w,h> <scale> <png>...   raw OCR lines (text, confidence, left edge) inside one region
+    using var reader = new PpOcrReader();
+    var r = args[1].Split(',').Select(int.Parse).ToArray();
+    var region = new PixelRegion(r[0], r[1], r[2], r[3]);
+    foreach (var file in args.Skip(3))
+    {
+        var lines = await reader.ReadAsync(Load(file), CancellationToken.None, region, int.Parse(args[2]));
+        Console.WriteLine($"{Path.GetFileName(file)}: " + string.Join(" | ", lines.Select(l => $"「{l.Text}」{l.Confidence:0.00} x={l.X:0}")));
+    }
+    return 0;
+}
+if (kind == "dining-ocr")
+{
+    // OfflineReplay dining-ocr <png>...   raw OCR of the 奇波餐桌 crops at every scale and preprocessing step
+    using var reader = new PpOcrReader();
+    var dining = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "assets", "daily", "dining.json"))).RootElement;
+    PixelRegion Region(string name)
+    {
+        var r = dining.GetProperty(name);
+        return new(r.GetProperty("X").GetInt32(), r.GetProperty("Y").GetInt32(), r.GetProperty("Width").GetInt32(), r.GetProperty("Height").GetInt32());
+    }
+    foreach (var file in args.Skip(1))
+    {
+        var frame = Load(file);
+        Console.WriteLine($"=== {Path.GetFileName(file)}");
+        foreach (var (name, region) in new[] { ("整段", Region("SatietyRegion")), ("当前值", Region("CurrentRegion")), ("上限", Region("CapacityRegion")) })
+            foreach (var scale in new[] { 3, 2 })
+                foreach (var preprocessing in Enum.GetValues<OcrPreprocessing>())
+                {
+                    var lines = await reader.ReadAsync(frame, CancellationToken.None, region, scale, preprocessing);
+                    Console.WriteLine($"  {name} ×{scale} {preprocessing}: " + string.Join(" | ", lines.Select(l => $"「{l.Text}」{l.Confidence:0.00}")));
+                }
+    }
+    return 0;
+}
+
+var root = AppContext.BaseDirectory;
+TemplateCatalog Catalog(string name) => new(Path.Combine(root, "assets", name));
+using var ocr = new PpOcrReader();
+var daily = new DailyUiRecognizer(Catalog("daily"), new WorldHudReader(ocr));
+var cloud = kind == "cloud" || kind.StartsWith("cloud:");
+#if UPSTREAM
+// Built against an untouched upstream checkout (-p:ReplayUpstream=true) for the local-mode comparison.
+if (cloud) { Console.Error.WriteLine("官方版本没有云模式修正。"); return 2; }
+BattlePassRecognizer BattlePass() => BattlePassRecognizer.Load(daily);
+DiningSatietyReader Dining() => new(ocr);
+CommissionRecognizer Commissions() => new(daily, ocr, Catalog("commissions"), CommissionLayout.Load());
+HatcheryRecognizer Hatchery() => new(daily, Catalog("hatchery"), ocr);
+#else
+var tolerances = cloud ? AzurAssistant.CloudGame.CloudTolerances.Cloud : null;
+BattlePassRecognizer BattlePass() => BattlePassRecognizer.Load(daily, tolerances);
+DiningSatietyReader Dining() => new(ocr);
+CommissionRecognizer Commissions() => new(daily, ocr, Catalog("commissions"), CommissionLayout.Load(), tolerances);
+HatcheryRecognizer Hatchery() => new(daily, Catalog("hatchery"), ocr, tolerances);
+#endif
+var kinds = kind.StartsWith("cloud:") ? [kind[6..]] : kind is "all" or "cloud" ? new[] { "daily", "battle-pass", "commission", "dining", "hatchery", "notice", "restriction" } : [kind];
+var failures = 0;
+foreach (var file in args.Skip(1))
+{
+    var frame = Load(file);
+    Console.WriteLine($"=== {Path.GetFileName(file)} {(cloud ? "（云模式修正开）" : "（官方原样）")}");
+    foreach (var k in kinds)
+    {
+        try { Console.WriteLine($"  [{k}] {await ReplayAsync(k, frame)}"); }
+        catch (Exception ex) { failures++; Console.WriteLine($"  [{k}] 出错：{ex.GetType().Name}: {ex.Message}"); }
+    }
+}
+return failures == 0 ? 0 : 1;
+
+async Task<string> ReplayAsync(string k, FrameSnapshot frame)
+{
+    var token = CancellationToken.None;
+    switch (k)
+    {
+        case "daily": return Describe(await daily.ObserveAsync(frame, token));
+        case "battle-pass": return Describe(await BattlePass().ObserveAsync(frame, token));
+        case "hatchery": return Describe(await Hatchery().ObserveAsync(frame, token));
+        case "dining":
+            var satiety = await Dining().ReadAsync(frame, token);
+            return satiety is null ? "饱腹值：未读出" : $"饱腹值：{satiety.Current}/{satiety.Capacity}";
+        case "notice": return "特殊副本提醒：" + (new SpecialDungeonNoticeReader(Catalog("daily")).IsVisible(frame) ? "可见" : "没有");
+        case "restriction": return "战斗受限提示：" + (await new CombatRestrictionReader(ocr).ReadAsync(frame, token) ?? "没有");
+        case "commission":
+            var recognizer = Commissions();
+            var parts = new List<string>();
+            foreach (var read in Enum.GetValues<CommissionRead>())
+            {
+                var o = await recognizer.ObserveAsync(frame, read, token);
+                parts.Add($"{read}: {o.EvidenceKey} 目标=[{string.Join(",", o.Targets.Keys.Order())}] 体力={o.Stamina?.ToString() ?? "-"} 周本={o.WeeklyRemaining?.ToString() ?? "-"} 蓝钥={o.BlueKeys?.ToString() ?? "-"} 黄钥={o.YellowKeys?.ToString() ?? "-"} {o.Diagnostic}");
+            }
+            return string.Join("\n      ", parts);
+        default: throw new ArgumentException("未知的识别类型：" + k);
+    }
+}
+
+static string Describe(DailyUiObservation o) => $"{o.Page} 目标=[{string.Join(",", o.Targets.Keys.Order())}] {o.Diagnostic}";
+
+static FrameSnapshot Load(string path)
+{
+    using var color = Cv2.ImDecode(File.ReadAllBytes(path), ImreadModes.Color);
+    if (color.Empty()) throw new InvalidDataException("无法读取图片：" + path);
+    using var bgra = new Mat();
+    Cv2.CvtColor(color, bgra, ColorConversionCodes.BGR2BGRA);
+    if (bgra.Width != 1920 || bgra.Height != 1080) Console.WriteLine($"  注意：图片是 {bgra.Width}×{bgra.Height}，识别基准是 1920×1080");
+    var pixels = new byte[bgra.Width * bgra.Height * 4];
+    System.Runtime.InteropServices.Marshal.Copy(bgra.Data, pixels, 0, pixels.Length);
+    return new FrameSnapshot(1, TimeSpan.FromSeconds(1), DateTimeOffset.Now, bgra.Width, bgra.Height, 1, 1, pixels, ProcessId: 1);
+}
+
+static int PrintSettings(string path)
+{
+    // Read a copy so a normalizing save never rewrites the original file.
+    var copy = Path.Combine(Path.GetTempPath(), "offline-replay-settings-" + Guid.NewGuid().ToString("N") + ".json");
+    File.Copy(path, copy);
+    try
+    {
+        var store = new SettingsStore(copy, p => AzurAssistant.Game.Interaction.PickupAllowlistCatalog.Default.Normalize(p));
+        if (store.Error is { } error) { Console.WriteLine("读取失败：" + error); return 1; }
+        var original = JsonDocument.Parse(File.ReadAllText(path)).RootElement;
+        var loaded = JsonDocument.Parse(JsonSerializer.Serialize(store.Current)).RootElement;
+        var lost = 0;
+        foreach (var property in original.EnumerateObject())
+        {
+            if (!loaded.TryGetProperty(property.Name, out var now)) { lost++; Console.WriteLine($"丢失：{property.Name}"); continue; }
+            var same = property.Value.GetRawText() == now.GetRawText();
+            Console.WriteLine($"{(same ? "相同" : "改变")}：{property.Name} = {now.GetRawText()}{(same ? "" : $"（原来 {property.Value.GetRawText()}）")}");
+        }
+        foreach (var property in loaded.EnumerateObject())
+            if (!original.TryGetProperty(property.Name, out _)) Console.WriteLine($"新增（默认值）：{property.Name} = {property.Value.GetRawText()}");
+#if !UPSTREAM
+        Console.WriteLine($"云游戏模式：{store.Current.IsCloudMode}");
+#endif
+        Console.WriteLine($"丢失字段 {lost} 个");
+        return lost == 0 ? 0 : 1;
+    }
+    finally { File.Delete(copy); }
+}
