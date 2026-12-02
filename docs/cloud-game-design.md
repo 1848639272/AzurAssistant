@@ -1,0 +1,227 @@
+# 云游戏模式设计说明
+
+这份文档写给维护 AzurAssistant 的开发者：云游戏模式怎么接到原有的任务上、为什么这样做、改了作者的哪些文件以及怎样保证本地模式不变。使用方法见 [cloud-game.md](cloud-game.md)。
+
+云游戏模式的代码集中在 `AzurAssistant/CloudGame/`、`AzurAssistant/assets/cloud/`、`AzurAssistant/UI/Cloud*`、`AzurAssistant/UI/MainWindow.Cloud*.cs` 和 `tools/`。作者的任务、识别器和流程大多一行不改，云模式只换掉「画面从哪里来」「键鼠往哪里发」这两头。
+
+## 总体结构
+
+```mermaid
+flowchart LR
+    subgraph Page["官方云游戏网页（WebView2 内）"]
+        Video["游戏画面元素<br/>WelinkGameVideo"]
+        Layer["游戏输入层<br/>gamePlayLayer（Welink SDK）"]
+        Bridge["bridge.js<br/>注入的只读脚本"]
+    end
+    Host["CloudGameHost<br/>浏览器宿主"]
+    Frames["CloudFrameSource<br/>实现 IFrameSource"]
+    Input["CloudGameInput<br/>实现 IGameInput"]
+    Comp["CloudGameComposition<br/>功能名单、控制模式"]
+    Ctl["AutomationController"]
+    Tasks["作者的任务<br/>TaskSequence、各功能任务"]
+    UI["CloudGamePanel<br/>CloudInputShield"]
+
+    Video -- "读像素" --> Bridge
+    Bridge -- "共享内存：画面<br/>消息：页面状态（每 500 ms）" --> Host
+    Host -- "CDP Input.*：键鼠<br/>CDP Emulation：1080p、焦点" --> Layer
+    Host --> Frames
+    Frames -- "1920×1080 参考空间的帧" --> Tasks
+    Tasks -- "点击、按键、拖动" --> Input
+    Input --> Host
+    Ctl -- "validateStart" --> Comp
+    Comp -- "进入自动模式" --> Host
+    Host --> UI
+```
+
+- **官方云游戏网页**：https://azurpromilia.manjuu.com/cloudgame ，由 Welink 云游戏 SDK 驱动。游戏画面是一个 id 为 `WelinkGameVideo` 的 `<video>` 或 `<canvas>`，键鼠由输入层 `gamePlayLayer` 接收后转发到云端电脑。这些 id 和网页上的提示文字都写在 `assets/cloud/page-rules.json` 里，网页改版时只改这个文件。
+- **bridge.js**：在每个新文档创建时注入顶层页面（`AddScriptToExecuteOnDocumentCreatedAsync`）。它是只读的：不改网页的 DOM、全局变量和原型，也不拦截或修改任何事件。它做两件事：把游戏画面复制进宿主提供的共享内存；每 500 ms 报告一次页面状态（游戏区域位置和码流大小、可见性、焦点、断开提示文字、指针锁定等）。
+- **CloudGameHost**：管理 WebView2 和网页。它是一个按功能拆成多个文件的 partial 类：`CloudGameHost.cs`（初始化、导航事件、状态）、`.Browser`（1080p 缩放、控制模式、导航命令）、`.Messages`（网页消息）、`.Frames`（截图）、`.Input`（CDP 键鼠）、`.KeepAlive`（防挂机）。浏览器数据（含云游戏登录状态）保存在数据目录的 `cloudgame-data/`。
+- **CloudFrameSource / CloudGameInput**：实现作者的 `IFrameSource` 和 `IGameInput`（另加 `IGameWindowFocus`），所以作者的 `CapturePreviewService`、`InputCoordinator` 和所有任务不需要知道画面来自网页。帧的窗口句柄是 WebView2 宿主窗口、进程号是助手自己，作者对「帧和输入是否属于同一个游戏窗口」的检查照常生效。
+- **CloudGameComposition**：云模式的接入点。`Bootstrapper` 在云模式下创建它，把它的 `ValidateStart` 交给 `AutomationController`。它维护云模式能运行的功能名单 `SupportedInCloudMode`，名单之外的功能在启动时被拒绝并提示「云游戏模式暂不支持」，不会走到操作本地客户端的代码。
+- **界面**：`CloudGamePanel` 是主窗口右侧的游戏面板；`CloudGameSettingsCard` 是设置页的云游戏卡片；`CloudInputShield` 是任务运行时盖在游戏画面上的遮罩窗口。
+
+运行模式在启动时由设置 `GameMode`（`Local` / `Cloud`，默认 `Local`）决定，运行中不切换，切换后重启生效。
+
+## 云游戏网页的特点
+
+云游戏网页和本地客户端有几处根本的不同，后面的很多设计都由它们决定：
+
+- **码流大小跟着页面大小走。** 页面按面板实际大小显示时，码流约 1282×720；页面固定成 1920×1080 后，约 1 秒码流才跟上到 1920×1080。网络变差时码流也会变小。作者的识别基准、模板和 OCR 区域都按 1920×1080 校准，所以任务运行时页面必须固定在 1920×1080，且要等码流真正跟上。
+- **约 5 分钟没有键鼠输入就被踢下线**（网页显示「心跳超时踢出」，串流结束代码 1020）。实测在助手最后一次输入后 5.1 分钟断开，3 分钟没问题。**1 像素的鼠标移动不算操作**（连续移动三次后照样断开）；**短按 Alt 算操作**。长战斗、加载画面和倒计时都可能超过 5 分钟。
+- **输入层的焦点规则。** SDK 只有在输入层收到 `focus`（或 `mouseenter`）后才转发按键，收到 `blur` / `mouseleave` 就停止。真实鼠标移出面板就足以关掉按键转发。
+- **SDK 逐个事件检查修饰键。** 鼠标或键盘事件里说 Shift / Ctrl / Alt 没按住，SDK 就把它松开。合成的事件如果不带用户真实的修饰键状态，用户按住的 Shift 会变成连按。
+- **视频压缩。** 画面是视频流，小字、细描边、半透明按钮会变糊或掉色，模板得分和 OCR 置信度比本地低一些。
+- **加载更慢、波动更大。** 从点「开始游戏」到出现画面要几秒到十几秒；游戏里的加载画面普遍比本地长，偶尔长得多（具体数据见末尾「关键实测数据」）。
+- **网页自己的提示。** 断开、时长用完、风控验证等都以网页文字出现。`page-rules.json` 把它们分成 `Fatal`（结束，带原因）、`Transient`（例如「网络重连中」，暂时的）和 `NotInGame`（不在游戏里）。宿主只接受 `TrustedOrigins` 里的来源发来的消息。
+- **离开页面的确认框。** 网页在离开时会弹浏览器自己的「离开此网站？」对话框，会卡住助手发起的刷新。助手发起导航时先关掉页面的离开提示，导航期间离开类问题自动回答「离开」，其他对话框照常不显示。
+
+## 截图、键鼠和控制模式
+
+### 截图
+
+1. 宿主用 `PostSharedBufferToScript` 给网页一块共享内存。
+2. 任务要一帧时，宿主发 `capture` 消息；bridge.js 读出游戏元素的像素写进共享内存，再回一条 `frame` 消息。
+3. `CloudFrameSource` 把 RGBA 原地转成 BGRA，交给任务。
+
+读像素有两种方式，由 bridge.js 自己选：
+
+- **worker（默认 "auto"）**：主线程只做 `createImageBitmap`（GPU 快照），交给 Web Worker 读像素。主线程每帧只被占用约 0.5–0.7 ms。
+- **主线程（"main"）**：在主线程上画到画布再读回，每帧阻塞页面中位约 15–19 ms、最多约 50 ms（这段时间 SDK 不能画画面、不能转发用户按键）。worker 连续 3 次失败或页面不允许 worker 时永久退回这种方式。
+
+网页读画面连续 3 次失败（例如 WebGL 画布读回全透明）时，宿主改用 CDP `Page.captureScreenshot`，这是最后的备用方式，可能截进网页上的悬浮元素。
+
+**帧大小。** 码流大小会变（见上一节），但 `CloudFrameSource` 一律把帧报告成 1920×1080 参考大小。原因：作者的任务把「帧大小变了」当成换了游戏窗口，委托列表和菜单恢复会因此失败；而码流变化只应该让任务重新观察。页面刚固定到 1080p 时，码流还小的帧最多跳过 5 秒，之后放大使用并记一行日志。判断「码流还没跟上」同时看帧本身和页面报告的码流大小：页面内截图总是按 1920×1080 画，单看帧会把放大的小码流当成已经跟上。
+
+### 1080p 锁定
+
+任务运行时用 CDP `Emulation.setDeviceMetricsOverride` 把页面固定成 1920×1080 CSS 像素、像素比 1，再缩小到面板大小显示（设置 `CloudLock1080p`，默认开）。手动游玩时不锁：页面缩小显示时 Chromium 会把真实鼠标的移动放大 1/缩放比（普通面板约 3 倍），转视角太快，所以手动游玩时按页面实际大小显示，和在 Edge 里玩一样。代价是手动游玩时码流约 1282×720，任务开始后约 1 秒才回到 1920×1080，这就是上面「等码流跟上」的来源。
+
+面板大小改变时，在新的缩放生效之前所有观察都作废，`CloudGameInput` 让任务重新观察。
+
+### 键鼠（CDP）
+
+`CloudGameInput` 通过 CDP `Input.dispatchMouseEvent` / `Input.dispatchKeyEvent` 发送输入。这是浏览器层面的输入，网页收到的是正常的可信事件；不移动系统光标，也不需要窗口在前台。
+
+- **坐标**：CDP 鼠标坐标在缩放后的视图里，不在模拟的 1920×1080 页面里。页面上的点 (x, y) 要发成 (x·scale, y·scale)。实测点击误差最大 0.5 像素。
+- **按键**：`CloudKeyMap` 把作者的按键名换成 DOM 的 `key` / `code` / `keyCode`。每个事件都带上用户当前真实的 Shift / Ctrl / Alt 状态（见上一节）。
+- **焦点**：发按键前先让输入层 `blur` 再 `focus`，在它已有焦点时也能触发一次新的 `focus`，确保 SDK 转发按键。任务运行时打开 CDP 焦点模拟（`Emulation.setFocusEmulationEnabled`），助手窗口被别的窗口盖住时按键照样有效。
+- **拖动**：游戏按松开那一刻的速度计算列表惯性。本地输入松开前停 120 ms；云端最后几次移动可能挤在一起到达，所以停 400 ms，让松开速度接近 0（委托列表两次拖动之间必须有重叠）。
+- **画面检查**：帧的新旧和视口版本检查和本地输入一样；游戏元素或码流大小变化都会让观察作废。
+
+### 控制模式和防挂机
+
+`CloudControlMode` 表示现在谁在操作网页：
+
+- **Manual**：用户在面板里自己玩，助手不发输入。
+- **Automation**：任务在操作。页面锁 1080p、打开焦点模拟；`CloudInputShield` 盖住游戏画面（半透明，接住所有点击并说明原因），键盘焦点移出浏览器。这样任务和用户的手不会同时操作，用户的点击也不会打乱任务。
+
+任务开始时 `AutomationController` 会经过 `ValidateStart`，`CloudGameComposition` 在这里记下下一次运行的模式，任务准备时切过去；没有任务在跑时窗口切回 Manual。
+
+遮罩是一个不激活的无边框窗口：WebView2 是单独的原生窗口，普通 WPF 元素画不到它上面。背景用 alpha=1 的近乎透明色，因为分层窗口只在 alpha 为 0 的地方让点击穿过。
+
+**防挂机**（`CloudGameHost.KeepAlive`）只在 Automation 模式下运行：任务 90 秒没有发出任何输入（在等战斗、加载、倒计时）就短按一次左 Alt。网页像转发任务按键一样转发它；游戏里 Alt 只在按住时显示光标，没有游戏动作。用 Alt 而不是鼠标移动，是因为 1 像素移动不算操作。
+
+云模式下主窗口不收进托盘，游戏面板也不能折叠，因为隐藏的浏览器停止绘制，任务会拿不到画面。
+
+## 本地模式不变的保证
+
+原则：本地客户端模式的行为和作者的版本完全相同。对作者文件的每一处改动，要么只在云模式执行，要么本地模式下传空（`null`、`false`、0），效果和原来一样。需要修正作者的识别器或任务时，只给它加一个可选参数，为空时走原来的代码。设置文件只增加字段，都有默认值，旧设置读进来不丢字段。每一节都列出该部分对作者文件的改动和隔离方式。
+
+这一部分对作者文件的改动：
+
+| 文件 | 改动 | 本地模式 |
+|---|---|---|
+| `Composition/Bootstrapper.cs` | 云模式创建 `CloudGameHost`，画面来源换成 `CloudFrameSource`，输入换成 `CloudGameInput`；创建 `CloudGameComposition` 并把 `ValidateStart` 交给 `AutomationController` | `cloud` 为 `null`，每个分支都是原来的对象 |
+| `Composition/AutomationController.cs` | 可选参数 `validateStart`：一条龙、实时辅助、导航测试、路线、录制开始前各问一次 | 不传，原样 |
+| `Runtime/AssistantSettings.cs` | `GameMode`（默认 `Local`）和云游戏设置字段，都有默认值 | 不读取；旧版程序读到新字段会忽略 |
+| `UI/MainWindow.xaml` | 右侧两列（分隔条、游戏面板），首页标题绑定 `TargetLabel`，设置页加云游戏卡片 | 两列宽度为 0、面板折叠；标题仍是 AzurPromilia.exe |
+| `UI/MainWindow.Presentation.cs` | 云模式点关闭时不收进托盘 | 条件里加了 `!IsCloudMode`，本地不变 |
+| `AzurAssistant.csproj`、`packages.lock.json` | `Microsoft.Web.WebView2` 包；使用系统自带的 Evergreen 运行时，不打包 Chromium | — |
+| `.gitignore` | 浏览器数据目录 `cloudgame-data/` | — |
+
+## 启动、关闭和视频画面下的识别修正
+
+这一部分让一条龙在云模式下完整运行（自定义路线除外）：自动「开始游戏」、进入游戏时的重连、关闭游戏、剩余时长检查，以及视频画面下的识别修正。
+
+### 网页按钮和免费按钮名单
+
+云游戏网页上有付费按钮（加速排队、开通、充值等），助手**只点允许名单里的免费按钮**，并且每一次点击都要过三道检查（`CloudPageDriver`）：
+
+1. 目标来自允许名单的查找函数：开始游戏、节点弹窗的「开始游戏(N)」、每日免费时长提示、普通提示的「我知道了」、悬浮球、「退出游戏」和它的确认。
+2. 按钮文字和它所在的弹窗里都没有付费字样（`page-rules.json` 的 `DenyWords`：加速、开通、充值、购买、付费、支付、元……）。
+3. 点击前一刻再探测一次，确认那个位置最上层确实是这个按钮。
+
+每次点击都写日志。按钮扫描由注入的只读脚本 `pagescan.js` 完成；`page-rules.json` 升到版本 2，加入了网页按钮和弹窗的文字。
+
+### 启动、重连、关闭、剩余时长
+
+- **启动（`CloudGameLauncher`）**：挂在 `AutomationController` 原有的 `launchGame` 钩子上，在一条龙读画面之前运行；可选参数 `launchGameBudget` 给它留时间，并让云模式不检查启动器路径。它只点上面名单里的按钮；排队时不碰任何付费选项；遇到登录、安全验证、实名认证、时长用完、免费时长低于设置值（`CloudMinFreeMinutes`）时停下并说明原因，留给用户处理。
+- **进入游戏时的重连（`CloudJourneyReconnect`）**：作者的「进入游戏」确认游戏自己的「重启」提示后，本地版会等新的 AzurPromilia 窗口并通过启动器重新启动。浏览器里游戏窗口不变，所以云模式改为等串流回来：同一个元素原地重启、出现新元素，或者网页回到首页时再通过启动器点一次「开始游戏」。
+- **关闭（`CloudGameCloser`）**：悬浮球 → 「退出游戏」 → 弹窗「结束串流并退出云游戏」 → 「确认」，然后确认回到首页，并记录结束前后的剩余时长。悬浮球平时一半在窗口外、鼠标悬停才滑进来，所以先悬停、再看一次、再点它现在的位置。画面卡顿时确认弹窗出现得慢，再点之前多等 2 秒。找不到按钮就刷新网页（会切断串流）并提醒用户检查。作者的 `ExitGameTask` 完成文字可以替换，云模式不说「已确认 AzurPromilia.exe 关闭」。
+- **剩余时长（`CloudTimeBalance`）**：网页加载时和每次会话后自己去查余额，助手只读这些响应，不发请求。
+- **网页快照（`CloudPageSnapshot`）**：保存每个可见按钮、弹窗、图片说明、输入框的文字、位置和样式名，以及整页截图（`logs/cloud/page-snapshot-*`）。面板按钮手动保存；启动或关闭失败时自动保存，用来排查网页改版。
+
+### 识别修正（`CloudTolerances`）
+
+下面的问题是在云游戏画面上遇到、作者的版本还没有处理的。只在云模式打开；作者如果认为本地也会遇到，可以直接去掉开关。
+
+| 问题 | 修正（开关） | 依据（云画面截图离线重放） |
+|---|---|---|
+| 委托战斗中「F1」小字在紧框里一个字都读不出 | `WideAutoKeyRetry`：读不出时框每边扩 6 像素（仍只框 F1），先 ×3 再 ×2 重读，判定条件不变 | 原框结果为空，大框读出 F1 |
+| 没有豪华版的账号，通行证上「解锁豪华版游记」认不出（按钮半透明） | `DeluxeLockedButton`：奖励页、任务页各一张模板，只用来判断「没有可领取」，任务从不点它 | 原模板 0.39–0.48（门槛 0.80），新模板 0.99–1.00 |
+| 离开任何副本都有超过 25 秒的加载画面 | `LongDungeonExit`：第一次等待用加载时限；作者只对往厄残影这样做 | 日常委托离开副本时超时 |
+| 孵化桩蛋上的「孵化中 / 排队 / 可收取」小角标略糊 | `HatcheryBadgeThreshold` = 0.75（作者 0.85） | 孵化中 0.840；没有角标的蛋最高 0.42 |
+| 孵化桩没有派驻奇波时页面认不出（**不是画质问题，本地也会遇到**） | `HatcheryWithoutStationedPet`：没有「孵化效率」标签时，左侧四个孵化格都认得出也接受 | 原来认成 Unknown（`panel-level` 0.39，其他模板 0.93–1.00） |
+| 家园中枢处理孵化桩的一两分钟里产出气泡又冒出来，挡住卡片编号和名字；站着工作奇波的卡片立绘被挡住，永远确认不了（**本地也会遇到**） | `HatcheryRecollect`：停止之前再「一键收取」一次，再检查孵化桩 | NO.3 林果园立绘 0.58–0.70，3 帧里只有 1 帧读得出名字 |
+
+模板得分在云画面上普遍是 0.94–1.00，大部分识别不需要修正；受影响的是小字 OCR、细描边和半透明按钮。
+
+### 对作者文件的改动
+
+| 文件 | 改动 | 本地模式 |
+|---|---|---|
+| `Composition/Bootstrapper.cs` | 云模式用网页版的关闭游戏、进入游戏重连、启动游戏；把 `CloudTolerances` 交给 `FeatureCatalog` | `cloudDaily` 为 `null`，传原来的函数 |
+| `Composition/AutomationController.cs` | 可选参数 `launchGameBudget`：有值时不检查启动器路径，并加到总时限里 | 不传，原样 |
+| `Composition/FeatureCatalog.cs` | 可选参数 `exitGameMessage`、`cloudTolerances`，转交给下面的识别器和任务 | 不传，原样 |
+| `Features/BattlePass/BattlePassRecognizer.cs`（+ `recognition.json` 两个条目、两张图） | `DeluxeLockedButton` | 参数为空；本地代码不查这两个条目 |
+| `Features/Commissions/CommissionRecognizer.cs`、`CommissionTask.cs` | `WideAutoKeyRetry`、`LongDungeonExit` | 参数为空，原样 |
+| `Features/HomeCenter/HatcheryRecognizer.cs`、`HomeCenterTask.cs` | 两个孵化桩修正、`recollectBuildings` | 参数为空 / `false`，原样 |
+| `Features/ExitGame/ExitGameTask.cs` | 完成文字可替换 | 不传，原文字 |
+| `Runtime/AssistantSettings.cs` | `CloudMinFreeMinutes` 等字段 | 不读取 |
+
+## 开发工具
+
+这些工具都不打进安装包。
+
+### 运行自检和识别诊断
+
+- **运行自检**（面板按钮，`CloudSelfTest`）：打开离线自检页 `assets/cloud/selftest.html`（通过虚拟主机 `azur-selftest.local` 加载，不连云游戏、不消耗时长），在上面检查截图、点击位置、按键（含修饰键）、拖动、布局变化和窗口被遮挡时的表现；还检查页面锁 1080p 后帧要等码流跟上，码流大小变化不能被当成另一个游戏窗口。
+- **无人值守自检**：在数据目录（`settings.json` 所在目录）放一个 `cloud-selftest.request` 文件再启动助手，它会删掉这个文件、自动跑自检、把结果写进 `cloud-selftest.result.txt` 后关闭。没有这个文件时什么都不发生。
+- **识别诊断**（`CloudRecognitionReport`）：保存当前画面和全部模板的最高得分与门槛，用来评估视频压缩对识别的影响。不发任何输入。
+
+### OfflineReplay
+
+在截图上跑助手自己的识别代码，用来分析失败截图，或者和作者的版本逐行对比。
+
+```powershell
+dotnet build tools/OfflineReplay/OfflineReplay.csproj
+$T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineReplay.exe'
+& $T all <截图…>                                  # 日常、通行证、委托、餐桌、孵化桩等全部识别器
+& $T commission <截图…>                           # 只跑一种：daily、battle-pass、commission、dining、hatchery、notice、restriction
+& $T templates battle-pass id1,id2 <截图…>        # 单个模板的得分和门槛
+& $T templates-at hatchery id1 x,y,w,h <截图…>    # 同上，限定搜索区域
+& $T ocr-at x,y,w,h 2 <截图…>                     # 某个区域的原始 OCR 行
+& $T settings <settings.json>                     # 设置兼容：读一份旧设置，列出丢失和变化的字段（不改原文件）
+```
+
+**和作者的版本对比**：把作者的版本检出到临时工作区（`git worktree add --detach <目录> <提交>`），复制 `tools/OfflineReplay` 进去，再加一个只含 `[assembly: InternalsVisibleTo("OfflineReplay")]` 的 .cs 文件，用 `-p:ReplayUpstream=true` 编译（定义 `UPSTREAM`，去掉云模式相关的命令），在同一批截图上跑同样的命令后比较两份输出。本地模式和作者的版本逐行相同，就是「本地模式不变」的证据。
+
+### 云模式修正的对比
+
+`cloud` 等于打开云模式修正跑 `all`；`cloud:<类型>` 只跑一种。在同一张截图上分别跑 `<类型>` 和 `cloud:<类型>`，就能看出修正是否还需要：如果作者的版本已经能认出，这条修正就可以删掉。
+
+```powershell
+& $T cloud:hatchery <截图…>
+```
+
+自检里增加了启动和关闭：模拟的云游戏首页上放着付费诱饵按钮，必须永远不被点击；剩余时长用两份模拟响应（够用、不够）检查。面板「网页快照」见「启动、关闭和视频画面下的识别修正」一节。
+
+## 已知限制
+
+- 助手窗口不能最小化、不能收进托盘：隐藏的浏览器停止绘制，任务拿不到画面。
+- 登录、安全验证、实名认证由用户手动完成。
+- 任务运行中直接关掉助手，云游戏不会自动结束，会继续消耗时长。
+- 依赖官方网页的元素 id 和提示文字；网页改版时要更新 `page-rules.json`。
+- 免费时长只在启动前检查一次；运行中途用完由网页结束会话。遇到登录、验证、时长不足时启动器停止，不尝试处理。
+
+## 关键实测数据
+
+- **被踢规则**：最后一次输入后约 5 分钟（实测 5.1 分钟）结束串流，代码 1020；3 分钟没问题。1 像素鼠标移动不算操作，短按 Alt 算。助手在任务 90 秒没有操作时按一次。
+- **码流**：手动游玩时 1282×720；锁定 1080p 后约 1 秒到 1920×1080。
+- **精度和开销**：点击误差最大 0.5 像素；拖动松开前停 400 ms。截图占用页面主线程：主线程方式每帧中位 15–19 ms（最多约 50 ms），worker 方式中位 0.5–0.7 ms。
+- **加载**：点「开始游戏」到出现画面约 6–15 秒；离开副本的加载画面超过 25 秒。
+- **识别**：云画面上模板得分普遍 0.94–1.00；受影响的是小字 OCR（「F1」）、半透明按钮（豪华版游记 0.39–0.48）、小角标（0.840）。
+
+---
+
+代码由 Claude 编写。
