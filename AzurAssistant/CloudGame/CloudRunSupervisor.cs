@@ -28,7 +28,7 @@ internal sealed class CloudRunSupervisor : IGameTask
     private readonly Func<AssistantSettings, IGameTask> _createDaily;
     private readonly RouteDefinition? _route;
     private readonly Func<RouteDefinition, IGameTask>? _createRoute;
-    private readonly Func<RouteDefinition, bool, IGameTask>? _createDailyRoute;
+    private readonly Func<RouteDefinition, IGameTask>? _createDailyRoute;
     private readonly Action<string> _log;
     private int _relaunches, _simulatedRelaunches, _networkResumes;
     private Phase? _current;
@@ -37,7 +37,7 @@ internal sealed class CloudRunSupervisor : IGameTask
 
     public CloudRunSupervisor(CloudGameComposition owner, CloudGameHost host, CapturePreviewService preview, CloudRunKind kind, IGameTask first,
         AssistantSettings settings, Func<AssistantSettings, IGameTask> createDaily, Action<string> log, RouteDefinition? route = null,
-        Func<RouteDefinition, IGameTask>? createRoute = null, Func<RouteDefinition, bool, IGameTask>? createDailyRoute = null)
+        Func<RouteDefinition, IGameTask>? createRoute = null, Func<RouteDefinition, IGameTask>? createDailyRoute = null)
     {
         _owner = owner;
         _host = host;
@@ -64,8 +64,7 @@ internal sealed class CloudRunSupervisor : IGameTask
 
     /// <summary>One step of the run: upstream's task, and for a resumed route which route and from which point.</summary>
     /// <param name="Route">The whole route (not only the part this phase runs).</param>
-    private sealed record Phase(IGameTask Task, string? RouteKey = null, RouteDefinition? Route = null, int StartPoint = 1, bool Partial = false,
-        bool AutoPickup = false);
+    private sealed record Phase(IGameTask Task, string? RouteKey = null, RouteDefinition? Route = null, int StartPoint = 1, bool Partial = false);
 
     /// <param name="Simulated">Caused by the network simulation: the re-entry only pretends and has its own count.</param>
     /// <param name="RealTest">The confirmed 「真实断开测试」: the game is ended and entered for real.</param>
@@ -124,7 +123,7 @@ internal sealed class CloudRunSupervisor : IGameTask
                 {
                     routeFallbackUsed = true;
                     Log($"续走路线没能从第 {phase.StartPoint} 个点开始（{last.Message}），改从第 {teleportStart} 个点（之前最近的传送点）开始");
-                    var replacement = phase with { Task = MakeRouteTask(fromTeleport, phase.AutoPickup), StartPoint = teleportStart };
+                    var replacement = phase with { Task = MakeRouteTask(fromTeleport), StartPoint = teleportStart };
                     phases = new Queue<Phase>([replacement, .. phases]);
                     continue;
                 }
@@ -386,9 +385,8 @@ internal sealed class CloudRunSupervisor : IGameTask
         {
             // Menu items come before the routes, so they are done: journey, the rest of this route, then the other routes.
             if (withJourney) phases.Enqueue(new Phase(_createDaily(OnlyJourney(settings))));
-            var pickup = interruptedRoute.Choice.AutoPickup;
             var rest = CloudRunProgress.RemainingRoute(route, ResumePoint(current!), fromTeleport: false, out var start)!;
-            phases.Enqueue(new Phase(_createDailyRoute!(rest, pickup), current, route, start, Partial: true, AutoPickup: pickup));
+            phases.Enqueue(new Phase(_createDailyRoute!(rest), current, route, start, Partial: true));
             var after = remaining.SkipWhile(r => r.Choice != interruptedRoute.Choice).Skip(1).Select(r => r.Choice).ToList();
             var tail = Deselected(settings) with
             {
@@ -409,8 +407,7 @@ internal sealed class CloudRunSupervisor : IGameTask
         return phases;
     }
 
-    private IGameTask MakeRouteTask(RouteDefinition route, bool autoPickup) => _kind == CloudRunKind.Daily
-        ? _createDailyRoute!(route, autoPickup) : _createRoute!(route);
+    private IGameTask MakeRouteTask(RouteDefinition route) => _kind == CloudRunKind.Daily ? _createDailyRoute!(route) : _createRoute!(route);
 
     /// <summary>Settings that run only upstream's 进入游戏.</summary>
     private static AssistantSettings OnlyJourney(AssistantSettings s) =>

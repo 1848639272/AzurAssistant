@@ -86,6 +86,7 @@ flowchart LR
 - **按键**：`CloudKeyMap` 把作者的按键名换成 DOM 的 `key` / `code` / `keyCode`。每个事件都带上用户当前真实的 Shift / Ctrl / Alt 状态（见上一节）。
 - **焦点**：发按键前先让输入层 `blur` 再 `focus`，在它已有焦点时也能触发一次新的 `focus`，确保 SDK 转发按键。任务运行时打开 CDP 焦点模拟（`Emulation.setFocusEmulationEnabled`），助手窗口被别的窗口盖住时按键照样有效。
 - **拖动**：游戏按松开那一刻的速度计算列表惯性。本地输入松开前停 120 ms；云端最后几次移动可能挤在一起到达，所以停 400 ms，让松开速度接近 0（委托列表两次拖动之间必须有重叠）。
+- **滚轮**（路线采集切换多行交互用）：每次一格，在当前鼠标位置（没有或不在游戏画面里就用画面中心）发 `mouseWheel`，不移动鼠标。本地输入发 ±120 的 Windows 滚轮（正数 = 向前推）；CDP 和网页的 `deltaY` 方向相反（正数 = 向下滚），所以一格发 `deltaY = −120 × 格数`。画面要在 500 ms 内，和本地一样。
 - **画面检查**：帧的新旧和视口版本检查和本地输入一样；游戏元素或码流大小变化都会让观察作废。
 
 ### 控制模式和防挂机
@@ -151,8 +152,6 @@ flowchart LR
 | 没有豪华版的账号，通行证上「解锁豪华版游记」认不出（按钮半透明） | `DeluxeLockedButton`：奖励页、任务页各一张模板，只用来判断「没有可领取」，任务从不点它 | 原模板 0.39–0.48（门槛 0.80），新模板 0.99–1.00 |
 | 离开任何副本都有超过 25 秒的加载画面 | `LongDungeonExit`：第一次等待用加载时限；作者只对往厄残影这样做 | 日常委托离开副本时超时 |
 | 孵化桩蛋上的「孵化中 / 排队 / 可收取」小角标略糊 | `HatcheryBadgeThreshold` = 0.75（作者 0.85） | 孵化中 0.840；没有角标的蛋最高 0.42 |
-| 孵化桩没有派驻奇波时页面认不出（**不是画质问题，本地也会遇到**） | `HatcheryWithoutStationedPet`：没有「孵化效率」标签时，左侧四个孵化格都认得出也接受 | 原来认成 Unknown（`panel-level` 0.39，其他模板 0.93–1.00） |
-| 家园中枢处理孵化桩的一两分钟里产出气泡又冒出来，挡住卡片编号和名字；站着工作奇波的卡片立绘被挡住，永远确认不了（**本地也会遇到**） | `HatcheryRecollect`：停止之前再「一键收取」一次，再检查孵化桩 | NO.3 林果园立绘 0.58–0.70，3 帧里只有 1 帧读得出名字 |
 
 模板得分在云画面上普遍是 0.94–1.00，大部分识别不需要修正；受影响的是小字 OCR、细描边和半透明按钮。
 
@@ -165,7 +164,7 @@ flowchart LR
 | `Composition/FeatureCatalog.cs` | 可选参数 `exitGameMessage`、`cloudTolerances`，转交给下面的识别器和任务 | 不传，原样 |
 | `Features/BattlePass/BattlePassRecognizer.cs`（+ `recognition.json` 两个条目、两张图） | `DeluxeLockedButton` | 参数为空；本地代码不查这两个条目 |
 | `Features/Commissions/CommissionRecognizer.cs`、`CommissionTask.cs` | `WideAutoKeyRetry`、`LongDungeonExit` | 参数为空，原样 |
-| `Features/HomeCenter/HatcheryRecognizer.cs`、`HomeCenterTask.cs` | 两个孵化桩修正、`recollectBuildings` | 参数为空 / `false`，原样 |
+| `Features/HomeCenter/HatcheryRecognizer.cs` | `HatcheryBadgeThreshold` | 参数为空，原样 |
 | `Features/ExitGame/ExitGameTask.cs` | 完成文字可替换 | 不传，原文字 |
 | `Runtime/AssistantSettings.cs` | `CloudMinFreeMinutes` 等字段 | 不读取 |
 
@@ -268,7 +267,6 @@ flowchart LR
 |---|---|---|
 | 视频小地图在移动窗口内确认不了位置（读取失败或耗时 0.7–1.4 秒），按住 W 在作者的 1.8 秒受阻检查能起跳之前就结束了，被栅栏挡住时停在「连续三次原地重获坐标」 | `LastResortJump`（只用于路线）：停止之前用作者自己的越障动作（按住 W + 二段跳）试一次，之后再卡住照常停止 | `RouteTask` / `CoordinateMover` 参数 `lastResortJump` 为 `false` |
 | 云端电脑传送后的加载画面可能超过作者的 60 秒（另一次只要 4 秒），路线停在「验证传送后地图与落点」 | `INavigationRecognizer` 加默认为 `null` 的 `TeleportArrivalTimeout`，`MapTeleporter` 用它代替固定的 60 秒；云模式的包装返回 3 分钟（上限，不是固定等待） | 作者的识别器不实现它，仍是 60 秒 |
-| 按 Ctrl 切换走跑后 4 秒内读不出提示，作者停止路线；云画面上偶发 | 默认为 `null` 的 `MovementToggleRetryDelay`：云模式等 3 秒再按一次 Ctrl，读新提示是哪种状态，需要时再切；每次切换只重试一次 | 为 `null`，仍立即停止 |
 
 ### 导航期间固定布局
 
@@ -281,7 +279,6 @@ flowchart LR
 | `Composition/FeatureCatalog.cs` | 导航识别器经过 `WrapNavigationRecognizer`；路线传 `lastResortJump` | `_cloud` 为 `null`，原来的识别器、`false` |
 | `Features/Routes/RouteTask.cs`、`Game/Navigation/CoordinateMover.cs` | 可选参数 `lastResortJump` | 默认 `false`，原样 |
 | `Game/Navigation/MapPosition.cs`（`INavigationRecognizer`）、`MapTeleporter.cs` | `TeleportArrivalTimeout` | 默认 `null`，60 秒 |
-| `Game/Navigation/NavigationSession.cs` | `MovementToggleRetryDelay` | 默认 `null`，立即停止 |
 | `Runtime/AssistantSettings.cs` | `CloudNavigationSamples` | 不读取 |
 
 ## 路线录制
@@ -390,7 +387,7 @@ flowchart LR
 
 ### 运行自检和识别诊断
 
-- **运行自检**（面板按钮，`CloudSelfTest`）：打开离线自检页 `assets/cloud/selftest.html`（通过虚拟主机 `azur-selftest.local` 加载，不连云游戏、不消耗时长），在上面检查截图、点击位置、按键（含修饰键）、拖动、布局变化和窗口被遮挡时的表现；还检查页面锁 1080p 后帧要等码流跟上，码流大小变化不能被当成另一个游戏窗口。
+- **运行自检**（面板按钮，`CloudSelfTest`）：打开离线自检页 `assets/cloud/selftest.html`（通过虚拟主机 `azur-selftest.local` 加载，不连云游戏、不消耗时长），在上面检查截图、点击位置、按键（含修饰键）、滚轮、拖动、布局变化和窗口被遮挡时的表现；还检查页面锁 1080p 后帧要等码流跟上，码流大小变化不能被当成另一个游戏窗口。
 - **无人值守自检**：在数据目录（`settings.json` 所在目录）放一个 `cloud-selftest.request` 文件再启动助手，它会删掉这个文件、自动跑自检、把结果写进 `cloud-selftest.result.txt` 后关闭。没有这个文件时什么都不发生。
 - **识别诊断**（`CloudRecognitionReport`）：保存当前画面和全部模板的最高得分与门槛，用来评估视频压缩对识别的影响。不发任何输入。
 
@@ -435,7 +432,7 @@ $T = 'tools/OfflineReplay/bin/Debug/net10.0-windows10.0.19041.0/win-x64/OfflineR
 
 - `OfflineReplay navigation <截图…>`：页面、地图、位置和匹配质量、朝向（作者的读法和云模式读法）、走跑提示，地区地图上还有角色箭头。`cloud:navigation` 打开云模式读法。
 - `OfflineReplay route <路线文件…>`：像路线导入一样校验路线文件，显示保存格式，从不写入。
-- `OfflineReplay movement-retry`（不需要截图）：用替身画面和脚本化的走跑提示跑作者的 `NavigationSession` 切换走跑：不设重试时漏读提示仍停止；设了重试时再按一次 Ctrl，必要时再切换。
+- `OfflineReplay movement-retry`（不需要截图）：用替身画面和脚本化的走跑提示跑作者的 `NavigationSession` 切换走跑：漏读提示时先停步核对，核对读到就不再按；读不到再按，再按也读不出才停步。
 - 朝向模板：`arrow-extract labels.csv <图片目录> <输出目录>` 从真实画面切出小地图中心的箭头样本，`arrow-eval <样本目录>` 做留一法误差，`arrow-build <样本目录> <输出.png>` 生成模板。样本在 `tools/OfflineReplay/arrow-samples`。
 - 自检增加转向、短步、看门狗、二段跳的时间（网页按键日志里 W 按住时两次空格各约 25 ms、按下相隔约 50 ms）和延迟测量。
 - **NavBench**：`tools/NavBench/nav-bench.html` 加载真实的 `mousefix.js` 和 `overlay.js`，不用助手和云游戏检查：转视角时 `__azurAssistMove` 把要求的移动量以每个不超过 ±127 的事件准确交给输入层，模拟的 SDK 累加器得到总和；按住的键不续期时网页自己松开，按时松开的不会。需要用 http 服务打开仓库根目录（`file://` 加载不了脚本），再打开 `/tools/NavBench/nav-bench.html`。

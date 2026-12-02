@@ -258,6 +258,22 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         throw new InputUnavailableException(refusal);
     }
 
+    /// <summary>One wheel notch at the pointer, like the local backend's ±120 WM_MOUSEWHEEL (positive = away from the
+    /// user). CDP and DOM wheel deltas count the other way (positive = scroll down), so a notch is sent as deltaY −120.</summary>
+    public async Task ScrollAsync(FrameSnapshot frame, int notches, CancellationToken token)
+    {
+        if (notches is not (-1 or 1)) throw new ArgumentOutOfRangeException(nameof(notches));
+        token.ThrowIfCancellationRequested();
+        // Same freshness as the local backend (500 ms); the event must land inside the game element.
+        var centre = Map(frame, new ClientPoint(frame.Width / 2, frame.Height / 2), TimeSpan.FromMilliseconds(500));
+        var viewport = host.Viewport!;
+        var at = host.LastPointer is { } pointer && pointer.X >= viewport.X && pointer.Y >= viewport.Y
+            && pointer.X < viewport.X + viewport.CssWidth && pointer.Y < viewport.Y + viewport.CssHeight ? pointer : centre;
+        // Coexist mode: like a key (no pointer-lock or mouse-button check), carrying the modifiers the user holds.
+        await host.WheelAsync(at.X, at.Y, -120 * notches, Coexist(CloudAssistAction.Key));
+        host.NoteInput();
+    }
+
     private void RequireNoHeldInput()
     {
         lock (_gate)

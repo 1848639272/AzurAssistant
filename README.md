@@ -4,7 +4,7 @@
 
 # 蔚蓝助手
 
-蓝色星原：旅谣自动化辅助 · 公测适配开发预览版 v1.0.0_rc4_20261130
+蓝色星原：旅谣自动化辅助 · 公测适配开发预览版 v1.0.0_rc5_20261202
 
 蔚蓝助手（AzurAssistant）是一款基于计算机视觉的《蓝色星原：旅谣》自动化辅助，通过图像识别、OCR 与模拟键鼠操作，处理日常领奖、副本挑战、剧情与采集交互，并提供地图定位和路线管理。
 
@@ -12,7 +12,7 @@
 
 ## 安装与使用
 
-从 [GitHub Releases](https://github.com/1848639272/AzurAssistant/releases) 下载 Windows x64 安装包，运行后按提示授权。覆盖安装会保留设置和路线。需要 Windows 10 2004 或更高版本，中文游戏界面支持 1600×900、1920×1080、2560×1440 和 3840×2160 客户区。
+从 [GitHub Releases](https://github.com/1848639272/AzurAssistant/releases) 下载 Windows x64 安装包，运行后按提示授权。覆盖安装会更新内置路线的同名文件，保留设置与其他路线。需要 Windows 10 2004 或更高版本，中文游戏界面支持 1600×900、1920×1080、2560×1440 和 3840×2160 客户区。
 
 1. 在「设置」中选择官方启动器 `launcher.exe`。
 2. 在「一条龙」勾选日常任务并配置副本、队伍或路线，或在「实时辅助」选择需要的功能，然后点击开始。
@@ -21,8 +21,8 @@
 ## 功能
 
 - **一条龙**支持登录领奖、邮件、商城、家园餐桌和孵化桩、日常周常、通行证、委托副本及自定义路线。副本使用游戏内的自动战斗功能。
-- **实时辅助**支持剧情跳过、自动传送、采集、挖矿、砍树和隐藏 UID。普通与高性能模式可选。普通采集按白名单拾取，可逐项关闭或添加自定义名称。
-- **路线管理**内置「夏露露村测试」食材路线，默认开启拾取。支持录制、编辑、导入导出、坐标定位与传送。手动调试时可以勾选点位，一条龙执行完整路线。开启拾取辅助可沿途采集。请在徒步状态下运行，并在转弯和障碍附近记录点位。
+- **实时辅助**支持剧情跳过、自动传送、采集、挖矿、砍树和隐藏 UID。普通与高性能模式可选。普通采集按白名单拾取，可按名称搜索、逐项关闭或添加自定义物品。
+- **路线管理**内置「夏露露村测试」食材路线，已开启自动采集。录制或编辑时勾选「开启自动采集」，保存后路线名称右侧会显示手形标记。手动运行和一条龙都按路线设置在坐标点停稳后采集。手动调试可以勾选点位，一条龙执行完整路线。支持定位坐标、前往传送点、导出路线，以及多选 JSON 或整文件夹导入。请在徒步状态下运行，并在转弯和障碍附近记录点位。
 - **设置**可调整快捷键、性能模式、悬浮日志、状态边框和托盘行为。运行时显示蓝色，暂停时显示红色，故障时短暂显示黄色。
 - **云游戏模式（实验）**在「设置 → 运行模式」切换后，助手在右侧用内置浏览器打开官方网页云游戏，截图和键鼠都在网页内部完成，不需要本地客户端，也不占用真实鼠标键盘。本地客户端模式不受影响。用法和限制见[云游戏模式使用说明](docs/cloud-game.md)。
 
@@ -46,10 +46,10 @@ dotnet build AzurAssistant.sln -c Release
 完整发布使用 PowerShell 7：
 
 ```powershell
-pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.0_rc4_20261130
+pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.0_rc5_20261202
 ```
 
-Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.0_rc4_20261130`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
+Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.0_rc5_20261202`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
 
 ### 更新源
 
@@ -102,7 +102,7 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 | `AzurAssistant/assets/realtime/dialogue-login-reminder-label.png`、`dialogue-login-reminder-unselected.png`、`dialogue-login-reminder-selected.png` | 在剧情确认框中定位「本次登录不再提示」，区分空选框与勾选标记 |
 | `AzurAssistant/assets/daily/ranch-management.png` | 用右下角的「牧场管理」文字确认牧场内部页面 |
 | `AzurAssistant/assets/daily/buildings-back.png`、`home-ranch-locked.png` | 建筑管理返回箭头和中枢牧场快捷入口锁标 |
-| `AzurAssistant/assets/daily/home-close-hover.png`、`dining-cake-one.png`、`dining-cake-two.png` | 家园关闭按钮悬停外观、食材栏一星和二星波波饼 |
+| `AzurAssistant/assets/daily/home-close-hover.png`、`dining-cake-one.png`、`dining-cake-two.png` | 家园关闭按钮悬停外观、食材栏波波饼的两种饼面外观，识别时忽略星级 |
 | `AzurAssistant/Features/HomeCenter/HatcheryRecognizer.cs`、`HatcheryWorkflow.cs` | 识别生产建筑列表、孵化桩与蛋，逐桩执行收取和孵化 |
 | `AzurAssistant/Features/HomeCenter/BuildingNumberReader.cs` | 读取建筑卡片的编号，并将画面中可核实的孵化桩状态关联到对应编号 |
 | `AzurAssistant/Platform/UpdatePackageStore.cs`、`UpdateCacheDirectory.cs` | 管理助手下载的安装包、完整性校验、缓存目录权限和升级清理 |
@@ -119,7 +119,7 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 | `AzurAssistant/assets/realtime/world-chat-hud.png`、`dungeon-exit-hud.png`、`interact-key-bright.png` | 校验简化界面、副本场景及亮背景下的选中交互键 |
 | `AzurAssistant/assets/realtime/teleport-star-header.png`、`teleport-basic-header.png`、`teleport-ruin-header.png` | 识别星脉节点、简易节点与遗迹传送详情 |
 | `AzurAssistant/assets/realtime/weave-interaction-icon.png` | 识别选中行的织补交互图标 |
-| `AzurAssistant/assets/routes/夏露露村测试.json` | 夏露露村三段食材演示路线，共 55 个点位，含三次村节点传送 |
+| `AzurAssistant/assets/routes/夏露露村测试.json` | 夏露露村三段食材演示路线，共 62 个点位，含三次村节点传送。安装时更新同名路线文件 |
 | `AzurAssistant/assets/realtime/pickup-allowlist.json` | 游戏图鉴五类、特殊采集物及其交互名称 |
 | `AzurAssistant/Game/Interaction/EggPickupReward.cs` | 拾取神秘的蛋后确认获得页面，点击空白处并等待返回大世界 |
 | `AzurAssistant/Game/Interaction/PickupAllowlistCatalog.cs` | 加载分类，匹配交互行名称，处理新版收录的自定义条目 |

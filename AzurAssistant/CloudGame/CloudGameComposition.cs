@@ -75,7 +75,7 @@ internal sealed class CloudGameComposition
 
     /// <summary>A 一条龙 inside the run supervisor; <paramref name="create"/> also builds the rest of the run after a re-entry.</summary>
     public IGameTask SuperviseDaily(AssistantSettings snapshot, Func<AssistantSettings, IGameTask> create,
-        Func<Features.Routes.RouteDefinition, bool, IGameTask> createRoute) =>
+        Func<Features.Routes.RouteDefinition, IGameTask> createRoute) =>
         new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Daily, create(snapshot), snapshot, create, _log, createDailyRoute: createRoute);
 
     /// <summary>A route run inside the cloud run supervisor; <paramref name="create"/> makes upstream's route task.</summary>

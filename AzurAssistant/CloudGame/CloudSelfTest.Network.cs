@@ -67,6 +67,7 @@ internal sealed partial class CloudSelfTest
         public int Releases;
         public Task ActivateAsync(CancellationToken token) => inner.ActivateAsync(token);
         public Task ClickAsync(FrameSnapshot observation, ClientPoint point, CancellationToken token) => inner.ClickAsync(observation, point, token);
+        public Task ScrollAsync(FrameSnapshot frame, int notches, CancellationToken token) => inner.ScrollAsync(frame, notches, token);
         public void ReleaseAll() { Interlocked.Increment(ref Releases); inner.ReleaseAll(); }
     }
 
@@ -184,7 +185,7 @@ internal sealed partial class CloudSelfTest
                 tasks.Add(new StandIn(choice.Name, done, triggers, host));
             return new TaskSequence(tasks);
         }
-        var task = composition.SuperviseDaily(settings, Daily, (_, _) => throw new InvalidOperationException("自检没有路线"));
+        var task = composition.SuperviseDaily(settings, Daily, _ => throw new InvalidOperationException("自检没有路线"));
         using var execution = new TaskPauseController();
         var context = new TaskContext(preview, new CloudGameInput(host), log, null, execution).ForTask(task.Name);
         preview.Start();

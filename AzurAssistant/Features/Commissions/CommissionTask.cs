@@ -145,7 +145,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         if (!isWeekly)
         {
             var category = CommissionOptions.DailyChoices.Single(d => d.Name == name).Category;
-            var tabs = await s.WaitAsync("读取日常委托分类", u => u.Page == page && u.Has(NameKey(category)), token, CommissionRead.Choices);
+            var tabs = await s.WaitAsync("读取日常委托分类", u => u.Page == page && u.Has(NameKey(category)), token, CommissionRead.CategoryTabs);
             await s.ClickAsync(tabs, NameKey(category), "选择" + category, token);
         }
         var selected = await ChooseNameAsync(s, page, name, token);

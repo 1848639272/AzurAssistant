@@ -133,7 +133,7 @@ static class OfflineResume
 
     private static readonly RouteMap Map = new("200000", 0, "v1");
     private static RoutePoint Walk(string name) => new(name, 100, 100, Map, 0);
-    private static readonly RouteDefinition R1 = new(RouteDefinition.CurrentSchema, "R1", Map, null,
+    private static readonly RouteDefinition R1 = new(RouteDefinition.CurrentSchema, "R1", Map, true,
         [new RoutePoint("P1", null, null, Map, TeleportId: "village-star-node"), Walk("P2"), Walk("P3"), Walk("P4")]);
     private static readonly RouteDefinition R2 = new(RouteDefinition.CurrentSchema, "R2", Map, null, [Walk("Q1"), Walk("Q2")]);
 
@@ -167,12 +167,14 @@ static class OfflineResume
         Check(CloudRunProgress.RemainingRoute(R1, 3, false, out var s3)?.Points[0].Name == "P3" && s3 == 3, "从第 3 点继续");
         Check(CloudRunProgress.RemainingRoute(R1, 3, true, out var st)?.Points[0].Name == "P1" && st == 1, "退回最近的传送点（第 1 点）");
         Check(CloudRunProgress.RemainingRoute(R2, 2, true, out _) is null, "前面没有传送点时为空");
+        Check(CloudRunProgress.RemainingRoute(R1, 3, false)?.AutoPickup == true && CloudRunProgress.RemainingRoute(R2, 2, false)?.AutoPickup is null,
+            "剩下的一段保留路线文件的「自动采集」（作者 rc5 按它决定采集和领取奖励）");
 
         var settings = new AssistantSettings
         {
             GameMode = GameModes.Cloud, EnterGame = true, ClaimMail = true, Shop = true, HomeCenter = true, ClaimBattlePass = true,
             DailyCommissions = true, CustomRoutes = true, ExitGame = true,
-            DailyRoutes = new DailyRouteList([new DailyRouteChoice("r1.json", "R1", true), new DailyRouteChoice("r2.json", "R2", false)])
+            DailyRoutes = new DailyRouteList([new DailyRouteChoice("r1.json", "R1"), new DailyRouteChoice("r2.json", "R2")])
         };
 
         Console.WriteLine("== 一条龙：家园中枢中断（第 1 次重进），路线 R1 在去第 3 点的路上中断（第 2 次重进），先回到第 2 点；模拟重进后不再走「进入游戏」");
@@ -376,7 +378,7 @@ static class OfflineResume
     {
         var (run, _, composition, preview) = Setup(settings, triggers);
         var create = Daily(run);
-        var task = composition.SuperviseDaily(settings, create, (route, _) => new Route(run, route));
+        var task = composition.SuperviseDaily(settings, create, route => new Route(run, route));
         var result = await ExecuteAsync(task);
         await preview.StopAsync();
         return (run.Done, result, run.SeenPriorClaims);
