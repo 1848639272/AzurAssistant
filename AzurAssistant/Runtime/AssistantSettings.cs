@@ -109,6 +109,9 @@ public sealed record AssistantSettings
     /// <summary>Registered only while a recording draft is open.</summary>
     public string CloudRecordPointHotkey { get; init; } = "F7";
     public bool CloudNavigationSamples { get; init; } = true;
+    public bool CloudNotifications { get; init; } = true;
+    /// <summary>The assistant plays the sound itself, so do-not-disturb does not mute it.</summary>
+    public bool CloudNotificationSound { get; init; } = true;
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsCloudMode => GameModes.IsCloud(GameMode);

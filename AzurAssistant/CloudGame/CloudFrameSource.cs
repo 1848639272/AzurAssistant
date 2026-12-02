@@ -29,8 +29,11 @@ internal sealed class CloudFrameSource(CloudGameHost host) : IFrameSource
         var attempts = 0;
         string? lastError = null;
         long reconnectSince = -1;
+        // A guarded run never gives up by itself: the network pause gate freezes the task meanwhile and decides what a long
+        // outage means.
         while (Stopwatch.GetElapsedTime(started) < ReadTimeout
-            || reconnectSince >= 0 && Stopwatch.GetElapsedTime(reconnectSince) < ReconnectTimeout)
+            || reconnectSince >= 0 && Stopwatch.GetElapsedTime(reconnectSince) < ReconnectTimeout
+            || host.NetworkGuardActive)
         {
             cancellationToken.ThrowIfCancellationRequested();
             host.ThrowIfFatal();
@@ -41,7 +44,7 @@ internal sealed class CloudFrameSource(CloudGameHost host) : IFrameSource
                 if (reconnectSince < 0)
                 {
                     reconnectSince = Stopwatch.GetTimestamp();
-                    host.Log("网页显示「网络重连中」，最多等待 60 秒");
+                    host.Log(host.NetworkGuardActive ? "网页显示「网络重连中」，截图等待恢复（任务已由网络暂停接管）" : "网页显示「网络重连中」，最多等待 60 秒");
                 }
                 stage = host.Status.Description;
                 await Task.Delay(200, cancellationToken);
@@ -54,9 +57,11 @@ internal sealed class CloudFrameSource(CloudGameHost host) : IFrameSource
             {
                 attempts++;
                 capture = await host.CaptureAsync(cancellationToken);
+                // Network simulation (test only): what the assistant would see on a bad network.
+                capture = host.Simulator.Transform(capture);
             }
-            catch (CloudCaptureException ex) { lastError = ex.Message; await Task.Delay(100, cancellationToken); continue; }
-            catch (TimeoutException ex) { lastError = ex.Message; continue; }
+            catch (CloudCaptureException ex) { lastError = ex.Message; host.Network.OnCaptureFailure(); await Task.Delay(100, cancellationToken); continue; }
+            catch (TimeoutException ex) { lastError = ex.Message; host.Network.OnCaptureFailure(); continue; }
             if (reconnectSince >= 0) { host.Log("网络重连已恢复，继续取画面"); reconnectSince = -1; }
             if (WaitForFullStream(capture)) { stage = $"等待码流回到 1920×1080（当前 {capture.Width}×{capture.Height}）"; await Task.Delay(100, cancellationToken); continue; }
             return ToSnapshot(capture);
@@ -68,6 +73,8 @@ internal sealed class CloudFrameSource(CloudGameHost host) : IFrameSource
     /// Recognition is calibrated at 1920×1080, so such frames are skipped for up to <see cref="FullStreamWait"/>, then used upscaled.</summary>
     private bool WaitForFullStream(CloudCapture capture)
     {
+        // A guarded run never uses an upscaled smaller stream; the pause gate keeps such frames from the task.
+        if (host.NetworkGuardActive) { _lowStreamSince = -1; return false; }
         // The in-page capture draws the video at 1920×1080 even while the stream is still smaller, so the stream size the page
         // reports counts too; otherwise the following stream switch changes the game area and upstream stops navigation.
         var stream = host.Viewport;
@@ -105,10 +112,14 @@ internal sealed class CloudFrameSource(CloudGameHost host) : IFrameSource
         var timestamp = capture.Timestamp > _lastTimestamp ? capture.Timestamp : _lastTimestamp + TimeSpan.FromTicks(1);
         _lastTimestamp = timestamp;
         var now = TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
+        // Stream size and (when wanted) sharpness go to the network monitor, measured on the 1920×1080 picture tasks see.
+        var metrics = host.Network.WantsFrameMetrics(host.AutomationMode)
+            ? CloudFrameQuality.Measure(pixels, CloudGameOptions.ReferenceWidth, CloudGameOptions.ReferenceHeight) : (CloudFrameMetrics?)null;
         // Native size deliberately left at 0 (= reference size); see the class remarks.
         var frame = new FrameSnapshot(++_sequence, timestamp, DateTimeOffset.Now - (now - timestamp),
             CloudGameOptions.ReferenceWidth, CloudGameOptions.ReferenceHeight, capture.ViewportVersion, host.SurfaceHandle, pixels,
             0, 0, Environment.ProcessId);
+        host.Network.OnFrame(frame.Id, width, height, metrics);
         return frame;
     }
 

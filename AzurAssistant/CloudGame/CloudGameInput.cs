@@ -41,10 +41,12 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
     private async Task WaitThroughReconnectAsync(CancellationToken token)
     {
         if (host.Status.Stage != CloudPageStage.Reconnecting || host.FatalReason is not null) return;
-        host.Log("网络重连中，任务开始前最多等待 60 秒");
+        // A guarded run waits as long as the page reconnects; the network pause gate decides when it is too long.
+        var guarded = host.NetworkGuardActive;
+        host.Log(guarded ? "网络重连中，任务开始前等待恢复（由网络暂停处理）" : "网络重连中，任务开始前最多等待 60 秒");
         var started = Stopwatch.GetTimestamp();
         while (host.Status.Stage == CloudPageStage.Reconnecting && host.FatalReason is null
-            && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(60))
+            && (guarded && host.NetworkGuardActive || Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(60)))
             await Task.Delay(250, token);
         host.Log(host.IsStreaming ? "网络重连已恢复" : $"等待重连结束：{host.Status.Description}");
     }
@@ -53,6 +55,9 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
     {
         token.ThrowIfCancellationRequested();
         ReleaseAll();
+        // Continuing the user's pause while the stream is down in a guarded run must not end the run here; the run
+        // supervisor stops it with the reason (or the network pause waits) right after.
+        if (host.NetworkGuardActive && host.Status.Stage is CloudPageStage.NotInGame or CloudPageStage.Reconnecting) return;
         host.EnsureInputReady();
         await host.EnterRunModeAsync();
     }
@@ -128,6 +133,7 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
             await Task.Delay(PressDuration, token);
         }
         finally { await ReleaseLeftAsync(); }
+        await FluctuationSettleAsync(token);
     }
 
     private async Task ReleaseLeftAsync()
@@ -185,6 +191,7 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
             await ReleaseLeftAsync();
             if (!completed) host.Log($"拖动中断：({from.X},{from.Y})→({to.X},{to.Y})，{watch.Elapsed.TotalMilliseconds:0} ms 时已松开");
         }
+        await FluctuationSettleAsync(token);
     }
 
     public async Task PressKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
@@ -225,9 +232,19 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
             // Key-up carries the user's modifiers too: a release saying "no Shift" while Shift is held makes the SDK release Shift.
             await host.KeyAsync("keyUp", mapped, modifiers: coexist ? host.PhysicalInput().CdpModifiers : null);
         }
+        if (!coexist) await FluctuationSettleAsync(token);
     }
 
     // Short steps and relative turns: CloudGameInput.Navigation.cs. Holding W and its JumpAsync: CloudKeyHold.cs.
+
+    /// <summary>While the network fluctuates, a guarded run waits a little longer after each input so that upstream's own
+    /// waits start once the effect can be on screen. Zero otherwise.</summary>
+    private Task FluctuationSettleAsync(CancellationToken token)
+    {
+        if (!host.NetworkGuardActive || host.CoexistMode) return Task.CompletedTask;
+        var extra = host.Network.ExtraSettle();
+        return extra > TimeSpan.Zero ? Task.Delay(extra, token) : Task.CompletedTask;
+    }
 
     /// <summary>Coexist mode only: throws when the user's own input does not allow sending now (nothing has been sent),
     /// otherwise returns the CDP modifier bits of the keys the user holds.</summary>

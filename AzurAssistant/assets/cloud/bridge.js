@@ -1,7 +1,7 @@
 // AzurAssistant cloud-game bridge, injected into the top-level page. Read-only: it never changes the page's DOM,
 // globals or prototypes and never cancels or alters an event. It copies the game picture into a shared buffer the
-// assistant posted, reports page state every 500 ms (game geometry, visibility, disconnect texts), and reports
-// pointer-lock results, focus changes and a performance line (passive listeners).
+// assistant posted, reports page state every 500 ms (game geometry, visibility, disconnect texts, the page's network
+// line and menu quality), and reports pointer-lock results, focus changes and a performance line (passive listeners).
 (() => {
   'use strict';
   if (window.top !== window) return;
@@ -99,7 +99,57 @@
     return game;
   }
 
-  const observer = new MutationObserver(() => { textDirty = true; });
+  // With 「网络状态 = 详细」 (or 简洁) the page shows a line such as "延迟：26ms 丢包率：0% 带宽率：0.9MB/s FPS：30". Its
+  // element is found once and then read directly, so its updates do not make the whole page text be re-read.
+  let netEl = null;
+  let netSearchAt = -1e9;
+  const netPattern = /延迟\s*[:：]\s*\d/;
+  function findNetLine() {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if ((node.nodeValue || '').indexOf('延迟') < 0) continue;
+      let el = node.parentElement;
+      for (let depth = 0; el && el !== document.body && depth < 4; depth++, el = el.parentElement) {
+        const t = el.textContent || '';
+        if (t.length < 300 && netPattern.test(t) && /丢包|FPS|帧|带宽/i.test(t)) return el;
+      }
+    }
+    return null;
+  }
+  function netLine() {
+    if (netEl && (!netEl.isConnected || !netPattern.test(netEl.textContent || ''))) netEl = null;
+    if (!netEl && document.body && pageText.indexOf('延迟') >= 0) {
+      const now = performance.now();
+      if (now - netSearchAt >= 2000) { netSearchAt = now; netEl = findNetLine(); }
+    }
+    return netEl ? (netEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+  }
+
+  // The selected picture quality, network display and frame rate, visible only while the floating-ball menu is open.
+  // The page marks the selected option with an "_active_" class.
+  const menuGroups = [['quality', ['标清', '高清', '超清', '原画']], ['netMode', ['关闭', '简洁', '详细']], ['fps', ['30帧', '60帧']]];
+  function menuChoices() {
+    if (pageText.indexOf('画质') < 0 && pageText.indexOf('网络状态') < 0) return null;
+    let found = null;
+    for (const el of document.querySelectorAll('[class*="active"]')) {
+      const t = (el.textContent || '').replace(/\s+/g, '');
+      if (!t || t.length > 12) continue;
+      for (const [name, options] of menuGroups) {
+        const option = options.find(o => t.startsWith(o));
+        if (!option) continue;
+        // The parent row must hold another option of the same group (a lone "关闭" elsewhere is not the setting).
+        const row = (el.parentElement && el.parentElement.textContent) || '';
+        if (!options.some(o => o !== option && row.indexOf(o) >= 0)) continue;
+        (found = found || {})[name] = option;
+      }
+    }
+    return found;
+  }
+
+  const observer = new MutationObserver((records) => {
+    if (textDirty) return;
+    for (const r of records) if (!netEl || !netEl.contains(r.target)) { textDirty = true; return; }
+  });
   (function observe() {
     if (document.body) observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
     else setTimeout(observe, 100);
@@ -214,7 +264,8 @@
       active: label(document.activeElement), typing: isTextField(document.activeElement), composing,
       innerWidth: window.innerWidth, innerHeight: window.innerHeight, dpr: window.devicePixelRatio, raf: animationFrames,
       game: describe(findGame()), fatal: hits(rules.fatal), transient: hits(rules.transient), notInGame: hits(rules.notInGame),
-      disconnected: disconnectedText(), hasBuffer: !!buffer, locked: !!document.pointerLockElement
+      disconnected: disconnectedText(), hasBuffer: !!buffer, locked: !!document.pointerLockElement,
+      net: netLine(), menu: menuChoices()
     });
   }
   setInterval(report, 500);

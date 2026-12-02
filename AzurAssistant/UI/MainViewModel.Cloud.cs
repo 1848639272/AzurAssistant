@@ -95,6 +95,18 @@ public sealed partial class MainViewModel
         set { if (value != Settings.CloudNavigationSamples) SaveSettings(Settings with { CloudNavigationSamples = value }); }
     }
 
+    public bool CloudNotifications
+    {
+        get => Settings.CloudNotifications;
+        set { if (value != Settings.CloudNotifications) SaveSettings(Settings with { CloudNotifications = value }); }
+    }
+
+    public bool CloudNotificationSound
+    {
+        get => Settings.CloudNotificationSound;
+        set { if (value != Settings.CloudNotificationSound) SaveSettings(Settings with { CloudNotificationSound = value }); }
+    }
+
     internal void ShowCloudHotkeyError(string? error) => CloudHotkeyError = error;
 
     internal event Action? CloudTurningChanged;

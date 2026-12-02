@@ -88,6 +88,19 @@
      <TextBlock Text="小地图连续认不出、读不出角色朝向、地图上找不到角色箭头、移动状态文字读不出时，保存当时的画面到 logs\cloud\nav-*.png（UID 已涂黑，每次运行最多 30 张，只保留最新 100 张，7 天后自动删除），用来改进识别。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
     </StackPanel>
    </CheckBox>
+   <TextBlock Text="通知" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,6" />
+   <CheckBox x:Name="NotificationsOption" IsChecked="{Binding CloudNotifications}" Foreground="{DynamicResource Ink}" Margin="0,0,0,8">
+    <StackPanel>
+     <TextBlock Text="系统通知（屏幕右下角）" FontWeight="SemiBold" />
+     <TextBlock Text="一条龙、运行路线、导航测试时：任务停止、网络太差已暂停、一条龙完成，都会弹出 Windows 通知。勿扰模式下横幅不弹，只进通知中心；想让它照样弹出，在 Windows 设置 → 系统 → 通知 → 设置优先通知 里添加「蔚蓝助手（云游戏版）」（发过一次通知后才会出现在列表里）。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+    </StackPanel>
+   </CheckBox>
+   <CheckBox x:Name="NotificationSoundOption" IsChecked="{Binding CloudNotificationSound}" Foreground="{DynamicResource Ink}" Margin="0,0,0,12">
+    <StackPanel>
+     <TextBlock Text="通知提示音" FontWeight="SemiBold" />
+     <TextBlock Text="由助手自己播放 Windows 默认的通知声音，勿扰模式下也能听到；断开、任务停止这类重要的事响两声，任务栏闪烁到你切回助手为止。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+    </StackPanel>
+   </CheckBox>
    <TextBlock Text="浏览器数据保存在助手自己的目录，不使用系统 Edge 的配置。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" />
    <WrapPanel>
     <Button x:Name="ClearCacheButton" Content="清理缓存（保留登录）" Click="OnClearCache" Padding="12,6" Margin="0,0,8,6" />

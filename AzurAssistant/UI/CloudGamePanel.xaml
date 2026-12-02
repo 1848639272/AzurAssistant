@@ -12,7 +12,7 @@
   </Style>
  </UserControl.Resources>
  <Grid x:Name="Root" Background="{DynamicResource SidebarBackground}">
-  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
   <DockPanel x:Name="Toolbar" Margin="12,10,12,8">
    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,10,0">
     <Button x:Name="CollapseButton" Style="{StaticResource IconButton}" Content="&#xE76B;" Click="OnCollapse" ToolTip="收起侧栏（F8）"
@@ -21,6 +21,8 @@
             AutomationProperties.Name="全屏" />
    </StackPanel>
    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+    <ToggleButton x:Name="SimulationButton" Content="网络模拟" Click="OnSimulation" Padding="10,5" Margin="0,0,6,0"
+                  ToolTip="测试用：模拟坏网络（延迟、没有新画面、720p、变糊、网络重连中、断开），只模拟助手看到的效果，不限制真实网络。默认关闭，重启助手后自动关闭" />
     <Button x:Name="LogsButton" Content="日志" Click="OnOpenLogs" Padding="10,5" Margin="0,0,6,0" ToolTip="打开这次运行写日志的文件夹" />
     <Button x:Name="ReloadButton" Content="刷新" Click="OnReload" Padding="10,5" Margin="0,0,6,0" ToolTip="刷新云游戏页面（会断开正在进行的云游戏）" />
     <ToggleButton x:Name="MuteButton" Content="静音" Click="OnMute" Padding="10,5" Margin="0,0,6,0" ToolTip="静音云游戏声音" />
@@ -32,18 +34,39 @@
    </StackPanel>
    <TextBlock Text="云游戏" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
   </DockPanel>
-  <Border x:Name="Banner" Grid.Row="1" Visibility="Collapsed" Padding="12,8" Margin="12,0,12,8" CornerRadius="6" Background="#C62828">
+  <!-- Test only: shown while the 「网络模拟」 switch is on. -->
+  <Border x:Name="SimulationBar" Grid.Row="1" Visibility="Collapsed" Padding="10,8" Margin="12,0,12,8" CornerRadius="6" BorderThickness="2"
+          BorderBrush="#E65100" Background="#FFF3E0">
+   <StackPanel>
+    <TextBlock Text="网络模拟（测试用）：只模拟助手看到的效果，不限制真实网络；模拟中助手不点「开始游戏」；关闭开关或重启助手后恢复。请在一条龙或路线运行时按下面的按钮。" Foreground="#8D3A00" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
+    <WrapPanel>
+     <Button Content="延迟 +300 ms（60 秒）" Tag="Latency:60" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="没有新画面（20 秒）" Tag="Freeze:20" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="降到 720p（30 秒）" Tag="LowRes:30" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="画面变糊（30 秒）" Tag="Blur:30" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="网络重连中（20 秒）" Tag="Reconnecting:20" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="网络重连中（100 秒）" Tag="Reconnecting:100" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="断开回到首页" Tag="Disconnect:0" Click="OnSimulationEffect" Padding="8,3" Margin="0,0,6,4" />
+     <Button Content="结束模拟效果" Click="OnSimulationClear" Padding="8,3" Margin="0,0,6,4" />
+    </WrapPanel>
+   </StackPanel>
+  </Border>
+  <Border x:Name="Banner" Grid.Row="2" Visibility="Collapsed" Padding="12,8" Margin="12,0,12,8" CornerRadius="6" Background="#C62828">
    <DockPanel>
     <Button x:Name="BannerClose" DockPanel.Dock="Right" Content="知道了" Click="OnDismissBanner" Padding="10,3" Margin="10,0,0,0" VerticalAlignment="Top" />
     <TextBlock x:Name="BannerText" Foreground="White" TextWrapping="Wrap" VerticalAlignment="Center" />
    </DockPanel>
   </Border>
-  <Border x:Name="ViewFrame" Grid.Row="2" Background="Black" Margin="12,0,12,0">
+  <Border x:Name="ViewFrame" Grid.Row="3" Background="Black" Margin="12,0,12,0">
    <ui:AspectRatioBox>
     <wv2:WebView2 x:Name="View" />
    </ui:AspectRatioBox>
   </Border>
-  <StackPanel x:Name="StatusArea" Grid.Row="3" Margin="12,8,12,10">
+  <StackPanel x:Name="StatusArea" Grid.Row="4" Margin="12,8,12,10">
+   <TextBlock x:Name="NetworkText" FontSize="11" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,2" />
+   <!-- Shown while the network simulation is on (never saved). -->
+   <TextBlock x:Name="SimulationText" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,2"
+              Foreground="#E65100" />
    <TextBlock x:Name="StatusText" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Text="云游戏面板正在启动…" />
   </StackPanel>
  </Grid>

@@ -67,9 +67,13 @@ public static class Bootstrapper
             features.IsSpecialDungeonNoticeVisible, TimeSpan.FromSeconds(15), "检测到特殊副本提醒，至少等待 15 秒，确认横幅消失后继续"));
         MainWindow? window = null;
         var commandLineExit = exitAfterDaily && runDailyFromCommandLine && enableStartupActions;
+        Func<AssistantSettings, IGameTask> createDaily = snapshot => snapshot.CustomRoutes || snapshot.EnterGame || DailyFeatureOrder.Choices.Any(choice => choice.Selected(snapshot))
+                ? features.WithExtraRewards(features.CreateDaily(snapshot), snapshot, daily: true) : features.CreateDaily(snapshot);
+        Func<Features.Routes.RouteDefinition, bool, Action<Game.Navigation.NavigationStatus>, IGameTask> createRoute =
+            (route, pickup, report) => pickup ? features.WithExtraRewards(features.CreateRoute(route, true, report)) : features.CreateRoute(route, false, report);
         var automation = new AutomationController(preview, runner, settings, log,
-            snapshot => snapshot.CustomRoutes || snapshot.EnterGame || DailyFeatureOrder.Choices.Any(choice => choice.Selected(snapshot))
-                ? features.WithExtraRewards(features.CreateDaily(snapshot), snapshot, daily: true) : features.CreateDaily(snapshot),
+            // Cloud mode wraps runs in a supervisor that pauses on network trouble and stops after a disconnect.
+            cloudDaily is null ? createDaily : snapshot => cloudDaily.SuperviseDaily(createDaily(snapshot)),
             snapshot =>
             {
                 var actions = snapshot.HasRealtimeActions ? features.WithExtraRewards(features.CreateRealtime(snapshot), snapshot) : null;
@@ -77,8 +81,9 @@ public static class Bootstrapper
                 if (cloudDaily is not null) return cloudDaily.CreateRealtime(snapshot, actions);
                 return snapshot.HideUid ? new UidOverlayTask(actions, preview, System.Windows.Application.Current.Dispatcher) : actions!;
             }, enableStartupActions: enableStartupActions,
-            commissionSettings: commissionSettings, weeklyProgress: weekly, createNavigation: features.CreateNavigation,
-            createRoute: (route, pickup, report) => pickup ? features.WithExtraRewards(features.CreateRoute(route, true, report)) : features.CreateRoute(route, false, report),
+            commissionSettings: commissionSettings, weeklyProgress: weekly,
+            createNavigation: cloudDaily is null ? features.CreateNavigation : (request, report) => cloudDaily.SuperviseNavigation(features.CreateNavigation(request, report)),
+            createRoute: cloudDaily is null ? createRoute : (route, pickup, report) => cloudDaily.SuperviseRoute(createRoute(route, pickup, report)),
             createRouteRecording: cloudDaily is null ? features.CreateRouteRecording : report => cloudDaily.CreateRouteRecording(() => features.CreateRouteRecording(report)),
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>

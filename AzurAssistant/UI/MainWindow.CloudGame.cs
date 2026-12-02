@@ -13,6 +13,7 @@ namespace AzurAssistant.UI;
 public partial class MainWindow
 {
     private CloudGameHost? _cloud;
+    private CloudNotifier? _cloudNotifier;
     private string? _cloudLogDirectory;
     private Action<string>? _cloudLog;
     internal bool IsCloudMode => _cloud is not null;
@@ -77,6 +78,13 @@ public partial class MainWindow
         CloudGamePanel.Attach(host, ViewModel.CloudLock1080p, ViewModel.CloudGameMutedSetting, ViewModel.SaveCloudMuted,
             RunCloudDiagnosticAsync, RunCloudSelfTestAsync, RunCloudPlayLabAsync, RunCloudJumpTestAsync);
         ViewModel.CloudLock1080pChanged += value => _ = host.SetLock1080pAsync(value);
+        _cloudNotifier = new CloudNotifier(host.DataDirectory, () => ViewModel.CloudNotifications, () => ViewModel.CloudNotificationSound, n =>
+        {
+            host.RaiseNotice($"{n.Title}：{n.Body}", n.Kind == CloudNotifyKind.Critical);
+            if (n.Kind == CloudNotifyKind.Warning) FlashForAttention();
+        }, log);
+        host.NotificationRequested += n => Dispatcher.BeginInvoke(() => _cloudNotifier?.Show(n));
+        Closed += (_, _) => _cloudNotifier?.Dispose();
         InitializeCloudShield();
         InitializeCloudLayout();
         InitializeCloudInput(host, preview);
@@ -194,7 +202,8 @@ public partial class MainWindow
         await ViewModel.StopAsync();
         var test = new CloudSelfTest(_cloud!, _cloudLog!, IsCloudPanelCovered, text => Dispatcher.Invoke(() => CloudGamePanel.ShowPrompt(text)),
             new CloudSelfTestLayout(SetCloudLayoutForTestAsync, () => Dispatcher.Invoke(() => IsCloudShieldBlocking),
-                () => Dispatcher.Invoke(() => CloudLayoutName)));
+                () => Dispatcher.Invoke(() => CloudLayoutName)))
+        { NotificationResult = () => Dispatcher.Invoke(() => _cloudNotifier?.LastResult ?? "通知未接入") };
         _cloudSelfTestRunning = true;
         try { return await test.RunAsync(CancellationToken.None); }
         finally { _cloudSelfTestRunning = false; }

@@ -67,6 +67,19 @@ internal sealed class CloudGameComposition
     private static string? TeleportName(string? mapId, string teleportId) =>
         Maps.Value.Where(m => mapId is null || m.Id == mapId).SelectMany(m => m.Teleports).FirstOrDefault(t => t.Id == teleportId)?.Name;
 
+    private CloudRunSupervisor? _lastRun;
+
+    /// <summary>A 一条龙 inside the run supervisor (network pause, stop on a disconnect).</summary>
+    public IGameTask SuperviseDaily(IGameTask task) => new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Daily, task, _log);
+
+    /// <summary>A route run inside the cloud run supervisor.</summary>
+    public IGameTask SuperviseRoute(IGameTask task) => new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Route, task, _log);
+
+    /// <summary>A navigation test inside the cloud run supervisor.</summary>
+    public IGameTask SuperviseNavigation(IGameTask task) => new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Navigation, task, _log);
+
+    internal void BeginRun(CloudRunSupervisor run) => _lastRun = run;
+
     public CloudTolerances Tolerances { get; }
     internal CloudRealtimeDiagnostics RealtimeDiagnostics { get; }
 
@@ -102,6 +115,7 @@ internal sealed class CloudGameComposition
     {
         if (Unsupported(kind, settings) is { Length: > 0 } unsupported)
             return $"云游戏模式暂不支持：{string.Join("、", unsupported)}";
+        if (kind != "realtime") NoteNetworkSettings();
         switch (kind)
         {
             case "realtime":
@@ -110,6 +124,7 @@ internal sealed class CloudGameComposition
             case "navigation" or "route" or "recording":
                 return ValidateNavigation(kind);
         }
+        _lastRun = null;
         _host.NextRunMode = CloudControlMode.Automation;
         // A layout change stops navigation (upstream rule), so custom routes keep the display fixed.
         _host.NavigationRun = settings.CustomRoutes;
@@ -158,6 +173,13 @@ internal sealed class CloudGameComposition
         return [.. wanted.Where(w => w.Selected && !SupportedInCloudMode.Contains(w.Id)).Select(w => w.Name)];
     }
 
+    /// <summary>One reminder line at task start when the page's menu showed a quality below 超清.</summary>
+    private void NoteNetworkSettings()
+    {
+        if (_host.Network.Menu is { Quality: { } quality } menu && !menu.QualityHighEnough)
+            Log($"提示：网页画质为「{quality}」。建议用「超清」或「原画」；画质偏低时画面整体偏糊，网络判断只和本次自己的清晰画面比较");
+    }
+
     /// <summary>The real-time assist runs next to manual play: it needs the game picture now and leaves the game running.</summary>
     private string? ValidateRealtime()
     {
@@ -184,12 +206,23 @@ internal sealed class CloudGameComposition
         return null;
     }
 
+    /// <summary>The Windows notification at the end of a 一条龙 (not for a run the user stopped).</summary>
+    private void NotifyDailyEnd(TaskResult result)
+    {
+        var run = _lastRun;
+        if (result.Message == UserStoppedMessage) return;
+        if (result.Success)
+            _host.Notify("一条龙完成", result.Message, CloudNotifyKind.Success);
+        else if (run?.StopNotified != true) _host.Notify("一条龙没有全部完成", result.Message, CloudNotifyKind.Critical);
+    }
+
     /// <summary>
     /// Runs before upstream's "close the assistant" handling. A failed run with 关闭游戏 ticked still ends the cloud game
     /// so play time is not used up, and a run that did not fully succeed never closes the assistant.
     /// </summary>
     public async Task<TaskResult> OnDailyCompletedAsync(TaskResult result)
     {
+        NotifyDailyEnd(result);
         if (result.Success || !_runWantsExit || !_host.RunTouchedGame) return result;
         var adjusted = result with { RequestApplicationExit = false };
         if (result.Message == UserStoppedMessage)

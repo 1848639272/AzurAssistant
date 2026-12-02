@@ -46,6 +46,12 @@ internal sealed partial class CloudGameInput
         }
         catch (InputUnavailableException ex)
         {
+            // A network pause (or 「网络重连中」) in a guarded run is like the user's pause: observe again and go on.
+            if (host.NetworkGuardActive && (host.NetworkPaused || host.Status.Stage == CloudPageStage.Reconnecting))
+            {
+                host.Log("短步中网络暂停，已松开按键，恢复后重新观察");
+                throw new ObservationInvalidatedException();
+            }
             throw new InvalidOperationException("移动期间云游戏画面失效，已释放按键。", ex);
         }
         finally
@@ -100,5 +106,7 @@ internal sealed partial class CloudGameInput
     }
 
     /// <summary>Waits the measured input-to-picture latency (cloud only; see the class remarks).</summary>
-    private Task SettleAsync(CancellationToken token) => Task.Delay(host.Latency.Settle, token);
+    /// <remarks>Plus the extra wait while the network fluctuates (guarded runs only).</remarks>
+    private Task SettleAsync(CancellationToken token) =>
+        Task.Delay(host.Latency.Settle + (host.NetworkGuardActive ? host.Network.ExtraSettle() : TimeSpan.Zero), token);
 }

@@ -270,7 +270,10 @@ public sealed partial class CloudGameHost
             if (stage == CloudPageStage.NotInGame) _viewport = null;
         }
         if (viewportLog is not null) _log(viewportLog);
-        if (_wasStreaming && game is null && !IsSelfTestActive && _gameMissingSince is { } since && now - since > GameMissingGrace && FatalReason is null)
+        // While the page shows 「网络重连中」 in a guarded run, a missing picture is part of the reconnect and the network pause
+        // gate decides. Once the page stops reconnecting without a picture, it counts again.
+        if (_wasStreaming && game is null && !IsSelfTestActive && _gameMissingSince is { } since && now - since > GameMissingGrace && FatalReason is null
+            && !(NetworkGuardActive && stage == CloudPageStage.Reconnecting))
             RaiseFatal("云游戏画面已消失（串流可能已结束、页面被刷新或被踢下线）");
         if (visibility != _lastVisibility)
         {
@@ -281,5 +284,12 @@ public sealed partial class CloudGameHost
         SetStatus(new CloudPageStatus(stage, description, game, url, visibility, focused, Num(m, "innerWidth"), Num(m, "innerHeight"), Num(m, "dpr"), raf));
         if (Num(m, "dpr") > 0 && _appliedScale <= 0) _pageDpr = Num(m, "dpr");
         if (stage == CloudPageStage.Streaming && !_sensitivityApplied) { _sensitivityApplied = true; _ = ApplyMouseSensitivityAsync("进入游戏画面"); }
+        // The network monitor must never break the page state.
+        try { Network.OnPageReport(Simulator.AdjustPage(CloudPageNetwork.Parse(Str(m, "net"))), CloudPageMenu.Parse(m)); }
+        catch (Exception ex)
+        {
+            if (!_networkReportFailed) _log($"网络数据处理出错（不影响页面状态）：{ex}");
+            _networkReportFailed = true;
+        }
     }
 }

@@ -19,12 +19,13 @@ using OpenCvSharp;
 //   OfflineReplay route <json>...      validate route files like 路线导入 and print the saved form
 //   OfflineReplay arrow-extract | arrow-eval | arrow-build ...   minimap facing template (ArrowTemplate.cs)
 //   OfflineReplay movement-retry      walk / run toast retry check (OfflineMovementRetry.cs, no files needed)
+//   OfflineReplay network-blur <png>... | network-resume   network handling (OfflineNetwork.cs, OfflineResume.cs)
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 // Decimal points whatever the machine's regional settings: "(1255,6,709,2)" was ambiguous.
 System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
 System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
-if (args.Length < 2 && !(args.Length == 1 && args[0] == "movement-retry")) { Console.Error.WriteLine("用法：OfflineReplay <daily|battle-pass|commission|dining|hatchery|notice|restriction|realtime|navigation|all|cloud|settings|route> <文件>..."); return 2; }
+if (args.Length < 2 && !(args.Length == 1 && (args[0] == "movement-retry" || args[0] == "network-resume"))) { Console.Error.WriteLine("用法：OfflineReplay <daily|battle-pass|commission|dining|hatchery|notice|restriction|realtime|navigation|all|cloud|settings|route> <文件>..."); return 2; }
 var kind = args[0];
 #if !UPSTREAM
 if (kind == "movement-retry")
@@ -40,6 +41,10 @@ if (kind == "route") return OfflineNavigation.PrintRoutes(args.Skip(1));
 if (kind == "arrow-extract") return ArrowTemplate.Extract(args[1], args[2], args[3]);
 if (kind == "arrow-eval") return ArrowTemplate.Evaluate(args[1]);
 if (kind == "arrow-build") return ArrowBuild.Run(args[1], args[2]);
+#if !UPSTREAM
+if (kind == "network-blur") return OfflineNetwork.Blur(args.Skip(1));
+if (kind == "network-resume") return await OfflineResume.RunAsync();
+#endif
 if (kind == "templates")
 {
     // OfflineReplay templates <assets folder name> <id,id,...> <png>...   prints each template's score and threshold result

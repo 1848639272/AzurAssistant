@@ -96,6 +96,32 @@ public partial class CloudGamePanel : UserControl
         var pointer = _host.AutomationMode ? " · 自动任务运行中（手动操作已屏蔽）"
             : _host.CoexistMode ? " · 实时辅助运行中（可同时游玩）" + (_host.PointerLocked ? "，鼠标已锁定" : "") : _host.PointerLocked ? " · 鼠标已锁定（按 Esc 显示鼠标）" : "";
         StatusText.Text = $"状态：{s.Description}{game}{lockText} · 截图：{_host.CaptureMethod}{visibility}{pointer} · 转视角 ×{_host.MouseSensitivity:0.##}（{_host.MouseSensitivitySource}） · {_build}";
+        RefreshNetwork();
+        RefreshSimulation();
+    }
+
+    private bool _networkLineFailed;
+
+    /// <summary>The network line, amber when fluctuating and red when severe.</summary>
+    private void RefreshNetwork()
+    {
+        if (_host is null) return;
+        string text;
+        CloudNetworkTier tier;
+        // A status line must never take the assistant down.
+        try { (text, tier) = _host.Network.StatusLine(); }
+        catch (Exception ex)
+        {
+            if (!_networkLineFailed) _host.Log($"网络状态栏出错（已隐藏，不影响任务）：{ex}");
+            _networkLineFailed = true;
+            (text, tier) = ("", CloudNetworkTier.Unknown);
+        }
+        if (_host.NetworkPaused && text.Length > 0) text = "任务已因网络暂停 · " + text;
+        NetworkText.Text = text;
+        NetworkText.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (tier == CloudNetworkTier.Severe) NetworkText.Foreground = ErrorBrush;
+        else if (tier == CloudNetworkTier.Fluctuating) NetworkText.Foreground = PromptBrush;
+        else NetworkText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
     }
 
     /// <summary>Updates the toolbar icons and switches the full-screen presentation (no toolbar, banner or status line).</summary>
@@ -110,6 +136,7 @@ public partial class CloudGamePanel : UserControl
         var shown = fullscreen ? Visibility.Collapsed : Visibility.Visible;
         Toolbar.Visibility = shown;
         StatusArea.Visibility = shown;
+        SimulationBar.Visibility = fullscreen || SimulationButton.IsChecked != true ? Visibility.Collapsed : Visibility.Visible;
         Banner.Visibility = fullscreen || BannerText.Text.Length == 0 || !_bannerOpen ? Visibility.Collapsed : Visibility.Visible;
         ViewFrame.Margin = fullscreen ? new Thickness(0) : new Thickness(12, 0, 12, 0);
         if (fullscreen) Root.Background = Brushes.Black;
@@ -180,6 +207,40 @@ public partial class CloudGamePanel : UserControl
     }
 
     private void OnDismissBanner(object sender, RoutedEventArgs e) => HideBanner();
+
+    private void OnSimulation(object sender, RoutedEventArgs e)
+    {
+        if (_host is null) return;
+        var on = SimulationButton.IsChecked == true;
+        _host.Simulator.SetActive(on);
+        SimulationBar.Visibility = on && !_fullscreen ? Visibility.Visible : Visibility.Collapsed;
+        RefreshSimulation();
+    }
+
+    private void OnSimulationEffect(object sender, RoutedEventArgs e)
+    {
+        if (_host is null || sender is not FrameworkElement { Tag: string tag }) return;
+        var parts = tag.Split(':');
+        if (!Enum.TryParse<CloudSimEffect>(parts[0], out var effect)) return;
+        if (_host.Simulator.Start(effect, TimeSpan.FromSeconds(double.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture))) is { } refusal)
+            ShowBanner("网络模拟：" + refusal, error: false);
+        RefreshSimulation();
+    }
+
+    private void OnSimulationClear(object sender, RoutedEventArgs e)
+    {
+        _host?.Simulator.ClearEffects();
+        RefreshSimulation();
+    }
+
+    private void RefreshSimulation()
+    {
+        if (_host is null) return;
+        var text = _host.Simulator.Describe();
+        SimulationText.Text = text;
+        SimulationText.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (SimulationButton.IsChecked != _host.Simulator.Active) SimulationButton.IsChecked = _host.Simulator.Active;
+    }
 
     private async void OnReload(object sender, RoutedEventArgs e)
     {

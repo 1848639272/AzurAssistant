@@ -143,7 +143,10 @@ internal sealed partial class CloudGameInput
                 }
                 catch (Exception error)
                 {
-                    _fault = error;
+                    // In a guarded run a network pause is like the user's pause: the route observes again and goes on.
+                    var host = owner.Host;
+                    _fault = host.NetworkGuardActive && (host.NetworkPaused || host.Status.Stage == CloudPageStage.Reconnecting)
+                        ? new ObservationInvalidatedException() : error;
                     owner.Host.Log(error.Message);
                     if (Current) owner.ReleaseAll();
                     return;

@@ -89,10 +89,18 @@ public sealed partial class CloudGameHost : IDisposable
         _dataRoot = dataRoot;
         _log = CloudLog.WithPrefix(log);
         _rules = CloudPageRules.Load();
+        Network = new CloudNetworkMonitor(this);
+        Simulator = new CloudNetworkSimulator(this, log);
     }
 
+    internal CloudNetworkMonitor Network { get; }
+    /// <summary>Network simulation for testing; kept in memory only.</summary>
+    internal CloudNetworkSimulator Simulator { get; }
     /// <summary>When the 1080p lock was last switched on; a smaller stream right after it is the normal switch.</summary>
     internal TimeSpan LockAppliedAt { get; private set; }
+    /// <summary>True while the network pause gate holds a task; the keep-alive key is suppressed.</summary>
+    internal bool NetworkPaused { get => _networkPaused; set => _networkPaused = value; }
+    private volatile bool _networkPaused;
 
     public string DataDirectory => CloudGameOptions.DataDirectory(_dataRoot);
     public string CloudGameUrl => _rules.CloudGameUrl;
@@ -123,11 +131,12 @@ public sealed partial class CloudGameHost : IDisposable
     /// clicks computed in between would land in the wrong place.</summary>
     internal bool IsScaleSettling { get { lock (_gate) return _applyingEmulation > 0 || Now < _settleUntil; } }
 
-    public CloudPageStatus Status { get { lock (_gate) return _status; } }
+    /// <remarks>Includes the network simulation while it is on.</remarks>
+    public CloudPageStatus Status { get { lock (_gate) return Simulator.Overlay(_status); } }
     public string? FatalReason { get { lock (_gate) return _fatal; } }
     internal long ViewportVersion { get { lock (_gate) return _viewportVersion; } }
     internal CloudGameElement? Viewport { get { lock (_gate) return _viewport; } }
-    public bool IsStreaming { get { lock (_gate) return _fatal is null && _status.Stage == CloudPageStage.Streaming; } }
+    public bool IsStreaming { get { lock (_gate) return _fatal is null && Simulator.Overlay(_status).Stage == CloudPageStage.Streaming; } }
     internal bool IsReadyForInput => IsStreaming && !IsHostMinimized;
 
     /// <summary>Why fresh frames cannot be trusted right now (page throttled or video decoding stopped), or null.</summary>
@@ -259,6 +268,8 @@ public sealed partial class CloudGameHost : IDisposable
         _appliedFocusEmulation = null;
         await ApplyEmulationAsync();
     }
+
+    private bool _networkReportFailed;
 
     private void SetStatus(CloudPageStatus status)
     {

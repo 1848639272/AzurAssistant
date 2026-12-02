@@ -25,6 +25,12 @@
   #labInput { pointer-events: auto; position: absolute; left: 50%; top: 620px; transform: translateX(-50%); width: 800px; font-size: 48px; padding: 16px;
     display: none; }
   #labSummary { font-size: 30px; line-height: 1.6; white-space: pre-wrap; }
+  /* The official page's network line and floating-ball menu, as the bridge reads them (outside the canvas). */
+  #netline { position: absolute; z-index: 2; left: 16px; top: 12px; color: #7CFC9A; font: 20px "Microsoft YaHei UI", sans-serif; }
+  #menu { position: absolute; z-index: 2; right: 40px; top: 160px; background: #fff; color: #222; padding: 18px 24px; border-radius: 10px;
+    font: 22px "Microsoft YaHei UI", sans-serif; }
+  #menu span { display: inline-block; margin-left: 12px; padding: 2px 8px; border: 1px solid #bbb; }
+  #menu span._active_st { border-color: #e65100; color: #e65100; }
 </style>
 </head>
 <body>
@@ -32,6 +38,12 @@
   <canvas id="WelinkGameVideo" width="1920" height="1080"></canvas>
   <div id="gamePlayLayer" tabindex="-1"></div>
   <div id="dialog"></div>
+  <div id="netline" hidden></div>
+  <div id="menu" hidden>
+    <div>画质<span class="_item_st">标清</span><span class="_item_st">高清</span><span class="_item_st _active_st">超清</span><span class="_item_st">原画 畅玩卡专享</span></div>
+    <div>帧率<span class="_item_st _active_st">30帧</span><span class="_item_st">60帧</span></div>
+    <div>网络状态<span class="_tag_st">关闭</span><span class="_tag_st">简洁</span><span class="_tag_st _active_st">详细</span></div>
+  </div>
 </div>
 <div id="lab" hidden>
   <div id="labPanel">
@@ -59,6 +71,20 @@
   let counter = 0;
   let lastEvent = '';
   let latencyScene = false, flashFrom = 0, flashUntil = 0;
+  // A detailed area (like a game scene) so the sharpness check has something to judge.
+  let texture = null;
+  function makeTexture() {
+    const t = new OffscreenCanvas(1920, 560);
+    const c = t.getContext('2d');
+    let seed = 12345;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    for (let i = 0; i < 9000; i++) {
+      const v = Math.floor(rnd() * 255);
+      c.fillStyle = `rgb(${v},${255 - v},${Math.floor(rnd() * 255)})`;
+      c.fillRect(Math.floor(rnd() * 1920), Math.floor(rnd() * 560), 2 + Math.floor(rnd() * 14), 2 + Math.floor(rnd() * 14));
+    }
+    return t;
+  }
 
   function draw() {
     counter++;
@@ -70,6 +96,7 @@
     ctx.lineWidth = 1;
     for (let x = 0; x <= 1920; x += 120) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, 1030); ctx.stroke(); }
     for (let y = 0; y <= 1030; y += 120) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(1920, y + 0.5); ctx.stroke(); }
+    if (texture) ctx.drawImage(texture, 0, 400);
     for (const [x, y, color] of markers) { ctx.fillStyle = color; ctx.fillRect(x - 12, y - 12, 24, 24); }
     // Moving bar: visible proof that the page keeps rendering.
     ctx.fillStyle = '#4fc3f7';
@@ -117,6 +144,9 @@
     if (m.type === 'selftest-show') { dialog.textContent = m.text; dialog.style.display = 'block'; }
     else if (m.type === 'selftest-hide') { dialog.textContent = ''; dialog.style.display = 'none'; }
     else if (m.type === 'selftest-keyboard-off') { keyboardOn = false; }  // as if the real mouse left the panel
+    else if (m.type === 'selftest-net') { const n = document.getElementById('netline'); n.textContent = m.text || ''; n.hidden = !m.text; }
+    else if (m.type === 'selftest-menu') { document.getElementById('menu').hidden = !m.show; }
+    else if (m.type === 'selftest-texture') { texture = m.on ? (texture || makeTexture()) : null; }
     else if (m.type === 'selftest-latency') { latencyScene = !!m.on; flashFrom = flashUntil = 0; }
     else if (m.type === 'selftest-stream') {
       // Imitates the stream size following the page size: smaller for a while (or for good), then back to 1920×1080.
