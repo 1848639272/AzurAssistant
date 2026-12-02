@@ -70,4 +70,8 @@ public interface INavigationRecognizer
     Task<NavigationObservation> ObserveWorldPageAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
     Task<NavigationObservation> ObserveMinimapAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
     Task<MovementMode> ReadMovementModeAsync(FrameSnapshot frame, CancellationToken token) => Task.FromResult(MovementMode.Unknown);
+    /// <summary>Wait for the teleport landing; null keeps 60 s.</summary>
+    TimeSpan? TeleportArrivalTimeout => null;
+    /// <summary>Wait for the first known page when a teleport starts; null keeps 12 s.</summary>
+    TimeSpan? StartConfirmTimeout => null;
 }

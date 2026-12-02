@@ -25,7 +25,8 @@ public sealed record CommissionLayout(int SchemaVersion, string Version, Diction
     }
 }
 
-public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader ocr, TemplateCatalog templates, CommissionLayout layout) : ICommissionRecognizer
+public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader ocr, TemplateCatalog templates, CommissionLayout layout,
+    CloudGame.CloudTolerances? cloud = null) : ICommissionRecognizer
 {
     public static string Normalize(string text)
     {
@@ -220,10 +221,27 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
                     if (retry.Length != 1 || retry[0].Confidence < .80) continue;
                     candidate = retry[0];
                 }
+                if (cloud?.CrisisNameReread == true && word.Confidence >= .80 && await RereadCrisisName(region, word) is { } reread) candidate = reread;
                 var name = Normalize(candidate.Text);
                 if (name.Length > 0) targets["name:" + name] = new((int)(candidate.X + candidate.Width / 2),
                     (int)(candidate.Y + candidate.Height / 2));
             }
+        }
+        // Cloud mode: the stream can drop a character of a confident name (「顺路帮个忙」 read as 「顺路帮个」). A name that is
+        // no known crisis name is re-read at 2x like a low-confidence one; the re-read is taken only when it is a known name.
+        async Task<TextRegion?> RereadCrisisName(PixelRegion region, TextRegion word)
+        {
+            var known = Enumerable.Range(1, 6).SelectMany(d => CommissionOptions.GetCrisisChoices(d).Concat(CommissionOptions.GetSpecialChoices(d)))
+                .Select(Normalize).ToHashSet(StringComparer.Ordinal);
+            var name = Normalize(word.Text);
+            if (name.Length == 0 || known.Contains(name)) return null;
+            var top = Math.Max(region.Y, (int)Math.Floor(word.Y) - 6);
+            var bottom = Math.Min(region.Y + region.Height, (int)Math.Ceiling(word.Y + word.Height) + 6);
+            if (bottom <= top) return null;
+            var retry = (await Text("crisis-reread-" + top, 2, new PixelRegion(region.X, top, region.Width, bottom - top), keepLowConfidence: true))
+                .Where(t => t.X >= region.X && t.X <= region.X + 57
+                    && Math.Abs(t.Y + t.Height / 2 - (word.Y + word.Height / 2)) <= 12).ToArray();
+            return retry.Length == 1 && known.Contains(Normalize(retry[0].Text)) ? retry[0] : null;
         }
         async Task<int?> AddHigherCrisisTiers(int? selectedTier)
         {
@@ -522,6 +540,13 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
             var keyRegion = layout.Regions["auto-key"];
             var keyWords = await Text("auto-key", 3, keyRegion, keepLowConfidence: true);
             var shortcut = IsAutoBattleShortcut(keyWords, keyRegion);
+            // A slightly blurred streamed label can be lost in the tight box; retry in a slightly larger one.
+            if (!shortcut && cloud?.WideAutoKeyRetry == true)
+            {
+                var wider = new PixelRegion(keyRegion.X - 6, keyRegion.Y - 6, keyRegion.Width + 12, keyRegion.Height + 12);
+                foreach (var scale in new[] { 3, 2 })
+                    if (!shortcut) shortcut = IsAutoBattleShortcut(await Text($"auto-key-wide-x{scale}", scale, wider, keepLowConfidence: true), wider);
+            }
             diagnostic.Add("auto-key-confirmed=" + shortcut);
             if (shortcut || Match("dungeon-goal") || Match("dungeon-goal-crisis") || Match("dungeon-goal-story") || InvestigationVisible())
             {
