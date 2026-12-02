@@ -76,6 +76,13 @@
      <TextBlock Text="拾取提示出现但名字读不出、图标认不出、名字和白名单只差一两个字等情况，保存当时的画面到 logs\cloud\realtime-*.png（UID 已涂黑，每次运行最多 40 张，7 天后自动删除），用来改进识别。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
     </StackPanel>
    </CheckBox>
+   <TextBlock Text="导航和路线" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" Margin="0,0,0,6" />
+   <CheckBox x:Name="NavigationSamplesOption" IsChecked="{Binding CloudNavigationSamples}" Foreground="{DynamicResource Ink}" Margin="0,0,0,12">
+    <StackPanel>
+     <TextBlock Text="保存导航的疑难画面（测试用）" FontWeight="SemiBold" />
+     <TextBlock Text="小地图连续认不出、读不出角色朝向、地图上找不到角色箭头、移动状态文字读不出时，保存当时的画面到 logs\cloud\nav-*.png（UID 已涂黑，每次运行最多 30 张，只保留最新 100 张，7 天后自动删除），用来改进识别。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+    </StackPanel>
+   </CheckBox>
    <TextBlock Text="浏览器数据保存在助手自己的目录，不使用系统 Edge 的配置。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" />
    <WrapPanel>
     <Button x:Name="ClearCacheButton" Content="清理缓存（保留登录）" Click="OnClearCache" Padding="12,6" Margin="0,0,8,6" />

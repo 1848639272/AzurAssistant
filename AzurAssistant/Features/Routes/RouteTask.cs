@@ -5,7 +5,7 @@ using AzurAssistant.Game.Interaction;
 namespace AzurAssistant.Features.Routes;
 
 public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition route,
-    Action<NavigationStatus> report, IPickupRecognizer? pickup = null, bool autoPickup = false) : IGameTask
+    Action<NavigationStatus> report, IPickupRecognizer? pickup = null, bool autoPickup = false, bool lastResortJump = false) : IGameTask
 {
     public string Id => "route-run";
     public string Name => "运行路线 · " + route.Name;
@@ -35,7 +35,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 if (mover is null)
                 {
                     var start = await session.PrepareRouteAsync(token, map.Id);
-                    mover = new CoordinateMover(context, session, start, collector);
+                    mover = new CoordinateMover(context, session, start, collector, lastResortJump);
                 }
                 using var deadline = context.Execution.CreateDeadline(token);
                 deadline.CancelAfter(TimeSpan.FromMinutes(3));

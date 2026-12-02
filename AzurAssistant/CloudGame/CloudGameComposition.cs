@@ -23,7 +23,10 @@ internal sealed class CloudGameComposition
         "crisis-raids",
         "story-commissions",
         "hatchery",
+        "custom-routes",
         "realtime",
+        "navigation",
+        "route",
     ];
     /// <summary>The message <c>TaskRunner</c> gives a run the user stopped (F10 or 停止); such a run keeps the game open.</summary>
     private const string UserStoppedMessage = "功能已取消";
@@ -43,11 +46,15 @@ internal sealed class CloudGameComposition
         Launcher = new CloudGameLauncher(host, () => Math.Max(0, _settings().CloudMinFreeMinutes), log);
         Closer = new CloudGameCloser(host, log);
         RealtimeDiagnostics = new CloudRealtimeDiagnostics(host, () => _settings().CloudRealtimeSamples, log);
+        NavigationDiagnostics = new CloudNavigationDiagnostics(host, () => _settings().CloudNavigationSamples, log);
         Tolerances = CloudTolerances.Cloud with
         {
-            WrapRealtimeRecognizer = RealtimeDiagnostics.Wrap
+            WrapRealtimeRecognizer = RealtimeDiagnostics.Wrap,
+            WrapNavigationRecognizer = NavigationDiagnostics.Wrap
         };
     }
+
+    internal CloudNavigationDiagnostics NavigationDiagnostics { get; }
 
     public CloudTolerances Tolerances { get; }
     internal CloudRealtimeDiagnostics RealtimeDiagnostics { get; }
@@ -87,9 +94,19 @@ internal sealed class CloudGameComposition
         switch (kind)
         {
             case "realtime":
+                _host.NavigationRun = false;
                 return ValidateRealtime();
+            case "navigation" or "route":
+                return ValidateNavigation(kind);
         }
         _host.NextRunMode = CloudControlMode.Automation;
+        // A layout change stops navigation (upstream rule), so custom routes keep the display fixed.
+        _host.NavigationRun = settings.CustomRoutes;
+        if (settings.CustomRoutes)
+        {
+            Log($"本次一条龙包含 {settings.DailyRoutes.Count} 条自定义路线（每条路线上游时限 180 分钟，实际通常 5–15 分钟）；" +
+                "路线运行时屏蔽手动操作，显示（收起 / 全屏）暂时不能切换；免费时长只在启动前检查一次");
+        }
         var tasks = DailyFeatureOrder.Choices.Where(c => c.Selected(settings)).ToArray();
         // A new run: remember whether it should end the cloud game, and that it has not touched the game yet.
         _runWantsExit = settings.ExitGame;
@@ -137,6 +154,19 @@ internal sealed class CloudGameComposition
         try { _host.EnsureInputReady(); }
         catch (InvalidOperationException ex) { return ex.Message; }
         _host.NextRunMode = CloudControlMode.Coexist;
+        return null;
+    }
+
+    /// <summary>导航测试 and 运行路线 run in automatic mode and need the game picture now.</summary>
+    private string? ValidateNavigation(string kind)
+    {
+        var name = kind == "navigation" ? "导航测试" : "运行路线";
+        if (!_host.IsInitialized) return $"云游戏面板尚未就绪，请稍候再运行{name}。";
+        try { _host.EnsureInputReady(); }
+        catch (InvalidOperationException ex) { return ex.Message; }
+        _host.NextRunMode = CloudControlMode.Automation;
+        _host.NavigationRun = true;
+        Log($"{name}：屏蔽手动操作（和一条龙一样），运行中显示（收起 / 全屏）暂时不能切换");
         return null;
     }
 

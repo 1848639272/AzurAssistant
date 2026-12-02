@@ -130,6 +130,62 @@
     }));
   });
 
+  // Camera turning for routes: mousemove events with an exact movementX on the game's input layer. The SDK adds each
+  // event's movement (clamped to ±127) to the relative counter it sends, locked or not, so neither pointer lock nor the
+  // browser's coordinate conversion is involved. No buttons or modifiers: the SDK releases a modifier an event says is up.
+  // Called by the assistant through Runtime.evaluate (synchronous result), never by a page event.
+  Object.defineProperty(window, '__azurAssistMove', {
+    configurable: false, enumerable: false, writable: false,
+    value: (dx, dy, ids) => {
+      const target = (Array.isArray(ids) ? ids : []).map((id) => document.getElementById(id)).find(Boolean);
+      if (!target) return { ok: false, reason: 'no-target' };
+      const r = target.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      let restX = Math.trunc(dx) || 0, restY = Math.trunc(dy) || 0, events = 0;
+      while ((restX || restY) && events < 64) {
+        const sx = Math.max(-127, Math.min(127, restX)), sy = Math.max(-127, Math.min(127, restY));
+        target.dispatchEvent(new MouseEvent('mousemove', {
+          bubbles: true, cancelable: true, composed: true, view: window,
+          clientX: cx, clientY: cy, screenX: window.screenX + cx, screenY: window.screenY + cy,
+          movementX: sx, movementY: sy, buttons: 0, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false
+        }));
+        restX -= sx; restY -= sy; events++;
+      }
+      return { ok: restX === 0 && restY === 0, events, target: target.id || target.tagName.toLowerCase() };
+    }
+  });
+
+  // Key watchdog: a key the assistant holds for navigation (W, or a short step) is released by the page itself when
+  // the assistant does not renew or release it in time (assistant UI thread stalled, DevTools calls queued). The SDK
+  // reads keyCode from document key events; a synthetic event gets its keyCode defined explicitly.
+  const holds = new Map();
+  function releaseHeld(code, reason) {
+    const h = holds.get(code);
+    if (!h) return;
+    clearTimeout(h.timer);
+    holds.delete(code);
+    if (reason !== 'host') {
+      const e = new KeyboardEvent('keyup', { key: h.key, code, bubbles: true, cancelable: true, composed: true });
+      try { Object.defineProperty(e, 'keyCode', { get: () => h.keyCode }); Object.defineProperty(e, 'which', { get: () => h.keyCode }); } catch (x) { }
+      (document.activeElement || document).dispatchEvent(e);
+      post({ type: 'assist-watchdog', code, reason });
+    }
+  }
+  webview.addEventListener('message', (event) => {
+    const m = event.data;
+    if (!m || typeof m !== 'object') return;
+    if (m.type === 'assist-hold' && typeof m.code === 'string') {
+      const old = holds.get(m.code);
+      if (old) clearTimeout(old.timer);
+      const ttl = Math.max(100, Math.min(5000, Number(m.ttl) || 1200));
+      holds.set(m.code, { key: String(m.key || ''), keyCode: Number(m.keyCode) || 0, timer: setTimeout(() => releaseHeld(m.code, 'expired'), ttl) });
+    } else if (m.type === 'assist-release') {
+      if (typeof m.code === 'string') releaseHeld(m.code, 'host');
+      else for (const code of [...holds.keys()]) releaseHeld(code, 'host');
+    }
+  });
+  window.addEventListener('pagehide', () => { for (const code of [...holds.keys()]) releaseHeld(code, 'stream'); });
+
   setInterval(() => {
     if (!browserCount && !fixedCount) return;
     post({ type: 'mousefix-stats', browserSum, browserCount, fixedSum, fixedCount, dpr: window.devicePixelRatio, enabled, virtual });

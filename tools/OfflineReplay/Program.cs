@@ -13,17 +13,33 @@ using OpenCvSharp;
 
 // Offline replay: runs the assistant's recognizers on saved 1920×1080 screenshots. Nothing is clicked or written.
 //
-//   OfflineReplay <kind> <png>...      kind: daily | battle-pass | commission | dining | hatchery | notice | restriction | realtime | all
+//   OfflineReplay <kind> <png>...      kind: daily | battle-pass | commission | dining | hatchery | notice | restriction | realtime | navigation | all
 //   OfflineReplay cloud[:<kind>] <png>...      the same with the cloud-mode tolerances on
 //   OfflineReplay settings <settings.json>    print every field as SettingsStore loads it
+//   OfflineReplay route <json>...      validate route files like 路线导入 and print the saved form
+//   OfflineReplay arrow-extract | arrow-eval | arrow-build ...   minimap facing template (ArrowTemplate.cs)
+//   OfflineReplay movement-retry      walk / run toast retry check (OfflineMovementRetry.cs, no files needed)
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 // Decimal points whatever the machine's regional settings: "(1255,6,709,2)" was ambiguous.
 System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
 System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
-if (args.Length < 2) { Console.Error.WriteLine("用法：OfflineReplay <daily|battle-pass|commission|dining|hatchery|notice|restriction|realtime|all|cloud|settings> <文件>..."); return 2; }
+if (args.Length < 2 && !(args.Length == 1 && args[0] == "movement-retry")) { Console.Error.WriteLine("用法：OfflineReplay <daily|battle-pass|commission|dining|hatchery|notice|restriction|realtime|navigation|all|cloud|settings|route> <文件>..."); return 2; }
 var kind = args[0];
+#if !UPSTREAM
+if (kind == "movement-retry")
+{
+    var failed = 0;
+    await OfflineMovementRetry.RunAsync((ok, message) => { Console.WriteLine($"  {(ok ? "PASS" : "FAIL")} {message}"); if (!ok) failed++; });
+    Console.WriteLine(failed == 0 ? "全部通过" : $"{failed} 项失败");
+    return failed == 0 ? 0 : 1;
+}
+#endif
 if (kind == "settings") return PrintSettings(args[1]);
+if (kind == "route") return OfflineNavigation.PrintRoutes(args.Skip(1));
+if (kind == "arrow-extract") return ArrowTemplate.Extract(args[1], args[2], args[3]);
+if (kind == "arrow-eval") return ArrowTemplate.Evaluate(args[1]);
+if (kind == "arrow-build") return ArrowBuild.Run(args[1], args[2]);
 if (kind == "templates")
 {
     // OfflineReplay templates <assets folder name> <id,id,...> <png>...   prints each template's score and threshold result
@@ -111,7 +127,8 @@ HatcheryRecognizer Hatchery() => new(daily, Catalog("hatchery"), ocr, tolerances
 #endif
 var realtimeAssets = new Lazy<InteractionAssets>(() => InteractionAssets.Load(Path.Combine(root, "assets", "realtime")));
 var realtimeTemplates = new Lazy<RealtimeTemplate[]>(() => LoadRealtimeTemplates(Path.Combine(root, "assets", "realtime")));
-var kinds = kind.StartsWith("cloud:") ? [kind[6..]] : kind is "all" or "cloud" ? new[] { "daily", "battle-pass", "commission", "dining", "hatchery", "notice", "restriction", "realtime" } : [kind];
+var navigation = new Lazy<OfflineNavigation>(() => new OfflineNavigation(daily, ocr));
+var kinds = kind.StartsWith("cloud:") ? [kind[6..]] : kind is "all" or "cloud" ? new[] { "daily", "battle-pass", "commission", "dining", "hatchery", "notice", "restriction", "realtime", "navigation" } : [kind];
 var failures = 0;
 foreach (var file in args.Skip(1))
 {
@@ -148,6 +165,7 @@ async Task<string> ReplayAsync(string k, FrameSnapshot frame)
             }
             return string.Join("\n      ", parts);
         case "realtime": return await RealtimeAsync(frame, token);
+        case "navigation": return await navigation.Value.DescribeAsync(frame, token, cloud);
         default: throw new ArgumentException("未知的识别类型：" + k);
     }
 }

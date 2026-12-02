@@ -58,6 +58,7 @@
   const markers = [[120, 120, '#ff0000'], [1800, 120, '#00ff00'], [120, 960, '#0000ff'], [1800, 960, '#ffff00'], [960, 540, '#ff00ff']];
   let counter = 0;
   let lastEvent = '';
+  let latencyScene = false, flashFrom = 0, flashUntil = 0;
 
   function draw() {
     counter++;
@@ -78,6 +79,8 @@
       ctx.fillStyle = (counter >> bit) & 1 ? '#ffffff' : '#000000';
       ctx.fillRect(bit * 40, 1040, 40, 40);
     }
+    // Latency scene: the centre turns bright for a second, 150 ms after Space (like a game reacting to a jump).
+    if (performance.now() < flashUntil && performance.now() >= flashFrom) { ctx.fillStyle = '#f0f0f0'; ctx.fillRect(560, 300, 800, 480); }
     ctx.fillStyle = '#ddd';
     ctx.font = '32px "Microsoft YaHei UI", sans-serif';
     ctx.fillText('蔚蓝助手 云游戏自检页（离线，不连接云游戏）  帧 ' + counter, 300, 300);
@@ -100,6 +103,7 @@
   layer.addEventListener('blur', () => { keyboardOn = false; });
   layer.addEventListener('mouseleave', () => { keyboardOn = false; });
   window.addEventListener('blur', () => { keyboardOn = false; });
+  document.addEventListener('keydown', (e) => { if (latencyScene && e.code === 'Space' && !e.repeat) { flashFrom = performance.now() + 150; flashUntil = flashFrom + 1000; } }, true);
   document.addEventListener('keydown', (e) => { lastEvent = '按键 ' + e.code + (keyboardOn ? '' : '（被网页忽略）'); post({ type: 'selftest-event', ev: 'keydown', keyCode: e.keyCode, code: e.code, key: e.key, repeat: e.repeat, trusted: e.isTrusted, forwarded: keyboardOn, shift: e.shiftKey, target: e.target && (e.target.id || e.target.tagName), t: e.timeStamp }); });
   document.addEventListener('keyup', (e) => post({ type: 'selftest-event', ev: 'keyup', keyCode: e.keyCode, code: e.code, key: e.key, shift: e.shiftKey, t: e.timeStamp }));
   // The real-time assist must never blur the input layer while the user plays (that releases held keys).
@@ -113,6 +117,7 @@
     if (m.type === 'selftest-show') { dialog.textContent = m.text; dialog.style.display = 'block'; }
     else if (m.type === 'selftest-hide') { dialog.textContent = ''; dialog.style.display = 'none'; }
     else if (m.type === 'selftest-keyboard-off') { keyboardOn = false; }  // as if the real mouse left the panel
+    else if (m.type === 'selftest-latency') { latencyScene = !!m.on; flashFrom = flashUntil = 0; }
     else if (m.type === 'selftest-stream') {
       // Imitates the stream size following the page size: smaller for a while (or for good), then back to 1920×1080.
       canvas.width = m.w; canvas.height = m.h;

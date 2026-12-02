@@ -19,7 +19,8 @@ public sealed partial class CloudGameHost
 
     private async Task KeepAliveTickAsync()
     {
-        if (_keepAliveBusy || _core is null || !AutomationMode || IsSelfTestActive || !IsStreaming || IsHostMinimized) return;
+        // A held navigation key (W) would be released by the input layer's blur/focus below; routes send input all the time anyway.
+        if (_keepAliveBusy || _core is null || !AutomationMode || IsSelfTestActive || !IsStreaming || IsHostMinimized || NavigationKeyHeld) return;
         var last = LastAssistantInput;
         if (last is { } at && DateTimeOffset.Now - at < KeepAliveAfter) return;
         if (Viewport is null) return;

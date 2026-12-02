@@ -52,6 +52,7 @@ public partial class MainWindow
         {
             Text = "云游戏模式：勾选「启动游戏」后，助手会自己点网页上的「开始游戏」（只走免费通道，免费时长不足时不启动）；" +
                    "「关闭游戏」会点悬浮球里的「退出游戏」结束云游戏。没勾「启动游戏」时，请先在右侧面板进入游戏。" +
+                   "「自定义路线」在云游戏模式下可用，路线运行时同样屏蔽手动操作，运行中不能收起或全屏。" +
                    "任务运行中 90 秒没有操作时，助手会短按一次 Alt 防止被踢（约 5 分钟无操作会被踢）。",
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new Thickness(0, 0, 0, 10)
         };
@@ -59,6 +60,7 @@ public partial class MainWindow
         DailyPage.Children.Insert(1, notice);
         ApplyCloudDailyTexts();
         AddCloudRealtimeNotice();
+        AddCloudRoutesNotice();
         InitializeCloudOverlay();
         host.SetCaptureMode(ViewModel.CloudCaptureMode);
         ViewModel.CloudCaptureModeChanged += () => host.SetCaptureMode(ViewModel.CloudCaptureMode);
@@ -73,7 +75,7 @@ public partial class MainWindow
         AppDomain.CurrentDomain.UnhandledException += (_, e) => LogCloud($"程序出现未处理的错误，即将关闭：{e.ExceptionObject}");
         Dispatcher.UnhandledException += (_, e) => LogCloud($"界面线程出现未处理的错误：{e.Exception}");
         CloudGamePanel.Attach(host, ViewModel.CloudLock1080p, ViewModel.CloudGameMutedSetting, ViewModel.SaveCloudMuted,
-            RunCloudDiagnosticAsync, RunCloudSelfTestAsync, RunCloudPlayLabAsync);
+            RunCloudDiagnosticAsync, RunCloudSelfTestAsync, RunCloudPlayLabAsync, RunCloudJumpTestAsync);
         ViewModel.CloudLock1080pChanged += value => _ = host.SetLock1080pAsync(value);
         InitializeCloudShield();
         InitializeCloudLayout();
@@ -105,7 +107,7 @@ public partial class MainWindow
         if (!Directory.Exists(directory)) return;
         var oldest = DateTime.Now.Date.AddDays(-6);
         var removed = 0;
-        foreach (var pattern in new[] { "page-snapshot-*", "cloud-diagnostic-*", "realtime-*" })
+        foreach (var pattern in new[] { "page-snapshot-*", "cloud-diagnostic-*", "realtime-*", "nav-*" })
             foreach (var path in Directory.EnumerateFiles(directory, pattern, SearchOption.TopDirectoryOnly))
             {
                 try
@@ -254,6 +256,58 @@ public partial class MainWindow
         try { summary = await lab.RunAsync(CancellationToken.None); }
         finally { CloudLayoutChanged -= Layout; }
         MessageBox.Show(this, summary, "云游戏操作自检结果", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    /// <summary>
+    /// 「跳跃测试」: about half a second of W with one double jump, through the navigation's own hold and jump. The page only
+    /// sees that two Space taps were sent; the user checks that the game jumped twice.
+    /// </summary>
+    private async Task RunCloudJumpTestAsync()
+    {
+        if (_cloud is null || _cloudLog is null) return;
+        if (ViewModel.IsAnyTaskRunning) { ShowCloudMessage("请先停止正在运行的任务，再做跳跃测试。"); return; }
+        if (!_cloud.IsReadyForInput) { ShowCloudMessage("请先进入游戏，让角色站在空旷的平地上，再点「跳跃测试」。"); return; }
+        if (MessageBox.Show(this, "助手会让角色向前走约半秒，途中做一次二段跳（和路线受阻时一样）。\n请确认角色站在空旷的平地上，没有打开任何菜单，然后看角色是跳了两下、一下还是没跳。\n开始吗？",
+            "跳跃测试", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var source = new CloudFrameSource(_cloud);
+        var input = new CloudGameInput(_cloud);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        try
+        {
+            // Right after manual play or a layout switch the picture may still be resizing; nothing was pressed, so retry.
+            Contracts.IContinuousKeyHold? started = null;
+            for (var attempt = 0; started is null; attempt++)
+            {
+                try { started = await input.BeginKeyHoldAsync(await source.ReadAsync(token), Contracts.GameKey.Forward, token); }
+                catch (InvalidOperationException) when (attempt < 4)
+                {
+                    input.ReleaseAll();
+                    await Task.Delay(500, token);
+                }
+            }
+            using var hold = started;
+            await Task.Delay(150, token);
+            await hold.RefreshAsync(await source.ReadAsync(token), token);
+            var watch = Stopwatch.StartNew();
+            await hold.JumpAsync(await source.ReadAsync(token), token);
+            var jumpMs = watch.ElapsedMilliseconds;
+            for (var i = 0; i < 3; i++)
+            {
+                await Task.Delay(100, token);
+                await hold.RefreshAsync(await source.ReadAsync(token), token);
+            }
+            LogCloud($"跳跃测试：W 按住约 0.5 秒，途中二段跳（空格两次，各按 25 毫秒，按下相隔 50 毫秒；本次跳跃共 {jumpMs} 毫秒）");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or TimeoutException)
+        {
+            LogCloud($"跳跃测试失败：{ex.Message}");
+            ShowCloudMessage("跳跃测试没有完成：" + ex.Message);
+            return;
+        }
+        finally { input.ReleaseAll(); }
+        MessageBox.Show(this, "跳跃测试已完成。角色应该向前走并跳了两下（二段跳）。\n请记下你看到的是两下、一下还是没跳，测试后告诉开发者。",
+            "跳跃测试", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private double VisualTreeHelperDpi() => System.Windows.Media.VisualTreeHelper.GetDpi(this).DpiScaleX;

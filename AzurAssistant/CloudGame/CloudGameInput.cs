@@ -205,10 +205,16 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         }
         token.ThrowIfCancellationRequested();
         int? modifiers = coexist ? Coexist(CloudAssistAction.Key) : null;
+        // Upstream presses Space once at every route start and after teleports, then waits three seconds; that press also
+        // measures the input-to-picture latency (CloudLatencyProbe).
+        var baseline = key == GameKey.Jump && !coexist ? await host.Latency.CaptureBaselineAsync(token) : null;
         lock (_gate) _heldKeys.Add(key);
         try
         {
-            await host.KeyAsync("keyDown", mapped, modifiers: modifiers);
+            var downAt = Now;
+            try { await host.KeyAsync("keyDown", mapped, modifiers: modifiers); }
+            catch { if (baseline is not null) host.Latency.Cancel(); throw; }
+            if (baseline is not null) host.Latency.Start(baseline, downAt, "跳跃");
             host.NoteInput();
             if (key == GameKey.Interact) host.NoteInteractPressed(frame);
             await Task.Delay(PressDuration, token);
@@ -220,6 +226,8 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
             await host.KeyAsync("keyUp", mapped, modifiers: coexist ? host.PhysicalInput().CdpModifiers : null);
         }
     }
+
+    // Short steps and relative turns: CloudGameInput.Navigation.cs. Holding W and its JumpAsync: CloudKeyHold.cs.
 
     /// <summary>Coexist mode only: throws when the user's own input does not allow sending now (nothing has been sent),
     /// otherwise returns the CDP modifier bits of the keys the user holds.</summary>
@@ -251,8 +259,12 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
             keys = [.. _heldKeys];
             _leftHeld = false;
             _heldKeys.Clear();
+            _continuous?.Stop();
+            _continuous = null;
         }
+        host.NavigationKeyHeld = false;
         if (!left && keys.Length == 0) return;
+        host.DisarmKeyWatchdogs();
         host.PostRelease(calls =>
         {
             if (left) calls.Add(host.MouseReleaseCall(at.X, at.Y));

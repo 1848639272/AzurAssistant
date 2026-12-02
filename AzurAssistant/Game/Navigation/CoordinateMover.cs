@@ -4,7 +4,8 @@ using AzurAssistant.Game.Interaction;
 namespace AzurAssistant.Game.Navigation;
 
 /// <summary>Point movement inside an already confirmed route. Only the caller owns normal world-page boundaries.</summary>
-public sealed class CoordinateMover(TaskContext context, NavigationSession session, NavigationObservation? prepared = null, NavigationPickup? pickup = null)
+public sealed class CoordinateMover(TaskContext context, NavigationSession session, NavigationObservation? prepared = null, NavigationPickup? pickup = null,
+    bool lastResortJump = false)
 {
     // The same mover owns contiguous walking points; teleports begin a new camera calibration.
     private double? _turnGain;
@@ -91,6 +92,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
         var stalledRecoveries = 0;
         var recoveryDistance = current.Position.DistanceTo(target);
         var obstacle = new ObstacleAttempts();
+        var lastResortTried = false;
         for (var step = 0; step < 60; step++)
         {
             try
@@ -235,7 +237,15 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                     stalledRecoveries = 0;
                 }
                 else if (++stalledRecoveries >= 3)
-                    throw new NavigationException("已连续三次原地重获坐标，仍未向本点位取得实质进展，已停止。");
+                {
+                    if (!lastResortJump || lastResortTried)
+                        throw new NavigationException("已连续三次原地重获坐标，仍未向本点位取得实质进展，已停止。");
+                    lastResortTried = true;
+                    current = await LastResortJumpAsync(current, target, obstacle, token);
+                    remaining = current.Position!.DistanceTo(target);
+                    if (recoveryDistance - remaining >= 4 || remaining <= 4) { recoveryDistance = remaining; stalledRecoveries = 0; }
+                    else stalledRecoveries = 2;
+                }
                 motion = null;
                 turns = 0;
                 retryCalibration = false;
@@ -302,6 +312,32 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             }
         }
         throw new NavigationException("移动调整次数达到上限，尚未到达目标。");
+    }
+
+    /// <summary>A late-confirmed cloud minimap can end the hold before the blocked check jumps; step over once before stopping.</summary>
+    private async Task<NavigationObservation> LastResortJumpAsync(NavigationObservation current, MapPosition target,
+        ObstacleAttempts obstacle, CancellationToken token)
+    {
+        const string stopped = "已连续三次原地重获坐标，仍未向本点位取得实质进展";
+        var distance = current.Position!.DistanceTo(target);
+        obstacle.Check(distance);
+        context.Log("[云模式] 原地重获坐标三次仍无进展：停止前按越障做法尝试一次二段跳");
+        var jumped = false;
+        try
+        {
+            var landed = await StepOverAsync(current, target, () => { jumped = true; obstacle.Record(distance); }, token);
+            if (!jumped) context.Log("[云模式] 越障前未确认朝向目标，没有跳跃");
+            return landed;
+        }
+        catch (ObservationInvalidatedException)
+        {
+            context.Input.ReleaseAll();
+            throw new NavigationException($"{stopped}；云模式越障时画面失效，已停止。");
+        }
+        catch (NavigationException ex)
+        {
+            throw new NavigationException($"{stopped}；云模式越障没有完成（{ex.Message}），已停止。");
+        }
     }
 
     private async Task<NavigationObservation> StepOverAsync(NavigationObservation blocked, MapPosition target, Action jumpSent, CancellationToken token)

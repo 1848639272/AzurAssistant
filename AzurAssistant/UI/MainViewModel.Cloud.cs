@@ -83,6 +83,12 @@ public sealed partial class MainViewModel
         return true;
     }
 
+    public bool CloudNavigationSamples
+    {
+        get => Settings.CloudNavigationSamples;
+        set { if (value != Settings.CloudNavigationSamples) SaveSettings(Settings with { CloudNavigationSamples = value }); }
+    }
+
     internal void ShowCloudHotkeyError(string? error) => CloudHotkeyError = error;
 
     internal event Action? CloudTurningChanged;

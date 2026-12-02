@@ -6,7 +6,7 @@ using AzurAssistant.Contracts;
 
 namespace AzurAssistant.CloudGame;
 
-/// <summary>Input checks: click, keys, movement, scale guard, layout clicks.</summary>
+/// <summary>Input checks: click, keys, key hold, movement, scale guard, layout clicks.</summary>
 internal sealed partial class CloudSelfTest
 {
     private async Task<string> ClickAsync(CloudFrameSource source, CloudGameInput input, CancellationToken token)
@@ -50,6 +50,107 @@ internal sealed partial class CloudSelfTest
             if (await NextEventAsync("keyup", TimeSpan.FromSeconds(2), token) is null) failures.Add($"{expected.Code} 未松开");
         }
         return failures.Count == 0 ? "按键 PASS（Esc / W / F1 / F）" : $"按键 FAIL（{string.Join("，", failures)}）";
+    }
+
+    /// <summary>Continuous hold: W stays down through a double jump and is released when no fresh frame renews it.</summary>
+    private async Task<string> KeyHoldAsync(CloudFrameSource source, CloudGameInput input, CancellationToken token)
+    {
+        var failures = new List<string>();
+        async Task<List<(string Ev, string Code, bool Repeat, double At)>> CollectAsync(TimeSpan span)
+        {
+            var list = new List<(string, string, bool, double)>();
+            using var window = CancellationTokenSource.CreateLinkedTokenSource(token);
+            window.CancelAfter(span);
+            try
+            {
+                while (true)
+                {
+                    var e = await _events.Reader.ReadAsync(window.Token);
+                    if (e.TryGetProperty("ev", out var ev) && ev.GetString() is "keydown" or "keyup")
+                        list.Add((ev.GetString()!, e.GetProperty("code").GetString() ?? "",
+                            e.TryGetProperty("repeat", out var r) && r.ValueKind == JsonValueKind.True, e.TryGetProperty("t", out var t) && t.ValueKind == JsonValueKind.Number ? t.GetDouble() : double.NaN));
+                }
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+            return list;
+        }
+        var held = false;
+        try
+        {
+            // 1. Hold W, renew it with fresh frames, jump once, then stop renewing: the watchdog must release W.
+            var frame = await source.ReadAsync(token);
+            Drain();
+            var hold = await input.BeginKeyHoldAsync(frame, GameKey.Forward, token);
+            held = true;
+            for (var i = 0; i < 5; i++)
+            {
+                await Task.Delay(100, token);
+                await hold.RefreshAsync(await source.ReadAsync(token), token);
+            }
+            await hold.JumpAsync(await source.ReadAsync(token), token);
+            try { await input.ClickAsync(await source.ReadAsync(token), new ClientPoint(960, 540), token); failures.Add("长按期间仍能点击"); }
+            catch (InvalidOperationException) { }
+            var events = await CollectAsync(TimeSpan.FromMilliseconds(1600));
+            var wDown = events.Where(e => e.Ev == "keydown" && e.Code == "KeyW").ToList();
+            var wUp = events.FindIndex(e => e.Ev == "keyup" && e.Code == "KeyW");
+            if (wDown.Count != 1 || wDown[0].Repeat) failures.Add($"W 按下 {wDown.Count} 次（应为 1 次、无重复）");
+            var jump = DoubleJump(events, wUp, failures);
+            if (wUp < 0) failures.Add("停止续期后 W 没有自动松开");
+            hold.Dispose();
+            held = false;
+
+            // 2. Dispose releases at once.
+            Drain();
+            var second = await input.BeginKeyHoldAsync(await source.ReadAsync(token), GameKey.Forward, token);
+            held = true;
+            await Task.Delay(150, token);
+            second.Dispose();
+            held = false;
+            var after = await CollectAsync(TimeSpan.FromMilliseconds(500));
+            if (!after.Any(e => e.Ev == "keyup" && e.Code == "KeyW")) failures.Add("结束长按后 W 没有松开");
+
+            // 3. Map-assisted travel on one frame (no renewal): neither the frame-age check nor the watchdog may cut it short.
+            Drain();
+            var mapFrame = await source.ReadAsync(token);
+            var third = await input.BeginKeyHoldAsync(mapFrame, GameKey.Forward, token);
+            held = true;
+            await Task.Delay(80, token);
+            await third.JumpAsync(mapFrame, token);
+            await Task.Delay(180, token);
+            third.Dispose();
+            held = false;
+            var mapEvents = await CollectAsync(TimeSpan.FromMilliseconds(500));
+            var mapUp = mapEvents.FindIndex(e => e.Ev == "keyup" && e.Code == "KeyW");
+            var mapFailures = new List<string>();
+            DoubleJump(mapEvents, mapUp, mapFailures);
+            failures.AddRange(mapFailures.Select(f => "地图辅助行走顺序：" + f));
+            return failures.Count == 0
+                ? $"长按与跳跃 PASS（W 按住，二段跳空格各按住 {jump.First:0} / {jump.Second:0} ms、两次按下相隔 {jump.Gap:0} ms（网页时间），停止续期后自动松开；rc4 地图辅助行走顺序正常）"
+                : $"长按与跳跃 FAIL（{string.Join("，", failures)}）";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return $"长按与跳跃 FAIL（{ex.Message}）"; }
+        finally { if (held) input.ReleaseAll(); }
+    }
+
+    /// <summary>Upstream's double jump in the page's key log; CDP adds a few milliseconds of jitter, hence the wide limits.</summary>
+    private static (double First, double Second, double Gap) DoubleJump(List<(string Ev, string Code, bool Repeat, double At)> events,
+        int wUp, List<string> failures)
+    {
+        var downs = events.Select((e, i) => (e, i)).Where(x => x.e.Ev == "keydown" && x.e.Code == "Space").Select(x => x.i).ToList();
+        var ups = events.Select((e, i) => (e, i)).Where(x => x.e.Ev == "keyup" && x.e.Code == "Space").Select(x => x.i).ToList();
+        if (downs.Count != 2 || ups.Count != 2 || ups[0] < downs[0] || downs[1] < ups[0] || ups[1] < downs[1])
+        {
+            failures.Add($"二段跳应按下、松开空格各 2 次（实际按下 {downs.Count} 次、松开 {ups.Count} 次）");
+            return (double.NaN, double.NaN, double.NaN);
+        }
+        if (wUp >= 0 && wUp < ups[1]) failures.Add("跳跃时 W 已经松开");
+        var first = events[ups[0]].At - events[downs[0]].At;
+        var second = events[ups[1]].At - events[downs[1]].At;
+        var gap = events[downs[1]].At - events[downs[0]].At;
+        if (!(first is >= 10 and <= 200) || !(second is >= 10 and <= 200))
+            failures.Add($"空格按住 {first:0} / {second:0} ms（网页时间，应约 25 ms）");
+        if (!(gap is >= 35 and <= 250)) failures.Add($"两次按下相隔 {gap:0} ms（网页时间，应约 50 ms）");
+        return (first, second, gap);
     }
 
     private async Task<string> MovementAsync(CancellationToken token)

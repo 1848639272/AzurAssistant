@@ -51,6 +51,7 @@ internal sealed partial class CloudSelfTest(CloudGameHost host, Action<string> l
             var input = new CloudGameInput(host);
             results.Add(await ClickAsync(source, input, token));
             results.Add(await KeysAsync(source, input, token));
+            results.Add(await KeyHoldAsync(source, input, token));
             results.Add(await MovementAsync(token));
             results.Add(_blurCount == 0 && host.Status.PageFocused ? "焦点仿真 PASS" : $"焦点仿真 FAIL（失焦 {_blurCount} 次，页面焦点={host.Status.PageFocused}）");
             if (layout is not null)
@@ -60,6 +61,7 @@ internal sealed partial class CloudSelfTest(CloudGameHost host, Action<string> l
                 results.Add(await LayoutClicksAsync(source, input, token));
             }
             results.AddRange(await CoexistAsync(source, input, token));
+            results.AddRange(await NavigationAsync(source, input, token));
             results.Add(await DragAsync(source, input, token));
             results.Add(await StreamSwitchAsync(token));
             results.Add(await CoveredAsync(source, token));

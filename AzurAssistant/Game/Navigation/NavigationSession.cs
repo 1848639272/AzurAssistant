@@ -207,7 +207,9 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             _movementMode = await recognizer.ReadMovementModeAsync(current.Frame, token);
             if (_movementMode != MovementMode.Unknown) _modeConfirmedAt = context.Execution.Elapsed;
         }
-        for (var attempt = 0; _movementMode != desired && attempt < 2; attempt++)
+        var retryDelay = recognizer.MovementToggleRetryDelay;
+        var attempts = 2;
+        for (var attempt = 0; _movementMode != desired && attempt < attempts; attempt++)
         {
             if (_modeConfirmedAt is { } confirmed)
             {
@@ -245,7 +247,15 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 }
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
-            { throw new NavigationException("Ctrl后未确认步行/奔跑状态文字；已停止，不盲目再次切换。"); }
+            {
+                if (retryDelay is not { } wait) throw new NavigationException("Ctrl后未确认步行/奔跑状态文字；已停止，不盲目再次切换。");
+                // Once per switch: the missed toast has gone and the next Ctrl shows a new one.
+                retryDelay = null;
+                attempts++;
+                context.Log($"[云模式] Ctrl后未读到步行/奔跑提示文字，等待 {wait.TotalSeconds:0} 秒后再按一次 Ctrl（只重试一次）");
+                await context.Execution.DelayAsync(wait, token);
+                _modeConfirmedAt = null;
+            }
         }
         if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
         if (_movementMode != desired) throw new NavigationException("未确认所需移动状态，已停止。");

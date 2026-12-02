@@ -59,6 +59,7 @@ public partial class MainWindow
 
     internal void ToggleCloudCollapsed()
     {
+        if (CloudLayoutLockedForNavigation()) return;
         if (_cloudFullscreen)
         {
             _shield?.ShowToast($"全屏时不能收起或展开侧栏，请先按 {ViewModel.CloudHotkeys.Fullscreen.Text} 退出全屏", TimeSpan.FromSeconds(3));
@@ -136,7 +137,7 @@ public partial class MainWindow
 
     internal void SetCloudFullscreen(bool on)
     {
-        if (on == _cloudFullscreen || _cloud is null) return;
+        if (on == _cloudFullscreen || _cloud is null || CloudLayoutLockedForNavigation()) return;
         var handle = new WindowInteropHelper(this).Handle;
         if (handle == 0) return;
         var gameFocused = IsGameFocused();
@@ -212,7 +213,7 @@ public partial class MainWindow
             ToolTip = $"展开侧栏（{ViewModel.CloudHotkeys.Collapse.Text}）"
         };
         System.Windows.Automation.AutomationProperties.SetName(button, "展开侧栏");
-        button.Click += (_, _) => { CloseEdgeIcon(); SetCloudCollapsed(false); };
+        button.Click += (_, _) => { CloseEdgeIcon(); if (!CloudLayoutLockedForNavigation()) SetCloudCollapsed(false); };
         _edgePopup = new Popup
         {
             PlacementTarget = DailyDragSurface, Placement = PlacementMode.Relative, AllowsTransparency = true,

@@ -1,0 +1,105 @@
+<!doctype html>
+<!--
+  Developer check (not shipped, not part of the installer). Loads the real assets/cloud/mousefix.js and
+  overlay.js with a stand-in for the WebView2 host interface and checks, without the assistant or the cloud game:
+  1. camera turns: window.__azurAssistMove delivers exactly the requested movement to the game input element, in events
+     of at most ±127, without buttons or modifiers, and an SDK-like accumulator (as in Welink SDK 5.17.0) gets the sum;
+  2. the key watchdog: a held key that is not renewed is released by the page (keyup with the right keyCode, and a
+     report to the host); a key released by the host in time is not;
+  3. the overlay notice line: shown above a page element with the highest z-index, report says it is on top.
+  Serve the repository root over http (file:// cannot load the scripts) and open /tools/NavBench/nav-bench.html.
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Navigation bench</title>
+<style>
+  body { margin: 0; font: 14px/1.5 "Microsoft YaHei UI", "Segoe UI", sans-serif; background: #111; color: #eee; }
+  #stage { position: relative; width: 960px; height: 540px; }
+  #WelinkGameVideo { position: absolute; inset: 0; width: 960px; height: 540px; background: #234; }
+  #cover { position: absolute; left: 100px; top: 40px; width: 760px; height: 160px; background: rgba(255,0,0,.15); z-index: 2147483647; }
+  #out { padding: 12px 16px; white-space: pre-wrap; }
+</style>
+<script>
+  // Stand-in for window.chrome.webview, installed before the assistant's scripts run.
+  window.__posted = [];
+  window.__listeners = [];
+  window.chrome = window.chrome || {};
+  window.chrome.webview = {
+    addEventListener: (type, fn) => { if (type === 'message') window.__listeners.push(fn); },
+    postMessage: (m) => window.__posted.push(m),
+  };
+  window.__send = (data) => window.__listeners.forEach(fn => fn({ data }));
+</script>
+<script src="../../AzurAssistant/assets/cloud/mousefix.js"></script>
+<script src="../../AzurAssistant/assets/cloud/overlay.js"></script>
+</head>
+<body>
+<div id="stage"><canvas id="WelinkGameVideo" width="1920" height="1080"></canvas><div id="cover"></div></div>
+<div id="out">运行中…</div>
+<script>
+(async () => {
+  const out = document.getElementById('out');
+  const results = [];
+  const check = (name, ok, detail) => results.push(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? '：' + detail : ''}`);
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const game = document.getElementById('WelinkGameVideo');
+
+  // 1. Turns. The SDK sets onmousemove on its element and ignores events without movement.
+  let accX = 0, accY = 0, events = 0, maxAbs = 0, flags = 0;
+  game.onmousemove = (e) => {
+    if (e.movementX === 0 && e.movementY === 0) return;
+    const x = Math.max(-127, Math.min(127, e.movementX)), y = Math.max(-127, Math.min(127, e.movementY));
+    accX += x; accY += y; events++; maxAbs = Math.max(maxAbs, Math.abs(e.movementX), Math.abs(e.movementY));
+    if (e.buttons || e.shiftKey || e.ctrlKey || e.altKey) flags++;
+  };
+  const r1 = window.__azurAssistMove(300, -5, ['gamePlayLayer', 'WelinkGameVideo']);
+  check('转向 +300/−5', r1.ok && accX === 300 && accY === -5 && maxAbs <= 127 && flags === 0 && r1.target === 'WelinkGameVideo',
+    `结果 ${JSON.stringify(r1)}，累计 ${accX}/${accY}，事件 ${events}，最大 ${maxAbs}，带按键或修饰键 ${flags}`);
+  accX = accY = events = 0;
+  const r2 = window.__azurAssistMove(-240, 0, ['WelinkGameVideo']);
+  check('转向 −240', r2.ok && accX === -240 && events === 2, `累计 ${accX}，事件 ${events}`);
+  const r3 = window.__azurAssistMove(10, 0, ['nothing-here']);
+  check('没有输入元素时拒绝', !r3.ok && r3.reason === 'no-target', JSON.stringify(r3));
+  let writable = true;
+  try { window.__azurAssistMove = null; writable = window.__azurAssistMove === null; } catch (e) { writable = false; }
+  check('网页不能替换转向函数', !writable);
+
+  // 2. Watchdog.
+  const ups = [];
+  document.addEventListener('keyup', (e) => ups.push({ code: e.code, keyCode: e.keyCode, t: performance.now() }));
+  window.__posted.length = 0;
+  const t0 = performance.now();
+  window.__send({ type: 'assist-hold', code: 'KeyW', key: 'w', keyCode: 87, ttl: 200 });
+  await sleep(400);
+  const up = ups.find(u => u.code === 'KeyW');
+  check('看门狗到期自己松开', !!up && up.keyCode === 87 && up.t - t0 >= 180 && up.t - t0 <= 350
+    && window.__posted.some(m => m.type === 'assist-watchdog' && m.code === 'KeyW'),
+    up ? `${Math.round(up.t - t0)} ms，keyCode ${up.keyCode}` : '没有松开');
+  ups.length = 0;
+  window.__send({ type: 'assist-hold', code: 'KeyW', key: 'w', keyCode: 87, ttl: 250 });
+  await sleep(120);
+  window.__send({ type: 'assist-hold', code: 'KeyW', key: 'w', keyCode: 87, ttl: 250 });  // renewal
+  await sleep(200);
+  check('续期后不提前松开', ups.length === 0, `松开 ${ups.length} 次`);
+  window.__send({ type: 'assist-release' });
+  await sleep(400);
+  check('助手松开后看门狗不再动作', ups.length === 0, `松开 ${ups.length} 次`);
+
+  // 3. Notice line above an element with the highest z-index.
+  window.__posted.length = 0;
+  window.__send({ type: 'overlay', gameIds: ['WelinkGameVideo'], notice: { text: '已记录第 5 个点（1255.6, 709.2，朝向 284°）', color: '#2E9E5B', ms: 1500, id: 42 } });
+  await sleep(300);
+  const state = window.__posted.find(m => m.type === 'notice-state');
+  check('提示行显示在最上面', !!state && state.onTop, JSON.stringify(state));
+  await sleep(1500);
+  const hidden = [...document.documentElement.children].some(el => el.hasAttribute && el.hasAttribute('data-azur-overlay')
+    && getComputedStyle(el).visibility === 'hidden');
+  check('提示到时消失', hidden);
+
+  out.textContent = results.join('\n');
+  window.__results = results;
+})();
+</script>
+</body>
+</html>

@@ -17,6 +17,7 @@ public partial class CloudGamePanel : UserControl
     private Func<Task>? _runDiagnostic;
     private Func<Task>? _runSelfTest;
     private Func<Task>? _runPlayLab;
+    private Func<Task>? _runJumpTest;
     private Window? _window;
     private bool _busy;
     private bool _errorShown;
@@ -40,13 +41,14 @@ public partial class CloudGamePanel : UserControl
     private static Brush Freeze(Brush brush) { brush.Freeze(); return brush; }
 
     internal void Attach(CloudGameHost host, bool lock1080p, bool muted, Action<bool> saveMuted, Func<Task> runDiagnostic, Func<Task> runSelfTest,
-        Func<Task> runPlayLab)
+        Func<Task> runPlayLab, Func<Task> runJumpTest)
     {
         _host = host;
         _saveMuted = saveMuted;
         _runDiagnostic = runDiagnostic;
         _runSelfTest = runSelfTest;
         _runPlayLab = runPlayLab;
+        _runJumpTest = runJumpTest;
         MuteButton.IsChecked = muted;
         host.FatalRaised += reason => Dispatcher.BeginInvoke(() =>
         {
@@ -166,6 +168,7 @@ public partial class CloudGamePanel : UserControl
     private void OnCollapse(object sender, RoutedEventArgs e) => CollapseRequested?.Invoke();
     private void OnFullscreen(object sender, RoutedEventArgs e) => FullscreenRequested?.Invoke();
     private async void OnPlayLab(object sender, RoutedEventArgs e) => await RunExclusiveAsync(_runPlayLab);
+    private async void OnJumpTest(object sender, RoutedEventArgs e) => await RunExclusiveAsync(_runJumpTest);
 
     /// <summary>The game picture in physical screen pixels, or null when it is not laid out.</summary>
     internal CloudNative.Rect? ViewScreenRect()

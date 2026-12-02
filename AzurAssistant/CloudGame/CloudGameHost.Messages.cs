@@ -64,6 +64,7 @@ public sealed partial class CloudGameHost
             case "vlock-release": OnVirtualLockReleased(); break;
             case "inputfocus": OnInputFocus(message); break;
             case "overlay-state": OnOverlayState(message); break;
+            case "assist-watchdog": OnAssistWatchdog(message); break;
         }
     }
 

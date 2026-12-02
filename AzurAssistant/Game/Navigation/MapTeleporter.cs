@@ -105,7 +105,8 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         try
         {
             var arrived = await WaitAsync(o => o.Page == NavigationPage.World && o.Position is { } p && destination.Contains(p)
-                && (landing is null || p.DistanceTo(landing) <= target.ArrivalRadius), "验证传送后地图与落点", token, 60, 700,
+                && (landing is null || p.DistanceTo(landing) <= target.ArrivalRadius), "验证传送后地图与落点", token,
+                recognizer.TeleportArrivalTimeout?.TotalSeconds ?? 60, 700,
                 NavigationStability.Stationary);
             context.Log($"传送到达 {destination.Name} ({arrived.Position!.X:F1}, {arrived.Position.Y:F1})");
         }

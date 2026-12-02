@@ -192,13 +192,17 @@ public sealed class FeatureCatalog : IDisposable
         if (_journey.IsValueCreated) _journey.Value.Dispose();
         _ocr.Dispose();
     }
+    private INavigationRecognizer? _cloudNavigation;
+    private INavigationRecognizer Navigation => _cloud?.WrapNavigationRecognizer is { } wrap
+        ? _cloudNavigation ??= wrap(_navigation.Value, _ocr) : _navigation.Value;
     public IGameTask CreateNavigation(NavigationTestRequest request, Action<NavigationStatus> report)
-        => new NavigationTestTask(_navigation.Value, request, report);
+        => new NavigationTestTask(Navigation, request, report);
     public IGameTask CreateRoute(RouteDefinition route, bool autoPickup, Action<NavigationStatus> report)
         => CreateRoute(route, autoPickup, report, null);
 
     private IGameTask CreateRoute(RouteDefinition route, bool autoPickup, Action<NavigationStatus> report, Func<PickupPreferences>? preferences)
-        => new RouteTask(_navigation.Value, route, report,
-            autoPickup ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, autoPickup);
-    public RouteRecordingTask CreateRouteRecording(Action<NavigationStatus> report) => new(_navigation.Value, report);
+        => new RouteTask(Navigation, route, report,
+            autoPickup ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, autoPickup,
+            lastResortJump: _cloud?.LastResortJump == true);
+    public RouteRecordingTask CreateRouteRecording(Action<NavigationStatus> report) => new(Navigation, report);
 }
