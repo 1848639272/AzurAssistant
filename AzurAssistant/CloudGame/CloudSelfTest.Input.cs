@@ -149,7 +149,7 @@ internal sealed partial class CloudSelfTest
             DoubleJump(mapEvents, mapUp, mapFailures);
             failures.AddRange(mapFailures.Select(f => "地图辅助行走顺序：" + f));
             return failures.Count == 0
-                ? $"长按与跳跃 PASS（W 按住，二段跳空格各按住 {jump.First:0} / {jump.Second:0} ms、两次按下相隔 {jump.Gap:0} ms（网页时间），停止续期后自动松开；rc4 地图辅助行走顺序正常）"
+                ? $"长按与跳跃 PASS（W 按住，二段跳空格各按住 {jump.First:0} / {jump.Second:0} ms、两次按下相隔 {jump.Gap:0} ms（网页时间），停止续期后自动松开；作者的地图辅助行走顺序正常）"
                 : $"长按与跳跃 FAIL（{string.Join("，", failures)}）";
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return $"长按与跳跃 FAIL（{ex.Message}）"; }
