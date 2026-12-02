@@ -33,10 +33,7 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
         targets.Clear();
         if (Find("title"))
         {
-            if (!Find("close")) return Page(DailyPage.Unknown);
-            // A pile without a stationed Kibo shows 「+ 派驻」 instead of 「孵化效率」; the slot column identifies the page then.
-            if (!Find("panel-level") && !(cloud?.HatcheryWithoutStationedPet == true && SlotColumnVisible(frame)))
-                return Page(DailyPage.Unknown);
+            Find("close");
             Find("finish");
             Find("start");
             Find("cancel-egg");

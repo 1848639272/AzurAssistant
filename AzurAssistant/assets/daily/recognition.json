@@ -753,13 +753,13 @@
       "File": "dining-cake-one.png",
       "Threshold": 0.85,
       "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.28",
-      "Sha256": "A50E41681414D77A430E45785D4D1D40BCFEE806963BE859C92F9EBE96F615DC",
+      "Version": "2026.12.01",
+      "Sha256": "26D0E14591F2CA96D31301666D01A8E4CB3C214652275E71B5283579B1DD1368",
       "Crop": {
-        "X": 370,
-        "Y": 901,
-        "Width": 67,
-        "Height": 94
+        "X": 374,
+        "Y": 922,
+        "Width": 55,
+        "Height": 35
       },
       "Search": {
         "X": 339,
@@ -772,13 +772,13 @@
       "File": "dining-cake-two.png",
       "Threshold": 0.9,
       "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.29",
-      "Sha256": "486EA71E275CDB8AE1ADDEB63DDA49B922672BCBFFEB1314FB51E4DA8840691E",
+      "Version": "2026.12.01",
+      "Sha256": "F79C1E727426E92A8988C9B326E97B01C5F51FCE296AAE2A3971A3659B650468",
       "Crop": {
-        "X": 489,
-        "Y": 943,
-        "Width": 110,
-        "Height": 56
+        "X": 516,
+        "Y": 922,
+        "Width": 55,
+        "Height": 35
       },
       "Search": {
         "X": 339,

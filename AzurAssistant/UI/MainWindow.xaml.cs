@@ -113,10 +113,26 @@ public partial class MainWindow : Window
     private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute();
     private void OnRemoveRoutePoint(object sender, RoutedEventArgs e)
     { if (sender is FrameworkElement { DataContext: RoutePointDraft point }) ViewModel.RemoveRecordedPoint(point); }
-    private void OnImportRoute(object sender, RoutedEventArgs e)
+    private Task? _routeImportOperation;
+    private void OnRouteImportMenu(object sender, RoutedEventArgs e)
     {
-        var dialog = new OpenFileDialog { Title = "导入蔚蓝助手路线", Filter = "路线 JSON (*.json)|*.json", CheckFileExists = true };
-        if (dialog.ShowDialog(this) == true) ViewModel.ImportRoute(dialog.FileName);
+        if (ViewModel.CancelRouteImport()) return;
+        var button = (Button)sender;
+        button.ContextMenu.PlacementTarget = button;
+        button.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        button.ContextMenu.IsOpen = true;
+    }
+    private async void OnImportRoute(object sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.CanBeginRoute) return;
+        var dialog = new OpenFileDialog { Title = "选择路线文件", Filter = "路线 JSON (*.json)|*.json", Multiselect = true };
+        if (dialog.ShowDialog(this) == true) await (_routeImportOperation = ViewModel.ImportRoutesAsync(dialog.FileNames));
+    }
+    private async void OnImportRouteFolder(object sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.CanBeginRoute) return;
+        var dialog = new OpenFolderDialog { Title = "选择路线文件夹（包含子文件夹）" };
+        if (dialog.ShowDialog(this) == true) await (_routeImportOperation = ViewModel.ImportRouteFolderAsync(dialog.FolderName));
     }
     private void OnExportRoute(object sender, RoutedEventArgs e)
     {
@@ -385,6 +401,7 @@ public partial class MainWindow : Window
         if (_closing) return;
         ViewModel.CommitHotkeyEdit();
         _closing = true;
+        ViewModel.CancelRouteImport();
         _updateCancellation?.Cancel();
         ClearDailyDragPreview();
         ClearDailyDrop();
@@ -392,6 +409,7 @@ public partial class MainWindow : Window
         _refresh.Stop();
         _gameStatus?.Dispose();
         DisposeTray();
+        if (_routeImportOperation is { IsCompleted: false } import) await import;
         if (_updateOperation is { IsCompleted: false } operation) await operation;
         await ViewModel.StopAsync();
         _closedCleanly = true;

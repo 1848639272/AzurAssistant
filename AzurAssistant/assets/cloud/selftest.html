@@ -66,6 +66,7 @@
   layer.addEventListener('mousemove', (e) => post({ type: 'selftest-event', ev: 'move', mx: e.movementX, my: e.movementY, x: scaleX(e), y: scaleY(e), trusted: e.isTrusted, t: performance.now(), buttons: e.buttons }));
   layer.addEventListener('mousedown', (e) => { lastEvent = '按下 ' + Math.round(scaleX(e)) + ',' + Math.round(scaleY(e)); post({ type: 'selftest-event', ev: 'down', button: e.button, x: scaleX(e), y: scaleY(e), trusted: e.isTrusted, shift: e.shiftKey, alt: e.altKey, t: performance.now() }); });
   layer.addEventListener('mouseup', (e) => post({ type: 'selftest-event', ev: 'up', button: e.button, x: scaleX(e), y: scaleY(e), t: performance.now() }));
+  layer.addEventListener('wheel', (e) => { lastEvent = '滚轮 ' + e.deltaY; post({ type: 'selftest-event', ev: 'wheel', dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode, x: scaleX(e), y: scaleY(e), trusted: e.isTrusted, t: performance.now() }); }, { passive: true });
   // Same keyboard switch as the Welink SDK: keys reach the game only after the input layer gets focus or the mouse
   // enters it; blur or the mouse leaving turns them off. Starts off, like the SDK.
   let keyboardOn = false;
