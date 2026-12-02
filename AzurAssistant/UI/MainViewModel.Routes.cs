@@ -31,25 +31,21 @@ public sealed class RoutePointDraft(RoutePoint point, string mapName, string? de
         : $"{mapName} · X {Point.X:F1}   Y {Point.Y:F1}" + (Point.FacingDegrees is { } angle ? $"   {angle:F1}°" : "");
 }
 
-public sealed class DailyRouteRow(MainViewModel owner, DailyRouteChoice choice, int index)
-{
-    public int Index { get; } = index;
-    public string Label => $"{Index + 1}. {owner.SavedRoutes.FirstOrDefault(r => string.Equals(Path.GetFileName(r.Path), choice.File, StringComparison.OrdinalIgnoreCase))?.Name ?? choice.Name}";
-    public bool AutoPickup { get => choice.AutoPickup; set => owner.SetDailyRoutePickup(Index, value); }
-}
+public sealed record DailyRouteRow(int Index, string Name, bool DefaultsToPickup);
 
 public sealed partial class MainViewModel
 {
     private RouteStore? _routeStore;
     private RouteStore Routes => _routeStore ??= new(routesDirectory ?? Path.Combine(AppContext.BaseDirectory, "routes"), NavigationMaps);
     private bool _capturingPoint;
+    private CancellationTokenSource? _importCancellation;
     private SavedRoute? _editing;
-    public bool IsRouteDraftOpen => IsRecordingRoute || _editing is not null;
+    public bool IsEditingSavedRoute => _editing is not null;
+    public bool IsRouteDraftOpen => IsRecordingRoute || IsEditingSavedRoute;
     public bool CanCancelDraft => IsRouteDraftOpen && !_capturingPoint;
     public bool CanChangeDraft => IsRouteDraftOpen && !_capturingPoint && !IsPaused && (CanConfigure || automation?.IsRecording == true);
     public bool CanRemovePoint => IsRouteDraftOpen ? CanChangeDraft : CanRunRoute;
     private string _routeName = "";
-    private bool _routeAutoPickup;
     private bool _draftPickup;
     private SavedRoute? _selectedRoute;
     public ObservableCollection<SavedRoute> SavedRoutes { get; } = [];
@@ -57,7 +53,6 @@ public sealed partial class MainViewModel
     public bool IsRecordingRoute { get; private set; }
     public string RouteMessage { get; private set; } = "选择路线运行，或开始录制。";
     public string RouteName { get => _routeName; set { _routeName = value; Notify(); Notify(nameof(CanSaveRoute)); } }
-    public bool RouteAutoPickup { get => _routeAutoPickup; set { _routeAutoPickup = value; Notify(); } }
     public bool DraftPickup { get => _draftPickup; set { _draftPickup = value; Notify(); } }
     public SavedRoute? SelectedRoute
     {
@@ -65,8 +60,6 @@ public sealed partial class MainViewModel
         set
         {
             if (_selectedRoute == value) return;
-            if (_selectedRoute?.Path != value?.Path || _selectedRoute?.DefaultsToPickup != value?.DefaultsToPickup)
-                RouteAutoPickup = value?.DefaultsToPickup == true;
             _selectedRoute = value;
             SelectedRoutePoints = value is null ? [] : Routes.ForSaving(value.Route).Points
                 .Select((point, i) => MakeDraft(point, value.Route.Map, i + 1)).ToArray();
@@ -78,7 +71,9 @@ public sealed partial class MainViewModel
     public IEnumerable<RoutePointDraft> VisibleRoutePoints => IsRouteDraftOpen ? RecordedPoints : SelectedRoutePoints;
     private RoutePointDraft MakeDraft(RoutePoint point, RouteMap owner, int number) =>
         new(point, MapName((point.Map ?? owner).Id), point.Landing is { } l ? MapName(l.Map.Id) : null, number);
-    public bool CanBeginRoute => CanConfigure && !IsRouteDraftOpen && !_capturingPoint;
+    public bool CanBeginRoute => CanConfigure && !IsRouteDraftOpen && !_capturingPoint && _importCancellation is null;
+    public bool CanImportRoute => _importCancellation is not null || CanBeginRoute;
+    public string RouteImportLabel => _importCancellation is null ? "路线导入" : "取消导入";
     public bool CanCaptureRoutePoint => CanChangeDraft;
     public bool CanRecordTeleport => CanCaptureRoutePoint && _editing?.Route.SchemaVersion != 1;
     public bool CanSaveRoute => CanChangeDraft && RecordedPoints.Count > 0 && !string.IsNullOrWhiteSpace(RouteName);
@@ -86,19 +81,16 @@ public sealed partial class MainViewModel
 
     public bool CustomRoutes { get => Settings.CustomRoutes; set => SaveSettings(Settings with { CustomRoutes = value }); }
     public string DailyRouteHint => SavedRoutes.Count == 0 ? "先在路线管理录制或导入路线。" : Settings.DailyRoutes.Count == 0
-        ? "选择已保存的路线后点击添加，可重复添加同一路线。" : "按列表顺序执行。开启拾取辅助后，沿途采集、挖矿和砍树。";
-    public IReadOnlyList<DailyRouteRow> DailyRouteRows => Settings.DailyRoutes.Select((entry, i) => new DailyRouteRow(this, entry, i)).ToArray();
+        ? "选择已保存的路线后点击添加，可重复添加同一路线。" : "按列表顺序执行。名称后的手形表示该路线已开启自动采集。";
+    public IReadOnlyList<DailyRouteRow> DailyRouteRows => Settings.DailyRoutes.Select((entry, i) =>
+    {
+        var saved = SavedRoutes.FirstOrDefault(r => string.Equals(Path.GetFileName(r.Path), entry.File, StringComparison.OrdinalIgnoreCase));
+        return new DailyRouteRow(i, $"{i + 1}. {saved?.Name ?? entry.Name}", saved?.DefaultsToPickup == true);
+    }).ToArray();
     public void AddDailyRoute()
     {
         if (!CanConfigure || SelectedRoute is not { } selected) return;
-        SaveSettings(Settings with { DailyRoutes = new([.. Settings.DailyRoutes, new DailyRouteChoice(Path.GetFileName(selected.Path), selected.Name, selected.DefaultsToPickup)]) });
-    }
-    public void SetDailyRoutePickup(int index, bool enabled)
-    {
-        if (!CanConfigure || index < 0 || index >= Settings.DailyRoutes.Count || Settings.DailyRoutes[index].AutoPickup == enabled) return;
-        var choices = Settings.DailyRoutes.ToArray();
-        choices[index] = choices[index] with { AutoPickup = enabled };
-        SaveSettings(Settings with { DailyRoutes = new(choices) });
+        SaveSettings(Settings with { DailyRoutes = new([.. Settings.DailyRoutes, new DailyRouteChoice(Path.GetFileName(selected.Path), selected.Name)]) });
     }
     public void RemoveDailyRoute(int index)
     {
@@ -117,9 +109,9 @@ public sealed partial class MainViewModel
     {
         if (IsRouteDraftOpen || _capturingPoint) return;
         var previous = SelectedRoute;
-        var pickupForThisRun = RouteAutoPickup;
         SavedRoutes.Clear();
         Notify(nameof(DailyRouteHint));
+        Notify(nameof(DailyRouteRows));
         if (!Directory.Exists(Routes.DirectoryPath)) { SelectedRoute = null; return; }
         string[] paths;
         try { paths = Directory.GetFiles(Routes.DirectoryPath, "*.json"); }
@@ -132,8 +124,6 @@ public sealed partial class MainViewModel
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException) { invalid++; Report("路线读取失败：" + Path.GetFileName(path) + "；" + ex.Message); }
         }
         SelectedRoute = SavedRoutes.FirstOrDefault(r => r.Path == previous?.Path) ?? SavedRoutes.FirstOrDefault();
-        if (previous is not null && SelectedRoute?.Path == previous.Path && SelectedRoute.DefaultsToPickup == previous.DefaultsToPickup)
-            RouteAutoPickup = pickupForThisRun;
         Notify(nameof(DailyRouteHint)); Notify(nameof(DailyRouteRows));
         if (invalid > 0) SetRouteMessage($"有 {invalid} 个无效路线文件，已跳过并保留原文件，详见日志。");
     }
@@ -241,17 +231,86 @@ public sealed partial class MainViewModel
     }
     private void DraftChanged()
     {
-        Notify(nameof(IsRecordingRoute)); Notify(nameof(IsRouteDraftOpen)); Notify(nameof(VisibleRoutePoints)); RefreshRouteState();
+        Notify(nameof(IsRecordingRoute)); Notify(nameof(IsEditingSavedRoute)); Notify(nameof(IsRouteDraftOpen)); Notify(nameof(VisibleRoutePoints)); RefreshRouteState();
     }
-    public void ImportRoute(string path)
+    public bool CancelRouteImport()
+    {
+        if (_importCancellation is null) return false;
+        _importCancellation.Cancel();
+        return true;
+    }
+    public Task ImportRouteFolderAsync(string directory)
+    {
+        var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
+        IEnumerable<string> Files()
+        {
+            foreach (var file in Directory.EnumerateFiles(directory, "*.json", options)) yield return file;
+        }
+        return ImportRoutesAsync(Files());
+    }
+    public async Task ImportRoutesAsync(IEnumerable<string> paths)
     {
         if (!CanBeginRoute) return;
+        var store = Routes;
+        using var cancellation = new CancellationTokenSource();
+        _importCancellation = cancellation;
+        Notify(nameof(RouteImportLabel));
+        RefreshRouteState();
+        SetRouteMessage("正在导入路线…");
         try
         {
-            var route = Routes.Read(path);
-            SelectWrittenRoute(Routes.Save(route), "已导入“" + route.Name + "”，点击运行路线开始。");
+            var result = await Task.Run(() => ImportBatch(store, paths, cancellation.Token));
+            if (result.FirstPath is null) SetRouteMessage(result.Message);
+            else SelectWrittenRoute(result.FirstPath, result.Message);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException) { SetRouteMessage("导入失败：" + ex.Message); }
+        finally
+        {
+            _importCancellation = null;
+            Notify(nameof(RouteImportLabel));
+            RefreshRouteState();
+        }
+    }
+    private static (string? FirstPath, string Message) ImportBatch(RouteStore store, IEnumerable<string> paths, CancellationToken token)
+    {
+        string? firstPath = null;
+        var imported = 0;
+        var alreadyOwned = 0;
+        var failures = new List<string>();
+        try
+        {
+            // Snapshot the inputs before writing, even when the chosen folder contains the route library.
+            var files = new List<string>();
+            foreach (var file in paths)
+            {
+                token.ThrowIfCancellationRequested();
+                files.Add(file);
+            }
+            if (files.Count == 0) return (null, "文件夹中没有路线 JSON 文件。");
+            files.Sort(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in files)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    if (string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), Path.TrimEndingDirectorySeparator(store.DirectoryPath), StringComparison.OrdinalIgnoreCase))
+                    { alreadyOwned++; continue; }
+                    var saved = store.Save(store.Read(path));
+                    firstPath ??= saved;
+                    imported++;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException)
+                {
+                    failures.Add(Path.GetFileName(path) + "（" + ex.Message + "）");
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        { return (firstPath, "无法读取路线文件夹：" + ex.Message); }
+        var message = (token.IsCancellationRequested ? "已取消。" : "") + $"已导入 {imported} 条路线。";
+        if (alreadyOwned > 0) message += $"有 {alreadyOwned} 个文件已在路线目录内。";
+        if (failures.Count > 0) message += $"有 {failures.Count} 个文件导入失败：" + string.Join("、", failures.Take(3));
+        return (firstPath, message);
     }
     private void SelectWrittenRoute(string path, string message)
     {
@@ -299,10 +358,10 @@ public sealed partial class MainViewModel
         var run = full with { Map = points[0].Map ?? full.Map, Points = points };
         try { run.Validate(NavigationMaps); }
         catch (InvalidDataException error) { SetRouteMessage(error.Message); return; }
-        if (automation?.StartRoute(run, RouteAutoPickup) == true) SetRouteMessage("正在运行“" + selected.Name + "”，可随时暂停或停止。");
+        if (automation?.StartRoute(run) == true) SetRouteMessage("正在运行“" + selected.Name + "”，可随时暂停或停止。");
         Refresh();
     }
     private void SetRouteMessage(string value) { RouteMessage = value; Notify(nameof(RouteMessage)); }
     private void RefreshRouteState()
-    { Notify(nameof(CanBeginRoute)); Notify(nameof(CanRemovePoint)); Notify(nameof(CanChangeDraft)); Notify(nameof(CanCancelDraft)); Notify(nameof(CanCaptureRoutePoint)); Notify(nameof(CanRecordTeleport)); Notify(nameof(CanSaveRoute)); Notify(nameof(CanRunRoute)); }
+    { Notify(nameof(CanBeginRoute)); Notify(nameof(CanImportRoute)); Notify(nameof(CanRemovePoint)); Notify(nameof(CanChangeDraft)); Notify(nameof(CanCancelDraft)); Notify(nameof(CanCaptureRoutePoint)); Notify(nameof(CanRecordTeleport)); Notify(nameof(CanSaveRoute)); Notify(nameof(CanRunRoute)); }
 }
