@@ -384,7 +384,26 @@
       },
       "Version": "2026.11.26"
     },
-    "dining-title": {
+    "home-farm": {
+      "File": "home-farm.png",
+      "Search": {
+        "X": 1220,
+        "Y": 979,
+        "Width": 140,
+        "Height": 64
+      },
+      "Threshold": 0.85,
+      "Sha256": "B91B92219BECDD05F59A73B773D0D71E883502A3C0160C175E69B5F7169EC8CC",
+      "Source": "蓝色星原：旅谣 · 家园中枢",
+      "SourceCrop": {
+        "X": 1248,
+        "Y": 998,
+        "Width": 88,
+        "Height": 28
+      },
+      "Version": "2026.12.01"
+    },
+        "dining-title": {
       "File": "dining-title.png",
       "Search": {
         "X": 60,
@@ -694,21 +713,21 @@
     },
     "buildings-back": {
       "File": "buildings-back.png",
-      "Threshold": 0.85,
-      "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.26",
-      "Sha256": "611082DE535C08DFB4CE576B41FC5C8199C8BBDCCD8A9EE14E5ACD863D800D5E",
+      "Threshold": 0.80,
+      "Source": "游戏界面 · 公测 3217420；2026-12-02 建筑管理实机画面重裁",
+      "Version": "2026.12.02",
+      "Sha256": "11E0C7FCA5CB4DD027A46DB289F70C89EA7920E0A36C83DE851D93C2D66EC64A",
       "Crop": {
-        "X": 1849,
+        "X": 1851,
         "Y": 26,
         "Width": 44,
         "Height": 37
       },
       "Search": {
-        "X": 1829,
-        "Y": 9,
-        "Width": 84,
-        "Height": 75
+        "X": 1815,
+        "Y": 5,
+        "Width": 105,
+        "Height": 90
       }
     },
     "ranch-management": {

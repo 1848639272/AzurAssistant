@@ -60,9 +60,21 @@ public sealed record AssistantSettings
     public bool CloseAssistantAfterExitGame { get; init; }
     public bool ClaimMail { get; init; }
     public bool Shop { get; init; }
+    public bool HomeDining { get; init; } = true;
     public bool HomeCakesOnly { get; init; }
+    public bool HomeHatchery { get; init; } = true;
     public bool HomeCollectHatched { get; init; }
     public bool HomeStartHatching { get; init; }
+    public bool HomeAddSeeds { get; init; } = false;
+    public bool HomeCraftMaterials { get; init; } = false;
+    public bool HomeCraftFood { get; init; } = false;
+    public bool HomeCraftGoods { get; init; } = false;
+    public IReadOnlyList<string> HomeDisabledBuildings { get; init; } = [];
+    public IReadOnlyList<string> HomeDisabledRecipes { get; init; } = [];
+    public IReadOnlyDictionary<string, int> HomeRecipeLimits { get; init; } = new Dictionary<string, int>();
+    public const int DefaultHomeRecipeLimit = 1000;
+    public const int MinHomeRecipeLimit = 0;
+    public const int MaxHomeRecipeLimit = 99_999;
     public bool HomeCenter { get; init; }
     public bool ClaimActivity { get; init; }
     public bool ClaimBattlePass { get; init; }

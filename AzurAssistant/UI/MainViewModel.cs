@@ -9,6 +9,7 @@ using AzurAssistant.Runtime;
 using System.Diagnostics;
 using AzurAssistant.Composition;
 using AzurAssistant.Features.Commissions;
+using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.NavigationTest;
 using AzurAssistant.Game.Navigation;
 using AzurAssistant.Platform;
@@ -483,10 +484,61 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool LaunchGame { get => Settings.LaunchGame; set => SaveSettings(Settings with { LaunchGame = value }); }
     public bool EnterGame { get => Settings.EnterGame; set => SaveSettings(Settings with { EnterGame = value }); }
     public bool ClaimMail { get => Settings.ClaimMail; set => SaveSettings(Settings with { ClaimMail = value }); }
+    public bool HomeDining { get => Settings.HomeDining; set => SaveSettings(Settings with { HomeDining = value }); }
     public bool HomeCakesOnly { get => Settings.HomeCakesOnly; set => SaveSettings(Settings with { HomeCakesOnly = value }); }
+    public bool HomeHatchery { get => Settings.HomeHatchery; set => SaveSettings(Settings with { HomeHatchery = value }); }
     public bool HomeCollectHatched { get => Settings.HomeCollectHatched; set => SaveSettings(Settings with { HomeCollectHatched = value }); }
     public bool HomeStartHatching { get => Settings.HomeStartHatching; set => SaveSettings(Settings with { HomeStartHatching = value }); }
+    public bool HomeAddSeeds { get => Settings.HomeAddSeeds; set => SaveSettings(Settings with { HomeAddSeeds = value }); }
+    public bool HomeCraftMaterials { get => Settings.HomeCraftMaterials; set => SaveSettings(Settings with { HomeCraftMaterials = value }); }
+    public bool HomeCraftFood { get => Settings.HomeCraftFood; set => SaveSettings(Settings with { HomeCraftFood = value }); }
+    public bool HomeCraftGoods { get => Settings.HomeCraftGoods; set => SaveSettings(Settings with { HomeCraftGoods = value }); }
     public bool HomeCenter { get => Settings.HomeCenter; set => SaveSettings(Settings with { HomeCenter = value }); }
+    internal IReadOnlyList<string> SettingsDisabledRecipes => Settings.HomeDisabledRecipes ?? [];
+    internal IReadOnlyList<string> SettingsDisabledBuildings => Settings.HomeDisabledBuildings ?? [];
+    private IReadOnlyList<HomeBuildingChoice>? _homeMaterialBuildings;
+    private IReadOnlyList<HomeBuildingChoice>? _homeFoodBuildings;
+    private IReadOnlyList<HomeBuildingChoice>? _homeGoodsBuildings;
+    public IReadOnlyList<HomeBuildingChoice> HomeMaterialBuildings => _homeMaterialBuildings ??= CreateHomeBuildings(HomeCraftKind.Materials);
+    public IReadOnlyList<HomeBuildingChoice> HomeFoodBuildings => _homeFoodBuildings ??= CreateHomeBuildings(HomeCraftKind.Food);
+    public IReadOnlyList<HomeBuildingChoice> HomeGoodsBuildings => _homeGoodsBuildings ??= CreateHomeBuildings(HomeCraftKind.Goods);
+    private IReadOnlyList<HomeBuildingChoice> CreateHomeBuildings(HomeCraftKind kind) => HomeCraftCatalog.Buildings
+        .Where(building => building.Kind == kind)
+        .Select(building => new HomeBuildingChoice(this, building.Name,
+            building.Recipes.Select(recipe => new HomeRecipeChoice(this, building.Name, recipe)).ToArray())).ToArray();
+    private IEnumerable<HomeBuildingChoice> AllHomeBuildings()
+        => new[] { _homeMaterialBuildings, _homeFoodBuildings, _homeGoodsBuildings }.OfType<IReadOnlyList<HomeBuildingChoice>>().SelectMany(list => list);
+    internal void SetHomeRecipeEnabled(string building, string name, bool enabled)
+    {
+        var key = building + "/" + name;
+        var disabled = (Settings.HomeDisabledRecipes ?? []).ToList();
+        if (enabled) disabled.Remove(key);
+        else if (!disabled.Contains(key)) disabled.Add(key);
+        SaveSettings(Settings with { HomeDisabledRecipes = disabled.ToArray() });
+    }
+    internal void SetHomeBuildingEnabled(string building, bool enabled)
+    {
+        var disabled = (Settings.HomeDisabledBuildings ?? []).ToList();
+        if (enabled) disabled.Remove(building);
+        else if (!disabled.Contains(building)) disabled.Add(building);
+        SaveSettings(Settings with { HomeDisabledBuildings = disabled.ToArray() });
+    }
+    internal int GetHomeRecipeLimit(string building, string name)
+    {
+        var key = building + "/" + name;
+        return Settings.HomeRecipeLimits is { } limits && limits.TryGetValue(key, out var limit)
+            ? limit : AssistantSettings.DefaultHomeRecipeLimit;
+    }
+    internal void SetHomeRecipeLimit(string building, string name, int limit)
+    {
+        if (GetHomeRecipeLimit(building, name) == limit) return;
+        var key = building + "/" + name;
+        var limits = (Settings.HomeRecipeLimits ?? new Dictionary<string, int>())
+            .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
+        if (limit == AssistantSettings.DefaultHomeRecipeLimit) limits.Remove(key);
+        else limits[key] = limit;
+        SaveSettings(Settings with { HomeRecipeLimits = limits });
+    }
     public bool ClaimActivity { get => Settings.ClaimActivity; set => SaveSettings(Settings with { ClaimActivity = value }); }
     public bool ClaimBattlePass { get => Settings.ClaimBattlePass; set => SaveSettings(Settings with { ClaimBattlePass = value }); }
     public bool IsDailySelected(string id) => DailyFeatureOrder.Choices.Single(c => c.Id == id).Selected(Settings);
@@ -581,7 +633,12 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         catch (Exception ex) { log.Write($"无法打开日志文件夹：{ex.Message}"); }
     }
 
-    public void Refresh() => Refresh(DateTimeOffset.UtcNow);
+    public void Refresh()
+    {
+        foreach (var group in AllHomeBuildings())
+            group.Refresh();
+        Refresh(DateTimeOffset.UtcNow);
+    }
 
     internal void Refresh(DateTimeOffset statusTime)
     {

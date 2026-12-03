@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.ClaimMail;
@@ -35,6 +36,7 @@ public sealed class FeatureCatalog : IDisposable
     private readonly Func<PickupPreferences>? _pickupPreferences;
     private readonly Lazy<DiningSatietyReader> _dining;
     private readonly Lazy<HatcheryRecognizer> _hatchery;
+    private readonly Lazy<TemplateCatalog> _homeCraftTemplates;
     private readonly Lazy<ActivityRecognizer> _activity;
     private readonly Lazy<BattlePassRecognizer> _battlePass;
     private readonly Lazy<CommissionRecognizer> _commissions;
@@ -64,6 +66,7 @@ public sealed class FeatureCatalog : IDisposable
         _navigation = new(() => new NavigationRecognizer(_daily.Value, _ocr));
         _dining = new(() => new DiningSatietyReader(_ocr));
         _hatchery = new(() => new HatcheryRecognizer(_daily.Value, new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "hatchery")), _ocr));
+        _homeCraftTemplates = new(() => new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "home-craft")));
         _activity = new(() => new ActivityRecognizer(_daily.Value, _ocr));
         _battlePass = new(() => BattlePassRecognizer.Load(_daily.Value));
         _commissions = new(() => new CommissionRecognizer(_daily.Value, _ocr,
@@ -115,8 +118,7 @@ public sealed class FeatureCatalog : IDisposable
             {
                 "claim-mail" => new ClaimMailTask(_daily.Value, timing, keepMenuOpen, combat.Value),
                 "shop" => new ShopTask(_shop.Value, timing, keepMenuOpen, combat.Value),
-                "home-center" => new HomeCenterTask(settings.HomeCollectHatched || settings.HomeStartHatching ? _hatchery.Value : _daily.Value,
-                    _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly, settings.HomeCollectHatched, settings.HomeStartHatching, combat.Value),
+                "home-center" => CreateHomeCenter(settings, timing, keepMenuOpen, combat.Value),
                 "claim-activity" => new ActivityClaimsTask(_activity.Value, timing, keepMenuOpen, combat.Value),
                 "claim-battle-pass" => new BattlePassTask(_battlePass.Value, timing, keepMenuOpen, combat.Value),
                 "daily-commissions" => CreateCommission(CommissionKind.Daily, keepMenuOpen),
@@ -175,6 +177,20 @@ public sealed class FeatureCatalog : IDisposable
         var recognizer = new RealtimeRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist));
         return new RealtimeTask(recognizer, settings.AutoSkipDialogue, settings.AutoPickup, timing,
             autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport);
+    }
+
+    private HomeCenterTask CreateHomeCenter(AssistantSettings settings, DailyUiTiming timing, bool keepMenuOpen, CombatMenuRecovery combat)
+    {
+        var production = new HomeProductionOptions(settings.HomeAddSeeds, settings.HomeCraftMaterials, settings.HomeCraftFood,
+            settings.HomeCraftGoods, (settings.HomeDisabledRecipes ?? []).ToFrozenSet(StringComparer.Ordinal),
+            (settings.HomeDisabledBuildings ?? []).ToFrozenSet(StringComparer.Ordinal),
+            settings.HomeRecipeLimits);
+        var needBuildings = settings.HomeHatchery && (settings.HomeCollectHatched || settings.HomeStartHatching) || production.AnyCraft;
+        IDailyUiRecognizer recognizer = needBuildings ? _hatchery.Value : _daily.Value;
+        if (production.Any) recognizer = new HomeCraftRecognizer(recognizer, _dailyTemplates.Value, _homeCraftTemplates.Value);
+        return new HomeCenterTask(recognizer, _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly,
+            settings.HomeCollectHatched, settings.HomeStartHatching, combat, production, _ocr,
+            settings.HomeDining, settings.HomeHatchery);
     }
 
     private static bool WindowClosed(FrameSnapshot frame) => !GameWindow.Exists(frame.WindowHandle, frame.ProcessId);

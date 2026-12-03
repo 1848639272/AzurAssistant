@@ -64,6 +64,15 @@ public sealed class SettingsStore
     {
         if (value.SchemaVersion != 1) throw new InvalidDataException("设置版本不受支持。");
         if (value.PickupAllowlist is null) throw new InvalidDataException("采集物白名单设置为空。");
+        if (value.HomeDisabledRecipes is { } recipes && (recipes.Count > 200 || recipes.Any(InvalidRecipeKey)))
+            throw new InvalidDataException("家园配方设置无效。");
+        if (value.HomeDisabledBuildings is { } buildings && (buildings.Count > 50 || buildings.Any(name =>
+            string.IsNullOrWhiteSpace(name) || name.Length > 80 || name.Any(char.IsControl) || name.Contains('/'))))
+            throw new InvalidDataException("家园建筑设置无效。");
+        if (value.HomeRecipeLimits is { } limits && (limits.Count > 200 || limits.Any(entry =>
+            InvalidRecipeKey(entry.Key) || entry.Value is < AssistantSettings.MinHomeRecipeLimit
+            or > AssistantSettings.MaxHomeRecipeLimit)))
+            throw new InvalidDataException("家园配方上限设置无效。");
         if (value.GameExecutablePath is null) throw new InvalidDataException("游戏路径不能为空值。");
         if (value.DailyTaskOrder is null || value.DailyTaskOrder.Length > 2048)
             throw new InvalidDataException("一条龙任务顺序格式无效。");
@@ -81,6 +90,15 @@ public sealed class SettingsStore
     {
         HotkeyBinding.TryParsePair(value.PauseHotkey, value.StopHotkey, out var pause, out var stop, out _);
         return value with { PauseHotkey = pause.Text, StopHotkey = stop.Text,
-            PickupAllowlist = _normalizePickup?.Invoke(value.PickupAllowlist) ?? value.PickupAllowlist };
+            PickupAllowlist = _normalizePickup?.Invoke(value.PickupAllowlist) ?? value.PickupAllowlist,
+            HomeDisabledRecipes = value.HomeDisabledRecipes ?? [],
+            HomeDisabledBuildings = value.HomeDisabledBuildings ?? [],
+            HomeRecipeLimits = CopyLimits(value.HomeRecipeLimits) };
     }
+
+    private static bool InvalidRecipeKey(string? key) =>
+        string.IsNullOrWhiteSpace(key) || key.Length > 80 || key.Any(char.IsControl) || key.Count(c => c == '/') != 1;
+
+    private static IReadOnlyDictionary<string, int> CopyLimits(IReadOnlyDictionary<string, int>? limits) =>
+        limits is null ? new Dictionary<string, int>() : limits.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
 }

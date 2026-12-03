@@ -154,17 +154,27 @@ internal sealed class BuildingNumberReader(TemplateCatalog templates, PpOcrReade
             {
                 // New building types can be classified by a fully legible name without adding a picture.
                 var text = await ocr.ReadAsync(frame,token,titleArea,3);
-                if (text.Count != 1) return;
-                var name = text[0];
-                if (name.Text.Length is < 2 or > 8 || !name.Text.All(c => c is >= '\u4e00' and <= '\u9fff') ||
-                    name.Confidence < .85 || name.X < titleArea.X || name.X > titleArea.X + 12) return;
+                if (text.Count != 1 || text[0] is not { } name
+                    || name.Text.Length is < 2 or > 8 || !name.Text.All(c => c is >= '\u4e00' and <= '\u9fff')
+                    || name.Confidence < .85 || name.X < titleArea.X || name.X > titleArea.X + 12)
+                {
+                    MarkOpen(targets, number, label, x, headerY);
+                    return;
+                }
                 pile = name.Text == "孵化桩";
                 if (!pile && name.Text.Any("孵化桩".Contains)) return;
             }
         }
-        targets[$"building-checked:{number}"] = label;
+        MarkOpen(targets, number, label, x, headerY);
         if (pile)
             targets[$"{state ?? "pile-unknown"}:{number}"] = basket?.Center ?? new(x, headerY + 142);
+    }
+
+
+    private static void MarkOpen(Dictionary<string, ClientPoint> targets, int number, ClientPoint label, int x, int headerY)
+    {
+        targets[$"building-checked:{number}"] = label;
+        targets[$"building-open:{number}"] = new(x, headerY + 125);
     }
 
     private static bool HasPlatform(FrameSnapshot frame, int x, int y)

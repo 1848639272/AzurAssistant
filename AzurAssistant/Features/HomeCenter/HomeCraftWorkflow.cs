@@ -1,0 +1,458 @@
+using AzurAssistant.Contracts;
+using AzurAssistant.Game.Ui;
+using AzurAssistant.Vision;
+
+namespace AzurAssistant.Features.HomeCenter;
+
+internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, HomeProductionOptions options, TaskContext context)
+{
+    private readonly List<string> _outcomes = [];
+    public string Summary => _outcomes.Count == 0 ? "未制作" : string.Join("；", _outcomes);
+
+    public async Task<ObservedUi> RunAsync(ObservedUi buildings, CancellationToken token)
+    {
+        var pending = HomeCraftCatalog.Buildings.Where(options.BuildingEnabled).ToList();
+        if (pending.Count == 0) return buildings;
+        context.SetSubLog("制作");
+        var remaining = pending.Select(b => b.Number).ToHashSet();
+        for (var pass = 0; pass < 3 && remaining.Count > 0; pass++)
+        {
+            var down = pass != 1;
+            var distance = pass == 0 ? 255 : 130;
+            var stationary = 0;
+            var drags = 0;
+            while (remaining.Count > 0)
+            {
+                if (!buildings.Ui.Has("shelf"))
+                    buildings = await navigator.WaitAsync("确认生产建筑列表已显示", token, "shelf", DailyPage.Buildings);
+                var openedNow = false;
+                foreach (var building in pending.Where(b => remaining.Contains(b.Number)))
+                {
+                    if (!buildings.Ui.Has("building-open:" + building.Number)) continue;
+                    buildings = await ProcessBuildingAsync(buildings, building, token);
+                    remaining.Remove(building.Number);
+                    openedNow = true;
+                    break;
+                }
+                if (openedNow) { stationary = 0; continue; }
+                if (stationary >= 2) break;
+                if (++drags > 60) throw new UiStepException("生产建筑列表在限定次数内未到达边界");
+                var labels = Numbered(buildings, "building-no:");
+                var dragStart = new ClientPoint(stationary == 0 ? 1120 : 790, down ? 785 : 445);
+                var dragEnd = dragStart with { Y = dragStart.Y + (down ? -distance : distance) };
+                buildings = await navigator.DragRowAsync(buildings, dragStart, dragEnd, down ? "向下查找生产建筑" : "向上查找生产建筑", token);
+                if (!buildings.Ui.Has("shelf"))
+                    buildings = await navigator.WaitAsync("确认翻页后的生产建筑编号", token, "shelf", DailyPage.Buildings);
+                var after = Numbered(buildings, "building-no:");
+                stationary = labels.Count == after.Count && labels.All(p => after.TryGetValue(p.Key, out var other)
+                    && Math.Abs(p.Value.Y - other.Y) <= 3) ? stationary + 1 : 0;
+            }
+        }
+        foreach (var building in pending.Where(b => remaining.Contains(b.Number)))
+        {
+            var message = $"未在建筑列表中确认 NO.{building.Number} {building.Name}，已跳过";
+            _outcomes.Add(message);
+            context.Log(message);
+        }
+        return buildings;
+    }
+
+    private static Dictionary<int, ClientPoint> Numbered(ObservedUi page, string prefix) =>
+        page.Ui.Targets.Where(p => p.Key.StartsWith(prefix, StringComparison.Ordinal))
+            .ToDictionary(p => int.Parse(p.Key.AsSpan(prefix.Length)), p => p.Value);
+
+    private static int Count(ObservedUi page, string prefix)
+        => page.Ui.Targets.Keys.Count(k => k.StartsWith(prefix, StringComparison.Ordinal));
+
+    private async Task<ObservedUi> ProcessBuildingAsync(ObservedUi buildings, HomeBuilding building, CancellationToken token)
+    {
+        context.SetSubLog("制作-" + building.Name);
+        navigator.ForgetFailedActions(DailyPage.HomeProduction);
+        try
+        {
+            var production = await navigator.TransitionAsync(buildings, "building-open:" + building.Number,
+                $"打开 NO.{building.Number} {building.Name}", token, "close", pages: [DailyPage.HomeProduction]);
+            var titleMatched = await TitleMatchesAsync(production, building.Name, token);
+            production = await navigator.WaitAsync(
+                titleMatched ? "标题识别后取新鲜制作页" : "标题不符后取新鲜制作页再关闭",
+                token, "close", DailyPage.HomeProduction);
+            if (!titleMatched)
+            {
+                _outcomes.Add($"NO.{building.Number} 标题不是{building.Name}，已关闭并跳过");
+                context.SetSubLog("制作");
+                return await navigator.TransitionAsync(production, "close", $"关闭 NO.{building.Number}", token, "shelf", pages: [DailyPage.Buildings]);
+            }
+            production = await ClaimFinishedAsync(production, token);
+            var started = 0;
+            var skipped = new List<string>();
+            var categoryReady = true;
+            (production, categoryReady) = await SelectCategoryAsync(production, building, token);
+            if (!categoryReady)
+                skipped.Add($"未确认{building.CategoryTab}分类，未查找配方");
+            else foreach (var recipe in building.Recipes)
+            {
+                if (!options.RecipeEnabled(building, recipe))
+                {
+                    skipped.Add(recipe + "未勾选");
+                    context.Log($"跳过「{recipe}」：未勾选");
+                    continue;
+                }
+                if (Count(production, "idle-") == 0)
+                {
+                    skipped.Add("队列已满，停止本建筑后续配方");
+                    break;
+                }
+                (production, var found) = await FindRecipeAsync(production, building, recipe, token);
+                if (found is null)
+                {
+                    skipped.Add("未找到" + recipe);
+                    continue;
+                }
+                var skippedBefore = skipped.Count;
+                production = await SelectRecipeOnFreshFrameAsync(production, building, recipe, skipped, token);
+                if (skipped.Count > skippedBefore)
+                    continue;
+                (production, var began) = await TryStartRecipeAsync(production, building, recipe, skipped, token);
+                if (began) started++;
+            }
+            var detail = started > 0 ? $"已开始 {started} 项" : "没有开始新的制作";
+            if (skipped.Count > 0) detail += "，跳过：" + string.Join("、", skipped);
+            _outcomes.Add($"{building.Name}：{detail}");
+            context.SetSubLog("制作");
+            // FindRecipe / category OCR can age the opening frame past Fresh(<1s). SendAsync
+            // would then throw 「识别帧已过期」 on close and mark the whole building unfinished.
+            production = await navigator.WaitAsync("配方处理完后取新鲜制作页再关闭", token, "close", DailyPage.HomeProduction);
+            return await navigator.TransitionAsync(production, "close", $"关闭 {building.Name}", token, "shelf", pages: [DailyPage.Buildings]);
+        }
+        catch (UiStepException error)
+        {
+            context.Log($"{building.Name}未完成：{error.Message}；关闭后继续查找其他生产建筑");
+            _outcomes.Add($"{building.Name}：未完成（{error.Message}）");
+            context.SetSubLog("制作");
+            return await CloseProductionOrRethrowAsync(building, token, error);
+        }
+    }
+
+    private async Task<ObservedUi> CloseProductionOrRethrowAsync(HomeBuilding building, CancellationToken token, UiStepException error)
+    {
+        try
+        {
+            var current = await navigator.WaitAsync("确认制作页或建筑列表", token, null, DailyPage.HomeProduction, DailyPage.Buildings);
+            if (current.Ui.Page == DailyPage.Buildings) return current;
+            if (current.Ui.Page == DailyPage.HomeProduction)
+                return await navigator.TransitionAsync(current, "close", $"关闭 {building.Name}", token, "shelf", pages: [DailyPage.Buildings]);
+        }
+        catch (UiStepException closeError)
+        {
+            throw new UiStepException($"{error.Message}；关闭后未回到建筑列表：{closeError.Message}");
+        }
+        throw error;
+    }
+
+    private async Task<ObservedUi> SelectRecipeOnFreshFrameAsync(ObservedUi production, HomeBuilding building, string recipe,
+        List<string> skipped, CancellationToken token)
+    {
+        var list = HomeCraftCatalog.ListRegion(building);
+        UiStepException? last = null;
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var step = attempt == 0 ? "重新观察制作页后再选择配方" : "识别帧已过期，再次观察制作页后重试选择配方";
+            production = await navigator.WaitAsync(step, token, "close", DailyPage.HomeProduction);
+            var found = await FindLabelAsync(production, list, recipe, token);
+            if (found is null)
+            {
+                skipped.Add("未找到" + recipe);
+                return production;
+            }
+            // OCR can itself age the frame past Fresh(<1s). Re-observe, then click immediately with the last coordinates.
+            production = await navigator.WaitAsync("取新鲜制作页后点击配方", token, "close", DailyPage.HomeProduction);
+            var recipeTarget = "recipe:" + building.RecipeKey(recipe);
+            var withTarget = WithTarget(production, recipeTarget, found.Value);
+            try
+            {
+                string? lastDetail = null;
+                return await navigator.TransitionAsync(withTarget, recipeTarget, "选择配方「" + recipe + "」", token,
+                    accept: async (current, ct) =>
+                    {
+                        if (current.Ui.Page != DailyPage.HomeProduction) return false;
+                        var text = await ReadTextAsync(current, HomeCraftCatalog.DetailTitleRegion, ct);
+                        var ok = HomeCraftCatalog.NamesMatch(text, recipe);
+                        if (!ok && text != lastDetail)
+                        {
+                            lastDetail = text;
+                            context.Log($"详情标题未确认「{recipe}」，识别为「{(string.IsNullOrEmpty(text) ? "（空）" : text)}」");
+                        }
+                        return ok;
+                    },
+                    pages: [DailyPage.HomeProduction]);
+            }
+            catch (UiStepException ex) when (ex.Message.Contains("识别帧已过期", StringComparison.Ordinal) && attempt == 0)
+            {
+                context.Log("选择配方时识别帧已过期，重新取帧后再试一次");
+                last = ex;
+            }
+            catch (UiStepException ex)
+            {
+                skipped.Add(recipe + "选择未能确认");
+                context.Log($"选择配方「{recipe}」未能确认，跳过该配方：{ex.Message}");
+                return await navigator.WaitAsync("确认仍在制作界面", token, "close", DailyPage.HomeProduction);
+            }
+        }
+        skipped.Add(recipe + "选择未能确认");
+        context.Log($"选择配方「{recipe}」在重新取帧后仍失败，跳过该配方：{last?.Message}");
+        return await navigator.WaitAsync("确认仍在制作界面", token, "close", DailyPage.HomeProduction);
+    }
+
+    private async Task<ObservedUi> ClaimFinishedAsync(ObservedUi production, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 8 && Count(production, "done-") > 0; attempt++)
+        {
+            var key = production.Ui.Targets.Keys.First(k => k.StartsWith("done-", StringComparison.Ordinal));
+            var remaining = Count(production, "done-");
+            production = await navigator.TransitionAsync(production, key, "领取制作完成的产物", token, allowRetry: false,
+                accept: (current, _) => Task.FromResult(current.Ui.Page == DailyPage.HomeReward
+                    || current.Ui.Page == DailyPage.HomeLevelUp
+                    || current.Ui.Page == DailyPage.HomeProduction && Count(current, "done-") < remaining),
+                pages: [DailyPage.HomeProduction, DailyPage.HomeReward, DailyPage.HomeLevelUp]);
+            if (production.Ui.Page == DailyPage.HomeLevelUp)
+                production = await navigator.DismissHomeLevelUpAsync(production, token, DailyPage.HomeReward, DailyPage.HomeProduction);
+            if (production.Ui.Page == DailyPage.HomeReward)
+                production = await navigator.TransitionAsync(production, "home-reward-close", "关闭制作收获结果", token,
+                    pages: [DailyPage.HomeProduction, DailyPage.HomeLevelUp]);
+            if (production.Ui.Page == DailyPage.HomeLevelUp)
+                production = await navigator.DismissHomeLevelUpAsync(production, token, DailyPage.HomeProduction);
+        }
+        return production;
+    }
+
+    private async Task<(ObservedUi Page, bool Confirmed)> SelectCategoryAsync(ObservedUi production, HomeBuilding building,
+        CancellationToken token)
+    {
+        if (building.CategoryTab is null) return (production, true);
+        var tab = building.CategoryTab;
+        var selected = tab == "全部" ? "tab-all-selected" : "tab-goods-selected";
+        if (production.Ui.Has(selected))
+        {
+            context.Log($"已确认分类「{tab}」处于选中状态");
+            return (production, true);
+        }
+
+        var point = await FindLabelAsync(production, HomeCraftCatalog.TabRegion, tab, token);
+        if (point is not null)
+        {
+            (production, var confirmed) = await ClickCategoryAsync(production, tab, selected, point.Value,
+                "选择分类「" + tab + "」", token);
+            if (confirmed) return (production, true);
+        }
+        else
+            context.Log($"在分类栏未识别到「{tab}」");
+
+        if (tab == "商品")
+        {
+            context.Log("改为点击固定商品页签位置，再确认是否选中");
+            (production, var confirmed) = await ClickCategoryAsync(production, tab, selected, HomeCraftCatalog.GoodsTabPoint,
+                "选择分类「商品」（固定页签位置）", token);
+            if (confirmed) return (production, true);
+        }
+
+        context.Log($"未确认分类「{tab}」，不在列表中查找该分类配方");
+        return (production, false);
+    }
+
+    private async Task<(ObservedUi Page, bool Confirmed)> ClickCategoryAsync(ObservedUi production, string tab, string selected,
+        ClientPoint point, string step, CancellationToken token)
+    {
+        production = await navigator.WaitAsync("分类识别后取新鲜制作页", token, "close", DailyPage.HomeProduction);
+        var withTarget = WithTarget(production, "category-tab", point);
+        try
+        {
+            production = await navigator.TransitionAsync(withTarget, "category-tab", step, token, selected,
+                pages: [DailyPage.HomeProduction]);
+        }
+        catch (UiStepException error)
+        {
+            context.Log($"选择分类「{tab}」未能确认：{error.Message}");
+            production = await navigator.WaitAsync("确认制作界面分类", token, "close", DailyPage.HomeProduction);
+        }
+        if (production.Ui.Has(selected))
+        {
+            context.Log($"已确认分类「{tab}」处于选中状态");
+            return (production, true);
+        }
+        return (production, false);
+    }
+
+    private async Task<(ObservedUi Page, ClientPoint? Point)> FindRecipeAsync(ObservedUi production, HomeBuilding building,
+        string recipe, CancellationToken token)
+    {
+        var list = HomeCraftCatalog.ListRegion(building);
+        if (await FindLabelAsync(production, list, recipe, token) is { } visible) return (production, visible);
+        if (!building.Scrolls) return (production, null);
+        foreach (var down in new[] { true, false, true })
+        {
+            var stationary = 0;
+            for (var drag = 0; drag < 10; drag++)
+            {
+                var previous = production;
+                var from = new ClientPoint(850, down ? 800 : 380);
+                var to = new ClientPoint(850, down ? 380 : 800);
+                production = await navigator.DragRowAsync(production, from, to, down ? "向下查找配方" : "向上查找配方", token);
+                if (await FindLabelAsync(production, list, recipe, token) is { } found) return (production, found);
+                if (SameList(previous, production, list) && ++stationary >= 2) break;
+                if (!SameList(previous, production, list)) stationary = 0;
+            }
+        }
+        return (production, null);
+    }
+
+    private static bool SameList(ObservedUi left, ObservedUi right, PixelRegion region)
+    {
+        if (!left.Frame.SameClientSurface(right.Frame) || left.Frame.Width != 1920 || left.Frame.Height != 1080) return false;
+        var a = left.Frame.Pixels.Span;
+        var b = right.Frame.Pixels.Span;
+        var changed = 0;
+        var total = 0;
+        for (var y = region.Y; y < region.Y + region.Height; y += 6)
+        for (var x = region.X; x < region.X + region.Width; x += 6)
+        {
+            var i = y * left.Frame.Stride + x * 4;
+            if (Math.Abs(a[i] - b[i]) + Math.Abs(a[i + 1] - b[i + 1]) + Math.Abs(a[i + 2] - b[i + 2]) > 60) changed++;
+            total++;
+        }
+        return changed < total * .04;
+    }
+
+    private async Task<(ObservedUi Page, bool Started)> TryStartRecipeAsync(ObservedUi production, HomeBuilding building,
+        string recipe, List<string> skipped, CancellationToken token)
+    {
+        var limit = options.RecipeLimit(building, recipe);
+        var owned = await ReadOwnedCountAsync(production, token);
+        if (owned is int count && count >= limit)
+        {
+            skipped.Add($"{recipe}已达上限（持有 {count}/{limit}）");
+            context.Log($"跳过「{recipe}」：当前持有 {count}，已达上限 {limit}，不点开始生产");
+            return (production, false);
+        }
+        if (owned is null)
+            context.Log($"未能识别「{recipe}」的拥有数量，本轮不按上限跳过");
+
+        if (production.Ui.Has("max"))
+            production = await navigator.TransitionAsync(production, "max", "将数量设为 MAX", token, pages: [DailyPage.HomeProduction]);
+
+        var quantity = await ReadCraftQuantityAsync(production, token);
+        if (quantity is null)
+            context.Log($"未能识别「{recipe}」点击 MAX 后的可制作数量，本轮不按该数字做上限判断");
+        else
+            context.Log($"「{recipe}」点击 MAX 后可制作数量 {quantity}");
+
+        if (owned is int have && quantity is int make)
+        {
+            if (have + make > limit)
+                context.Log($"「{recipe}」持有 {have} + 本次可制作 {make} 将超过上限 {limit}，点一次开始生产后跳过该配方");
+            else
+                context.Log($"「{recipe}」持有 {have} + 本次可制作 {make}，上限 {limit}，本轮只点一次开始生产");
+        }
+
+        if (!production.Ui.Has("start"))
+        {
+            skipped.Add(recipe + "无法开始生产");
+            return (production, false);
+        }
+        var idle = Count(production, "idle-");
+        try
+        {
+            production = await navigator.TransitionAsync(production, "start", "开始生产「" + recipe + "」", token, allowRetry: false,
+                accept: (current, _) => Task.FromResult(current.Ui.Page == DailyPage.HomeProduction && Count(current, "idle-") == idle - 1),
+                pages: [DailyPage.HomeProduction]);
+            return (production, true);
+        }
+        catch (UiStepException)
+        {
+            skipped.Add(recipe + "材料不足或开始后队列未增加");
+            production = await navigator.WaitAsync("确认仍在制作界面", token, "close", DailyPage.HomeProduction);
+            return (production, false);
+        }
+    }
+
+    private async Task<int?> ReadOwnedCountAsync(ObservedUi page, CancellationToken token)
+        => await ReadNumberAsync(page, HomeCraftCatalog.OwnedCountRegion, HomeCraftCatalog.ParseOwnedCount, token);
+
+    private async Task<int?> ReadCraftQuantityAsync(ObservedUi page, CancellationToken token)
+    {
+        var region = page.Ui.Targets.TryGetValue("max", out var maxPoint)
+            ? HomeCraftCatalog.CraftQtyRegionAtMax(maxPoint)
+            : HomeCraftCatalog.CraftQtyRegion;
+        return await ReadNumberAsync(page, region, HomeCraftCatalog.ParseCraftQuantity, token);
+    }
+
+    private async Task<int?> ReadNumberAsync(ObservedUi page, PixelRegion region, Func<string, int?> parse, CancellationToken token)
+    {
+        foreach (var scale in new[] { 2, 3 })
+        {
+            var blocks = await ocr.ReadAsync(page.Frame, token, region, scale);
+            var text = string.Concat(blocks.OrderBy(b => b.Y).ThenBy(b => b.X).Select(b => b.Text));
+            if (parse(text) is int value) return value;
+        }
+        return null;
+    }
+
+    private async Task<bool> TitleMatchesAsync(ObservedUi page, string expected, CancellationToken token)
+        => HomeCraftCatalog.NamesMatch(await ReadTextAsync(page, HomeCraftCatalog.TitleRegion, token), expected);
+
+    private async Task<string> ReadTextAsync(ObservedUi page, PixelRegion region, CancellationToken token)
+    {
+        var blocks = await ocr.ReadAsync(page.Frame, token, region, 2);
+        if (blocks.Count == 0) blocks = await ocr.ReadAsync(page.Frame, token, region, 2, OcrPreprocessing.WhiteText);
+        return string.Concat(blocks.OrderBy(b => b.Y).ThenBy(b => b.X).Select(b => b.Text));
+    }
+
+    private async Task<ClientPoint?> FindLabelAsync(ObservedUi page, PixelRegion region, string expected, CancellationToken token)
+    {
+        var blocks = await ocr.ReadAsync(page.Frame, token, region, 2);
+        if (blocks.Count == 0) blocks = await ocr.ReadAsync(page.Frame, token, region, 2, OcrPreprocessing.WhiteText);
+        return Locate(blocks, expected);
+    }
+
+    private static ClientPoint? Locate(IReadOnlyList<TextRegion> blocks, string expected)
+    {
+        var items = blocks.Where(b => b.Text.Length > 0).OrderBy(b => b.Y).ThenBy(b => b.X).ToArray();
+        ClientPoint? best = null;
+        var bestLength = 0;
+        void Consider(string text, double left, double top, double right, double bottom)
+        {
+            if (!HomeCraftCatalog.NamesMatch(text, expected)) return;
+            var length = HomeCraftCatalog.Compact(text).Length;
+            if (length <= bestLength) return;
+            bestLength = length;
+            best = new((int)Math.Round((left + right) / 2), (int)Math.Round((top + bottom) / 2));
+        }
+        foreach (var block in items)
+            Consider(block.Text, block.X, block.Y, block.X + block.Width, block.Y + block.Height);
+        for (var i = 0; i < items.Length; i++)
+        {
+            var merged = HomeCraftCatalog.Compact(items[i].Text);
+            var minX = items[i].X;
+            var minY = items[i].Y;
+            var maxX = items[i].X + items[i].Width;
+            var maxY = items[i].Y + items[i].Height;
+            for (var j = i + 1; j < items.Length; j++)
+            {
+                if (items[j].Y - maxY > 36 || items[j].X - maxX > 48 && items[j].X + items[j].Width < minX - 8) break;
+                if (Math.Abs(items[j].X - minX) > 80 && items[j].Y > maxY + 8) continue;
+                merged += HomeCraftCatalog.Compact(items[j].Text);
+                minX = Math.Min(minX, items[j].X);
+                minY = Math.Min(minY, items[j].Y);
+                maxX = Math.Max(maxX, items[j].X + items[j].Width);
+                maxY = Math.Max(maxY, items[j].Y + items[j].Height);
+                Consider(merged, minX, minY, maxX, maxY);
+            }
+        }
+        return best;
+    }
+
+    private static ObservedUi WithTarget(ObservedUi page, string key, ClientPoint point)
+    {
+        var targets = new Dictionary<string, ClientPoint>(page.Ui.Targets) { [key] = point };
+        return page with { Ui = page.Ui with { Targets = targets, EvidenceKey = page.Ui.EvidenceKey, Diagnostic = page.Ui.Diagnostic } };
+    }
+}

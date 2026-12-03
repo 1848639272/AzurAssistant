@@ -5,7 +5,8 @@ namespace AzurAssistant.Game.Ui;
 
 public enum DailyPage { Unknown, World, Menu, Mail, MailReward, HomeCenter, Buildings, Ranch, HomeReward, MailEmpty, DiningTable, HomeLevelUp,
     ActivityDay, ActivityWeek, PassTasks, PassRewards, PassLevelUp, PassReward, PassSpecialReward,
-    Shop, ShopFeatured, ShopLimited, ShopGiftDetail, ShopReward, Hatchery, HatchConfirmation, HatchedPet, HatchCardDepleted }
+    Shop, ShopFeatured, ShopLimited, ShopGiftDetail, ShopReward, Hatchery, HatchConfirmation, HatchedPet, HatchCardDepleted,
+    FarmHut, SeedWarehouse, HomeProduction }
 
 public record DailyUiObservation(DailyPage Page, IReadOnlyDictionary<string, ClientPoint> Targets)
 {
@@ -133,6 +134,7 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
         if (homeTitle && (dining || buildings || ranch))
         {
             MatchHomeClose("home-close");
+            Match("home-farm");
             if (ranch || dining && buildings)
             {
                 // The ranch occupies the fourth bottom shortcut in this hub layout.

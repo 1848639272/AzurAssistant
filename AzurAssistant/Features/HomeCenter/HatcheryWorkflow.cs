@@ -4,7 +4,7 @@ using AzurAssistant.Game.Ui;
 namespace AzurAssistant.Features.HomeCenter;
 
 internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool incubate,
-    Func<ObservedUi, Task<ObservedUi>>? collectObscuringOutput = null)
+    Func<ObservedUi, Task<ObservedUi>>? collectObscuringOutput = null, TaskContext? context = null)
 {
     public int Piles { get; private set; }
     public int Collected { get; private set; }
@@ -15,6 +15,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     public async Task<ObservedUi> RunAsync(ObservedUi buildings, CancellationToken token)
     {
         if (!collect && !incubate) return buildings;
+        Sub(collect ? "孵化收取" : "孵化开始");
         var inspected = new HashSet<int>();
         var processedPiles = new HashSet<int>();
         var seenNumbers = new HashSet<int>();
@@ -118,38 +119,60 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
 
     private async Task<ObservedUi> ProcessPileAsync(ObservedUi pile, CancellationToken token)
     {
-        while (collect)
-        {
-            var ready = Count(pile, "slot-ready-");
-            if (ready == 0) break;
-            if (!pile.Ui.Has("finish"))
-            {
-                var target = First(pile, "ready-egg-") ?? pile.Ui.Targets.Keys.First(k => k.StartsWith("slot-ready-"));
-                pile = await navigator.TransitionAsync(pile, target, "选择孵化完成的奇波蛋", token,
-                    accept: (current, _) => Task.FromResult(current.Ui.Page == DailyPage.HatchedPet || current.Ui.Has("finish")),
-                    allowRetry: false, pages: [DailyPage.Hatchery, DailyPage.HatchedPet]);
-            }
-            if (pile.Ui.Page == DailyPage.Hatchery)
-                pile = await navigator.TransitionAsync(pile, "finish", "收取孵化完成的奇波", token, "pet-close",
-                    allowRetry: false, pages: [DailyPage.HatchedPet]);
-            pile = await navigator.TransitionAsync(pile, "pet-close", "关闭奇波展示并确认收取", token,
-                accept: (current, _) => Task.FromResult(SlotsKnown(current) && Count(current,"slot-ready-") == ready - 1),
-                pages: [DailyPage.Hatchery]);
-            Collected++;
-        }
+        pile = await CollectCompletedAsync(pile, token);
+        var skipped = new HashSet<int>();
+        Sub("孵化开始");
         while (CanIncubate)
         {
+            if (collect && HasCompleted(pile))
+            {
+                pile = await CollectCompletedAsync(pile, token);
+                continue;
+            }
             var idle = Count(pile, "slot-idle-");
             if (idle == 0) break;
-            var egg = First(pile, "egg-");
+            var egg = NextEgg(pile, skipped);
             if (egg is null)
             {
-                if (pile.Ui.Has("egg-list-end")) break;
-                throw new UiStepException("有空闲孵化位，未能确认靠前的可用蛋或蛋列表末尾");
+                if (pile.Ui.Has("egg-list-unreadable") || !RecognizedEggList(pile))
+                    throw new UiStepException("有空闲位，未能确认靠前的可用蛋或蛋列表末尾");
+                break;
+            }
+            var index = EggIndex(egg);
+            if (pile.Ui.Has("cancel-egg") && SelectedIndex(pile) == index)
+            {
+                skipped.Add(index);
+                continue;
             }
             var start = "start-" + egg;
+            var alreadyStartable = pile.Ui.Has(start) || pile.Ui.Has("start") && SelectedIndex(pile) == index;
+            if (!alreadyStartable)
+            {
+                try
+                {
+                    pile = await navigator.TransitionAsync(pile, egg, "选择靠前的可用奇波蛋", token, allowRetry: false,
+                        accept: (current, _) => Task.FromResult(current.Ui.Has("start") || current.Ui.Has("cancel-egg")),
+                        pages: [DailyPage.Hatchery]);
+                }
+                catch (UiStepException)
+                {
+                    skipped.Add(index);
+                    pile = await navigator.WaitAsync("选择后未出现开始或取消，跳过这颗蛋并确认页面", token, "close", DailyPage.Hatchery);
+                    continue;
+                }
+                if (collect && HasCompleted(pile)) continue;
+                if (pile.Ui.Has("cancel-egg") && !pile.Ui.Has("start"))
+                {
+                    skipped.Add(index);
+                    continue;
+                }
+            }
+            if (!pile.Ui.Has(start)) start = "start";
             if (!pile.Ui.Has(start))
-                pile = await navigator.TransitionAsync(pile, egg, "选择靠前的可用奇波蛋", token, start, pages: [DailyPage.Hatchery]);
+            {
+                skipped.Add(index);
+                continue;
+            }
             var occupied = Count(pile, "slot-occupied-");
             bool Confirmed(ObservedUi current) => current.Ui.Page == DailyPage.Hatchery && SlotsKnown(current)
                 && Count(current, "slot-idle-") == idle - 1 && Count(current, "slot-occupied-") == occupied + 1;
@@ -166,13 +189,56 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                 return await navigator.TransitionAsync(pile, "confirm-card-cancel", "默认星结卡不足，请自行补充或切换默认星结卡。", token,
                     "close", pages: [DailyPage.Hatchery]);
             }
+            skipped.Add(index);
             Started++;
         }
         return pile;
     }
 
-    private static string? First(ObservedUi pile, string prefix) => pile.Ui.Targets.Keys.FirstOrDefault(k =>
-        k.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(k.AsSpan(prefix.Length), out _));
+    private void Sub(string name) => context?.SetSubLog(name);
+
+    private async Task<ObservedUi> CollectCompletedAsync(ObservedUi pile, CancellationToken token)
+    {
+        if (collect) Sub("孵化收取");
+        while (collect)
+        {
+            var readySlots = Count(pile, "slot-ready-");
+            var readyEggs = Count(pile, "ready-egg-");
+            if (readySlots == 0 && readyEggs == 0) break;
+            if (!pile.Ui.Has("finish"))
+            {
+                var target = First(pile, "ready-egg-") ?? First(pile, "slot-ready-");
+                if (target is null) throw new UiStepException("有已完成的孵化，未能确认绿勾蛋或完成槽位");
+                pile = await navigator.TransitionAsync(pile, target, "选择孵化完成的奇波蛋", token,
+                    accept: (current, _) => Task.FromResult(current.Ui.Page == DailyPage.HatchedPet || current.Ui.Has("finish")),
+                    allowRetry: false, pages: [DailyPage.Hatchery, DailyPage.HatchedPet]);
+            }
+            if (pile.Ui.Page == DailyPage.Hatchery)
+                pile = await navigator.TransitionAsync(pile, "finish", "收取孵化完成的奇波", token, "pet-close",
+                    allowRetry: false, pages: [DailyPage.HatchedPet]);
+            pile = await navigator.TransitionAsync(pile, "pet-close", "关闭奇波展示并确认收取", token,
+                accept: (current, _) => Task.FromResult(SlotsKnown(current) && (readySlots > 0
+                    ? Count(current, "slot-ready-") == readySlots - 1
+                    : Count(current, "ready-egg-") == readyEggs - 1)),
+                pages: [DailyPage.Hatchery]);
+            Collected++;
+        }
+        return pile;
+    }
+
+    private static bool HasCompleted(ObservedUi pile) => Count(pile, "slot-ready-") > 0 || First(pile, "ready-egg-") is not null;
+    private static bool RecognizedEggList(ObservedUi pile) =>
+        pile.Ui.Has("egg-list-end") || First(pile, "egg-") is not null || First(pile, "ready-egg-") is not null
+        || First(pile, "running-egg-") is not null || First(pile, "queued-egg-") is not null;
+    private static string? NextEgg(ObservedUi pile, HashSet<int> skipped) =>
+        Numbered(pile, "egg-").Where(item => !skipped.Contains(item.Index)).Select(item => item.Key).FirstOrDefault();
+    private static int? SelectedIndex(ObservedUi pile) => Numbered(pile, "selected-egg-").Select(item => (int?)item.Index).FirstOrDefault();
+    private static int EggIndex(string key) => int.Parse(key.AsSpan("egg-".Length));
+    private static string? First(ObservedUi pile, string prefix) => Numbered(pile, prefix).Select(item => item.Key).FirstOrDefault();
+    private static IEnumerable<(int Index, string Key)> Numbered(ObservedUi pile, string prefix) =>
+        pile.Ui.Targets.Keys.Where(key => key.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(key.AsSpan(prefix.Length), out _))
+            .Select(key => (Index: int.Parse(key.AsSpan(prefix.Length)), Key: key))
+            .OrderBy(item => item.Index);
     private static int Count(ObservedUi page, string prefix) => page.Ui.Targets.Keys.Count(k => k.StartsWith(prefix, StringComparison.Ordinal));
     private static bool SlotsKnown(ObservedUi page)
     {

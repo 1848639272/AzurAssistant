@@ -1,0 +1,148 @@
+using System.Text.RegularExpressions;
+using AzurAssistant.Contracts;
+using AzurAssistant.Vision;
+
+namespace AzurAssistant.Features.HomeCenter;
+
+public sealed record HomeProductionOptions(bool AddSeeds, bool CraftMaterials, bool CraftFood, bool CraftGoods,
+    IReadOnlySet<string> DisabledRecipes, IReadOnlySet<string>? DisabledBuildings = null,
+    IReadOnlyDictionary<string, int>? RecipeLimits = null)
+{
+    public const int DefaultRecipeLimit = 1000;
+    public bool AnyCraft => HomeCraftCatalog.Buildings.Any(BuildingEnabled);
+    public bool Any => AddSeeds || AnyCraft;
+    internal bool BuildingEnabled(HomeBuilding building)
+        => HomeCraftCatalog.KindEnabled(building.Kind, this)
+            && (DisabledBuildings is null || !DisabledBuildings.Contains(building.Name));
+    internal bool RecipeEnabled(HomeBuilding building, string recipe) => !DisabledRecipes.Contains(building.RecipeKey(recipe));
+    internal int RecipeLimit(HomeBuilding building, string recipe)
+        => RecipeLimits is not null && RecipeLimits.TryGetValue(building.RecipeKey(recipe), out var limit)
+            ? limit : DefaultRecipeLimit;
+}
+
+
+internal enum HomeCraftKind { Materials, Food, Goods }
+
+internal sealed record HomeBuilding(int Number, string Name, HomeCraftKind Kind, string? CategoryTab, bool Scrolls,
+    IReadOnlyList<string> Recipes)
+{
+    public string RecipeKey(string recipe) => Name + "/" + recipe;
+}
+
+internal static class HomeCraftCatalog
+{
+    public static IReadOnlyList<HomeBuilding> Buildings { get; } =
+    [
+        new(3, "烹饪锅", HomeCraftKind.Food, "全部", true, ["小份波波饼"]),
+        new(11, "磨坊", HomeCraftKind.Materials, null, false, ["盐", "金麦面粉", "新月薯泥", "玉米粉", "狼椒粉", "红茄酱", "派派粉"]),
+        new(14, "工作室", HomeCraftKind.Goods, "商品", false,
+            ["拼色皮革风景画", "古力炉", "公正之仪摆件", "木关节岩蹄玩具", "旋转小马音乐盒", "铁艺花园雕塑", "彩窗装饰"]),
+        new(16, "制革铺", HomeCraftKind.Materials, null, false, ["粗糙皮革", "精鞣皮革"]),
+        new(17, "熔炼铺", HomeCraftKind.Materials, null, false, ["木炭", "风铜锭", "尘石砖", "青铜锭", "镜铁锭", "坚岩砖", "空铁锭"]),
+        new(18, "纺织铺", HomeCraftKind.Materials, null, false, ["月麻布", "云棉布"]),
+        new(19, "料理铺", HomeCraftKind.Food, "全部", true, ["暖洋洋炖菜", "金麦腿扒千层"])
+    ];
+
+    public static PixelRegion TitleRegion { get; } = new(55, 155, 240, 90);
+    // Recipe name only, measured on the user-marked 1920×1080-space detail and 部分流程 shots.
+    // Names sit at y=212-236, x=1223-(up to 1424 for 6-character names). 「添加心愿清单」 starts
+    // at x≈1497. The previous box (1285,155,360,100) cut the first character and included that
+    // label; (1210,192,250,62) covered the name and missed the wish list but clipped into
+    // 「拥有数量」 and was tight for 7-character names.
+    public static PixelRegion DetailTitleRegion { get; } = new(1210, 204, 270, 44);
+    // 「拥有数量：」 plus the digits, under the name (y=252-268) and above 售价 (y=280).
+    // The previous box (1280,238,230,40) started mid-label and cut off 「拥」.
+    public static PixelRegion OwnedCountRegion { get; } = new(1218, 246, 270, 30);
+    // Quantity field between MIN and MAX (user-marked input box, not the annotation stroke).
+    // Material buildings: inner field (1352,814,238,36); food buildings sit 18 px higher.
+    // Prefer CraftQtyRegionAtMax when the MAX button has been located.
+    public static PixelRegion CraftQtyRegion { get; } = new(1352, 792, 238, 58);
+    public static PixelRegion TabRegion { get; } = new(500, 145, 700, 120);
+    // Center of home-craft tab-goods-selected SourceCrop (886,208,48,24) on the 1920×1080 layout.
+    public static ClientPoint GoodsTabPoint { get; } = new(910, 220);
+    public static PixelRegion FoodListRegion { get; } = new(430, 275, 800, 700);
+    public static PixelRegion MaterialListRegion { get; } = new(430, 230, 800, 740);
+    public const int QueueSlots = 4;
+    // Tightened to the queue label band (制作完成 / 空闲中). Do not use this alone to classify the page:
+    // the hatchery left rail sits in a similar place.
+    public static PixelRegion QueueSlot(int index) => new(280, 560 + index * 100, 130, 55);
+    public static PixelRegion ListRegion(HomeBuilding building)
+        => building.Kind == HomeCraftKind.Materials ? MaterialListRegion : FoodListRegion;
+
+    public static IReadOnlyList<string> AllRecipeKeys { get; } =
+        Buildings.SelectMany(b => b.Recipes.Select(b.RecipeKey)).ToArray();
+
+    public static bool KindEnabled(HomeCraftKind kind, HomeProductionOptions options) => kind switch
+    {
+        HomeCraftKind.Materials => options.CraftMaterials,
+        HomeCraftKind.Food => options.CraftFood,
+        HomeCraftKind.Goods => options.CraftGoods,
+        _ => false
+    };
+
+    public static string Compact(string text)
+        => string.Concat(text.Where(c => !char.IsWhiteSpace(c) && c is not '·' and not '・' and not '！' and not '!'));
+
+    // PpOCR commonly reads 革 as 茶 in this typeface. The facility has no 制茶铺; catalog name stays 制革铺.
+    private static readonly Dictionary<string, string> NameAliases = new(StringComparer.Ordinal)
+    {
+        ["制茶铺"] = "制革铺",
+        ["制荼铺"] = "制革铺",
+        ["制茶辅"] = "制革铺",
+        ["制革辅"] = "制革铺"
+    };
+
+    public static string CanonicalName(string text)
+    {
+        var compact = Compact(text);
+        foreach (var (wrong, right) in NameAliases)
+            compact = compact.Replace(wrong, right, StringComparison.Ordinal);
+        return compact;
+    }
+
+    public static bool NamesMatch(string observed, string expected)
+    {
+        var a = CanonicalName(observed);
+        var b = CanonicalName(expected);
+        if (a.Length == 0 || b.Length == 0) return false;
+        if (a == b || a.Contains(b, StringComparison.Ordinal) || a.EndsWith(b, StringComparison.Ordinal))
+            return true;
+        // Observed is only a fragment of the expected name. Require a distinctive fragment
+        // so a shared suffix such as 「革」 or 「皮革」 cannot match both tannery recipes.
+        return b.Contains(a, StringComparison.Ordinal) && a.Length >= Math.Min(b.Length, 3);
+    }
+
+    public static int? ParseOwnedCount(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var compact = Compact(text);
+        if (compact.Contains("售价", StringComparison.Ordinal)) return null;
+        var match = Regex.Match(compact, @"拥有数量[:：]?(\d{1,8})");
+        if (match.Success && int.TryParse(match.Groups[1].Value, out var labeled)) return labeled;
+        match = Regex.Match(compact, @"^(\d{1,8})$");
+        return match.Success && int.TryParse(match.Groups[1].Value, out var bare) ? bare : null;
+    }
+
+    public static int? ParseCraftQuantity(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var compact = Compact(text).Replace(",", "", StringComparison.Ordinal).Replace("，", "", StringComparison.Ordinal);
+        var exact = Regex.Match(compact, @"^(\d{1,8})$");
+        if (exact.Success && int.TryParse(exact.Groups[1].Value, out var bare)) return bare;
+        var matches = Regex.Matches(compact, @"\d{1,8}");
+        return matches.Count == 1 && int.TryParse(matches[0].Value, out var only) ? only : null;
+    }
+
+    public static PixelRegion CraftQtyRegionAtMax(ClientPoint maxCenter)
+    {
+        var x = maxCenter.X - 318;
+        var y = maxCenter.Y - 20;
+        const int width = 238;
+        const int height = 46;
+        if (x < 0) x = 0;
+        if (y < 0) y = 0;
+        if (x + width > 1920) x = 1920 - width;
+        if (y + height > 1080) y = 1080 - height;
+        return new(x, y, width, height);
+    }
+}

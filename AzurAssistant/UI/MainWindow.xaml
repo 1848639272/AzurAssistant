@@ -85,11 +85,47 @@
    <Setter Property="ContentTemplate"><Setter.Value><DataTemplate><TextBlock Text="{Binding}" Foreground="{DynamicResource AccentForeground}" /></DataTemplate></Setter.Value></Setter>
    <Setter Property="Background" Value="{DynamicResource Accent}" /><Setter Property="BorderBrush" Value="{DynamicResource Accent}" /><Setter Property="Foreground" Value="{DynamicResource AccentForeground}" /><Setter Property="Padding" Value="16,9" />
   </Style>
+  <DataTemplate x:Key="HomeBuildingRecipesTemplate">
+   <StackPanel Margin="0,0,0,10">
+    <CheckBox Content="{Binding Name}" IsChecked="{Binding Enabled}" Style="{StaticResource FeatureOption}" FontWeight="SemiBold" />
+    <ItemsControl ItemsSource="{Binding Recipes}" Visibility="{Binding Enabled, Converter={StaticResource BoolVisibility}}" Margin="22,6,0,0">
+     <ItemsControl.ItemTemplate>
+      <DataTemplate>
+       <DockPanel LastChildFill="False" Margin="0,0,0,6">
+        <CheckBox DockPanel.Dock="Left" Content="{Binding Name}" IsChecked="{Binding Enabled}" Style="{StaticResource FeatureOption}" VerticalAlignment="Center" Margin="0,0,10,0" />
+        <TextBlock DockPanel.Dock="Left" Text="上限" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0,0,6,0" />
+        <TextBox DockPanel.Dock="Left" Text="{Binding LimitText, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBox}"
+                 Width="76" MaxLength="5" VerticalAlignment="Center"
+                 AutomationProperties.Name="{Binding LimitAutomationName}" ToolTip="可输入 0 至 99999，默认 1000；0 表示本轮不制作该配方。空值、小数或越界在失焦后回退为上次已保存的值" />
+       </DockPanel>
+      </DataTemplate>
+     </ItemsControl.ItemTemplate>
+    </ItemsControl>
+   </StackPanel>
+  </DataTemplate>
   <DataTemplate x:Key="HomeCenterSettingsTemplate">
    <StackPanel Margin="0,14,0,2">
-    <CheckBox Content="奇波餐桌只使用波波饼" IsChecked="{Binding HomeCakesOnly}" Style="{StaticResource FeatureOption}" />
-    <CheckBox Content="孵化桩收取" IsChecked="{Binding HomeCollectHatched}" Margin="0,8,0,0" Style="{StaticResource FeatureOption}" />
-    <CheckBox Content="孵化桩孵化（优先靠前的蛋）" IsChecked="{Binding HomeStartHatching}" Margin="0,8,0,0" Style="{StaticResource FeatureOption}" />
+    <CheckBox Content="奇波餐桌" IsChecked="{Binding HomeDining}" Style="{StaticResource FeatureOption}" />
+    <StackPanel Visibility="{Binding HomeDining, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
+     <CheckBox Content="只使用波波饼" IsChecked="{Binding HomeCakesOnly}" Style="{StaticResource FeatureOption}" />
+    </StackPanel>
+    <CheckBox Content="孵化桩" IsChecked="{Binding HomeHatchery}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
+    <StackPanel Visibility="{Binding HomeHatchery, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
+     <CheckBox Content="收取" IsChecked="{Binding HomeCollectHatched}" Style="{StaticResource FeatureOption}" />
+     <CheckBox Content="孵化（优先靠前的蛋）" IsChecked="{Binding HomeStartHatching}" Margin="0,8,0,0" Style="{StaticResource FeatureOption}" />
+    </StackPanel>
+    <CheckBox Content="制作材料" IsChecked="{Binding HomeCraftMaterials}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
+    <ItemsControl ItemsSource="{Binding HomeMaterialBuildings}" ItemTemplate="{StaticResource HomeBuildingRecipesTemplate}"
+                  Visibility="{Binding HomeCraftMaterials, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0" />
+    <CheckBox Content="制作食物" IsChecked="{Binding HomeCraftFood}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
+    <ItemsControl ItemsSource="{Binding HomeFoodBuildings}" ItemTemplate="{StaticResource HomeBuildingRecipesTemplate}"
+                  Visibility="{Binding HomeCraftFood, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0" />
+    <CheckBox Content="制作商品" IsChecked="{Binding HomeCraftGoods}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
+    <ItemsControl ItemsSource="{Binding HomeGoodsBuildings}" ItemTemplate="{StaticResource HomeBuildingRecipesTemplate}"
+                  Visibility="{Binding HomeCraftGoods, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0" />
+    <CheckBox Content="添加种子" IsChecked="{Binding HomeAddSeeds}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
+    <TextBlock Text="配方上限可输入 0 至 99999，默认 1000。持有量达到或超过上限时跳过该配方；上限为 0 时本轮不制作。空值、小数或越界不会保存，失焦后回退为上次已保存的值。关闭上级开关只隐藏下级，已保存的开关和上限仍保留。"
+               Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,12,0,0" />
    </StackPanel>
   </DataTemplate>
   <DataTemplate x:Key="DailyCommissionSettingsTemplate">

@@ -54,7 +54,7 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
 
     private void ReadEggs(FrameSnapshot frame, Dictionary<string,ClientPoint> targets)
     {
-        var candidates = new List<(int Index, ClientPoint Point, bool Selected)>();
+        var selected = new List<(int Index, ClientPoint Point, bool Candidate)>();
         for (var index = 0; index < 25; index++)
         {
             var x = 585 + index % 5 * 127;
@@ -64,20 +64,26 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
             {
                 if (EmptyCell(frame, x, y)) { targets["egg-list-end"] = new(x, y); break; }
                 // An unreadable earlier card cannot be skipped in favour of spending on a later one.
+                targets["egg-list-unreadable"] = new(x, y);
                 break;
             }
-            if (templates.Match(frame, "egg-ready", cell) is not null)
-            { targets[$"ready-egg-{index}"] = new(x, y); continue; }
-            if (templates.Match(frame, "egg-running", cell) is not null || templates.Match(frame, "egg-queued", cell) is not null) continue;
-            var point = new ClientPoint(x,y);
-            candidates.Add((index, point, SelectedRim(frame, x, y)));
+            var ready = templates.Match(frame, "egg-ready", cell) is not null;
+            var running = templates.Match(frame, "egg-running", cell) is not null;
+            var queued = templates.Match(frame, "egg-queued", cell) is not null;
+            var point = new ClientPoint(x, y);
+            if (ready) targets[$"ready-egg-{index}"] = point;
+            else if (running) targets[$"running-egg-{index}"] = point;
+            else if (queued) targets[$"queued-egg-{index}"] = point;
+            var candidate = !ready && !running && !queued;
+            if (candidate) targets[$"egg-{index}"] = point;
+            if (SelectedRim(frame, x, y)) selected.Add((index, point, candidate));
         }
-        if (candidates.Count == 0) return;
-        var first = candidates[0];
-        targets[$"egg-{first.Index}"] = first.Point;
-        if (first.Selected && candidates.Count(c => c.Selected) == 1 && !targets.ContainsKey("cancel-egg")
+        if (selected.Count != 1) return;
+        var current = selected[0];
+        targets[$"selected-egg-{current.Index}"] = current.Point;
+        if (current.Candidate && !targets.ContainsKey("cancel-egg")
             && !targets.ContainsKey("finish") && targets.TryGetValue("start", out var start))
-            targets[$"start-egg-{first.Index}"] = start;
+            targets[$"start-egg-{current.Index}"] = start;
     }
 
     private static bool EmptyCell(FrameSnapshot frame, int x, int y)

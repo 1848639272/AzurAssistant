@@ -19,12 +19,18 @@ internal sealed class ForegroundLostException() : InputUnavailableException("游
 public class InputUnavailableException(string message) : InvalidOperationException(message);
 /// <summary>Resuming invalidated an observation before any input was sent; callers must observe again.</summary>
 public sealed class ObservationInvalidatedException() : InputUnavailableException("窗口状态变化，原画面已失效，请重新观察。");
+public sealed class TaskLogBranch
+{
+    public string? Sub { get; set; }
+}
+
 public sealed record TaskContext(IFrameFeed Frames, IGameInput Input, Action<string> Log,
     ITaskFailureReporter? Failures = null, TaskExecution? ExecutionControl = null)
 {
     public TaskExecution Execution => ExecutionControl ?? TaskExecution.Uncontrolled;
     public string? TaskPath { get; private init; }
     private Action<string>? LogSink { get; init; }
+    private TaskLogBranch? Branch { get; init; }
 
     /// <summary>Names a child operation while sharing the same capture, input owner, execution and failure session.</summary>
     public TaskContext ForTask(string name)
@@ -32,7 +38,24 @@ public sealed record TaskContext(IFrameFeed Frames, IGameInput Input, Action<str
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         var path = TaskPath is null ? name : $"{TaskPath}-{name}";
         var sink = LogSink ?? Log;
-        return this with { TaskPath = path, LogSink = sink, Log = message => sink($"[{name}] {message}") };
+        var branch = Branch ?? new TaskLogBranch();
+        return this with
+        {
+            TaskPath = path,
+            LogSink = sink,
+            Branch = branch,
+            Log = message =>
+            {
+                var label = string.IsNullOrEmpty(branch.Sub) ? name : $"{name}/{branch.Sub}";
+                sink($"[{label}] {message}");
+            }
+        };
+    }
+
+    /// <summary>Sets the sub-step label under the current task name, e.g. 餐桌 under 家园中枢.</summary>
+    public void SetSubLog(string? sub)
+    {
+        if (Branch is { } branch) branch.Sub = string.IsNullOrWhiteSpace(sub) ? null : sub;
     }
 }
 
