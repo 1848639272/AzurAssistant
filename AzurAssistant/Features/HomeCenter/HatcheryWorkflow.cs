@@ -15,6 +15,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     private bool _cardDepleted;
     private bool _collectBlockedByCottage;
     private bool _rescuingCollect;
+    private bool _refreshBeforeNextListDrag;
     private bool CanIncubate => incubate && !_cardDepleted;
 
     public async Task<ObservedUi> RunAsync(ObservedUi buildings, CancellationToken token)
@@ -73,6 +74,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                         pile = rescued;
                     }
                     buildings = await ClosePileAsync(pile, target, token);
+                    _refreshBeforeNextListDrag = true;
                     processedPiles.Add(target);
                     inspected.Add(target);
                     Piles++;
@@ -91,7 +93,10 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                 if (++drags > 60) throw new UiStepException("生产建筑列表在限定次数内未到达边界");
                 var dragStart = new ClientPoint(stationary == 0 ? 1120 : 790, down ? 785 : 445);
                 var dragEnd = dragStart with { Y = dragStart.Y + (down ? -distance : distance) };
-                buildings = await navigator.DragRowAsync(buildings, dragStart, dragEnd, down ? "向下查找孵化桩" : "向上查找孵化桩", token);
+                var dragStep = down ? "向下查找孵化桩" : "向上查找孵化桩";
+                buildings = _refreshBeforeNextListDrag
+                    ? await DragListAfterClosedPileAsync(buildings, dragStart, dragEnd, dragStep, token)
+                    : await navigator.DragRowAsync(buildings, dragStart, dragEnd, dragStep, token);
                 if (!buildings.Ui.Has("shelf"))
                     buildings = await navigator.WaitAsync("确认翻页后的生产建筑编号", token, "shelf", DailyPage.Buildings);
                 var after = NumberedTargets(buildings, "building-no:");
@@ -104,6 +109,48 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
             throw new UiStepException(buildings.Ui.Has("building-unbound")
                 ? "复查后仍有可见建筑无法确认编号" : "复查后仍未确认生产建筑列表末尾");
         throw new UiStepException("复查后仍未确认生产建筑：" + string.Join("、", missing.Select(n => $"NO.{n}")));
+    }
+
+    private async Task<ObservedUi> DragListAfterClosedPileAsync(ObservedUi buildings, ClientPoint from, ClientPoint to,
+        string step, CancellationToken token)
+    {
+        _refreshBeforeNextListDrag = false;
+        buildings = await RefreshObservationBeforeListDragAsync(step, token);
+        try
+        {
+            return await navigator.DragRowAsync(buildings, from, to, step, token);
+        }
+        catch (Exception error) when (error is InterruptedDragException or InputUnavailableException
+            && IsAgeOnlyObservationFailure(error))
+        {
+            context?.Log($"{step}：仅帧龄超限，取新鲜观察后再拖一次");
+            buildings = await RefreshObservationBeforeListDragAsync(step, token);
+            return await navigator.DragRowAsync(buildings, from, to, step, token);
+        }
+    }
+
+    private async Task<ObservedUi> RefreshObservationBeforeListDragAsync(string step, CancellationToken token)
+    {
+        try
+        {
+            var fresh = await navigator.ObserveFreshAsync($"{step}前取新鲜观察", token);
+            if (fresh.Ui.Page == DailyPage.Buildings) return fresh;
+        }
+        catch (UiStepException refreshError)
+        {
+            context?.Log($"{step}前取新鲜观察未完成：{refreshError.Message}；改用确认建筑列表后再拖");
+        }
+        return await navigator.WaitAsync($"{step}前确认生产建筑列表已显示", token, "shelf", DailyPage.Buildings);
+    }
+
+    private static bool IsAgeOnlyObservationFailure(Exception error)
+    {
+        var text = error.Message ?? "";
+        if (error.InnerException is { Message: { Length: > 0 } inner }
+            && !text.Contains(inner, StringComparison.Ordinal))
+            text += "；" + inner;
+        return text.Contains("观察帧年龄不在 0–1 秒", StringComparison.Ordinal)
+            && !text.Contains("窗口客户区几何已变化", StringComparison.Ordinal);
     }
 
     private static Dictionary<int, ClientPoint> NumberedTargets(ObservedUi page, string prefix) =>
