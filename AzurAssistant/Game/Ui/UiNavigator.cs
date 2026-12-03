@@ -384,6 +384,21 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                 case DailyPage.HatchConfirmation:
                     context.Log("当前在孵化确认弹窗，为避免误确认而不在此关闭，无法在家园内继续");
                     return null;
+                case DailyPage.Unknown:
+                    if (current.Ui.Has("close"))
+                    {
+                        context.Log("识别到未知画面且有关闭键，尝试关闭后继续恢复");
+                        await TransitionAsync(current, "close", "关闭未识别页面", token,
+                            pages:
+                            [
+                                DailyPage.Buildings, DailyPage.HomeCenter, DailyPage.HomeProduction, DailyPage.Hatchery,
+                                DailyPage.Menu, DailyPage.Ranch, DailyPage.DiningTable, DailyPage.FarmHut,
+                                DailyPage.SeedWarehouse
+                            ]);
+                        break;
+                    }
+                    context.Log("识别到未知画面但未找到关闭键，无法在此继续恢复");
+                    return null;
                 default:
                     return null;
             }

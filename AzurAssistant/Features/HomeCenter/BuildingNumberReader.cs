@@ -66,6 +66,8 @@ internal sealed class BuildingNumberReader(TemplateCatalog templates, PpOcrReade
 
     private static int LabelX(int column) => 243 + (int)Math.Round(347.3 * column);
 
+    internal static PixelRegion CardTitleRegion(ClientPoint label) => new(label.X - 29, label.Y + 14, 124, 28);
+
     private int ReadDigits(FrameSnapshot frame, ClientPoint prefix)
     {
         var ink = 255;
@@ -144,7 +146,7 @@ internal sealed class BuildingNumberReader(TemplateCatalog templates, PpOcrReade
         targets[numbered ? $"building-no:{number}" : "building-unbound"] = label;
         if (!numbered || !complete || !platform) return;
         var basket = templates.Match(frame, "pile-basket", new PixelRegion(x - 46, headerY + 114, 94, 50));
-        var titleArea = new PixelRegion(LabelX(column) - 29, headerY + 14, 124, 28);
+        var titleArea = CardTitleRegion(label);
         var pile = basket is not null || templates.Match(frame, "pile-name", titleArea) is not null;
         if (!pile)
         {

@@ -64,6 +64,19 @@ internal sealed class HomeCraftRecognizer(IDailyUiRecognizer inner, TemplateCata
             }
         }
 
+        // Keep a visible close button on unknown facility pages (for example a mine)
+        // so a mistaken open can be closed without waiting out the confirmation timeout.
+        if (close && innerObserved.Page == DailyPage.Unknown && !innerObserved.Has("close"))
+        {
+            var merged = new Dictionary<string, ClientPoint>(innerObserved.Targets) { ["close"] = targets["close"] };
+            return innerObserved with
+            {
+                Targets = merged,
+                EvidenceKey = string.IsNullOrEmpty(innerObserved.EvidenceKey) ? "close" : innerObserved.EvidenceKey + ",close",
+                Diagnostic = string.IsNullOrEmpty(innerObserved.Diagnostic) ? "close" : innerObserved.Diagnostic + "、close"
+            };
+        }
+
         return innerObserved;
     }
 }
