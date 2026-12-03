@@ -8,7 +8,7 @@ namespace AzurAssistant.Runtime;
 internal static class BuildStamp
 {
     // Compiled into the official `dotnet build AzurAssistant.sln -c Release` output; do not require git at build time.
-    public const string SourceLabel = "c10a5c89-refresh-obs-before-craft-search-drag-workshop-scrolls";
+    public const string SourceLabel = "f752f329-refresh-obs-before-dining-search-drag";
 
     public static string DescribeRunningAssembly()
     {

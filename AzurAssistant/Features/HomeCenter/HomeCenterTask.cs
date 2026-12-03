@@ -369,7 +369,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             {
                 if (++drags > 10) throw new UiStepException("餐桌食材列表未确认到达右端，停止查找波波饼");
                 var previousShelf = table.Frame;
-                table = await navigator.DragRowAsync(table, new(1420, 957), new(825, 957), "向右查找波波饼", token);
+                table = await DragDiningSearchListAsync(table, new(1420, 957), new(825, 957), "向右查找波波饼", navigator, context, token);
                 table = await navigator.WaitForStableRegionAsync(table, "等待食材列表停稳", SameShelf, token);
                 stationaryDrags = !table.Ui.Has("dining-cake") && SameShelf(previousShelf, table.Frame)
                     ? stationaryDrags + 1 : 0;
@@ -396,6 +396,48 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
         return (table, added == 0
             ? $"已查至食材列表右端，未发现波波饼（饱腹值 {satiety.Current}/{satiety.Capacity}）"
             : $"已添加波波饼，饱腹值 {satiety.Current}/{satiety.Capacity}");
+    }
+
+    private async Task<ObservedUi> DragDiningSearchListAsync(ObservedUi table, ClientPoint from, ClientPoint to,
+        string step, UiNavigator navigator, TaskContext context, CancellationToken token)
+    {
+        table = await RefreshObservationBeforeListDragAsync(step, navigator, context, token);
+        try
+        {
+            return await navigator.DragRowAsync(table, from, to, step, token);
+        }
+        catch (Exception error) when (error is InterruptedDragException or InputUnavailableException
+            && IsAgeOnlyObservationFailure(error))
+        {
+            context.Log($"{step}：仅帧龄超限，取新鲜观察后再拖一次");
+            table = await RefreshObservationBeforeListDragAsync(step, navigator, context, token);
+            return await navigator.DragRowAsync(table, from, to, step, token);
+        }
+    }
+
+    private async Task<ObservedUi> RefreshObservationBeforeListDragAsync(string step, UiNavigator navigator,
+        TaskContext context, CancellationToken token)
+    {
+        try
+        {
+            var fresh = await navigator.ObserveFreshAsync($"{step}前取新鲜观察", token);
+            if (fresh.Ui.Page == DailyPage.DiningTable) return fresh;
+        }
+        catch (UiStepException refreshError)
+        {
+            context.Log($"{step}前取新鲜观察未完成：{refreshError.Message}；改用确认餐桌后再拖");
+        }
+        return await navigator.WaitAsync($"{step}前确认奇波餐桌已显示", token, "dining-close", DailyPage.DiningTable);
+    }
+
+    private static bool IsAgeOnlyObservationFailure(Exception error)
+    {
+        var text = error.Message ?? "";
+        if (error.InnerException is { Message: { Length: > 0 } inner }
+            && !text.Contains(inner, StringComparison.Ordinal))
+            text += "；" + inner;
+        return text.Contains("观察帧年龄不在 0–1 秒", StringComparison.Ordinal)
+            && !text.Contains("窗口客户区几何已变化", StringComparison.Ordinal);
     }
 
     private static string DescribeVisibleBuildings(ObservedUi page)
