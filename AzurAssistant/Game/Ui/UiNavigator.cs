@@ -111,6 +111,14 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         {
             throw new UiStepException(step + "：未能在有效画面上拖动");
         }
+        catch (Exception error) when (error is InterruptedDragException or InputUnavailableException)
+        {
+            var detail = error.Message;
+            if (error.InnerException is { Message: { Length: > 0 } inner } && !detail.Contains(inner, StringComparison.Ordinal))
+                detail += "；" + inner;
+            context.Log($"{step}：{detail}");
+            throw;
+        }
         _after = Now;
         context.Log(step);
         await context.Execution.DelayAsync(timing.ActionSettle, token);

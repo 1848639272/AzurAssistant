@@ -274,9 +274,21 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         if (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1)
             || geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
             || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight)
-            throw new InputUnavailableException("输入前观察帧或游戏前台已失效，请重新开始。");
+            throw new InputUnavailableException("输入前观察帧或游戏前台已失效，请重新开始。" + DescribeObservationFailure(frame, geometry, age));
         RequireForeground(target);
         return target;
+    }
+
+    // Keep the 0–1s age window and geometry equality checks unchanged; only explain why they failed.
+    private static string DescribeObservationFailure(FrameSnapshot frame, WindowGeometry geometry, TimeSpan age)
+    {
+        var parts = new List<string>();
+        if (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1))
+            parts.Add($"观察帧年龄不在 0–1 秒（实测 {age.TotalSeconds:0.000} 秒）");
+        if (geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
+            || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight)
+            parts.Add($"窗口客户区几何已变化（旧 X={frame.ClientLeft} Y={frame.ClientTop} 宽={frame.ContentWidth} 高={frame.ContentHeight}；新 X={geometry.X} Y={geometry.Y} 宽={geometry.Width} 高={geometry.Height}）");
+        return parts.Count == 0 ? "" : "；" + string.Join("；", parts);
     }
 
     private void RequireForeground(GameWindow target)
@@ -342,7 +354,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             }
         }
         catch (InputUnavailableException error) when (_leftHeld)
-        { throw new InterruptedDragException("拖动中窗口或观察失效，已松开鼠标。", error); }
+        { throw new InterruptedDragException("拖动中窗口或观察失效，已松开鼠标。" + (string.IsNullOrEmpty(error.Message) ? "" : "；" + error.Message), error); }
         finally { ReleaseAll(); }
     }
 
