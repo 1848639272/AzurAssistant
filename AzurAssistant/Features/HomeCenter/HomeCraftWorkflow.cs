@@ -813,9 +813,73 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         {
             context.Log($"{step}：仅帧龄超限，取新鲜观察后再拖一次");
             page = await RefreshObservationBeforeListDragAsync(step, ready, expectedPage, fallbackLogName, waitName, token);
-            return await navigator.DragRowAsync(page, from, to, step, token);
+            try
+            {
+                return await navigator.DragRowAsync(page, from, to, step, token);
+            }
+            catch (Exception retryError) when (retryError is InterruptedDragException or InputUnavailableException
+                && IsAgeOnlyObservationFailure(retryError))
+            {
+                var qualified = await TryWaitForQualifiedObservationBeforeLastDragAsync(step, expectedPage, page, token);
+                if (qualified is null) throw;
+                return await navigator.DragRowAsync(qualified, from, to, step, token);
+            }
         }
     }
+
+    private async Task<ObservedUi?> TryWaitForQualifiedObservationBeforeLastDragAsync(string step, DailyPage expectedPage,
+        ObservedUi previous, CancellationToken token)
+    {
+        context.Log($"{step}：第二次拖动仍仅帧龄超限，最多再等 2 秒取年龄在 0–1.000 秒以内的观察后再拖最后一次（2 秒是等待上限，不是帧龄上限）");
+        var started = Stopwatch.GetTimestamp();
+        var limit = TimeSpan.FromSeconds(2);
+        while (true)
+        {
+            var remaining = limit - Stopwatch.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero)
+            {
+                context.Log($"{step}：2 秒内未取到年龄在 0–1.000 秒以内的观察，按原样中止");
+                return null;
+            }
+            ObservedUi fresh;
+            try
+            {
+                fresh = await navigator.ObserveFreshAsync($"{step}等待年龄在 0–1.000 秒以内的观察", token, remaining);
+            }
+            catch (UiStepException)
+            {
+                context.Log($"{step}：2 秒内未取到年龄在 0–1.000 秒以内的观察，按原样中止");
+                return null;
+            }
+            if (ClientGeometryChanged(previous.Frame, fresh.Frame))
+            {
+                context.Log($"{step}：等待合格观察时窗口客户区几何已变化，按原样中止");
+                throw new InputUnavailableException(DescribeClientGeometryChange(previous.Frame, fresh.Frame));
+            }
+            if (IsQualifiedObservationAge(fresh.Frame) && fresh.Ui.Page == expectedPage)
+            {
+                context.Log($"{step}：已取到年龄在 0–1.000 秒以内的观察，立刻再拖最后一次");
+                return fresh;
+            }
+            if (!IsQualifiedObservationAge(fresh.Frame))
+                context.Log($"{step}：等待中取到的观察年龄仍大于 1.000 秒，窗口几何未变，继续等待合格观察");
+        }
+    }
+
+    private static bool IsQualifiedObservationAge(FrameSnapshot frame)
+    {
+        var age = Stopwatch.GetElapsedTime(0) - frame.SystemTimestamp;
+        return age >= TimeSpan.Zero && age <= TimeSpan.FromSeconds(1);
+    }
+
+    private static bool ClientGeometryChanged(FrameSnapshot before, FrameSnapshot after)
+        => after.ClientLeft != before.ClientLeft || after.ClientTop != before.ClientTop
+            || after.ContentWidth != before.ContentWidth || after.ContentHeight != before.ContentHeight;
+
+    private static string DescribeClientGeometryChange(FrameSnapshot before, FrameSnapshot after)
+        => "输入前观察帧或游戏前台已失效，请重新开始。"
+            + $"；窗口客户区几何已变化（旧 X={before.ClientLeft} Y={before.ClientTop} 宽={before.ContentWidth} 高={before.ContentHeight}"
+            + $"；新 X={after.ClientLeft} Y={after.ClientTop} 宽={after.ContentWidth} 高={after.ContentHeight}）";
 
     private async Task<ObservedUi> RefreshObservationBeforeListDragAsync(string step, string ready, DailyPage expectedPage,
         string fallbackLogName, string waitName, CancellationToken token)
