@@ -15,7 +15,6 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     private bool _cardDepleted;
     private bool _collectBlockedByCottage;
     private bool _rescuingCollect;
-    private bool _refreshBeforeNextListDrag;
     private bool CanIncubate => incubate && !_cardDepleted;
 
     public async Task<ObservedUi> RunAsync(ObservedUi buildings, CancellationToken token)
@@ -74,7 +73,6 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                         pile = rescued;
                     }
                     buildings = await ClosePileAsync(pile, target, token);
-                    _refreshBeforeNextListDrag = true;
                     processedPiles.Add(target);
                     inspected.Add(target);
                     Piles++;
@@ -94,9 +92,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                 var dragStart = new ClientPoint(stationary == 0 ? 1120 : 790, down ? 785 : 445);
                 var dragEnd = dragStart with { Y = dragStart.Y + (down ? -distance : distance) };
                 var dragStep = down ? "向下查找孵化桩" : "向上查找孵化桩";
-                buildings = _refreshBeforeNextListDrag
-                    ? await DragListAfterClosedPileAsync(buildings, dragStart, dragEnd, dragStep, token)
-                    : await navigator.DragRowAsync(buildings, dragStart, dragEnd, dragStep, token);
+                buildings = await DragHatcherySearchListAsync(buildings, dragStart, dragEnd, dragStep, token);
                 if (!buildings.Ui.Has("shelf"))
                     buildings = await navigator.WaitAsync("确认翻页后的生产建筑编号", token, "shelf", DailyPage.Buildings);
                 var after = NumberedTargets(buildings, "building-no:");
@@ -111,10 +107,9 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
         throw new UiStepException("复查后仍未确认生产建筑：" + string.Join("、", missing.Select(n => $"NO.{n}")));
     }
 
-    private async Task<ObservedUi> DragListAfterClosedPileAsync(ObservedUi buildings, ClientPoint from, ClientPoint to,
+    private async Task<ObservedUi> DragHatcherySearchListAsync(ObservedUi buildings, ClientPoint from, ClientPoint to,
         string step, CancellationToken token)
     {
-        _refreshBeforeNextListDrag = false;
         buildings = await RefreshObservationBeforeListDragAsync(step, token);
         try
         {
