@@ -35,7 +35,7 @@ internal static class HomeCraftCatalog
     [
         new(3, "烹饪锅", HomeCraftKind.Food, "全部", true, ["小份波波饼"]),
         new(11, "磨坊", HomeCraftKind.Materials, null, false, ["盐", "金麦面粉", "新月薯泥", "玉米粉", "狼椒粉", "红茄酱", "派派粉"]),
-        new(14, "工作室", HomeCraftKind.Goods, "商品", false,
+        new(14, "工作室", HomeCraftKind.Goods, "商品", true,
             ["拼色皮革风景画", "古力炉", "公正之仪摆件", "木关节岩蹄玩具", "旋转小马音乐盒", "铁艺花园雕塑", "彩窗装饰"]),
         new(16, "制革铺", HomeCraftKind.Materials, null, false, ["粗糙皮革", "精鞣皮革"]),
         new(17, "熔炼铺", HomeCraftKind.Materials, null, false, ["木炭", "风铜锭", "尘石砖", "青铜锭", "镜铁锭", "坚岩砖", "空铁锭"]),

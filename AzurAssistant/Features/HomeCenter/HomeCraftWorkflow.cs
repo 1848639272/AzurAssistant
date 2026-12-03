@@ -60,7 +60,9 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 var dragStart = new ClientPoint(stationary == 0 ? 1120 : 790, down ? 785 : 445);
                 var dragEnd = dragStart with { Y = dragStart.Y + (down ? -distance : distance) };
                 context.Log(DescribeSearchIntent(pending, remaining, pass, down, afterClose: false));
-                buildings = await navigator.DragRowAsync(buildings, dragStart, dragEnd, down ? "向下查找生产建筑" : "向上查找生产建筑", token);
+                buildings = await DragCraftSearchListAsync(buildings, dragStart, dragEnd,
+                    down ? "向下查找生产建筑" : "向上查找生产建筑", "shelf", DailyPage.Buildings,
+                    "建筑列表", "生产建筑列表", token);
                 if (!buildings.Ui.Has("shelf"))
                     buildings = await navigator.WaitAsync("确认翻页后的生产建筑编号", token, "shelf", DailyPage.Buildings);
                 var after = Numbered(buildings, "building-no:");
@@ -510,7 +512,9 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 var previous = production;
                 var from = new ClientPoint(850, down ? 800 : 380);
                 var to = new ClientPoint(850, down ? 380 : 800);
-                production = await navigator.DragRowAsync(production, from, to, down ? "向下查找配方" : "向上查找配方", token);
+                production = await DragCraftSearchListAsync(production, from, to,
+                    down ? "向下查找配方" : "向上查找配方", "close", DailyPage.HomeProduction,
+                    "制作页", "制作页", token);
                 if (await FindRecipeLabelAsync(production, list, recipe, token) is { } found) return (production, found);
                 if (SameList(previous, production, list) && ++stationary >= 2) break;
                 if (!SameList(previous, production, list)) stationary = 0;
@@ -794,6 +798,48 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         var when = afterClose ? "关闭生产建筑后准备继续查找" : "准备拖动查找生产建筑";
         var direction = down ? "向下" : "向上";
         return $"{when}：第 {pass + 1}/2 轮，方向{direction}；{DescribeRemaining(pending, remaining)}";
+    }
+
+    private async Task<ObservedUi> DragCraftSearchListAsync(ObservedUi page, ClientPoint from, ClientPoint to,
+        string step, string ready, DailyPage expectedPage, string fallbackLogName, string waitName, CancellationToken token)
+    {
+        page = await RefreshObservationBeforeListDragAsync(step, ready, expectedPage, fallbackLogName, waitName, token);
+        try
+        {
+            return await navigator.DragRowAsync(page, from, to, step, token);
+        }
+        catch (Exception error) when (error is InterruptedDragException or InputUnavailableException
+            && IsAgeOnlyObservationFailure(error))
+        {
+            context.Log($"{step}：仅帧龄超限，取新鲜观察后再拖一次");
+            page = await RefreshObservationBeforeListDragAsync(step, ready, expectedPage, fallbackLogName, waitName, token);
+            return await navigator.DragRowAsync(page, from, to, step, token);
+        }
+    }
+
+    private async Task<ObservedUi> RefreshObservationBeforeListDragAsync(string step, string ready, DailyPage expectedPage,
+        string fallbackLogName, string waitName, CancellationToken token)
+    {
+        try
+        {
+            var fresh = await navigator.ObserveFreshAsync($"{step}前取新鲜观察", token);
+            if (fresh.Ui.Page == expectedPage) return fresh;
+        }
+        catch (UiStepException refreshError)
+        {
+            context.Log($"{step}前取新鲜观察未完成：{refreshError.Message}；改用确认{fallbackLogName}后再拖");
+        }
+        return await navigator.WaitAsync($"{step}前确认{waitName}已显示", token, ready, expectedPage);
+    }
+
+    private static bool IsAgeOnlyObservationFailure(Exception error)
+    {
+        var text = error.Message ?? "";
+        if (error.InnerException is { Message: { Length: > 0 } inner }
+            && !text.Contains(inner, StringComparison.Ordinal))
+            text += "；" + inner;
+        return text.Contains("观察帧年龄不在 0–1 秒", StringComparison.Ordinal)
+            && !text.Contains("窗口客户区几何已变化", StringComparison.Ordinal);
     }
 
     private string SaveProductionShot(ObservedUi page, string building, string recipe, string reason)
