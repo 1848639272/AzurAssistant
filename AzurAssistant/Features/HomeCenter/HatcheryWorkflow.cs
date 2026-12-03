@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Ui;
+using AzurAssistant.Runtime;
 
 namespace AzurAssistant.Features.HomeCenter;
 
-internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool incubate, TaskContext? context = null)
+internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool incubate, TaskContext? context = null,
+    string? diagnosticDirectory = null)
 {
     public int Piles { get; private set; }
     public int Collected { get; private set; }
@@ -55,8 +57,10 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
 
                 if (next is int target)
                 {
+                    SaveHatcheryShot(buildings, target, "open-click", $"发出打开 NO.{target} 孵化桩点击");
                     var pile = await navigator.TransitionAsync(buildings, piles[target], $"打开 NO.{target} 孵化桩", token, "close",
                         accept: (current, _) => Task.FromResult(SlotsKnown(current)), pages: [DailyPage.Hatchery]);
+                    SaveHatcheryShot(pile, target, "entered", $"已确认进入 NO.{target} 孵化桩页");
                     pile = await ProcessPileAsync(pile, token);
                     buildings = await ClosePileAsync(pile, target, token);
                     processedPiles.Add(target);
@@ -111,9 +115,12 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                 pile = navigator.LastObservedUi ?? pile;
             }
         }
+        SaveHatcheryShot(pile, number, "close-click", $"发出关闭 NO.{number} 孵化桩点击");
         try
         {
-            return await navigator.TransitionAsync(pile, "close", step, token, "shelf", pages: [DailyPage.Buildings]);
+            var buildings = await navigator.TransitionAsync(pile, "close", step, token, "shelf", pages: [DailyPage.Buildings]);
+            SaveHatcheryShot(buildings, number, "closed-buildings", $"已确认关闭 NO.{number} 孵化桩并回到建筑管理");
+            return buildings;
         }
         catch (UiStepException closeError) when (_collectBlockedByCottage)
         {
@@ -122,10 +129,17 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
             {
                 var resumed = await navigator.TryReturnToHomeWorkAsync(token);
                 if (resumed is { Ui.Page: DailyPage.Buildings })
+                {
+                    SaveHatcheryShot(resumed, number, "closed-buildings", $"小屋已满关桩后已回到建筑管理（NO.{number}）");
                     return resumed;
+                }
                 if (resumed is { Ui.Page: DailyPage.HomeCenter })
-                    return await navigator.TransitionAsync(resumed, "home-buildings", "小屋已满关桩后重新打开建筑管理", token,
+                {
+                    var buildings = await navigator.TransitionAsync(resumed, "home-buildings", "小屋已满关桩后重新打开建筑管理", token,
                         "buildings-claim-label", pages: [DailyPage.Buildings]);
+                    SaveHatcheryShot(buildings, number, "closed-buildings", $"小屋已满关桩后重新打开建筑管理（NO.{number}）");
+                    return buildings;
+                }
             }
             catch (UiStepException recoverError)
             {
@@ -216,6 +230,18 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     }
 
     private void Sub(string name) => context?.SetSubLog(name);
+
+    private void SaveHatcheryShot(ObservedUi page, int pileNumber, string step, string description)
+    {
+        if (string.IsNullOrWhiteSpace(diagnosticDirectory))
+        {
+            context?.Log($"{description}：未配置日志目录，未保存诊断截图");
+            return;
+        }
+
+        var path = DiagnosticScreenshotStore.TrySave(diagnosticDirectory, page.Frame, "hatchery", $"NO-{pileNumber}", step, out var error);
+        context?.Log(path is null ? $"{description}：诊断截图保存失败：{error}" : $"{description}：诊断截图 {path}");
+    }
 
     private async Task<ObservedUi> CollectCompletedAsync(ObservedUi pile, CancellationToken token)
     {

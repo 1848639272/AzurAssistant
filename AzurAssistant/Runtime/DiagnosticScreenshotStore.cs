@@ -7,7 +7,7 @@ using AzurAssistant.Contracts;
 
 namespace AzurAssistant.Runtime;
 
-/// <summary>Writes diagnostic production-page stills into the daily log directory. Not used for successful recipe confirms.</summary>
+/// <summary>Writes diagnostic stills into the daily log directory, including production-page misses and hatchery open/enter/close frames. Not used for successful recipe confirms.</summary>
 internal static class DiagnosticScreenshotStore
 {
     internal const string FilePrefix = "AzurAssistant-diag-";

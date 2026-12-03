@@ -242,7 +242,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             {
                 Sub(collectHatched ? "孵化收取" : "孵化开始");
                 buildings = await EnsureBuildingsAsync();
-                hatchery = new HatcheryWorkflow(navigator, collectHatched, startHatching, context);
+                hatchery = new HatcheryWorkflow(navigator, collectHatched, startHatching, context, logDirectory);
                 buildings = await hatchery.RunAsync(buildings, token);
                 collectionOutcomes.Add(HatcheryOutcome(hatchery));
             }
