@@ -14,6 +14,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     public bool CottageFull { get; private set; }
     private bool _cardDepleted;
     private bool _collectBlockedByCottage;
+    private bool _rescuingCollect;
     private bool CanIncubate => incubate && !_cardDepleted;
 
     public async Task<ObservedUi> RunAsync(ObservedUi buildings, CancellationToken token)
@@ -61,7 +62,16 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                     var pile = await navigator.TransitionAsync(buildings, piles[target], $"打开 NO.{target} 孵化桩", token, "close",
                         accept: (current, _) => Task.FromResult(SlotsKnown(current)), pages: [DailyPage.Hatchery]);
                     SaveHatcheryShot(pile, target, "entered", $"已确认进入 NO.{target} 孵化桩页");
-                    pile = await ProcessPileAsync(pile, token);
+                    try
+                    {
+                        pile = await ProcessPileAsync(pile, token);
+                    }
+                    catch (UiStepException processError)
+                    {
+                        var rescued = await TryResumeAfterCollectUnresolvedAsync(pile, processError, token);
+                        if (rescued is null) throw;
+                        pile = rescued;
+                    }
                     buildings = await ClosePileAsync(pile, target, token);
                     processedPiles.Add(target);
                     inspected.Add(target);
@@ -263,12 +273,29 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
             if (pile.Ui.Page == DailyPage.Hatchery)
                 pile = await CollectFinishAsync(pile, readySlots, readyEggs, token);
             if (_collectBlockedByCottage) return pile;
-            pile = await navigator.TransitionAsync(pile, "pet-close", "关闭奇波展示并确认收取", token,
-                accept: (current, _) => Task.FromResult(SlotsKnown(current) && (readySlots > 0
-                    ? Count(current, "slot-ready-") == readySlots - 1
-                    : Count(current, "ready-egg-") == readyEggs - 1)),
-                pages: [DailyPage.Hatchery]);
-            Collected++;
+            if (pile.Ui.Page == DailyPage.Hatchery)
+            {
+                Collected++;
+                context?.Log("收取后已回到孵化页，按收取成功");
+                continue;
+            }
+            try
+            {
+                pile = await navigator.TransitionAsync(pile, "pet-close", "关闭奇波展示并确认收取", token,
+                    accept: (current, _) => Task.FromResult(SlotsKnown(current) && (readySlots > 0
+                        ? Count(current, "slot-ready-") == readySlots - 1
+                        : Count(current, "ready-egg-") == readyEggs - 1)),
+                    pages: [DailyPage.Hatchery]);
+                Collected++;
+            }
+            catch (UiStepException)
+            {
+                var afterClose = navigator.LastObservedUi ?? pile;
+                if (!CollectReturnedToHatchery(afterClose, readySlots, readyEggs)) throw;
+                pile = afterClose;
+                Collected++;
+                context?.Log("关闭奇波展示后已回到孵化页，按收取成功");
+            }
         }
         return pile;
     }
@@ -285,7 +312,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                 pile = await navigator.TransitionAsync(pile, "finish", step, token,
                     allowRetry: false,
                     accept: (current, _) => Task.FromResult(FinishCollectResolved(current, readySlots, readyEggs, started)),
-                    timeout: TimeSpan.FromSeconds(3),
+                    timeout: TimeSpan.FromSeconds(10),
                     settle: TimeSpan.Zero,
                     pages: [DailyPage.HatchedPet, DailyPage.Hatchery]);
             }
@@ -297,11 +324,13 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
 
             if (FinishAccepted(pile, readySlots, readyEggs)) return pile;
 
-            // LastObservedUi may still be Unknown after a mid-watch HatchedPet flash, or
-            // the showcase may have landed just after the 3s window. Recheck a fresh frame
-            // before throwing; if that is still not success, honor a HatchedPet seen in-window.
+            // Continuous watch already ran up to 10s and returns as soon as a terminal
+            // state is recognized. LastObservedUi may still be Unknown after a mid-watch
+            // HatchedPet flash, or the showcase may have landed just after the window.
+            // Recheck a fresh frame before throwing; if that is still not success, honor
+            // a HatchedPet seen during the wait.
             var midWatchHatched = HatcheryRecognizer.HatchedPetSeenDuringWatch;
-            context?.Log($"{step}：短时观察未确认结果，取新鲜帧再判一次");
+            context?.Log($"{step}：持续观察（上限 10 秒）未确认结果，取新鲜帧再判一次");
             try
             {
                 pile = await navigator.ObserveFreshAsync($"{step}后复核", token);
@@ -318,7 +347,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                 context?.Log($"{step}：等待期内已识别新奇波展示页，按收取成功");
                 return pile;
             }
-            throw new UiStepException($"{step}：短时观察后仍未确认收取结果或小屋已满（当前页面：{pile.Ui.Page}；识别：{pile.Ui.Diagnostic}）");
+            throw new UiStepException($"{step}：持续观察后仍未确认收取结果或小屋已满（当前页面：{pile.Ui.Page}；识别：{pile.Ui.Diagnostic}）");
         }
         finally
         {
@@ -326,9 +355,53 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
         }
     }
 
+    private async Task<ObservedUi?> TryResumeAfterCollectUnresolvedAsync(ObservedUi pile, UiStepException error, CancellationToken token)
+    {
+        if (_rescuingCollect) return null;
+        if (!error.Message.Contains("收取孵化完成的奇波", StringComparison.Ordinal)
+            && !error.Message.Contains("关闭奇波展示", StringComparison.Ordinal))
+            return null;
+
+        ObservedUi current;
+        try
+        {
+            current = await navigator.ObserveFreshAsync("收取未确认后查看是否已出现奇波展示或孵化页", token);
+        }
+        catch (UiStepException)
+        {
+            current = navigator.LastObservedUi ?? pile;
+        }
+
+        if (current.Ui.Page != DailyPage.HatchedPet) return null;
+
+        context?.Log("收取未当场确认，但已出现奇波展示页，按收取成功并关闭展示后继续处理该桩其余已完成蛋");
+        try
+        {
+            current = await navigator.TransitionAsync(current, "pet-close", "关闭奇波展示", token, pages: [DailyPage.Hatchery]);
+        }
+        catch (UiStepException)
+        {
+            current = navigator.LastObservedUi ?? current;
+            if (current.Ui.Page != DailyPage.Hatchery) return null;
+        }
+
+        Collected++;
+        if (current.Ui.Page != DailyPage.Hatchery) return current;
+        _rescuingCollect = true;
+        try
+        {
+            return await ProcessPileAsync(current, token);
+        }
+        finally
+        {
+            _rescuingCollect = false;
+        }
+    }
+
     private bool FinishAccepted(ObservedUi pile, int readySlots, int readyEggs)
     {
         if (pile.Ui.Page == DailyPage.HatchedPet) return true;
+        if (CollectReturnedToHatchery(pile, readySlots, readyEggs)) return true;
         if (!IsCottageFull(pile, readySlots, readyEggs)) return false;
         CottageFull = true;
         _collectBlockedByCottage = true;
@@ -342,8 +415,17 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     {
         if (current.Ui.Page == DailyPage.HatchedPet) return true;
         if (current.Ui.Has(HatcheryRecognizer.WarehouseFullToastKey)) return true;
+        if (CollectReturnedToHatchery(current, readySlots, readyEggs)) return true;
         return Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(1)
             && IsCottageFull(current, readySlots, readyEggs);
+    }
+
+    private static bool CollectReturnedToHatchery(ObservedUi pile, int readySlots, int readyEggs)
+    {
+        if (pile.Ui.Page != DailyPage.Hatchery || !SlotsKnown(pile)) return false;
+        return readySlots > 0
+            ? Count(pile, "slot-ready-") < readySlots
+            : Count(pile, "ready-egg-") < readyEggs;
     }
 
     private static bool IsCottageFull(ObservedUi pile, int readySlots, int readyEggs)

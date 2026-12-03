@@ -8,7 +8,7 @@ namespace AzurAssistant.Runtime;
 internal static class BuildStamp
 {
     // Compiled into the official `dotnet build AzurAssistant.sln -c Release` output; do not require git at build time.
-    public const string SourceLabel = "ac28f464-drag-observation-diag";
+    public const string SourceLabel = "5cbafa26-collect-observe-and-start-blacklist";
 
     public static string DescribeRunningAssembly()
     {

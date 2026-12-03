@@ -576,6 +576,9 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
             skipped.Add(recipe + "无法开始生产");
             return (production, false);
         }
+        // A failed start in this building must not block the next recipe. Clear only the
+        // start record so a later recipe can still click 「开始生产」; other failures stay.
+        navigator.ForgetFailedAction(DailyPage.HomeProduction, "start");
         var idle = Count(production, "idle-");
         try
         {
@@ -584,9 +587,18 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 pages: [DailyPage.HomeProduction]);
             return (production, true);
         }
-        catch (UiStepException)
+        catch (UiStepException error)
         {
-            skipped.Add(recipe + "材料不足或开始后队列未增加");
+            if (navigator.LastSendClickIssued)
+            {
+                skipped.Add(recipe + "已点击开始生产，但队列未增加");
+                context.Log($"跳过「{recipe}」：已点击开始生产，但队列未增加");
+            }
+            else
+            {
+                skipped.Add(recipe + "未发出开始生产点击");
+                context.Log($"跳过「{recipe}」：未发出开始生产点击（{error.Message}）");
+            }
             production = await navigator.WaitAsync("确认仍在制作界面", token, "close", DailyPage.HomeProduction);
             return (production, false);
         }
