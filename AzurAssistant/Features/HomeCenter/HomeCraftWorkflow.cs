@@ -321,16 +321,22 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         if (building.CategoryTab is null) return (production, true);
         var tab = building.CategoryTab;
         var tabs = await ReadCategoryTabsAsync(production, tab, token);
-        if (DescribeTargetCategorySelected(production, tab, tabs) is { } already)
+        // 工作室 always has 「生产」; cooking / kitchen show 「近期」 once anything was crafted.
+        // In both cases the selected-tab template can land on the unselected target glyph,
+        // so "hit overlaps the target label" is not evidence that the target is already selected.
+        var mustClick = tab == "商品" || tabs.Confused is not null;
+        if (!mustClick && DescribeTargetCategorySelected(production, tab, tabs) is { } already)
         {
             context.Log(already);
             production = await navigator.WaitAsync("已确认分类后取新鲜制作页", token, "close", DailyPage.HomeProduction);
             return (production, true);
         }
-        if (ConfusedCategorySelected(production, tab, tabs) is { } confused)
-            context.Log($"{confused}，将点击「{tab}」后再查找配方");
+        if (mustClick)
+            context.Log(tab == "商品"
+                ? "工作室分类栏会有「生产」，必须点击「商品」再用标签选中色确认，不把选中模板命中当作已选中" + DescribeCategoryHits(production, tab, tabs)
+                : "分类栏可见「近期」，必须点击「全部」再用标签选中色确认，不把选中模板命中当作已选中" + DescribeCategoryHits(production, tab, tabs));
         else if (production.Ui.Has(SelectedTabTemplate(tab)))
-            context.Log($"分类「{tab}」的选中模板有命中，但位置对不上「{tab}」标签，将点击「{tab}」后再确认");
+            context.Log($"分类「{tab}」的选中模板有命中，但位置对不上「{tab}」标签，将点击「{tab}」后再确认" + DescribeCategoryHits(production, tab, tabs));
 
         var point = tabs.Target?.Point
             ?? await FindLabelAsync(production, HomeCraftCatalog.TabRegion, tab, token)
@@ -341,7 +347,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
             return (production, false);
         }
         if (tabs.Target is null && tab == "商品")
-            context.Log("改为点击固定商品页签位置，再确认是否选中");
+            context.Log("改为点击固定商品页签位置，再按标签选中色确认");
 
         for (var attempt = 0; attempt < 2; attempt++)
         {
@@ -350,16 +356,17 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 : "选择分类「" + tab + "」";
             production = await ClickCategoryAsync(production, tab, point.Value, step, token);
             tabs = await ReadCategoryTabsAsync(production, tab, token);
-            if (DescribeTargetCategorySelected(production, tab, tabs) is { } confirmed)
+            if (DescribeTargetCategoryOrangeSelected(production, tab, tabs, point.Value) is { } confirmed)
             {
                 context.Log(confirmed);
                 production = await navigator.WaitAsync("已确认分类后取新鲜制作页", token, "close", DailyPage.HomeProduction);
                 return (production, true);
             }
+            var color = DescribeTabColor(production, tab, tabs, point.Value);
             if (ConfusedCategorySelected(production, tab, tabs) is { } stillConfused)
-                context.Log($"点击分类「{tab}」后{stillConfused}" + (attempt == 0 ? "，再试一次" : ""));
+                context.Log($"点击分类「{tab}」后{stillConfused}；{color}" + (attempt == 0 ? "，再试一次" : ""));
             else
-                context.Log($"点击分类「{tab}」后仍未确认选中" + (attempt == 0 ? "，再试一次" : ""));
+                context.Log($"点击分类「{tab}」后标签自身仍不是选中橙色；{color}" + (attempt == 0 ? "，再试一次" : ""));
             if (tabs.Target is not null) point = tabs.Target.Value.Point;
         }
 
@@ -395,21 +402,25 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
             blocks.AddRange(await ocr.ReadAsync(page.Frame, token, HomeCraftCatalog.TabRegion, 2, OcrPreprocessing.WhiteText));
         RecipeLabel? target = null;
         RecipeLabel? confused = null;
-        var found = new List<string>();
+        var found = new List<(string Name, RecipeLabel Label)>();
         foreach (var name in names)
         {
             if (HomeCraftCatalog.LocateRecipeLabel(blocks, name) is not { } label) continue;
-            found.Add(name);
+            found.Add((name, label));
             if (name == tab) target = label;
             if (name == confusedName) confused = label;
         }
-        var seen = found.Count == 0 ? "未能识别分类文字" : "可见 " + string.Join("、", found);
-        context.Log("分类栏" + seen);
+        var seen = found.Count == 0 ? "未能识别分类文字" : "可见 " + string.Join("、", found.Select(item => item.Name));
+        var labels = found.Count == 0 ? "" : "；" + string.Join("、", found.Select(item =>
+            $"「{item.Name}」({item.Label.Left},{item.Label.Top},{item.Label.Width}x{item.Label.Height}，中心 {item.Label.Point.X},{item.Label.Point.Y})"));
+        context.Log("分类栏" + seen + labels + DescribeSelectedTemplateHit(page, tab));
         return new(target, confused, confused is null ? null : confusedName);
     }
 
     private static string SelectedTabTemplate(string tab) => tab == "全部" ? "tab-all-selected" : "tab-goods-selected";
 
+    // Only used when 「近期」 is not visible and the target is 「全部」.
+    // Do not use this after a click, and never use it for the workshop 「商品」 tab.
     private static string? DescribeTargetCategorySelected(ObservedUi page, string tab, CategoryBar tabs)
     {
         var selected = SelectedTabTemplate(tab);
@@ -418,14 +429,52 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         if (tabs.Confused is { } wrong && TabHitOverlaps(hit, wrong)) return null;
         if (tabs.Target is { } target && TabHitOverlaps(hit, target))
             return tabs.Confused is null && tab == "全部"
-                ? "已确认分类「全部」处于选中状态（未见「近期」，选中位置与「全部」标签重合）"
-                : $"已确认分类「{tab}」处于选中状态（选中位置与「{tab}」标签重合）";
+                ? $"已确认分类「全部」处于选中状态（未见「近期」，选中位置与「全部」标签重合；{selected} 命中 ({hit.X},{hit.Y})，标签中心 {target.Point.X},{target.Point.Y}）"
+                : $"已确认分类「{tab}」处于选中状态（选中位置与「{tab}」标签重合；{selected} 命中 ({hit.X},{hit.Y})，标签中心 {target.Point.X},{target.Point.Y}）";
         if (tabs.Target is null && tab == "全部" && tabs.Confused is null
             && TabHitNear(hit, HomeCraftCatalog.AllTabDefaultPoint))
-            return "已确认分类「全部」处于选中状态（未见「近期」，选中位置与默认「全部」位置一致）";
-        if (tabs.Target is null && tab == "商品" && TabHitNear(hit, HomeCraftCatalog.GoodsTabPoint))
-            return "已确认分类「商品」处于选中状态（选中位置与固定商品页签位置一致）";
+            return $"已确认分类「全部」处于选中状态（未见「近期」，选中位置与默认「全部」位置一致；{selected} 命中 ({hit.X},{hit.Y})，默认位置 {HomeCraftCatalog.AllTabDefaultPoint.X},{HomeCraftCatalog.AllTabDefaultPoint.Y}）";
         return null;
+    }
+
+    private static string? DescribeTargetCategoryOrangeSelected(ObservedUi page, string tab, CategoryBar tabs,
+        ClientPoint clicked)
+    {
+        var label = tabs.Target ?? HomeCraftCatalog.TabFallbackLabel(clicked);
+        var inspection = HomeCraftCatalog.InspectTabSelected(page.Frame, label);
+        if (!inspection.Selected) return null;
+        var where = tabs.Target is { } target
+            ? $"「{tab}」标签 ({target.Left},{target.Top},{target.Width}x{target.Height}，中心 {target.Point.X},{target.Point.Y})"
+            : $"点击位置 ({clicked.X},{clicked.Y}) 附近";
+        return $"已确认分类「{tab}」处于选中状态（{where} 自身为选中橙色；{inspection.Describe()}{DescribeSelectedTemplateHit(page, tab)}）";
+    }
+
+    private static string DescribeTabColor(ObservedUi page, string tab, CategoryBar tabs, ClientPoint clicked)
+    {
+        var label = tabs.Target ?? HomeCraftCatalog.TabFallbackLabel(clicked);
+        return HomeCraftCatalog.InspectTabSelected(page.Frame, label).Describe() + DescribeSelectedTemplateHit(page, tab)
+            + (tabs.Target is { } target
+                ? $"；「{tab}」标签 ({target.Left},{target.Top},{target.Width}x{target.Height}，中心 {target.Point.X},{target.Point.Y})"
+                : $"；点击位置 ({clicked.X},{clicked.Y})");
+    }
+
+    private static string DescribeCategoryHits(ObservedUi page, string tab, CategoryBar tabs)
+    {
+        var parts = new List<string>();
+        if (tabs.Confused is { } wrong && tabs.ConfusedName is not null)
+            parts.Add($"「{tabs.ConfusedName}」({wrong.Left},{wrong.Top},{wrong.Width}x{wrong.Height}，中心 {wrong.Point.X},{wrong.Point.Y})");
+        if (tabs.Target is { } target)
+            parts.Add($"「{tab}」({target.Left},{target.Top},{target.Width}x{target.Height}，中心 {target.Point.X},{target.Point.Y})");
+        var labels = parts.Count == 0 ? "" : "；" + string.Join("、", parts);
+        return labels + DescribeSelectedTemplateHit(page, tab);
+    }
+
+    private static string DescribeSelectedTemplateHit(ObservedUi page, string tab)
+    {
+        var selected = SelectedTabTemplate(tab);
+        if (!page.Ui.Has(selected)) return $"；{selected} 未命中";
+        var hit = page.Ui.Targets[selected];
+        return $"；{selected} 命中 ({hit.X},{hit.Y})";
     }
 
     private static string? ConfusedCategorySelected(ObservedUi page, string tab, CategoryBar tabs)
@@ -491,7 +540,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         string recipe, List<string> skipped, CancellationToken token)
     {
         var limit = options.RecipeLimit(building, recipe);
-        var owned = await ReadOwnedCountAsync(production, token);
+        var owned = await ReadOwnedCountAsync(production, recipe, token);
         if (owned is int count && count >= limit)
         {
             skipped.Add($"{recipe}已达上限（持有 {count}/{limit}）");
@@ -543,8 +592,26 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         }
     }
 
-    private async Task<int?> ReadOwnedCountAsync(ObservedUi page, CancellationToken token)
-        => await ReadNumberAsync(page, HomeCraftCatalog.OwnedCountRegion, HomeCraftCatalog.ParseOwnedCount, token);
+    private async Task<int?> ReadOwnedCountAsync(ObservedUi page, string recipe, CancellationToken token)
+    {
+        string? lastRaw = null;
+        foreach (var scale in new[] { 2, 3 })
+        {
+            var blocks = await ocr.ReadAsync(page.Frame, token, HomeCraftCatalog.OwnedCountRegion, scale);
+            var raw = HomeCraftCatalog.DescribeOcrBlocks(blocks);
+            lastRaw = raw;
+            var value = HomeCraftCatalog.ParseOwnedCount(blocks);
+            if (value is int count)
+            {
+                context.Log($"「{recipe}」拥有数量原文（scale {scale}）：{raw}，解析为 {count}");
+                return count;
+            }
+            context.Log($"「{recipe}」拥有数量原文（scale {scale}）：{raw}，未能按「拥有数量：」后的单个数字解析");
+        }
+        if (lastRaw is not null)
+            context.Log($"「{recipe}」拥有数量未能识别，最后原文：{lastRaw}");
+        return null;
+    }
 
     private async Task<int?> ReadCraftQuantityAsync(ObservedUi page, CancellationToken token)
     {

@@ -240,6 +240,51 @@ internal static class HomeCraftCatalog
         return false;
     }
 
+    public static string DescribeOcrBlocks(IReadOnlyList<TextRegion> blocks)
+    {
+        if (blocks is null || blocks.Count == 0) return "无文字块";
+        return string.Join("、", blocks.Select(b =>
+            $"「{b.Text}」({(int)Math.Round(b.X)},{(int)Math.Round(b.Y)},{(int)Math.Round(b.Width)}x{(int)Math.Round(b.Height)})"));
+    }
+
+    // Parse the single number after 「拥有数量：」. Do not concatenate every OCR block
+    // in the box: overlapping fragments such as 「拥有数量：1」 plus 「1858」 used to
+    // become 11858. Prefer the longest token when fragments overlap or duplicate
+    // the same digits. Ignore 售价 and numbers on the price row.
+    public static int? ParseOwnedCount(IReadOnlyList<TextRegion> blocks)
+    {
+        if (blocks is null || blocks.Count == 0) return null;
+        var items = blocks.Where(b => !string.IsNullOrWhiteSpace(b.Text)).ToArray();
+        if (items.Length == 0) return null;
+        if (FindOwnedCountLabel(items) is not { } label)
+        {
+            var bare = new List<OwnedDigitToken>();
+            foreach (var block in items)
+            {
+                var compact = Compact(block.Text);
+                if (compact.Contains("售价", StringComparison.Ordinal)) return null;
+                AddDigitTokens(bare, compact, block);
+            }
+            return ChooseOwnedCount(bare, requireSingleCluster: true);
+        }
+
+        var candidates = new List<OwnedDigitToken>();
+        var labelCompact = Compact(label.Text);
+        var after = Regex.Match(labelCompact, @"拥有数量[:：]?(.*)$");
+        if (after.Success) AddDigitTokens(candidates, after.Groups[1].Value, label);
+        foreach (var block in items)
+        {
+            if (ReferenceEquals(block, label)) continue;
+            var compact = Compact(block.Text);
+            if (compact.Contains("售价", StringComparison.Ordinal)) continue;
+            if (!SameOwnedCountLine(label, block)) continue;
+            if (block.X + block.Width < label.X + 8) continue;
+            AddDigitTokens(candidates, compact, block);
+        }
+        return ChooseOwnedCount(candidates, requireSingleCluster: false);
+    }
+
+    // Kept for a single already-joined string. Do not pass concatenated multi-block OCR.
     public static int? ParseOwnedCount(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
@@ -250,6 +295,104 @@ internal static class HomeCraftCatalog
         match = Regex.Match(compact, @"^(\d{1,8})$");
         return match.Success && int.TryParse(match.Groups[1].Value, out var bare) ? bare : null;
     }
+
+    private static TextRegion? FindOwnedCountLabel(IReadOnlyList<TextRegion> items)
+    {
+        foreach (var block in items)
+            if (Compact(block.Text).Contains("拥有数量", StringComparison.Ordinal)) return block;
+
+        var ordered = items.OrderBy(b => b.Y).ThenBy(b => b.X).ToArray();
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            var merged = Compact(ordered[i].Text);
+            if (merged.Contains("售价", StringComparison.Ordinal)) continue;
+            var minX = ordered[i].X;
+            var minY = ordered[i].Y;
+            var maxX = ordered[i].X + ordered[i].Width;
+            var maxY = ordered[i].Y + ordered[i].Height;
+            for (var j = i + 1; j < ordered.Length; j++)
+            {
+                if (Compact(ordered[j].Text).Contains("售价", StringComparison.Ordinal)) continue;
+                if (!SameLabelFragment(minX, minY, maxX, maxY, ordered[j])) continue;
+                // Stop once the label phrase is complete; do not append a following number block.
+                if (LooksLikeOwnedCountDigitsOnly(ordered[j].Text) && merged.Contains("拥有数量", StringComparison.Ordinal))
+                    break;
+                merged += Compact(ordered[j].Text);
+                minX = Math.Min(minX, ordered[j].X);
+                minY = Math.Min(minY, ordered[j].Y);
+                maxX = Math.Max(maxX, ordered[j].X + ordered[j].Width);
+                maxY = Math.Max(maxY, ordered[j].Y + ordered[j].Height);
+                if (merged.Contains("拥有数量", StringComparison.Ordinal))
+                    return new TextRegion(merged, minX, minY, maxX - minX, maxY - minY);
+            }
+        }
+        return null;
+    }
+
+    private static bool LooksLikeOwnedCountDigitsOnly(string text)
+    {
+        var compact = Compact(text);
+        return compact.Length > 0 && compact.All(char.IsDigit);
+    }
+
+    private static bool SameOwnedCountLine(TextRegion label, TextRegion other)
+    {
+        var labelBottom = label.Y + label.Height;
+        var otherBottom = other.Y + other.Height;
+        return other.Y < labelBottom + 8 && otherBottom > label.Y - 8;
+    }
+
+    private static void AddDigitTokens(List<OwnedDigitToken> tokens, string text, TextRegion box)
+    {
+        foreach (Match match in Regex.Matches(text, @"\d{1,8}"))
+            tokens.Add(new(match.Value, box.X, box.X + box.Width, box.Y, box.Y + box.Height));
+    }
+
+    private static int? ChooseOwnedCount(List<OwnedDigitToken> tokens, bool requireSingleCluster)
+    {
+        if (tokens.Count == 0) return null;
+        var kept = tokens.Where(token => !tokens.Any(other => other.Digits.Length > token.Digits.Length && token.Overlaps(other))).ToList();
+        if (kept.Count == 0) return null;
+        if (requireSingleCluster)
+        {
+            var clusters = 0;
+            for (var i = 0; i < kept.Count; i++)
+                if (!kept.Take(i).Any(other => other.Overlaps(kept[i]))) clusters++;
+            if (clusters != 1) return null;
+        }
+        var best = kept.OrderByDescending(t => t.Digits.Length).ThenBy(t => t.Left).First();
+        return int.TryParse(best.Digits, out var value) ? value : null;
+    }
+
+    private readonly record struct OwnedDigitToken(string Digits, double Left, double Right, double Top, double Bottom)
+    {
+        public bool Overlaps(OwnedDigitToken other)
+            => Left < other.Right && Right > other.Left && Top < other.Bottom && Bottom > other.Top;
+    }
+
+    // Locked cases for the 1858→11858 concatenation bug and nearby rows. Not a settings change.
+    internal static IReadOnlyList<(string Name, TextRegion[] Blocks, int? Expected)> OwnedCountCases { get; } =
+    [
+        ("整块1858", [new("拥有数量：1858", 1218, 252, 200, 16)], 1858),
+        ("标签与数字分开", [new("拥有数量：", 1218, 252, 140, 16), new("1858", 1370, 252, 50, 16)], 1858),
+        ("重叠1与1858", [new("拥有数量：1", 1218, 252, 160, 16), new("1858", 1368, 250, 55, 18)], 1858),
+        ("下方售价不计入", [new("拥有数量：34", 1218, 252, 180, 16), new("售价：3024", 1218, 280, 160, 16)], 34),
+        ("标签拆开后再跟数字", [new("拥有", 1218, 252, 48, 16), new("数量：", 1268, 252, 70, 16), new("1858", 1370, 251, 50, 18)], 1858),
+        ("无标签的单个数字", [new("1858", 1370, 252, 50, 16)], 1858),
+        ("无标签的两块数字不拼接", [new("1", 1368, 252, 12, 16), new("29", 1218, 280, 30, 16)], null)
+    ];
+
+    internal static string? VerifyOwnedCountCases()
+    {
+        foreach (var (name, blocks, expected) in OwnedCountCases)
+        {
+            var actual = ParseOwnedCount(blocks);
+            if (actual != expected)
+                return $"ParseOwnedCount({name}) 得到 {actual?.ToString() ?? "null"}，期望 {expected?.ToString() ?? "null"}";
+        }
+        return null;
+    }
+
 
     public static int? ParseCraftQuantity(string text)
     {
@@ -343,6 +486,88 @@ internal static class HomeCraftCatalog
         var lightFraction = (double)light / lumas.Count;
         var dimmed = median <= DimmedMedianLumaLimit && lightFraction < DimmedLightFractionLimit;
         return new(dimmed, true, left, top, right - left, bottom - top, label.X, label.Y, lumas.Count, median, lightFraction, null);
+    }
+
+    // Selected category tabs use a saturated orange for both the icon and the label
+    // (about H=31, S=67-73, V=88). Unselected labels are the same warm hue but dull
+    // (S about 8-22, V about 58). Do not use tab-*-selected template hits here:
+    // those can land on an unselected 「全部」/「商品」 glyph.
+    internal const int TabOrangeMinValue = 178;
+    internal const double TabOrangeMinSaturation = 0.40;
+    internal const int TabOrangeHueMin = 20;
+    internal const int TabOrangeHueMax = 45;
+    internal const int TabOrangePixelMinimum = 80;
+
+    internal static RecipeLabel TabFallbackLabel(ClientPoint point)
+        => new(point, point.X - 28, point.Y - 16, 56, 28);
+
+    internal static PixelRegion TabColorSample(RecipeLabel label)
+    {
+        var left = label.Left - 12;
+        var top = label.Top - 40;
+        var right = label.Left + label.Width + 12;
+        var bottom = label.Top + label.Height + 8;
+        if (left < 0) left = 0;
+        if (top < 0) top = 0;
+        if (right <= left) right = left + 1;
+        if (bottom <= top) bottom = top + 1;
+        return new(left, top, right - left, bottom - top);
+    }
+
+    internal static bool IsTabOrange(byte r, byte g, byte b)
+    {
+        var max = Math.Max(r, Math.Max(g, b));
+        var min = Math.Min(r, Math.Min(g, b));
+        if (max < TabOrangeMinValue || max == 0) return false;
+        if (max - min < max * TabOrangeMinSaturation) return false;
+        if (r != max) return false;
+        var hue = 60.0 * (g - b) / (max - min);
+        if (hue < 0) hue += 360;
+        return hue >= TabOrangeHueMin && hue <= TabOrangeHueMax;
+    }
+
+    public static bool TabLooksSelected(FrameSnapshot frame, RecipeLabel label)
+        => InspectTabSelected(frame, label).Selected;
+
+    internal static TabColorInspection InspectTabSelected(FrameSnapshot frame, RecipeLabel label)
+    {
+        var sample = TabColorSample(label);
+        if (frame.Width != 1920 || frame.Height != 1080 || frame.Pixels.Length < frame.Stride * frame.Height)
+            return TabColorInspection.Unmeasured(sample, "画面不是1920x1080或像素不足，按未选中处理");
+        var pixels = frame.Pixels.Span;
+        var stride = frame.Stride;
+        var left = Math.Max(0, sample.X);
+        var top = Math.Max(0, sample.Y);
+        var right = Math.Min(frame.Width, sample.X + sample.Width);
+        var bottom = Math.Min(frame.Height, sample.Y + sample.Height);
+        if (right - left < 8 || bottom - top < 8)
+            return TabColorInspection.Unmeasured(new(left, top, Math.Max(0, right - left), Math.Max(0, bottom - top)), "采样区域过小，按未选中处理");
+        var orange = 0;
+        var sampled = 0;
+        for (var py = top; py < bottom; py++)
+        for (var px = left; px < right; px++)
+        {
+            var i = py * stride + px * 4;
+            sampled++;
+            if (IsTabOrange(pixels[i + 2], pixels[i + 1], pixels[i])) orange++;
+        }
+        return new(orange >= TabOrangePixelMinimum, true, left, top, right - left, bottom - top, orange, sampled, null);
+    }
+}
+
+internal readonly record struct TabColorInspection(
+    bool Selected, bool Measured, int SampleLeft, int SampleTop, int SampleWidth, int SampleHeight,
+    int OrangePixels, int SampledPixels, string? UnmeasuredReason)
+{
+    public static TabColorInspection Unmeasured(PixelRegion sample, string reason)
+        => new(false, false, sample.X, sample.Y, sample.Width, sample.Height, 0, 0, reason);
+
+    public string Describe()
+    {
+        var region = $"采样 {SampleWidth}x{SampleHeight} 于 ({SampleLeft},{SampleTop})";
+        if (!Measured)
+            return $"{region}；{UnmeasuredReason}；判定为未选中";
+        return $"{region}，橙色像素 {OrangePixels}/{SampledPixels}（阈值 {HomeCraftCatalog.TabOrangePixelMinimum}）；判定为{(Selected ? "选中橙色" : "不是选中橙色")}";
     }
 }
 
