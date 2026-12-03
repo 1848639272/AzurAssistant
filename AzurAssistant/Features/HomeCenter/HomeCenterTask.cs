@@ -64,12 +64,17 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             return returned;
         }
 
-        async Task<bool> RecoverAsync(string step, UiStepException error)
+        async Task<bool> RecoverAsync(string step, UiStepException error, bool recordIncomplete = true)
         {
             var reason = pendingClaim.Length > 0 ? pendingClaim + "结果未确认；" + error.Message : error.Message;
             if (diningDiagnostic.Length > 0) reason += "；" + diningDiagnostic;
-            incomplete.Add($"{step}：{reason}");
-            context.Log($"{step}未完成：{reason}；先尝试回到家园中枢后继续后续步骤");
+            if (recordIncomplete)
+            {
+                incomplete.Add($"{step}：{reason}");
+                context.Log($"{step}未完成：{reason}；先尝试回到家园中枢后继续后续步骤");
+            }
+            else
+                context.Log($"{step}：{reason}；已成功的小屋已满跳过不记为未完成，先尝试回到家园中枢后继续后续步骤");
             pendingClaim = "";
             diningDiagnostic = "";
             try
@@ -232,20 +237,23 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
 
         if (hatcheryEnabled && (collectHatched || startHatching))
         {
+            HatcheryWorkflow? hatchery = null;
             try
             {
                 Sub(collectHatched ? "孵化收取" : "孵化开始");
                 buildings = await EnsureBuildingsAsync();
-                var hatchery = new HatcheryWorkflow(navigator, collectHatched, startHatching, context);
+                hatchery = new HatcheryWorkflow(navigator, collectHatched, startHatching, context);
                 buildings = await hatchery.RunAsync(buildings, token);
-                var hatchNote = $"孵化桩已处理 {hatchery.Piles} 个，收取 {hatchery.Collected}，开始孵化 {hatchery.Started}";
-                if (hatchery.CottageFull)
-                    hatchNote += "；奇波小屋已满或已上锁，已关闭相关孵化桩并继续后续步骤";
-                collectionOutcomes.Add(hatchNote);
+                collectionOutcomes.Add(HatcheryOutcome(hatchery));
             }
             catch (UiStepException error)
             {
-                if (!await RecoverAsync("孵化", error)) return StopRemaining();
+                var cottageSkipEstablished = hatchery is { CottageFull: true }
+                    && error.Message.Contains("小屋已满跳过已成立", StringComparison.Ordinal);
+                if (!await RecoverAsync("孵化", error, recordIncomplete: !cottageSkipEstablished))
+                    return StopRemaining();
+                if (hatchery is not null)
+                    collectionOutcomes.Add(HatcheryOutcome(hatchery));
             }
         }
         else if (!hatcheryEnabled && (collectHatched || startHatching))
@@ -339,6 +347,14 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
         return stayInHome
             ? new(true, message) { AllowPageRecovery = false }
             : new(true, message);
+    }
+
+    private static string HatcheryOutcome(HatcheryWorkflow hatchery)
+    {
+        var note = $"孵化桩已处理 {hatchery.Piles} 个，收取 {hatchery.Collected}，开始孵化 {hatchery.Started}";
+        if (hatchery.CottageFull)
+            note += "；奇波小屋已满或已上锁，已关闭相关孵化桩并继续后续步骤";
+        return note;
     }
 
     private async Task<(ObservedUi Table, string Outcome)> FeedCakesAsync(ObservedUi table, DiningSatiety satiety,

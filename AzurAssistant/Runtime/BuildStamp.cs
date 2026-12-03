@@ -8,7 +8,7 @@ namespace AzurAssistant.Runtime;
 internal static class BuildStamp
 {
     // Compiled into the official `dotnet build AzurAssistant.sln -c Release` output; do not require git at build time.
-    public const string SourceLabel = "4406d24-cottage-full-frame-gap";
+    public const string SourceLabel = "f60516e-category-tab-cottage-skip";
 
     public static string DescribeRunningAssembly()
     {

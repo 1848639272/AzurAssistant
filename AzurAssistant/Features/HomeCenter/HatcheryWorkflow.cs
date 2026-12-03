@@ -58,7 +58,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                     var pile = await navigator.TransitionAsync(buildings, piles[target], $"打开 NO.{target} 孵化桩", token, "close",
                         accept: (current, _) => Task.FromResult(SlotsKnown(current)), pages: [DailyPage.Hatchery]);
                     pile = await ProcessPileAsync(pile, token);
-                    buildings = await navigator.TransitionAsync(pile, "close", $"关闭 NO.{target} 孵化桩", token, "shelf", pages: [DailyPage.Buildings]);
+                    buildings = await ClosePileAsync(pile, target, token);
                     processedPiles.Add(target);
                     inspected.Add(target);
                     Piles++;
@@ -95,6 +95,45 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     private static Dictionary<int, ClientPoint> NumberedTargets(ObservedUi page, string prefix) =>
         page.Ui.Targets.Where(p => p.Key.StartsWith(prefix, StringComparison.Ordinal))
             .ToDictionary(p => int.Parse(p.Key.AsSpan(prefix.Length)), p => p.Value);
+
+    private async Task<ObservedUi> ClosePileAsync(ObservedUi pile, int number, CancellationToken token)
+    {
+        var step = $"关闭 NO.{number} 孵化桩";
+        if (_collectBlockedByCottage)
+        {
+            try
+            {
+                pile = await navigator.WaitAsync("小屋已满后取新鲜孵化页再关闭", token, "close", DailyPage.Hatchery);
+            }
+            catch (UiStepException waitError)
+            {
+                context?.Log($"小屋已满跳过已成立，取新鲜帧时出现：{waitError.Message}；不记为孵化未完成，仍尝试关桩");
+                pile = navigator.LastObservedUi ?? pile;
+            }
+        }
+        try
+        {
+            return await navigator.TransitionAsync(pile, "close", step, token, "shelf", pages: [DailyPage.Buildings]);
+        }
+        catch (UiStepException closeError) when (_collectBlockedByCottage)
+        {
+            context?.Log($"小屋已满跳过已成立，关桩时出现：{closeError.Message}；不记为孵化未完成，尝试回到建筑列表后继续");
+            try
+            {
+                var resumed = await navigator.TryReturnToHomeWorkAsync(token);
+                if (resumed is { Ui.Page: DailyPage.Buildings })
+                    return resumed;
+                if (resumed is { Ui.Page: DailyPage.HomeCenter })
+                    return await navigator.TransitionAsync(resumed, "home-buildings", "小屋已满关桩后重新打开建筑管理", token,
+                        "buildings-claim-label", pages: [DailyPage.Buildings]);
+            }
+            catch (UiStepException recoverError)
+            {
+                throw new UiStepException("小屋已满跳过已成立，关桩后未能回到建筑列表：" + recoverError.Message);
+            }
+            throw new UiStepException("小屋已满跳过已成立，关桩后未能回到建筑列表：" + closeError.Message);
+        }
+    }
 
     private async Task<ObservedUi> ProcessPileAsync(ObservedUi pile, CancellationToken token)
     {

@@ -177,9 +177,9 @@
     "tab-all-selected": {
       "File": "tab-all-selected.png",
       "Search": {
-        "X": 500,
+        "X": 470,
         "Y": 145,
-        "Width": 600,
+        "Width": 760,
         "Height": 120
       },
       "Threshold": 0.85,
@@ -191,14 +191,14 @@
         "Width": 58,
         "Height": 26
       },
-      "Version": "2026.12.01"
+      "Version": "2026.12.03"
     },
     "tab-goods-selected": {
       "File": "tab-goods-selected.png",
       "Search": {
-        "X": 500,
+        "X": 470,
         "Y": 145,
-        "Width": 700,
+        "Width": 760,
         "Height": 120
       },
       "Threshold": 0.85,
@@ -210,7 +210,7 @@
         "Width": 48,
         "Height": 24
       },
-      "Version": "2026.12.01"
+      "Version": "2026.12.03"
     }
   }
 }

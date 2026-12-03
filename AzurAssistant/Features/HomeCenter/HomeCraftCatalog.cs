@@ -57,7 +57,11 @@ internal static class HomeCraftCatalog
     // Material buildings: inner field (1352,814,238,36); food buildings sit 18 px higher.
     // Prefer CraftQtyRegionAtMax when the MAX button has been located.
     public static PixelRegion CraftQtyRegion { get; } = new(1352, 792, 238, 58);
-    public static PixelRegion TabRegion { get; } = new(500, 145, 700, 120);
+    // User-marked tab bar was about x477–1220, y149–247. Slightly wider than the old
+    // (500,145,700,120) so a left-side 「近期」 is included. Not a settings-file change.
+    public static PixelRegion TabRegion { get; } = new(470, 145, 760, 120);
+    // Center of tab-all-selected SourceCrop (662,206,58,26) when 「近期」 is absent.
+    public static ClientPoint AllTabDefaultPoint { get; } = new(691, 219);
     // Center of home-craft tab-goods-selected SourceCrop (886,208,48,24) on the 1920×1080 layout.
     public static ClientPoint GoodsTabPoint { get; } = new(910, 220);
     public static PixelRegion FoodListRegion { get; } = new(430, 275, 800, 700);

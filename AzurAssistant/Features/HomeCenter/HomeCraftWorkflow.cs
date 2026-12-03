@@ -320,43 +320,62 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
     {
         if (building.CategoryTab is null) return (production, true);
         var tab = building.CategoryTab;
-        var selected = tab == "全部" ? "tab-all-selected" : "tab-goods-selected";
-        if (production.Ui.Has(selected))
+        var tabs = await ReadCategoryTabsAsync(production, tab, token);
+        if (DescribeTargetCategorySelected(production, tab, tabs) is { } already)
         {
-            context.Log($"已确认分类「{tab}」处于选中状态");
+            context.Log(already);
+            production = await navigator.WaitAsync("已确认分类后取新鲜制作页", token, "close", DailyPage.HomeProduction);
             return (production, true);
         }
+        if (ConfusedCategorySelected(production, tab, tabs) is { } confused)
+            context.Log($"{confused}，将点击「{tab}」后再查找配方");
+        else if (production.Ui.Has(SelectedTabTemplate(tab)))
+            context.Log($"分类「{tab}」的选中模板有命中，但位置对不上「{tab}」标签，将点击「{tab}」后再确认");
 
-        var point = await FindLabelAsync(production, HomeCraftCatalog.TabRegion, tab, token);
-        if (point is not null)
+        var point = tabs.Target?.Point
+            ?? await FindLabelAsync(production, HomeCraftCatalog.TabRegion, tab, token)
+            ?? (tab == "商品" ? HomeCraftCatalog.GoodsTabPoint : (ClientPoint?)null);
+        if (point is null)
         {
-            (production, var confirmed) = await ClickCategoryAsync(production, tab, selected, point.Value,
-                "选择分类「" + tab + "」", token);
-            if (confirmed) return (production, true);
+            context.Log($"在分类栏未识别到「{tab}」，不在列表中查找该分类配方");
+            return (production, false);
         }
-        else
-            context.Log($"在分类栏未识别到「{tab}」");
-
-        if (tab == "商品")
-        {
+        if (tabs.Target is null && tab == "商品")
             context.Log("改为点击固定商品页签位置，再确认是否选中");
-            (production, var confirmed) = await ClickCategoryAsync(production, tab, selected, HomeCraftCatalog.GoodsTabPoint,
-                "选择分类「商品」（固定页签位置）", token);
-            if (confirmed) return (production, true);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var step = tabs.Target is null && tab == "商品"
+                ? "选择分类「商品」（固定页签位置）"
+                : "选择分类「" + tab + "」";
+            production = await ClickCategoryAsync(production, tab, point.Value, step, token);
+            tabs = await ReadCategoryTabsAsync(production, tab, token);
+            if (DescribeTargetCategorySelected(production, tab, tabs) is { } confirmed)
+            {
+                context.Log(confirmed);
+                production = await navigator.WaitAsync("已确认分类后取新鲜制作页", token, "close", DailyPage.HomeProduction);
+                return (production, true);
+            }
+            if (ConfusedCategorySelected(production, tab, tabs) is { } stillConfused)
+                context.Log($"点击分类「{tab}」后{stillConfused}" + (attempt == 0 ? "，再试一次" : ""));
+            else
+                context.Log($"点击分类「{tab}」后仍未确认选中" + (attempt == 0 ? "，再试一次" : ""));
+            if (tabs.Target is not null) point = tabs.Target.Value.Point;
         }
 
         context.Log($"未确认分类「{tab}」，不在列表中查找该分类配方");
         return (production, false);
     }
 
-    private async Task<(ObservedUi Page, bool Confirmed)> ClickCategoryAsync(ObservedUi production, string tab, string selected,
-        ClientPoint point, string step, CancellationToken token)
+    private async Task<ObservedUi> ClickCategoryAsync(ObservedUi production, string tab, ClientPoint point, string step,
+        CancellationToken token)
     {
         production = await navigator.WaitAsync("分类识别后取新鲜制作页", token, "close", DailyPage.HomeProduction);
         var withTarget = WithTarget(production, "category-tab", point);
         try
         {
-            production = await navigator.TransitionAsync(withTarget, "category-tab", step, token, selected,
+            // Do not wait for tab-*-selected: those templates also match the orange state of 「近期」/「生产」.
+            production = await navigator.TransitionAsync(withTarget, "category-tab", step, token,
                 pages: [DailyPage.HomeProduction]);
         }
         catch (UiStepException error)
@@ -364,13 +383,69 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
             context.Log($"选择分类「{tab}」未能确认：{error.Message}");
             production = await navigator.WaitAsync("确认制作界面分类", token, "close", DailyPage.HomeProduction);
         }
-        if (production.Ui.Has(selected))
-        {
-            context.Log($"已确认分类「{tab}」处于选中状态");
-            return (production, true);
-        }
-        return (production, false);
+        return production;
     }
+
+    private async Task<CategoryBar> ReadCategoryTabsAsync(ObservedUi page, string tab, CancellationToken token)
+    {
+        var names = tab == "商品" ? new[] { "生产", "装饰", "商品", "冒险" } : new[] { "近期", "全部" };
+        var confusedName = tab == "全部" ? "近期" : tab == "商品" ? "生产" : null;
+        var blocks = (await ocr.ReadAsync(page.Frame, token, HomeCraftCatalog.TabRegion, 2)).ToList();
+        if (blocks.Count == 0)
+            blocks.AddRange(await ocr.ReadAsync(page.Frame, token, HomeCraftCatalog.TabRegion, 2, OcrPreprocessing.WhiteText));
+        RecipeLabel? target = null;
+        RecipeLabel? confused = null;
+        var found = new List<string>();
+        foreach (var name in names)
+        {
+            if (HomeCraftCatalog.LocateRecipeLabel(blocks, name) is not { } label) continue;
+            found.Add(name);
+            if (name == tab) target = label;
+            if (name == confusedName) confused = label;
+        }
+        var seen = found.Count == 0 ? "未能识别分类文字" : "可见 " + string.Join("、", found);
+        context.Log("分类栏" + seen);
+        return new(target, confused, confused is null ? null : confusedName);
+    }
+
+    private static string SelectedTabTemplate(string tab) => tab == "全部" ? "tab-all-selected" : "tab-goods-selected";
+
+    private static string? DescribeTargetCategorySelected(ObservedUi page, string tab, CategoryBar tabs)
+    {
+        var selected = SelectedTabTemplate(tab);
+        if (!page.Ui.Has(selected)) return null;
+        var hit = page.Ui.Targets[selected];
+        if (tabs.Confused is { } wrong && TabHitOverlaps(hit, wrong)) return null;
+        if (tabs.Target is { } target && TabHitOverlaps(hit, target))
+            return tabs.Confused is null && tab == "全部"
+                ? "已确认分类「全部」处于选中状态（未见「近期」，选中位置与「全部」标签重合）"
+                : $"已确认分类「{tab}」处于选中状态（选中位置与「{tab}」标签重合）";
+        if (tabs.Target is null && tab == "全部" && tabs.Confused is null
+            && TabHitNear(hit, HomeCraftCatalog.AllTabDefaultPoint))
+            return "已确认分类「全部」处于选中状态（未见「近期」，选中位置与默认「全部」位置一致）";
+        if (tabs.Target is null && tab == "商品" && TabHitNear(hit, HomeCraftCatalog.GoodsTabPoint))
+            return "已确认分类「商品」处于选中状态（选中位置与固定商品页签位置一致）";
+        return null;
+    }
+
+    private static string? ConfusedCategorySelected(ObservedUi page, string tab, CategoryBar tabs)
+    {
+        if (tabs.Confused is not { } wrong || tabs.ConfusedName is null) return null;
+        var selected = SelectedTabTemplate(tab);
+        if (!page.Ui.Has(selected) || !TabHitOverlaps(page.Ui.Targets[selected], wrong)) return null;
+        return $"当前选中的是「{tabs.ConfusedName}」，不是「{tab}」";
+    }
+
+    // Selected highlight is a little larger than the OCR box. Keep the pad smaller than
+    // the typical gap between adjacent tabs so 「近期」 and 「全部」 cannot both claim one hit.
+    private static bool TabHitOverlaps(ClientPoint hit, RecipeLabel label)
+        => hit.X >= label.Left - 28 && hit.X <= label.Left + label.Width + 28
+        && hit.Y >= label.Top - 28 && hit.Y <= label.Top + label.Height + 28;
+
+    private static bool TabHitNear(ClientPoint hit, ClientPoint expected)
+        => Math.Abs(hit.X - expected.X) <= 36 && Math.Abs(hit.Y - expected.Y) <= 28;
+
+    private readonly record struct CategoryBar(RecipeLabel? Target, RecipeLabel? Confused, string? ConfusedName);
 
     private async Task<(ObservedUi Page, RecipeLabel? Label)> FindRecipeAsync(ObservedUi production, HomeBuilding building,
         string recipe, CancellationToken token)
