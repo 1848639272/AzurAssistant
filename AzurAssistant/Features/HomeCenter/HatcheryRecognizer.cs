@@ -13,7 +13,21 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
     internal static PixelRegion WarehouseFullToastRegion { get; } = new(520, 8, 880, 180);
     // Set only around the short watch after clicking 「完成孵化」. Opening a pile,
     // confirming the page, or returning to the home center must not OCR this band.
-    internal static bool WatchWarehouseFullToast { get; set; }
+    internal static bool WatchWarehouseFullToast { get; private set; }
+    // Remember a HatchedPet hit during that same watch, even if a later frame is Unknown.
+    internal static (FrameSnapshot Frame, DailyUiObservation Ui)? HatchedPetSeenDuringWatch { get; private set; }
+
+    internal static void BeginFinishWatch()
+    {
+        HatchedPetSeenDuringWatch = null;
+        WatchWarehouseFullToast = true;
+    }
+
+    internal static void EndFinishWatch()
+    {
+        WatchWarehouseFullToast = false;
+        HatchedPetSeenDuringWatch = null;
+    }
     private readonly BuildingNumberReader buildings = new(templates, ocr);
 
     public async Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
@@ -35,7 +49,12 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
         var question = Find("confirm-question");
         if (cost || question)
             return Page(cost && question && Find("confirm") ? DailyPage.HatchConfirmation : DailyPage.Unknown);
-        if (Find("pet-close") && Find("pet-actions")) return Page(DailyPage.HatchedPet);
+        if (Find("pet-close") && Find("pet-actions"))
+        {
+            var hatched = Page(DailyPage.HatchedPet);
+            if (WatchWarehouseFullToast) HatchedPetSeenDuringWatch = (frame, hatched);
+            return hatched;
+        }
         targets.Clear();
         if (Find("title"))
         {

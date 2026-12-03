@@ -277,38 +277,65 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
     {
         var started = Stopwatch.GetTimestamp();
         const string step = "收取孵化完成的奇波";
-        HatcheryRecognizer.WatchWarehouseFullToast = true;
+        HatcheryRecognizer.BeginFinishWatch();
         try
         {
-            pile = await navigator.TransitionAsync(pile, "finish", step, token,
-                allowRetry: false,
-                accept: (current, _) => Task.FromResult(FinishCollectResolved(current, readySlots, readyEggs, started)),
-                timeout: TimeSpan.FromSeconds(3),
-                settle: TimeSpan.Zero,
-                pages: [DailyPage.HatchedPet, DailyPage.Hatchery]);
-        }
-        catch (UiStepException)
-        {
-            navigator.ForgetFailedAction(DailyPage.Hatchery, "finish");
-            pile = navigator.LastObservedUi ?? pile;
+            try
+            {
+                pile = await navigator.TransitionAsync(pile, "finish", step, token,
+                    allowRetry: false,
+                    accept: (current, _) => Task.FromResult(FinishCollectResolved(current, readySlots, readyEggs, started)),
+                    timeout: TimeSpan.FromSeconds(3),
+                    settle: TimeSpan.Zero,
+                    pages: [DailyPage.HatchedPet, DailyPage.Hatchery]);
+            }
+            catch (UiStepException)
+            {
+                navigator.ForgetFailedAction(DailyPage.Hatchery, "finish");
+                pile = navigator.LastObservedUi ?? pile;
+            }
+
+            if (FinishAccepted(pile, readySlots, readyEggs)) return pile;
+
+            // LastObservedUi may still be Unknown after a mid-watch HatchedPet flash, or
+            // the showcase may have landed just after the 3s window. Recheck a fresh frame
+            // before throwing; if that is still not success, honor a HatchedPet seen in-window.
+            var midWatchHatched = HatcheryRecognizer.HatchedPetSeenDuringWatch;
+            context?.Log($"{step}：短时观察未确认结果，取新鲜帧再判一次");
+            try
+            {
+                pile = await navigator.ObserveFreshAsync($"{step}后复核", token);
+            }
+            catch (UiStepException)
+            {
+                pile = navigator.LastObservedUi ?? pile;
+            }
+
+            if (FinishAccepted(pile, readySlots, readyEggs)) return pile;
+            if (midWatchHatched is { } seen)
+            {
+                pile = new ObservedUi(seen.Frame, seen.Ui);
+                context?.Log($"{step}：等待期内已识别新奇波展示页，按收取成功");
+                return pile;
+            }
+            throw new UiStepException($"{step}：短时观察后仍未确认收取结果或小屋已满（当前页面：{pile.Ui.Page}；识别：{pile.Ui.Diagnostic}）");
         }
         finally
         {
-            HatcheryRecognizer.WatchWarehouseFullToast = false;
+            HatcheryRecognizer.EndFinishWatch();
         }
+    }
 
-        if (pile.Ui.Page == DailyPage.HatchedPet)
-            return pile;
-        if (IsCottageFull(pile, readySlots, readyEggs))
-        {
-            CottageFull = true;
-            _collectBlockedByCottage = true;
-            const string reason = "奇波小屋已满或已上锁，无法领取";
-            var how = pile.Ui.Has(HatcheryRecognizer.WarehouseFullToastKey) ? "已识别顶上提示" : "提示已消失，按残留界面判定";
-            context?.Log($"{reason}（{how}）；立刻关闭该孵化桩，继续后面的孵化桩和后续步骤，不重复点击完成孵化");
-            return pile;
-        }
-        throw new UiStepException($"{step}：短时观察后仍未确认收取结果或小屋已满（当前页面：{pile.Ui.Page}；识别：{pile.Ui.Diagnostic}）");
+    private bool FinishAccepted(ObservedUi pile, int readySlots, int readyEggs)
+    {
+        if (pile.Ui.Page == DailyPage.HatchedPet) return true;
+        if (!IsCottageFull(pile, readySlots, readyEggs)) return false;
+        CottageFull = true;
+        _collectBlockedByCottage = true;
+        const string reason = "奇波小屋已满或已上锁，无法领取";
+        var how = pile.Ui.Has(HatcheryRecognizer.WarehouseFullToastKey) ? "已识别顶上提示" : "提示已消失，按残留界面判定";
+        context?.Log($"{reason}（{how}）；立刻关闭该孵化桩，继续后面的孵化桩和后续步骤，不重复点击完成孵化");
+        return true;
     }
 
     private static bool FinishCollectResolved(ObservedUi current, int readySlots, int readyEggs, long started)

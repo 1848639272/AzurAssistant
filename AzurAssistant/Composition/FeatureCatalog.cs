@@ -153,7 +153,7 @@ public sealed class FeatureCatalog : IDisposable
             (task, context, token) => task.Id == "start-journey"
                 ? Task.FromResult(new TaskResult(true, "进入游戏自行确认登录起点"))
                 : task is RouteTask ? Task.FromResult(new TaskResult(true, "路线自行确认导航起点")) : recovery!.EnsureAsync(context, token),
-            recovery is null ? null : recovery.EnsureAsync,
+            recovery is null ? null : (context, token) => recovery.EnsureAsync(context, token, acceptHomeCenter: true),
             exit is null ? null : exit.ExecuteAsync, afterTaskName: exit?.Name,
             requireInitialGameFrame: settings.LaunchGame && tasks.Count == 0);
 

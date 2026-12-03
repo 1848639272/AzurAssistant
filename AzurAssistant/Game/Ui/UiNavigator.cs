@@ -40,6 +40,41 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
     public async Task<ObservedUi> WaitAsync(string step, CancellationToken token, string? target = null, params DailyPage[] pages)
         => await WaitCoreAsync(step, token, target, pages);
 
+    // One fresh observation, without the stable-page window used by WaitAsync.
+    public async Task<ObservedUi> ObserveFreshAsync(string step, CancellationToken token, TimeSpan? timeout = null)
+    {
+        var limit = timeout ?? TimeSpan.FromSeconds(2);
+        using var deadline = context.Execution.CreateDeadline(token);
+        deadline.CancelAfter(limit);
+        try
+        {
+            while (true)
+            {
+                var frame = await context.Frames.ReadAfterAsync(_after, deadline.Token);
+                await context.Execution.WaitAsync(deadline.Token);
+                if (frame.SystemTimestamp <= _after || frame.Id <= _lastId || !Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
+                {
+                    await context.Execution.DelayAsync(timing.PollInterval, deadline.Token);
+                    continue;
+                }
+                _after = frame.SystemTimestamp;
+                _lastId = frame.Id;
+                var ui = await recognizer.ObserveAsync(frame, deadline.Token);
+                deadline.Token.ThrowIfCancellationRequested();
+                await context.Execution.WaitAsync(deadline.Token);
+                if (!context.Execution.IsObservationCurrent(frame)) continue;
+                var current = new ObservedUi(frame, ui);
+                LastObservedUi = current;
+                if (ui.Page != DailyPage.Menu) _menu.Clear();
+                return current;
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new UiStepException($"{step}：未能取得新鲜识别帧");
+        }
+    }
+
     public Task<ObservedUi> WaitForStableRegionAsync(ObservedUi initial, string step, Func<FrameSnapshot, FrameSnapshot, bool> same,
         CancellationToken token)
     {
