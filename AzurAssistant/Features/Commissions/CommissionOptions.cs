@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Text.Json;
 
@@ -7,11 +8,35 @@ public enum CommissionKind { Daily, Weekly, Crisis, Story }
 public sealed record DungeonChoice(string Name, string Category, int MaxDifficulty, int MinDifficulty = 1);
 public sealed record StoryChapterChoice(int Number, string Name);
 
+public sealed record DailyCommissionEntry
+{
+    public string Id { get; init; } = NewId();
+    public bool Enabled { get; init; } = true;
+    public string Dungeon { get; init; } = "银光闪闪";
+    public int Difficulty { get; init; } = 1;
+    public string TeamName { get; init; } = "";
+    public bool ClaimLimitEnabled { get; init; }
+    public int ClaimLimit { get; init; } = 5;
+
+    public static string NewId() => Guid.NewGuid().ToString("N")[..8];
+
+    public static DailyCommissionEntry FromLegacy(CommissionOptions options) => new()
+    {
+        Enabled = true,
+        Dungeon = options.DailyDungeon,
+        Difficulty = options.DailyDifficulty,
+        TeamName = options.TeamName,
+        ClaimLimitEnabled = options.DailyClaimLimitEnabled,
+        ClaimLimit = options.DailyClaimLimit
+    };
+}
+
 public sealed record CommissionOptions
 {
-    public int SchemaVersion { get; init; } = 3;
+    public int SchemaVersion { get; init; } = 4;
     public string DailyDungeon { get; init; } = "银光闪闪";
     public int DailyDifficulty { get; init; } = 1;
+    public IReadOnlyList<DailyCommissionEntry> DailyEntries { get; init; } = [new DailyCommissionEntry()];
     public string WeeklyDungeon { get; init; } = "暗焰兽";
     public int WeeklyDifficulty { get; init; } = 1;
     public string TeamName { get; init; } = "";
@@ -77,12 +102,22 @@ public sealed record CommissionOptions
     public static IReadOnlyList<string> GetSpecialChoices(int difficulty)
         => difficulty >= 1 && difficulty <= SpecialByDifficulty.Length ? SpecialByDifficulty[difficulty - 1] : Array.Empty<string>();
 
+    public CommissionOptions NormalizeLegacyDaily()
+    {
+        var first = DailyEntries.FirstOrDefault(e => e.Enabled) ?? DailyEntries.FirstOrDefault();
+        return first is null ? this : this with
+        {
+            DailyDungeon = first.Dungeon,
+            DailyDifficulty = first.Difficulty,
+            DailyClaimLimitEnabled = first.ClaimLimitEnabled,
+            DailyClaimLimit = first.ClaimLimit
+        };
+    }
+
     public void Validate()
     {
-        if (SchemaVersion != 3) throw new InvalidDataException("委托设置版本不受支持。");
-        var dungeon = DailyChoices.SingleOrDefault(d => d.Name == DailyDungeon);
-        if (dungeon is null || DailyDifficulty < dungeon.MinDifficulty || DailyDifficulty > dungeon.MaxDifficulty)
-            throw new InvalidDataException("日常委托副本或难度无效。");
+        if (SchemaVersion is < 3 or > 4) throw new InvalidDataException("委托设置版本不受支持。");
+        foreach (var entry in DailyEntries.Where(e => e.Enabled)) ValidateDailyEntry(entry);
         if (!WeeklyChoices.Contains(WeeklyDungeon) || WeeklyDifficulty is < 1 or > 6 || CrisisDifficulty is < 1 or > 6)
             throw new InvalidDataException("往厄残影或危机讨伐难度无效。");
         foreach (var value in new[] { TeamName, StoryTeamName })
@@ -93,11 +128,20 @@ public sealed record CommissionOptions
             throw new InvalidDataException("请选择当前危机讨伐难度下的普通副本，原副本不会自动替换。");
         if (CrisisSpecialEnabled && !GetSpecialChoices(CrisisDifficulty).Contains(CrisisSpecial))
             throw new InvalidDataException("请从当前难度的惊喜副本列表重新选择并保存。");
-        ValidateClaimLimit(DailyClaimLimitEnabled, DailyClaimLimit, "日常委托");
         ValidateClaimLimit(WeeklyClaimLimitEnabled, WeeklyClaimLimit, "往厄残影");
         ValidateClaimLimit(CrisisSpecialEnabled && CrisisSpecialClaimLimitEnabled, CrisisSpecialClaimLimit, "危机惊喜副本");
         ValidateClaimLimit(CrisisNormalEnabled && CrisisNormalClaimLimitEnabled, CrisisNormalClaimLimit, "危机普通副本");
         ValidateClaimLimit(StoryClaimLimitEnabled, StoryClaimLimit, "主线委托");
+    }
+
+    private static void ValidateDailyEntry(DailyCommissionEntry entry)
+    {
+        var dungeon = DailyChoices.SingleOrDefault(d => d.Name == entry.Dungeon);
+        if (dungeon is null || entry.Difficulty < dungeon.MinDifficulty || entry.Difficulty > dungeon.MaxDifficulty)
+            throw new InvalidDataException($"日常委托「{entry.Dungeon}」的副本或难度无效。");
+        if (entry.TeamName is null || entry.TeamName.Length > 80 || entry.TeamName.Any(char.IsControl))
+            throw new InvalidDataException($"日常委托「{entry.Dungeon}」的队伍名称无效。");
+        ValidateClaimLimit(entry.ClaimLimitEnabled, entry.ClaimLimit, $"日常委托「{entry.Dungeon}」");
     }
 
     private static void ValidateClaimLimit(bool enabled, int count, string name)
@@ -126,11 +170,14 @@ public sealed class CommissionSettingsStore
             if (sourceSchema == 1)
                 loaded = loaded with
                 {
-                    SchemaVersion = 3,
                     CrisisSpecialEnabled = document.RootElement.TryGetProperty(nameof(CommissionOptions.CrisisSpecialEnabled), out _)
                         ? loaded.CrisisSpecialEnabled : !string.IsNullOrWhiteSpace(loaded.CrisisSpecial)
                 };
-            else if (sourceSchema == 2) loaded = loaded with { SchemaVersion = 3 };
+            var hasEntries = document.RootElement.TryGetProperty(nameof(CommissionOptions.DailyEntries), out var entriesElement)
+                && entriesElement.ValueKind == JsonValueKind.Array && entriesElement.GetArrayLength() > 0;
+            if (!hasEntries || loaded.DailyEntries is null || loaded.DailyEntries.Count == 0)
+                loaded = loaded with { DailyEntries = [DailyCommissionEntry.FromLegacy(loaded)] };
+            loaded = loaded with { SchemaVersion = 4 };
             Current = loaded;
             loaded.Validate();
         }
@@ -139,7 +186,8 @@ public sealed class CommissionSettingsStore
     }
     public bool Save(CommissionOptions options)
     {
-        try { options.Validate(); SaveJson(_path, options); Current = options; Error = null; return true; }
+        var normalized = options.NormalizeLegacyDaily();
+        try { normalized.Validate(); SaveJson(_path, normalized); Current = normalized; Error = null; return true; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         { Error = "委托设置保存失败：" + ex.Message; return false; }
     }

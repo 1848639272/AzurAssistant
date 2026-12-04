@@ -75,6 +75,14 @@ public partial class MainWindow : Window
     private async void OnStop(object sender, RoutedEventArgs e) => await ViewModel.StopAsync();
     private void OnStartDaily(object sender, RoutedEventArgs e) => ViewModel.StartDaily();
     private void OnSaveCommissions(object sender, RoutedEventArgs e) => ViewModel.SaveCommissionSettings();
+    private void OnAddDailyEntry(object sender, RoutedEventArgs e) => ViewModel.AddDailyEntry();
+    private void OnCollapseAllDailyEntries(object sender, RoutedEventArgs e) => ViewModel.CollapseAllDailyEntries();
+    private void OnRemoveDailyEntry(object sender, RoutedEventArgs e)
+    { if ((sender as FrameworkElement)?.DataContext is DailyCommissionEntryViewModel entry) ViewModel.RemoveDailyEntry(entry.Id); }
+    private void OnMoveDailyEntryUp(object sender, RoutedEventArgs e)
+    { if ((sender as FrameworkElement)?.DataContext is DailyCommissionEntryViewModel entry) ViewModel.MoveDailyEntry(entry.Id, -1); }
+    private void OnMoveDailyEntryDown(object sender, RoutedEventArgs e)
+    { if ((sender as FrameworkElement)?.DataContext is DailyCommissionEntryViewModel entry) ViewModel.MoveDailyEntry(entry.Id, 1); }
     private void OnResetWeekly(object sender, RoutedEventArgs e) => ViewModel.ResetWeeklyProgress();
     private void OnStartRealtime(object sender, RoutedEventArgs e) => ViewModel.StartRealtime();
     private void OnOpenPickupAllowlist(object sender, RoutedEventArgs e)

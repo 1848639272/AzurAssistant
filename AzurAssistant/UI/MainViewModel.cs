@@ -37,6 +37,8 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     private string? _pauseHotkeyText;
     private string? _stopHotkeyText;
     public ObservableCollection<DailyTaskOption> OrderedDailyTasks { get; } = [];
+    public ObservableCollection<DailyCommissionEntryViewModel> DailyEntries { get; } = [];
+    private bool _dailyEntriesLoaded;
     private TaskRunner? Runner => automation?.Runner ?? runner;
     private bool IsBusy => automation?.IsBusy ?? (Runner?.IsRunning == true);
     private AssistantSettings Settings => automation?.Settings ?? _localSettings;
@@ -299,6 +301,92 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public string CommissionNote { get; private set; } = "请先手动三星通关所选难度";
     public string? CommissionError => _commissionError ?? automation?.CommissionSettings?.Error;
     private string? _commissionError;
+    public string DailyDuplicateWarning { get; private set; } = "";
+
+    private void EnsureDailyEntriesLoaded()
+    {
+        if (_dailyEntriesLoaded) return;
+        _dailyEntriesLoaded = true;
+        var entries = CommissionOptions.DailyEntries ?? [];
+        if (entries.Count == 0) entries = [new DailyCommissionEntry()];
+        foreach (var entry in entries) DailyEntries.Add(new DailyCommissionEntryViewModel(entry, OnDailyEntryChanged));
+        RefreshDailyDuplicateWarnings();
+    }
+
+    private void OnDailyEntryChanged()
+    {
+        _commissionDraft ??= CommissionOptions with { };
+        RefreshDailyDuplicateWarnings();
+        _commissionError = null;
+        CommissionNote = "委托设置尚未保存；运行中的任务保持原设置";
+        Notify(nameof(CommissionNote));
+        Notify(nameof(CommissionError));
+    }
+
+    private void RefreshDailyDuplicateWarnings()
+    {
+        var duplicates = DailyEntries.Where(e => e.Enabled)
+            .GroupBy(e => (e.Dungeon, e.Difficulty))
+            .Where(g => g.Count() > 1)
+            .Select(g => $"{g.Key.Dungeon} / 难度 {g.Key.Difficulty}")
+            .ToArray();
+        var warning = duplicates.Length == 0 ? "" : "注意：以下日常目标重复（允许）：" + string.Join("、", duplicates);
+        if (DailyDuplicateWarning != warning) { DailyDuplicateWarning = warning; Notify(nameof(DailyDuplicateWarning)); }
+        foreach (var entry in DailyEntries)
+            entry.SetWarning(entry.Enabled && duplicates.Contains($"{entry.Dungeon} / 难度 {entry.Difficulty}") ? "与已有目标重复（允许）" : "");
+    }
+
+    public void AddDailyEntry()
+    {
+        EnsureDailyEntriesLoaded();
+        var source = DailyEntries.FirstOrDefault(e => e.Enabled) ?? DailyEntries.FirstOrDefault();
+        var entry = source is null
+            ? new DailyCommissionEntry()
+            : source.BuildEntry() with { Id = DailyCommissionEntry.NewId() };
+        DailyEntries.Add(new DailyCommissionEntryViewModel(entry, OnDailyEntryChanged));
+        OnDailyEntryChanged();
+    }
+
+    public void RemoveDailyEntry(string id)
+    {
+        EnsureDailyEntriesLoaded();
+        if (DailyEntries.Count <= 1)
+        {
+            _commissionError = "至少保留一条日常委托目标";
+            Notify(nameof(CommissionError));
+            return;
+        }
+        var entry = DailyEntries.FirstOrDefault(e => e.Id == id);
+        if (entry is null) return;
+        DailyEntries.Remove(entry);
+        OnDailyEntryChanged();
+    }
+
+    public void MoveDailyEntry(string id, int delta)
+    {
+        EnsureDailyEntriesLoaded();
+        var index = -1;
+        for (var i = 0; i < DailyEntries.Count; i++)
+            if (DailyEntries[i].Id == id) { index = i; break; }
+        if (index < 0) return;
+        var target = index + delta;
+        if (target < 0 || target >= DailyEntries.Count) return;
+        DailyEntries.Move(index, target);
+        OnDailyEntryChanged();
+    }
+
+    public void CollapseAllDailyEntries()
+    {
+        EnsureDailyEntriesLoaded();
+        foreach (var entry in DailyEntries) entry.IsExpanded = false;
+    }
+
+    private IReadOnlyList<DailyCommissionEntry> BuildDailyEntries()
+    {
+        EnsureDailyEntriesLoaded();
+        return DailyEntries.Count == 0 ? [new DailyCommissionEntry()] : DailyEntries.Select(e => e.BuildEntry()).ToArray();
+    }
+
     public string WeeklyProgressText
     {
         get
@@ -317,7 +405,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             var options = CommissionOptions with
             {
                 CrisisSpecial = (CrisisSpecial ?? "").Trim(),
-                DailyClaimLimit = ParseClaimLimit(DailyClaimLimitEnabled, DailyClaimLimitText, CommissionOptions.DailyClaimLimit, "日常委托"),
+                DailyEntries = BuildDailyEntries(),
                 WeeklyClaimLimit = ParseClaimLimit(WeeklyClaimLimitEnabled, WeeklyClaimLimitText, CommissionOptions.WeeklyClaimLimit, "往厄残影"),
                 StoryClaimLimit = ParseClaimLimit(StoryClaimLimitEnabled, StoryClaimLimitText, CommissionOptions.StoryClaimLimit, "主线委托"),
                 CrisisSpecialClaimLimit = ParseClaimLimit(CrisisSpecialEnabled && CrisisSpecialClaimLimitEnabled, CrisisSpecialClaimLimitText, CommissionOptions.CrisisSpecialClaimLimit, "危机惊喜副本"),
@@ -331,7 +419,9 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             }
             else _commissionDraft = options;
             _dailyCategory = null;
-            _commissionError = null; CommissionNote = "委托设置已保存；下次运行生效"; Notify(string.Empty); return true;
+            _commissionError = null; CommissionNote = "委托设置已保存；下次运行生效";
+            CollapseAllDailyEntries();
+            Notify(string.Empty); return true;
         }
         catch (System.IO.InvalidDataException ex) { _commissionError = ex.Message; Notify(string.Empty); return false; }
     }
@@ -585,6 +675,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
 
     internal void Refresh(DateTimeOffset statusTime)
     {
+        EnsureDailyEntriesLoaded();
         if (_displayedDailyOrder != Settings.DailyTaskOrder)
         {
             _displayedDailyOrder = Settings.DailyTaskOrder;
@@ -697,6 +788,145 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         Notify(nameof(HasSettingsError));
         Notify(nameof(WeeklyProgressText));
         Notify(nameof(CommissionError));
+    }
+
+    private void Notify([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+public sealed class DailyCommissionEntryViewModel(DailyCommissionEntry entry, Action changed) : INotifyPropertyChanged
+{
+    private static readonly IReadOnlyList<string> Categories = CommissionOptions.DailyChoices
+        .Select(d => d.Category).Distinct().ToArray();
+    private bool _enabled = entry.Enabled;
+    private string _category = CategoryOf(entry.Dungeon);
+    private string _dungeon = entry.Dungeon;
+    private int _difficulty = entry.Difficulty;
+    private string _teamName = entry.TeamName ?? "";
+    private bool _claimLimitEnabled = entry.ClaimLimitEnabled;
+    private string _claimLimitText = entry.ClaimLimit.ToString(CultureInfo.InvariantCulture);
+    private string _warning = "";
+    private bool _isExpanded;
+
+    public string Id { get; } = string.IsNullOrWhiteSpace(entry.Id) ? DailyCommissionEntry.NewId() : entry.Id;
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public IReadOnlyList<string> CategoryChoices => Categories;
+    public IReadOnlyList<string> DungeonChoices => CommissionOptions.DailyChoices
+        .Where(d => d.Category == _category).Select(d => d.Name).ToArray();
+    public IReadOnlyList<int> DifficultyChoices => DailyChoice() is { } choice
+        ? Enumerable.Range(choice.MinDifficulty, choice.MaxDifficulty - choice.MinDifficulty + 1).ToArray()
+        : Array.Empty<int>();
+    public string Warning => _warning;
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set { if (_isExpanded == value) return; _isExpanded = value; Notify(nameof(IsExpanded)); }
+    }
+    public string Summary => $"{_dungeon} · 难度 {_difficulty}"
+        + (string.IsNullOrWhiteSpace(_teamName) ? "" : $" · 队伍 {_teamName}")
+        + (_claimLimitEnabled ? $" · 上限 {_claimLimitText}" : " · 不限次数")
+        + (_enabled ? "" : " · 已禁用")
+        + (string.IsNullOrEmpty(_warning) ? "" : " · 重复");
+
+    public bool Enabled
+    {
+        get => _enabled;
+        set { if (_enabled == value) return; _enabled = value; Changed(); }
+    }
+
+    public string Category
+    {
+        get => _category;
+        set
+        {
+            if (!Categories.Contains(value) || value == _category) return;
+            _category = value;
+            _dungeon = "";
+            _difficulty = 1;
+            Changed();
+            Notify(nameof(DungeonChoices)); Notify(nameof(Dungeon));
+            Notify(nameof(DifficultyChoices)); Notify(nameof(Difficulty));
+        }
+    }
+
+    public string Dungeon
+    {
+        get => _dungeon;
+        set
+        {
+            var choice = CommissionOptions.DailyChoices.SingleOrDefault(d => d.Name == value && d.Category == _category);
+            if (choice is null) return;
+            _dungeon = choice.Name;
+            _difficulty = Math.Clamp(_difficulty, choice.MinDifficulty, choice.MaxDifficulty);
+            Changed();
+            Notify(nameof(DifficultyChoices)); Notify(nameof(Difficulty));
+        }
+    }
+
+    public int Difficulty
+    {
+        get => _difficulty;
+        set { if (!DifficultyChoices.Contains(value) || value == _difficulty) return; _difficulty = value; Changed(); }
+    }
+
+    public string TeamName
+    {
+        get => _teamName;
+        set { _teamName = value ?? ""; Changed(); }
+    }
+
+    public bool ClaimLimitEnabled
+    {
+        get => _claimLimitEnabled;
+        set { if (_claimLimitEnabled == value) return; _claimLimitEnabled = value; Changed(); }
+    }
+
+    public string ClaimLimitText
+    {
+        get => _claimLimitText;
+        set { _claimLimitText = value ?? ""; Changed(); }
+    }
+
+    internal void SetWarning(string value)
+    {
+        if (_warning == value) return;
+        _warning = value;
+        Notify(nameof(Warning));
+        Notify(nameof(Summary));
+    }
+
+    internal DailyCommissionEntry BuildEntry()
+    {
+        var limit = _claimLimitEnabled ? ParseClaimLimit() : 5;
+        return new DailyCommissionEntry
+        {
+            Id = Id,
+            Enabled = _enabled,
+            Dungeon = _dungeon,
+            Difficulty = _difficulty,
+            TeamName = _teamName,
+            ClaimLimitEnabled = _claimLimitEnabled,
+            ClaimLimit = limit
+        };
+    }
+
+    private DungeonChoice? DailyChoice() => CommissionOptions.DailyChoices
+        .SingleOrDefault(d => d.Name == _dungeon && d.Category == _category);
+
+    private int ParseClaimLimit()
+    {
+        if (!int.TryParse(_claimLimitText.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var count) || count is < 1 or > 999)
+            throw new System.IO.InvalidDataException($"日常委托「{_dungeon}」领取次数请输入 1–999 的整数，按领取份数计算。");
+        return count;
+    }
+
+    private static string CategoryOf(string dungeon) => CommissionOptions.DailyChoices
+        .SingleOrDefault(d => d.Name == dungeon)?.Category ?? Categories.FirstOrDefault() ?? "";
+
+    private void Changed([CallerMemberName] string? name = null)
+    {
+        Notify(name);
+        Notify(nameof(Summary));
+        changed();
     }
 
     private void Notify([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
