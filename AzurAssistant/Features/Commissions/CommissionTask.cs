@@ -645,22 +645,24 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
 
     private async Task<string> FinishAtBoundaryAsync(CommissionSession s, CancellationToken token, bool afterWeeklyResult = false)
     {
-        bool CanFinish(CommissionObservation ui) => ui.Page switch
-        {
-            CommissionPage.World or CommissionPage.Menu => true,
-            CommissionPage.Weekly or CommissionPage.Hub => ui.Has("back"),
-            CommissionPage.Crisis or CommissionPage.Daily or CommissionPage.Story => !afterWeeklyResult && ui.Has("back"),
-            _ => false
-        };
+        bool CanObserve(CommissionObservation ui) => afterWeeklyResult
+            ? ui.Page is CommissionPage.World or CommissionPage.Menu or CommissionPage.Weekly or CommissionPage.Hub
+            : ui.Page is CommissionPage.World or CommissionPage.Menu or CommissionPage.Weekly or CommissionPage.Hub
+                or CommissionPage.Crisis or CommissionPage.Daily or CommissionPage.Story;
+        bool CanEscape(CommissionObservation ui) => afterWeeklyResult
+            ? ui.Page is CommissionPage.Weekly or CommissionPage.Hub
+            : ui.Page is CommissionPage.Daily or CommissionPage.Crisis or CommissionPage.Hub or CommissionPage.Story;
+
         for (var step = 0; step < 5; step++)
         {
-            var current = await s.WaitAsync("确认收尾页面及返回按钮", CanFinish, token,
+            var current = await s.WaitAsync("确认收尾页面及返回按钮", CanObserve, token,
                 read: afterWeeklyResult ? CommissionRead.WeeklyExit : CommissionRead.Details,
                 timeout: afterWeeklyResult && step == 0 ? loadingTimeout ?? TimeSpan.FromSeconds(90) : null);
             if (current.Ui.Page == CommissionPage.World) return "已返回大世界";
             if (current.Ui.Page == CommissionPage.Menu && keepMenuOpen) return "已保留主菜单";
             if (current.Ui.Page == CommissionPage.Menu) await s.KeyAsync(current, GameKey.Escape, "关闭主菜单", token);
-            else await s.ClickAsync(current, "back", "返回上一页", token);
+            else if (current.Ui.Has("back")) await s.ClickAsync(current, "back", "返回上一页", token);
+            else if (CanEscape(current.Ui)) await s.KeyAsync(current, GameKey.Escape, "收尾页面缺少返回按钮，按 Escape 退出", token);
         }
         throw new CommissionStepException("未能在已知路径中确认任务收尾页面");
     }
