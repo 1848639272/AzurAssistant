@@ -76,6 +76,7 @@ public partial class MainWindow : Window
     private void OnStartDaily(object sender, RoutedEventArgs e) => ViewModel.StartDaily();
     private void OnSaveCommissions(object sender, RoutedEventArgs e) => ViewModel.SaveCommissionSettings();
     private void OnAddDailyEntry(object sender, RoutedEventArgs e) => ViewModel.AddDailyEntry();
+    private void OnCollapseAllDailyEntries(object sender, RoutedEventArgs e) => ViewModel.CollapseAllDailyEntries();
     private void OnRemoveDailyEntry(object sender, RoutedEventArgs e)
     { if ((sender as FrameworkElement)?.DataContext is DailyCommissionEntryViewModel entry) ViewModel.RemoveDailyEntry(entry.Id); }
     private void OnMoveDailyEntryUp(object sender, RoutedEventArgs e)

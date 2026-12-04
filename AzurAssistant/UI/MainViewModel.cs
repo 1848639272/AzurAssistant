@@ -315,7 +315,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
 
     private void OnDailyEntryChanged()
     {
-        _commissionDraft = CommissionOptions with { DailyEntries = BuildDailyEntries() };
+        _commissionDraft ??= CommissionOptions with { };
         RefreshDailyDuplicateWarnings();
         _commissionError = null;
         CommissionNote = "委托设置尚未保存；运行中的任务保持原设置";
@@ -375,6 +375,12 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         OnDailyEntryChanged();
     }
 
+    public void CollapseAllDailyEntries()
+    {
+        EnsureDailyEntriesLoaded();
+        foreach (var entry in DailyEntries) entry.IsExpanded = false;
+    }
+
     private IReadOnlyList<DailyCommissionEntry> BuildDailyEntries()
     {
         EnsureDailyEntriesLoaded();
@@ -413,7 +419,9 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             }
             else _commissionDraft = options;
             _dailyCategory = null;
-            _commissionError = null; CommissionNote = "委托设置已保存；下次运行生效"; Notify(string.Empty); return true;
+            _commissionError = null; CommissionNote = "委托设置已保存；下次运行生效";
+            CollapseAllDailyEntries();
+            Notify(string.Empty); return true;
         }
         catch (System.IO.InvalidDataException ex) { _commissionError = ex.Message; Notify(string.Empty); return false; }
     }
@@ -797,6 +805,7 @@ public sealed class DailyCommissionEntryViewModel(DailyCommissionEntry entry, Ac
     private bool _claimLimitEnabled = entry.ClaimLimitEnabled;
     private string _claimLimitText = entry.ClaimLimit.ToString(CultureInfo.InvariantCulture);
     private string _warning = "";
+    private bool _isExpanded;
 
     public string Id { get; } = string.IsNullOrWhiteSpace(entry.Id) ? DailyCommissionEntry.NewId() : entry.Id;
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -807,6 +816,16 @@ public sealed class DailyCommissionEntryViewModel(DailyCommissionEntry entry, Ac
         ? Enumerable.Range(choice.MinDifficulty, choice.MaxDifficulty - choice.MinDifficulty + 1).ToArray()
         : Array.Empty<int>();
     public string Warning => _warning;
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set { if (_isExpanded == value) return; _isExpanded = value; Notify(nameof(IsExpanded)); }
+    }
+    public string Summary => $"{_dungeon} · 难度 {_difficulty}"
+        + (string.IsNullOrWhiteSpace(_teamName) ? "" : $" · 队伍 {_teamName}")
+        + (_claimLimitEnabled ? $" · 上限 {_claimLimitText}" : " · 不限次数")
+        + (_enabled ? "" : " · 已禁用")
+        + (string.IsNullOrEmpty(_warning) ? "" : " · 重复");
 
     public bool Enabled
     {
@@ -872,6 +891,7 @@ public sealed class DailyCommissionEntryViewModel(DailyCommissionEntry entry, Ac
         if (_warning == value) return;
         _warning = value;
         Notify(nameof(Warning));
+        Notify(nameof(Summary));
     }
 
     internal DailyCommissionEntry BuildEntry()
@@ -905,6 +925,7 @@ public sealed class DailyCommissionEntryViewModel(DailyCommissionEntry entry, Ac
     private void Changed([CallerMemberName] string? name = null)
     {
         Notify(name);
+        Notify(nameof(Summary));
         changed();
     }
 

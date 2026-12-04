@@ -102,35 +102,46 @@
       <DataTemplate>
        <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="9" Padding="10,9" Margin="0,0,0,8">
         <StackPanel>
-         <CheckBox Content="启用此目标" Style="{StaticResource FeatureOption}" IsChecked="{Binding Enabled}" Margin="0,0,0,8" />
-         <TextBlock Text="委托类型" FontSize="11" Margin="0,0,0,5" />
-         <ComboBox ItemsSource="{Binding CategoryChoices}" SelectedItem="{Binding Category}" Padding="8,6" Margin="0,0,0,10" AutomationProperties.Name="日常委托类型" />
-         <Grid Margin="0,0,0,10"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="120" /></Grid.ColumnDefinitions>
-          <StackPanel Margin="0,0,12,0"><TextBlock Text="副本" FontSize="11" Margin="0,0,0,5" />
-           <ComboBox ItemsSource="{Binding DungeonChoices}" SelectedItem="{Binding Dungeon}" Padding="8,6" AutomationProperties.Name="日常委托副本" />
+         <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <StackPanel Margin="0,0,10,0">
+           <CheckBox Content="启用此目标" Style="{StaticResource FeatureOption}" IsChecked="{Binding Enabled}" />
+           <TextBlock Text="{Binding Summary}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Summary}" Margin="0,3,0,0" />
           </StackPanel>
-          <StackPanel Grid.Column="1"><TextBlock Text="难度" FontSize="11" Margin="0,0,0,5" />
-           <ComboBox ItemsSource="{Binding DifficultyChoices}" SelectedItem="{Binding Difficulty}" ItemTemplate="{StaticResource DifficultyTemplate}" Padding="8,6" AutomationProperties.Name="日常委托难度" />
+          <ToggleButton Grid.Column="1" IsChecked="{Binding IsExpanded}" Style="{StaticResource TaskSettingsToggleStyle}" ToolTip="展开或收起目标设置" AutomationProperties.Name="展开或收起日常目标" />
+          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+           <Button Content="上移" Click="OnMoveDailyEntryUp" Padding="8,4" Margin="0,0,6,0" />
+           <Button Content="下移" Click="OnMoveDailyEntryDown" Padding="8,4" Margin="0,0,6,0" />
+           <Button Content="删除" Click="OnRemoveDailyEntry" Padding="8,4" />
           </StackPanel>
          </Grid>
-         <TextBlock Text="指定队伍名称（留空保持当前队伍）" FontSize="11" Margin="0,0,0,5" />
-         <TextBox Text="{Binding TeamName, UpdateSourceTrigger=PropertyChanged}" MaxLength="80" Padding="8,6" AutomationProperties.Name="日常委托队伍名称" />
-         <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-          <CheckBox Content="限制领取次数" Style="{StaticResource FeatureOption}" IsChecked="{Binding ClaimLimitEnabled}" VerticalAlignment="Center" Margin="0,0,12,0" />
-          <TextBox Style="{StaticResource CompactTextBox}" Width="80" Text="{Binding ClaimLimitText, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding ClaimLimitEnabled}" MaxLength="3" AutomationProperties.Name="日常委托最多领取次数" />
+         <StackPanel Visibility="{Binding IsExpanded, Converter={StaticResource BoolVisibility}}" Margin="0,10,0,0">
+          <TextBlock Text="委托类型" FontSize="11" Margin="0,0,0,5" />
+          <ComboBox ItemsSource="{Binding CategoryChoices}" SelectedItem="{Binding Category}" Padding="8,6" Margin="0,0,0,10" AutomationProperties.Name="日常委托类型" />
+          <Grid Margin="0,0,0,10"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="120" /></Grid.ColumnDefinitions>
+           <StackPanel Margin="0,0,12,0"><TextBlock Text="副本" FontSize="11" Margin="0,0,0,5" />
+            <ComboBox ItemsSource="{Binding DungeonChoices}" SelectedItem="{Binding Dungeon}" Padding="8,6" AutomationProperties.Name="日常委托副本" />
+           </StackPanel>
+           <StackPanel Grid.Column="1"><TextBlock Text="难度" FontSize="11" Margin="0,0,0,5" />
+            <ComboBox ItemsSource="{Binding DifficultyChoices}" SelectedItem="{Binding Difficulty}" ItemTemplate="{StaticResource DifficultyTemplate}" Padding="8,6" AutomationProperties.Name="日常委托难度" />
+           </StackPanel>
+          </Grid>
+          <TextBlock Text="指定队伍名称（留空保持当前队伍）" FontSize="11" Margin="0,0,0,5" />
+          <TextBox Text="{Binding TeamName, UpdateSourceTrigger=PropertyChanged}" MaxLength="80" Padding="8,6" AutomationProperties.Name="日常委托队伍名称" />
+          <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+           <CheckBox Content="限制领取次数" Style="{StaticResource FeatureOption}" IsChecked="{Binding ClaimLimitEnabled}" VerticalAlignment="Center" Margin="0,0,12,0" />
+           <TextBox Style="{StaticResource CompactTextBox}" Width="80" Text="{Binding ClaimLimitText, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding ClaimLimitEnabled}" MaxLength="3" AutomationProperties.Name="日常委托最多领取次数" />
+          </StackPanel>
          </StackPanel>
-         <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-          <Button Content="上移" Click="OnMoveDailyEntryUp" Padding="10,5" Margin="0,0,8,0" />
-          <Button Content="下移" Click="OnMoveDailyEntryDown" Padding="10,5" Margin="0,0,8,0" />
-          <Button Content="删除" Click="OnRemoveDailyEntry" Padding="10,5" />
-         </StackPanel>
-         <TextBlock Text="{Binding Warning}" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" />
         </StackPanel>
        </Border>
       </DataTemplate>
      </ItemsControl.ItemTemplate>
     </ItemsControl>
-    <Button Content="添加日常委托" Click="OnAddDailyEntry" HorizontalAlignment="Left" Padding="12,7" Margin="0,0,0,8" />
+    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+     <Button Content="添加日常委托" Click="OnAddDailyEntry" Padding="12,7" Margin="0,0,8,0" />
+     <Button Content="折叠全部" Click="OnCollapseAllDailyEntries" Padding="12,7" />
+    </StackPanel>
     <TextBlock Text="{Binding DailyDuplicateWarning}" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4" />
     <TextBlock Text="按领取份数计算，例如 5 次为 3 倍 + 2 倍；未勾选按剩余体力计算" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" />
     <TextBlock Text="{Binding CommissionNote}" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0" />
