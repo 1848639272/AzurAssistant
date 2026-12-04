@@ -9,26 +9,49 @@ internal sealed record CommissionPreparation(CommissionFrame? Ready, int UnitCos
 public sealed class CommissionTask(CommissionKind kind, CommissionOptions options, ICommissionRecognizer recognizer,
     CommissionLayout layout, WeeklyProgressStore weekly, DailyUiTiming? timing = null, TimeSpan? battleTimeout = null,
     TimeSpan? loadingTimeout = null, CommissionActionTiming? actionTiming = null, bool keepMenuOpen = false,
-    CombatMenuRecovery? combat = null) : IGameTask
+    CombatMenuRecovery? combat = null, DailyCommissionEntry? dailyEntry = null) : IGameTask
 {
-    public string Id => kind switch { CommissionKind.Daily => "daily-commissions", CommissionKind.Weekly => "weekly-echoes",
-        CommissionKind.Story => "story-commissions", _ => "crisis-raids" };
-    public string Name => kind switch { CommissionKind.Daily => "日常委托", CommissionKind.Weekly => "往厄残影",
-        CommissionKind.Story => "主线委托", _ => "危机讨伐" };
+    public string Id => kind == CommissionKind.Daily && dailyEntry is { } entry
+        ? "daily-commissions:" + entry.Id
+        : kind switch { CommissionKind.Daily => "daily-commissions", CommissionKind.Weekly => "weekly-echoes",
+            CommissionKind.Story => "story-commissions", _ => "crisis-raids" };
+    public string Name => kind == CommissionKind.Daily && dailyEntry is { } entry
+        ? "日常委托：" + entry.Dungeon
+        : kind switch { CommissionKind.Daily => "日常委托", CommissionKind.Weekly => "往厄残影",
+            CommissionKind.Story => "主线委托", _ => "危机讨伐" };
     private CommissionActionTiming ActionTiming => actionTiming ?? CommissionActionTiming.Default;
-    private string TeamName => kind == CommissionKind.Story ? options.StoryTeamName : options.TeamName;
-    private string SoloName => kind switch { CommissionKind.Weekly => options.WeeklyDungeon,
-        CommissionKind.Story => options.StoryDungeon, _ => options.DailyDungeon };
+    private string TeamName => kind switch
+    {
+        CommissionKind.Story => options.StoryTeamName,
+        CommissionKind.Daily when dailyEntry is { } entry => entry.TeamName,
+        _ => options.TeamName
+    };
+    private string SoloName => kind switch
+    {
+        CommissionKind.Weekly => options.WeeklyDungeon,
+        CommissionKind.Story => options.StoryDungeon,
+        CommissionKind.Daily when dailyEntry is { } entry => entry.Dungeon,
+        _ => options.DailyDungeon
+    };
+    private int SoloDifficulty => kind switch
+    {
+        CommissionKind.Daily when dailyEntry is { } entry => entry.Difficulty,
+        CommissionKind.Weekly => options.WeeklyDifficulty,
+        _ => options.DailyDifficulty
+    };
     private int? SoloClaimLimit => kind switch
     {
         CommissionKind.Story when options.StoryClaimLimitEnabled => options.StoryClaimLimit,
-        CommissionKind.Daily when options.DailyClaimLimitEnabled => options.DailyClaimLimit,
+        CommissionKind.Daily when dailyEntry is { } entry && entry.ClaimLimitEnabled => entry.ClaimLimit,
+        CommissionKind.Daily when dailyEntry is null && options.DailyClaimLimitEnabled => options.DailyClaimLimit,
         CommissionKind.Weekly when options.WeeklyClaimLimitEnabled => options.WeeklyClaimLimit,
         _ => null
     };
 
     internal string? EntrySkipReason => kind switch
     {
+        CommissionKind.Daily when dailyEntry is { } entry && (!entry.Enabled || string.IsNullOrWhiteSpace(entry.Dungeon)) =>
+            "日常委托目标未启用或未配置，已跳过",
         CommissionKind.Crisis when !options.CrisisSpecialEnabled && !options.CrisisNormalEnabled =>
             "危机讨伐：未勾选惊喜或普通副本，已跳过",
         CommissionKind.Weekly when weekly.Claimed == 3 => "往厄残影：本周已确认领取 3 次，跳过；切换账号后请重置周本记录",
@@ -131,8 +154,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
     {
         var isWeekly = kind == CommissionKind.Weekly;
         var page = isWeekly ? CommissionPage.Weekly : CommissionPage.Daily;
-        var name = isWeekly ? options.WeeklyDungeon : options.DailyDungeon;
-        var tier = isWeekly ? options.WeeklyDifficulty : options.DailyDifficulty;
+        var name = SoloName;
+        var tier = SoloDifficulty;
         await OpenCatalogAsync(s, page, token);
         if (!isWeekly)
         {

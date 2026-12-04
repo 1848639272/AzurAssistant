@@ -105,13 +105,23 @@ public sealed class FeatureCatalog : IDisposable
         if (settings.EnterGame) tasks.Add(new StartJourneyTask(_journey.Value,
             recognitionTimeout: response.Scale(StartJourneyTask.InitialPageTimeout), entryTimeout: response.Scale(TimeSpan.FromSeconds(60)),
             timing: timing, updateTimeout: StartJourneyTask.UpdateTimeout, reconnect: _reconnect?.Invoke(settings), windowClosed: WindowClosed));
-        var menuTasks = DailyFeatureOrder.Resolve(settings.DailyTaskOrder).Where(c => c.Selected(settings)).ToArray();
-        var scheduled = new IGameTask[menuTasks.Length];
+        var dailyEntries = settings.DailyCommissions
+            ? (commissionOptions.DailyEntries ?? Array.Empty<DailyCommissionEntry>()).Where(e => e.Enabled).ToArray()
+            : Array.Empty<DailyCommissionEntry>();
+        var slots = new List<(string Id, DailyCommissionEntry? Entry)>();
+        foreach (var choice in DailyFeatureOrder.Resolve(settings.DailyTaskOrder).Where(c => c.Selected(settings)))
+        {
+            if (choice.Id != "daily-commissions") { slots.Add((choice.Id, null)); continue; }
+            if (dailyEntries.Length == 0) slots.Add(("daily-commissions", new DailyCommissionEntry { Enabled = false }));
+            else foreach (var entry in dailyEntries) slots.Add(("daily-commissions", entry));
+        }
+        var scheduled = new IGameTask[slots.Count];
         var keepMenuOpen = false;
         // Plan backwards so a skipped commission does not request a menu handoff. Execute in the selected order.
-        for (var i = menuTasks.Length - 1; i >= 0; i--)
+        for (var i = slots.Count - 1; i >= 0; i--)
         {
-            scheduled[i] = menuTasks[i].Id switch
+            var (featureId, dailyEntry) = slots[i];
+            scheduled[i] = featureId switch
             {
                 "claim-mail" => new ClaimMailTask(_daily.Value, timing, keepMenuOpen, combat.Value),
                 "shop" => new ShopTask(_shop.Value, timing, keepMenuOpen, combat.Value),
@@ -119,7 +129,7 @@ public sealed class FeatureCatalog : IDisposable
                     _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly, settings.HomeCollectHatched, settings.HomeStartHatching, combat.Value),
                 "claim-activity" => new ActivityClaimsTask(_activity.Value, timing, keepMenuOpen, combat.Value),
                 "claim-battle-pass" => new BattlePassTask(_battlePass.Value, timing, keepMenuOpen, combat.Value),
-                "daily-commissions" => CreateCommission(CommissionKind.Daily, keepMenuOpen),
+                "daily-commissions" => CreateCommission(CommissionKind.Daily, keepMenuOpen, dailyEntry),
                 "weekly-echoes" => CreateCommission(CommissionKind.Weekly, keepMenuOpen),
                 "crisis-raids" => CreateCommission(CommissionKind.Crisis, keepMenuOpen),
                 "story-commissions" => CreateCommission(CommissionKind.Story, keepMenuOpen),
@@ -153,12 +163,13 @@ public sealed class FeatureCatalog : IDisposable
             exit is null ? null : exit.ExecuteAsync, afterTaskName: exit?.Name,
             requireInitialGameFrame: settings.LaunchGame && tasks.Count == 0);
 
-        CommissionTask CreateCommission(CommissionKind kind, bool keepMenuOpen) => new(kind, commissionOptions, _commissions.Value,
+        CommissionTask CreateCommission(CommissionKind kind, bool keepMenuOpen, DailyCommissionEntry? dailyEntry = null) => new(kind, commissionOptions, _commissions.Value,
             _commissionLayout.Value, _weekly, timing, battleTimeout: response.Scale(TimeSpan.FromMinutes(10)),
             loadingTimeout: response.Scale(TimeSpan.FromSeconds(90)),
             actionTiming: new(response.Scale(CommissionActionTiming.Default.AutoBattleDelay),
                 response.Scale(CommissionActionTiming.Default.ResultDelay), response.Scale(CommissionActionTiming.Default.MvpDelay))
-                { AutoBattlePollInterval = response.Scale(CommissionActionTiming.Default.AutoBattlePollInterval) }, keepMenuOpen: keepMenuOpen, combat: combat.Value);
+                { AutoBattlePollInterval = response.Scale(CommissionActionTiming.Default.AutoBattlePollInterval) },
+            keepMenuOpen: keepMenuOpen, combat: combat.Value, dailyEntry: dailyEntry);
     }
 
     public IGameTask CreateRealtime(AssistantSettings settings)
