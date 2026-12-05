@@ -6,6 +6,7 @@ using AzurAssistant.Features.Commissions;
 using AzurAssistant.Features.ActivityClaims;
 using AzurAssistant.Features.BattlePass;
 using AzurAssistant.Features.HomeCenter;
+using AzurAssistant.Features.LinkGame;
 using AzurAssistant.Features.Realtime;
 using AzurAssistant.Features.Rhythm;
 using AzurAssistant.Features.StartJourney;
@@ -35,6 +36,8 @@ public sealed class FeatureCatalog : IDisposable
         InteractionAssets.Load(Path.Combine(AppContext.BaseDirectory, "assets", "realtime")));
     private readonly Lazy<TemplateCatalog> _rhythmTemplates = new(() =>
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "rhythm")));
+    private readonly Lazy<TemplateCatalog> _linkGameTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "linkgame")));
     private readonly Func<PickupPreferences>? _pickupPreferences;
     private readonly string? _debugDirectory;
     private readonly Lazy<DiningSatietyReader> _dining;
@@ -179,18 +182,27 @@ public sealed class FeatureCatalog : IDisposable
             ModeName = defaults.ModeName
         };
         var recognizer = new RealtimeRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist));
-        RhythmCoordinator? rhythm = null;
-        if (settings.HasMiniGameSelection)
+        var miniGames = new List<IRealtimeMiniGame>();
+        if (settings.AutoMiniGames && settings.AutoRhythm)
         {
             var session = new RhythmSession(RhythmTiming.Default);
             var debug = settings.DebugMode && _debugDirectory is not null
                 ? new RhythmDebugCapture(_debugDirectory) : null;
-            rhythm = new RhythmCoordinator(new RhythmRecognizer(),
-                new RhythmPageGate(_rhythmTemplates.Value), session, debug);
+            miniGames.Add(new RhythmCoordinator(new RhythmRecognizer(),
+                new RhythmPageGate(_rhythmTemplates.Value), session, debug));
+        }
+        if (settings.AutoMiniGames && settings.AutoLinkGame)
+        {
+            var linkDebug = settings.DebugMode && _debugDirectory is not null
+                ? new LinkGameDebugCapture(_debugDirectory) : null;
+            miniGames.Add(new LinkGameCoordinator(
+                new LinkGamePageGate(_linkGameTemplates.Value),
+                new LinkGameBoardRecognizer(),
+                debug: linkDebug));
         }
         return new RealtimeTask(recognizer, settings.AutoSkipDialogue, settings.AutoPickup, timing,
             autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport,
-            rhythm: rhythm);
+            miniGames: miniGames);
     }
 
     private static bool WindowClosed(FrameSnapshot frame) => !GameWindow.Exists(frame.WindowHandle, frame.ProcessId);

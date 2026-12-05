@@ -1,4 +1,5 @@
 using AzurAssistant.Contracts;
+using AzurAssistant.Features.Realtime;
 using AzurAssistant.Platform;
 
 namespace AzurAssistant.Features.Rhythm;
@@ -8,8 +9,15 @@ namespace AzurAssistant.Features.Rhythm;
 /// the note recognizer drives presses once inside. Exit is immediate and releases every active hold.
 /// </summary>
 public sealed class RhythmCoordinator(IRhythmRecognizer recognizer, RhythmPageGate pageGate,
-    RhythmSession session, RhythmDebugCapture? debug = null) : IDisposable
+    RhythmSession session, RhythmDebugCapture? debug = null) : IRealtimeMiniGame
 {
+    public string Id => "rhythm";
+    public string DisplayName => "音游";
+    public MiniGamePriority Priority => MiniGamePriority.High;
+    public TimeSpan IdleProbeInterval => TimeSpan.Zero;
+    public bool IsActive => _inside;
+    public Task<bool> TryHandleAsync(FrameSnapshot frame, TaskContext context, CancellationToken token)
+        => HandleAsync(frame, context, token);
     /// <summary>Notes cross ~26px per 30fps frame; judging against anything older starts to cost accuracy.</summary>
     private static readonly TimeSpan StaleFrame = TimeSpan.FromMilliseconds(60);
     private static readonly TimeSpan RefreshDeadline = TimeSpan.FromMilliseconds(25);

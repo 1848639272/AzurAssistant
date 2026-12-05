@@ -46,6 +46,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, Input[] inputs, int size);
     [DllImport("user32.dll")] private static extern uint MapVirtualKey(uint code, uint mapType);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool GetCursorPos(out NativeMethods.Point point);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int virtualKey);
 
     public void SetActivationTiming(TimeSpan timeout, TimeSpan retryInterval, TimeSpan pollInterval)
     {
@@ -249,6 +250,156 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             await Task.Delay(60, token);
         }
         finally { ReleaseAll(); }
+    }
+
+    public bool TryReadPointerState(out DesktopPointerState state)
+    {
+        if (!GetCursorPos(out var pointer))
+        {
+            state = default;
+            return false;
+        }
+        const int vkLButton = 0x01, vkRButton = 0x02, vkEscape = 0x1B;
+        var leftDown = (GetAsyncKeyState(vkLButton) & 0x8000) != 0 && !_leftHeld;
+        var rightDown = (GetAsyncKeyState(vkRButton) & 0x8000) != 0;
+        var escapeDown = (GetAsyncKeyState(vkEscape) & 0x8000) != 0;
+        state = new DesktopPointerState(pointer.X, pointer.Y, leftDown, rightDown, escapeDown, LastInputTick);
+        return true;
+    }
+
+    public async Task<DesktopPointerState?> HumanClickAsync(FrameSnapshot frame, ClientPoint point, HumanClickOptions? options, CancellationToken token)
+    {
+        RequireNoContinuousHold();
+        token.ThrowIfCancellationRequested();
+        var opts = options ?? HumanClickOptions.Default;
+        var tolerance = Math.Max(4, opts.DriftTolerancePixels);
+        var target = _target ?? throw new InvalidOperationException("必须先激活游戏窗口。");
+        var geometry = target.Observe();
+        var age = WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp;
+        if (frame.WindowHandle != target.Handle || frame.ProcessId != target.ProcessId)
+            throw new InvalidOperationException("观察帧来自其他游戏窗口，已停止输入。");
+        if (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1)
+            || geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
+            || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight)
+            throw new InputUnavailableException("观察帧或窗口位置已变化，等待重新观察。");
+        if (point.X < 0 || point.Y < 0 || point.X >= frame.Width || point.Y >= frame.Height)
+            throw new InvalidOperationException("点击位置超出游戏客户区。");
+        RequireForeground(target);
+        var native = ToNative(frame, point);
+        var targetDesktop = new NativeMethods.Point { X = geometry.X + native.X, Y = geometry.Y + native.Y };
+        if (GetAncestor(WindowFromPoint(targetDesktop), 2) != target.Handle)
+            throw new InputUnavailableException("目标位置被其他窗口遮挡，等待恢复。");
+        if (!GetClipCursor(out var clip))
+            throw new InvalidOperationException("无法检查鼠标可移动范围，未点击。");
+        if (targetDesktop.X < clip.Left || targetDesktop.X >= clip.Right || targetDesktop.Y < clip.Top || targetDesktop.Y >= clip.Bottom)
+            throw new InputUnavailableException("游戏暂时限制鼠标移动范围，等待目标可点击。");
+
+        EnsureNoUserButtonsPressed();
+        if (!GetCursorPos(out var start))
+            throw new InvalidOperationException("无法读取鼠标当前位置，未点击。");
+
+        var dx = targetDesktop.X - start.X;
+        var dy = targetDesktop.Y - start.Y;
+        var dist = double.Hypot(dx, dy);
+        var minMove = Math.Max(30, opts.MinMoveMilliseconds);
+        var maxMove = Math.Max(minMove, opts.MaxMoveMilliseconds);
+        var durationMs = dist < 8
+            ? Random.Shared.Next(35, 65)
+            : Math.Clamp((int)Math.Round(95 + 42 * Math.Log2(1 + dist / 24.0) + Random.Shared.Next(-20, 31)), minMove, maxMove);
+
+        // Quadratic Bezier curve with subtle random perpendicular arc for natural pointer movement.
+        double ctrlX = (start.X + targetDesktop.X) / 2.0;
+        double ctrlY = (start.Y + targetDesktop.Y) / 2.0;
+        if (dist >= 16)
+        {
+            var perpX = -dy / dist;
+            var perpY = dx / dist;
+            var arc = Math.Min(110.0, dist * (0.04 + Random.Shared.NextDouble() * 0.14)) * (Random.Shared.Next(2) == 0 ? 1.0 : -1.0);
+            ctrlX = Math.Clamp(ctrlX + perpX * arc, clip.Left, clip.Right - 1);
+            ctrlY = Math.Clamp(ctrlY + perpY * arc, clip.Top, clip.Bottom - 1);
+        }
+
+        var steps = Math.Clamp((int)Math.Round(durationMs / 15.0), 4, 24);
+        var stepBaseMs = Math.Max(8, durationMs / steps);
+        var expectedX = start.X;
+        var expectedY = start.Y;
+        var vLeft = GetSystemMetrics(76);
+        var vTop = GetSystemMetrics(77);
+        var vWidth = Math.Max(1, GetSystemMetrics(78) - 1);
+        var vHeight = Math.Max(1, GetSystemMetrics(79) - 1);
+
+        for (var i = 1; i <= steps; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            EnsureNoUserButtonsPressed();
+            if (!GetCursorPos(out var actual))
+                throw new InvalidOperationException("移动中无法读取鼠标位置。");
+            if (Math.Abs(actual.X - expectedX) > tolerance || Math.Abs(actual.Y - expectedY) > tolerance)
+                throw new UserContentionException("检测到用户移动鼠标");
+            RequireForeground(target);
+            if (target.Observe() != geometry)
+                throw new InputUnavailableException("移动中窗口状态变化，等待重新观察。");
+
+            var t = (double)i / steps;
+            var eased = t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;
+            var inv = 1 - eased;
+            var bx = inv * inv * start.X + 2 * inv * eased * ctrlX + eased * eased * targetDesktop.X;
+            var by = inv * inv * start.Y + 2 * inv * eased * ctrlY + eased * eased * targetDesktop.Y;
+            var nextX = i == steps ? targetDesktop.X : (int)Math.Round(bx) + Random.Shared.Next(-1, 2);
+            var nextY = i == steps ? targetDesktop.Y : (int)Math.Round(by) + Random.Shared.Next(-1, 2);
+            nextX = Math.Clamp(nextX, clip.Left, clip.Right - 1);
+            nextY = Math.Clamp(nextY, clip.Top, clip.Bottom - 1);
+
+            var move = MouseEvent(0x8000 | 0x4000 | 0x0001);
+            move.Value.Mouse.X = (int)((long)(nextX - vLeft) * 65535 / vWidth);
+            move.Value.Mouse.Y = (int)((long)(nextY - vTop) * 65535 / vHeight);
+            if (SendInput(1, [move], Marshal.SizeOf<Input>()) != 1)
+                throw new InvalidOperationException($"Windows 拒绝鼠标移动输入（错误 {Marshal.GetLastWin32Error()}），请检查助手与游戏的运行权限。");
+            expectedX = nextX;
+            expectedY = nextY;
+
+            if (i < steps)
+            {
+                var delay = Math.Max(6, stepBaseMs + Random.Shared.Next(-2, 3));
+                await Task.Delay(delay, token);
+            }
+        }
+
+        // Brief natural settle pause before pressing down, still guarding against user takeover.
+        await Task.Delay(Random.Shared.Next(15, 38), token);
+        token.ThrowIfCancellationRequested();
+        EnsureNoUserButtonsPressed();
+        if (!GetCursorPos(out var beforeClick))
+            throw new InvalidOperationException("点击前无法读取鼠标位置。");
+        if (Math.Abs(beforeClick.X - targetDesktop.X) > tolerance || Math.Abs(beforeClick.Y - targetDesktop.Y) > tolerance)
+            throw new UserContentionException("检测到用户移动鼠标");
+        if (!GetClipCursor(out clip))
+            throw new InvalidOperationException("无法检查鼠标可移动范围，未点击。");
+        RequireForeground(target);
+        if (target.Observe() != geometry
+            || GetAncestor(WindowFromPoint(targetDesktop), 2) != target.Handle
+            || targetDesktop.X < clip.Left || targetDesktop.X >= clip.Right || targetDesktop.Y < clip.Top || targetDesktop.Y >= clip.Bottom)
+            throw new InputUnavailableException("按下鼠标前窗口或观察已失效，等待重新观察。");
+
+        var minHold = Math.Max(25, opts.MinHoldMilliseconds);
+        var maxHold = Math.Max(minHold, opts.MaxHoldMilliseconds);
+        try
+        {
+            var sent = SendInput(1, [MouseEvent(0x0002)], Marshal.SizeOf<Input>());
+            _leftHeld = sent == 1;
+            if (!_leftHeld) throw new InvalidOperationException($"Windows 拒绝鼠标输入（错误 {Marshal.GetLastWin32Error()}），请检查助手与游戏的运行权限。");
+            await Task.Delay(Random.Shared.Next(minHold, maxHold + 1), token);
+        }
+        finally { ReleaseAll(); }
+        return TryReadPointerState(out var after) ? after : null;
+    }
+
+    private void EnsureNoUserButtonsPressed()
+    {
+        if (((GetAsyncKeyState(0x01) & 0x8000) != 0 && !_leftHeld)
+            || (GetAsyncKeyState(0x02) & 0x8000) != 0
+            || (GetAsyncKeyState(0x1B) & 0x8000) != 0)
+            throw new UserContentionException("检测到用户点击或按键");
     }
 
     public async Task ClickCurrentAsync(FrameSnapshot frame, CancellationToken token)

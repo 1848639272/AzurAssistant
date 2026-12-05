@@ -1,0 +1,59 @@
+{
+  "SchemaVersion": 2,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "linkgame-title": {
+      "File": "title.png",
+      "Search": {
+        "X": 42,
+        "Y": 20,
+        "Width": 188,
+        "Height": 50
+      },
+      "Sha256": "325FEE8B463AB2DC38DAE00C0FA106FF57625ECF2C44F0D19A970E8006D50B24",
+      "Threshold": 0.85,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 奇波好伙伴标题"
+    },
+    "linkgame-reset": {
+      "File": "reset-button.png",
+      "Search": {
+        "X": 1524,
+        "Y": 442,
+        "Width": 100,
+        "Height": 154
+      },
+      "Sha256": "27DA7BC68C08C72D86C201F69281DEBCD8B7F1ED4B95F67C21227E3A2123B9E5",
+      "Threshold": 0.88,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 奇波好伙伴重置按钮"
+    },
+    "linkgame-board-bottom": {
+      "File": "board-bottom.png",
+      "Search": {
+        "X": 902,
+        "Y": 884,
+        "Width": 116,
+        "Height": 66
+      },
+      "Sha256": "06D67DA09E1C4E28DADD2FACBE38DBC615E43255472277BCFAA178AF505D2ACA",
+      "Threshold": 0.88,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 奇波好伙伴棋盘底部凹槽"
+    },
+    "linkgame-remaining-label": {
+      "File": "remaining-label.png",
+      "Search": {
+        "X": 1536,
+        "Y": 858,
+        "Width": 116,
+        "Height": 44
+      },
+      "Sha256": "2ED041DE39D2D0F97F95DBDD79773181773BE254B4CEB70E01D96BFA74A7CF59",
+      "Threshold": 0.88,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 奇波好伙伴剩余奇波标签"
+    }
+  }
+}
