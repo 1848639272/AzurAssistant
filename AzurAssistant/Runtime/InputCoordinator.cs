@@ -72,6 +72,18 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
                 : ClickWhenReadyAsync(frame, () => backend.ClickAsync(frame, point, token), token);
         public Task HoldCurrentMouseAsync(FrameSnapshot frame, TimeSpan duration, CancellationToken token)
             => ActAsync(frame, () => backend.HoldCurrentMouseAsync(frame, duration, token), token);
+        public bool TryReadPointerState(out DesktopPointerState state)
+        {
+            if (_disposed) { state = default; return false; }
+            return backend.TryReadPointerState(out state);
+        }
+        public async Task<DesktopPointerState?> HumanClickAsync(FrameSnapshot frame, ClientPoint point, HumanClickOptions? options, CancellationToken token)
+        {
+            if (frame.DeferIfObscured(point.X, point.Y, 1, 1)) throw new ObservationInvalidatedException();
+            DesktopPointerState? result = null;
+            await ActAsync(frame, async () => result = await backend.HumanClickAsync(frame, point, options, token), token);
+            return result;
+        }
         public Task ClickCurrentAsync(FrameSnapshot frame, CancellationToken token)
             => ClickWhenReadyAsync(frame, () => backend.ClickCurrentAsync(frame, token), token);
 
@@ -189,7 +201,7 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             if (_focus is not null && await _focus.ReobserveIfChangedAsync(frame, token)) throw new ObservationInvalidatedException();
             if (!_execution.IsObservationCurrent(frame)) throw new ObservationInvalidatedException();
             try { await action(); _focus?.InputCompleted(); }
-            catch (InputUnavailableException error) when (_focus is not null)
+            catch (InputUnavailableException error) when (_focus is not null && error is not UserContentionException)
             {
                 if (await _focus.ReobserveIfChangedAsync(frame, token, error is ForegroundLostException)) throw new ObservationInvalidatedException();
                 throw;

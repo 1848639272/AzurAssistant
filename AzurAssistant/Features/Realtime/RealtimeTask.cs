@@ -24,7 +24,7 @@ public sealed record RealtimeTiming(TimeSpan PollInterval, TimeSpan DialogueCool
 
 public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialogue, bool autoPickup,
     RealtimeTiming? timing = null, bool autoMining = false, bool autoLogging = false, bool autoTeleport = false,
-    CombatTemplate? combatTemplate = null, RhythmCoordinator? rhythm = null) : IGameTask
+    CombatTemplate? combatTemplate = null, RhythmCoordinator? rhythm = null, IReadOnlyList<IRealtimeMiniGame>? miniGames = null) : IGameTask
 {
     public string Id => "realtime-assist";
     public string Name => "实时辅助";
@@ -32,7 +32,15 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
         var combat = combatTemplate is null ? null : new FieldCombat(combatTemplate);
-        if (!skipDialogue && !autoPickup && !autoMining && !autoLogging && !autoTeleport && combat is null && rhythm is null)
+        var registeredMiniGames = new List<IRealtimeMiniGame>();
+        if (rhythm is not null) registeredMiniGames.Add(rhythm);
+        if (miniGames is not null)
+        {
+            foreach (var game in miniGames)
+                if (!registeredMiniGames.Contains(game)) registeredMiniGames.Add(game);
+        }
+        using var miniGameHub = new RealtimeMiniGameHub(registeredMiniGames);
+        if (!skipDialogue && !autoPickup && !autoMining && !autoLogging && !autoTeleport && combat is null && !miniGameHub.HasGames)
             return new(false, "请至少选择一项实时辅助功能");
         var delays = timing ?? RealtimeTiming.Default;
         if (delays.PollInterval <= TimeSpan.Zero || delays.DialogueCooldown <= TimeSpan.Zero
@@ -61,8 +69,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
         string? inputWaitReason = null;
         FrameSnapshot? previousFrame = null;
         var generation = context.Execution.Generation;
-        using var rhythmCoordinator = rhythm;
-        context.Log($"实时辅助已启动（{(delays.RequiredObservations == 1 ? "高性能模式" : "普通模式")}{(rhythmCoordinator is null ? "" : "，自动小游戏-音游")}）");
+        context.Log($"实时辅助已启动（{(delays.RequiredObservations == 1 ? "高性能模式" : "普通模式")}{(miniGameHub.HasGames ? $"，{miniGameHub.DescribeEnabled()}" : "")}）");
         while (true)
         {
             token.ThrowIfCancellationRequested();
@@ -72,7 +79,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             if (frame is null) { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
             await context.Execution.WaitAsync(token);
             if (generation != context.Execution.Generation)
-            { generation = context.Execution.Generation; trackedConfirmUntil = TimeSpan.MinValue; ResetObservation(); rhythmCoordinator?.Invalidate(); }
+            { generation = context.Execution.Generation; trackedConfirmUntil = TimeSpan.MinValue; ResetObservation(); miniGameHub.Invalidate(); }
             if (frame.SystemTimestamp <= after || (previousFrame is not null && frame.Id <= previousFrame.Id) || !Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
             { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
             after = frame.SystemTimestamp;
@@ -85,7 +92,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 {
                     ResetObservation();
                     trackedConfirmUntil = TimeSpan.MinValue;
-                    rhythmCoordinator?.Invalidate();
+                    miniGameHub.Invalidate();
                     if (!viewportNotice) context.Log("游戏窗口位置或尺寸变化，等待新画面稳定后继续");
                     viewportNotice = true;
                     previousFrame = frame;
@@ -94,7 +101,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 }
             }
             previousFrame = frame;
-            if (rhythmCoordinator is not null && await rhythmCoordinator.HandleAsync(frame, context, token))
+            if (miniGameHub.HasGames && await miniGameHub.HandlePriorityAsync(frame, context, token))
             {
                 after = frame.SystemTimestamp;
                 await context.Execution.DelayAsync(delays.PollInterval, token);
@@ -104,6 +111,19 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             var observation = confirmation ?? await recognizer.ObserveAsync(frame, token, autoTeleport,
                 readDialogueText: skipDialogue && delays.RequiredObservations > 1, readPickup: autoPickup || autoMining || autoLogging);
             await context.Execution.WaitAsync(token);
+            if (miniGameHub.HasGames)
+            {
+                if (observation.Page != RealtimePage.Unknown)
+                {
+                    miniGameHub.NotifyExternalPage();
+                }
+                else if (await miniGameHub.HandleIdleLowPriorityAsync(frame, context, token))
+                {
+                    after = frame.SystemTimestamp;
+                    await context.Execution.DelayAsync(delays.PollInterval, token);
+                    continue;
+                }
+            }
             if (!Fresh(frame) && context.Execution.IsObservationCurrent(frame) && SelectedPickup(observation) is { } candidate)
             {
                 var fresh = await context.Frames.ReadForInputCheckAsync(Now, token);

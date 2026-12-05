@@ -408,7 +408,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public string RealtimeSelectionText => RealtimeNames(Settings);
     private static string RealtimeNames(AssistantSettings s) => SelectionText([(s.AutoSkipDialogue, "自动跳过对话"), (s.AutoPickup, "自动拾取采集物"),
         (s.AutoCombat, "自动战斗"), (s.AutoMining, "自动挖矿"), (s.AutoLogging, "自动砍树"), (s.AutoTeleport, "自动点击传送"),
-        (s.HasMiniGameSelection, "自动小游戏-音游"), (s.HideUid, "隐藏 UID")]);
+        (s.AutoMiniGames && s.AutoRhythm, "自动小游戏-音游"), (s.AutoMiniGames && s.AutoLinkGame, "自动小游戏-连连看"), (s.HideUid, "隐藏 UID")]);
     public bool ShowGameStatusBorder { get => Settings.ShowGameStatusBorder; set => SaveSettings(Settings with { ShowGameStatusBorder = value }); }
     public bool ShowGameStatusLog { get => Settings.ShowGameStatusLog; set => SaveSettings(Settings with { ShowGameStatusLog = value }); }
     public int GameStatusLogScalePercent
@@ -632,12 +632,17 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool AutoMiniGames
     {
         get => Settings.AutoMiniGames;
-        set => SaveSettings(Settings with { AutoMiniGames = value, AutoRhythm = value && Settings.AutoRhythm });
+        set => SaveSettings(Settings with { AutoMiniGames = value, AutoRhythm = value && Settings.AutoRhythm, AutoLinkGame = value && Settings.AutoLinkGame });
     }
     public bool AutoRhythm
     {
         get => Settings.AutoRhythm;
         set => SaveSettings(value ? Settings with { AutoMiniGames = true, AutoRhythm = true } : Settings with { AutoRhythm = false });
+    }
+    public bool AutoLinkGame
+    {
+        get => Settings.AutoLinkGame;
+        set => SaveSettings(value ? Settings with { AutoMiniGames = true, AutoLinkGame = true } : Settings with { AutoLinkGame = false });
     }
     public string? SettingsError => automation?.SettingsError;
     public bool HasSettingsError => !string.IsNullOrWhiteSpace(SettingsError);
