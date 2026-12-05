@@ -123,6 +123,7 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool AutoRunDaily { get; init; }
     public bool RandomInteractionDelay { get; init; }
     public bool LowPerformanceMode { get; init; }
+    public bool DebugMode { get; init; }
     public bool ShowPreview { get; init; } = true;
     public bool ShowGameStatusBorder { get; init; } = true;
     public bool ShowGameStatusLog { get; init; }
@@ -140,10 +141,15 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool AutoLogging { get; init; }
     public bool RealtimeFastMode { get; init; }
     public bool AutoTeleport { get; init; }
+    public bool AutoMiniGames { get; init; }
+    public bool AutoRhythm { get; init; }
     public bool HideUid { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasRealtimeSelection => HasRealtimeActions || HideUid;
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool HasRealtimeActions => AutoCombat || AutoSkipDialogue || AutoPickup || AutoMining || AutoLogging || AutoTeleport;
+    public bool HasRealtimeActions => AutoCombat || AutoSkipDialogue || AutoPickup || AutoMining || AutoLogging || AutoTeleport
+        || HasMiniGameSelection;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasMiniGameSelection => AutoMiniGames && AutoRhythm;
 }

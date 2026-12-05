@@ -110,6 +110,8 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             }, token);
         public Task PressKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
             => ActAsync(frame, () => backend.PressKeyAsync(frame, key, token), token);
+        public Task PressKeysAsync(FrameSnapshot frame, IReadOnlyList<GameKey> keys, CancellationToken token)
+            => ActAsync(frame, () => backend.PressKeysAsync(frame, keys, token), token);
         public Task HoldKeyAsync(FrameSnapshot frame, GameKey key, TimeSpan duration, CancellationToken token)
             => ActAsync(frame, () => backend.HoldKeyAsync(frame, key, duration, token), token);
         public Task ScrollAsync(FrameSnapshot frame, int notches, CancellationToken token)
@@ -122,6 +124,37 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             IContinuousKeyHold? hold = null;
             await ActAsync(frame, async () => hold = await backend.BeginKeyHoldAsync(frame, key, token), token);
             return new ContinuousLease(this, hold!, generation);
+        }
+        public async Task<IRhythmHold> BeginRhythmHoldAsync(FrameSnapshot frame, IReadOnlyList<GameKey> keys, CancellationToken token)
+        {
+            var generation = _execution.Generation;
+            IRhythmHold? hold = null;
+            await ActAsync(frame, async () => hold = await backend.BeginRhythmHoldAsync(frame, keys, token), token);
+            return new RhythmLease(this, hold!, generation);
+        }
+        private sealed class RhythmLease(Lease owner, IRhythmHold backendHold, int generation) : IRhythmHold
+        {
+            private bool _disposed;
+            public Task RefreshAsync(FrameSnapshot frame, CancellationToken token)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                return owner.ActAsync(frame, () => backendHold.RefreshAsync(frame, token), token,
+                    newInteraction: false, holdGeneration: generation);
+            }
+            public async Task ReleaseAsync(FrameSnapshot frame, CancellationToken token)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                try
+                {
+                    await owner.ActAsync(frame, () => backendHold.ReleaseAsync(frame, token), token, holdGeneration: generation);
+                }
+                catch
+                {
+                    backendHold.Dispose();
+                    throw;
+                }
+            }
+            public void Dispose() { if (_disposed) return; _disposed = true; backendHold.Dispose(); }
         }
         private sealed class ContinuousLease(Lease owner, IContinuousKeyHold backendHold, int generation) : IContinuousKeyHold
         {

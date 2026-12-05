@@ -1,0 +1,71 @@
+{
+  "SchemaVersion": 2,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "rhythm-marker-blue": {
+      "File": "marker-blue.png",
+      "Search": { "X": 1838, "Y": 657, "Width": 45, "Height": 44 },
+      "Sha256": "FF8EA0EA28EA875B0CB8B0381A3142EABADB1984B4FD8215BE11FA694B455CF3",
+      "Threshold": 0.85,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 音游蓝色按钮标识"
+    },
+    "rhythm-marker-pink": {
+      "File": "marker-pink.png",
+      "Search": { "X": 1838, "Y": 705, "Width": 45, "Height": 44 },
+      "Sha256": "9C3DAF8B833C9F4D448A86755E1069C072036E2AB63DC6EA735832E6D7FCCF61",
+      "Threshold": 0.85,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 音游粉色按钮标识"
+    },
+    "rhythm-marker-purple": {
+      "File": "marker-purple.png",
+      "Search": { "X": 1838, "Y": 753, "Width": 45, "Height": 44 },
+      "Sha256": "25139D682FE8A7C1DCF1190833CE85D614BE8FD32A236F28AC680B6F4A1E7227",
+      "Threshold": 0.85,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 音游紫色按钮标识"
+    },
+    "rhythm-pause": {
+      "File": "pause-button.png",
+      "Search": { "X": 1800, "Y": 5, "Width": 120, "Height": 120 },
+      "Sha256": "B91510170FCF8927745CAE73D395206AE8FB7D128BE219592ECE3607D5C28760",
+      "Threshold": 0.85,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 音游暂停按钮"
+    },
+    "rhythm-badge-a-blue": {
+      "File": "badge-a-blue.png",
+      "Search": { "X": 1696, "Y": 662, "Width": 33, "Height": 31 },
+      "Sha256": "2631189D2D1FE82DDB2D5A15A2E1CD86EF188016BE236B95B56FBAE0AB4C1C29",
+      "Threshold": 0.85,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 音游蓝色行 A 按键标识"
+    },
+    "rhythm-badge-d-pink": {
+      "File": "badge-d-pink.png",
+      "Search": { "X": 1696, "Y": 710, "Width": 33, "Height": 31 },
+      "Sha256": "48236F9DBAC8970ADD85A642BA7FE51155FDB02D0F955CD317D252BB304CB15B",
+      "Threshold": 0.85,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 音游粉色行 D 按键标识"
+    },
+    "rhythm-badge-a-purple": {
+      "File": "badge-a-purple.png",
+      "Search": { "X": 1657, "Y": 758, "Width": 32, "Height": 31 },
+      "Sha256": "0EC244AE55DAF0FA11E2755A94FE0887D54653AE3D07F758B053FB6E6EDBB762",
+      "Threshold": 0.85,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 音游紫色行 A 按键标识"
+    },
+    "rhythm-badge-d-purple": {
+      "File": "badge-d-purple.png",
+      "Search": { "X": 1697, "Y": 758, "Width": 33, "Height": 31 },
+      "Sha256": "55A9B8C2A44159F9881D30F30750CFE93247BC86D0E71D7C840A63DA27389DC5",
+      "Threshold": 0.85,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 音游紫色行 D 按键标识"
+    }
+  }
+}

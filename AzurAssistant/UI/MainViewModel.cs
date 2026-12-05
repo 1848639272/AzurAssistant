@@ -407,7 +407,8 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         .Concat(OrderedDailyTasks.Select(c => (c.IsSelected, c.Name))).Append((CustomRoutes, "自定义路线")).Append((ExitGame, "关闭游戏")).ToArray());
     public string RealtimeSelectionText => RealtimeNames(Settings);
     private static string RealtimeNames(AssistantSettings s) => SelectionText([(s.AutoSkipDialogue, "自动跳过对话"), (s.AutoPickup, "自动拾取采集物"),
-        (s.AutoCombat,"自动战斗"), (s.AutoMining, "自动挖矿"), (s.AutoLogging, "自动砍树"), (s.AutoTeleport, "自动点击传送"), (s.HideUid, "隐藏 UID")]);
+        (s.AutoCombat, "自动战斗"), (s.AutoMining, "自动挖矿"), (s.AutoLogging, "自动砍树"), (s.AutoTeleport, "自动点击传送"),
+        (s.HasMiniGameSelection, "自动小游戏-音游"), (s.HideUid, "隐藏 UID")]);
     public bool ShowGameStatusBorder { get => Settings.ShowGameStatusBorder; set => SaveSettings(Settings with { ShowGameStatusBorder = value }); }
     public bool ShowGameStatusLog { get => Settings.ShowGameStatusLog; set => SaveSettings(Settings with { ShowGameStatusLog = value }); }
     public int GameStatusLogScalePercent
@@ -437,6 +438,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool AutoRunDaily { get => Settings.AutoRunDaily; set => SaveSettings(Settings with { AutoRunDaily = value }); }
     public bool RandomInteractionDelay { get => Settings.RandomInteractionDelay; set => SaveSettings(Settings with { RandomInteractionDelay = value }); }
     public bool LowPerformanceMode { get => Settings.LowPerformanceMode; set => SaveSettings(Settings with { LowPerformanceMode = value }); }
+    public bool DebugMode { get => Settings.DebugMode; set => SaveSettings(Settings with { DebugMode = value }); }
     public bool DarkMode
     {
         get => Settings.DarkMode;
@@ -625,9 +627,18 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public string CombatTemplateName { get => CombatTemplates.ResolveName(Settings.CombatTemplateName); set => SaveSettings(Settings with { CombatTemplateName = value }); }
     public bool AutoMining { get => Settings.AutoMining; set => SaveSettings(Settings with { AutoMining = value }); }
     public bool HideUid { get => Settings.HideUid; set => SaveSettings(Settings with { HideUid = value }); }
-    public int RealtimeModeIndex { get => Settings.RealtimeFastMode ? 1 : 0; set { if (value is 0 or 1) SaveSettings(Settings with { RealtimeFastMode = value == 1 }); } }
     public bool AutoTeleport { get => Settings.AutoTeleport; set => SaveSettings(Settings with { AutoTeleport = value }); }
     public bool AutoLogging { get => Settings.AutoLogging; set => SaveSettings(Settings with { AutoLogging = value }); }
+    public bool AutoMiniGames
+    {
+        get => Settings.AutoMiniGames;
+        set => SaveSettings(Settings with { AutoMiniGames = value, AutoRhythm = value && Settings.AutoRhythm });
+    }
+    public bool AutoRhythm
+    {
+        get => Settings.AutoRhythm;
+        set => SaveSettings(value ? Settings with { AutoMiniGames = true, AutoRhythm = true } : Settings with { AutoRhythm = false });
+    }
     public string? SettingsError => automation?.SettingsError;
     public bool HasSettingsError => !string.IsNullOrWhiteSpace(SettingsError);
     public void Initialize()

@@ -16,6 +16,14 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
     private readonly HashSet<ushort> _heldScans = [];
     private readonly object _holdGate = new();
     private ContinuousHold? _continuous;
+    private readonly List<RhythmHold> _rhythmHolds = [];
+    // Rhythm taps are released by a background pump so the observation loop never blocks for a key-up.
+    private static readonly TimeSpan ShortPressHold = TimeSpan.FromMilliseconds(40);
+    private static readonly TimeSpan RetriggerGap = TimeSpan.FromMilliseconds(15);
+    private readonly Dictionary<ushort, TimeSpan> _shortPressReleases = [];
+    private readonly Dictionary<ushort, TimeSpan> _lastRhythmKeyUpAt = [];
+    private Exception? _shortPressFault;
+    private bool _shortPressPumpRunning;
     [StructLayout(LayoutKind.Sequential)] private struct MouseInput { public int X, Y; public uint Data, Flags, Time; public nuint ExtraInfo; }
     [StructLayout(LayoutKind.Sequential)] private struct KeyboardInput { public ushort VirtualKey, Scan; public uint Flags, Time; public nuint ExtraInfo; }
     [StructLayout(LayoutKind.Explicit)] private struct InputUnion { [FieldOffset(0)] public MouseInput Mouse; [FieldOffset(0)] public KeyboardInput Keyboard; }
@@ -406,6 +414,170 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         finally { ReleaseAll(); }
     }
 
+    public async Task PressKeysAsync(FrameSnapshot frame, IReadOnlyList<GameKey> keys, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var scans = ValidateRhythmKeys(keys);
+        var target = ValidateObservation(frame);
+        if (WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp > TimeSpan.FromMilliseconds(500))
+            throw new InputUnavailableException("音游短按需要 500ms 内的新观察。");
+        RequireForeground(target);
+        await WaitRhythmRetriggerGapAsync(frame, scans, isHold: false, token).ConfigureAwait(false);
+        lock (_holdGate)
+        {
+            token.ThrowIfCancellationRequested();
+            ValidateObservation(frame);
+            if (_shortPressFault is { } fault) throw new InvalidOperationException(fault.Message, fault);
+            var batch = new List<Input>();
+            var pressed = new List<ushort>();
+            foreach (var scan in scans)
+            {
+                if (_heldScans.Contains(scan)) continue;
+                batch.Add(KeyboardEvent(scan, false));
+                pressed.Add(scan);
+            }
+            if (batch.Count > 0)
+            {
+                if (SendInput((uint)batch.Count, batch.ToArray(), Marshal.SizeOf<Input>()) != batch.Count)
+                    throw new InvalidOperationException("Windows 拒绝音游组合按键。");
+                var releaseAt = WindowsGraphicsFrameSource.SystemNow + ShortPressHold;
+                foreach (var scan in pressed)
+                {
+                    _heldScans.Add(scan);
+                    _shortPressReleases[scan] = releaseAt;
+                }
+            }
+        }
+        // Key-up runs on the pump: the caller must get its loop back immediately.
+        StartShortPressPump();
+    }
+
+    private async Task WaitRhythmRetriggerGapAsync(FrameSnapshot frame, ushort[] scans, bool isHold, CancellationToken token)
+    {
+        while (true)
+        {
+            TimeSpan remaining;
+            lock (_holdGate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (_shortPressFault is { } fault) throw new InvalidOperationException(fault.Message, fault);
+                var now = WindowsGraphicsFrameSource.SystemNow;
+                foreach (var scan in scans)
+                {
+                    if (!_heldScans.Contains(scan) || !_shortPressReleases.Remove(scan)) continue;
+                    if (SendInput(1, [KeyboardEvent(scan, true)], Marshal.SizeOf<Input>()) != 1)
+                        throw new InvalidOperationException("音游按键切换失败，请手动松开按键并停止功能。");
+                    _heldScans.Remove(scan);
+                    _lastRhythmKeyUpAt[scan] = now;
+                }
+                remaining = TimeSpan.Zero;
+                foreach (var scan in scans)
+                {
+                    if (_heldScans.Contains(scan)) continue;
+                    if (!_lastRhythmKeyUpAt.TryGetValue(scan, out var releasedAt)) continue;
+                    var gap = RetriggerGap - (now - releasedAt);
+                    if (gap > remaining) remaining = gap;
+                }
+            }
+            if (remaining <= TimeSpan.Zero) return;
+            await Task.Delay(remaining, token).ConfigureAwait(false);
+            if (isHold) ValidateHoldFrame(frame);
+            else ValidateObservation(frame);
+        }
+    }
+
+    private void StartShortPressPump()
+    {
+        lock (_holdGate)
+        {
+            if (_shortPressReleases.Count == 0 || _shortPressPumpRunning) return;
+            _shortPressPumpRunning = true;
+            _ = Task.Run(ShortPressPumpAsync);
+        }
+    }
+
+    private async Task ShortPressPumpAsync()
+    {
+        var nextDelayMs = 4;
+        while (true)
+        {
+            await Task.Delay(nextDelayMs).ConfigureAwait(false);
+            lock (_holdGate)
+            {
+                if (_shortPressReleases.Count == 0) { _shortPressPumpRunning = false; return; }
+                var now = WindowsGraphicsFrameSource.SystemNow;
+                var due = _shortPressReleases.Where(pair => pair.Value <= now)
+                    .Select(pair => pair.Key).ToArray();
+                if (due.Length > 0)
+                {
+                    foreach (var scan in due) _shortPressReleases.Remove(scan);
+                    var releasing = due.Where(scan => _heldScans.Contains(scan)).ToArray();
+                    if (releasing.Length > 0)
+                    {
+                        var events = releasing.Select(scan => KeyboardEvent(scan, true)).ToArray();
+                        if (SendInput((uint)events.Length, events, Marshal.SizeOf<Input>()) == events.Length)
+                        {
+                            var releasedAt = WindowsGraphicsFrameSource.SystemNow;
+                            foreach (var scan in releasing)
+                            {
+                                _heldScans.Remove(scan);
+                                _lastRhythmKeyUpAt[scan] = releasedAt;
+                            }
+                        }
+                        else
+                        {
+                            // Leave the scan held so ReleaseAll can retry; blocking here would freeze the pump.
+                            _shortPressFault = new InvalidOperationException("音游组合按键释放失败，请手动松开按键并停止功能。");
+                        }
+                    }
+                }
+                if (_shortPressReleases.Count == 0) { _shortPressPumpRunning = false; return; }
+                var soonest = _shortPressReleases.Values.Min();
+                nextDelayMs = Math.Clamp((int)Math.Ceiling((soonest - WindowsGraphicsFrameSource.SystemNow).TotalMilliseconds), 1, 5);
+            }
+        }
+    }
+
+    public async Task<IRhythmHold> BeginRhythmHoldAsync(FrameSnapshot frame, IReadOnlyList<GameKey> keys, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var scans = ValidateRhythmKeys(keys);
+        ValidateHoldFrame(frame);
+        await WaitRhythmRetriggerGapAsync(frame, scans, isHold: true, token).ConfigureAwait(false);
+        lock (_holdGate)
+        {
+            token.ThrowIfCancellationRequested();
+            ValidateHoldFrame(frame);
+            RequireNoContinuousHold();
+            var extra = scans.Where(scan => !_heldScans.Contains(scan)).ToArray();
+            if (extra.Length > 0)
+            {
+                var batch = extra.Select(scan => KeyboardEvent(scan, false)).ToArray();
+                if (SendInput((uint)batch.Length, batch, Marshal.SizeOf<Input>()) != batch.Length)
+                    throw new InvalidOperationException("Windows 拒绝音游长按按键。");
+                foreach (var scan in extra) _heldScans.Add(scan);
+            }
+            try
+            {
+                var hold = new RhythmHold(this, frame, scans, token);
+                _rhythmHolds.Add(hold);
+                hold.Start();
+                return hold;
+            }
+            catch { ReleaseRhythmScans(scans); throw; }
+        }
+    }
+
+    private static ushort[] ValidateRhythmKeys(IReadOnlyList<GameKey> keys)
+    {
+        if (keys is null || keys.Count is < 1 or > 2) throw new ArgumentOutOfRangeException(nameof(keys));
+        if (keys.Any(key => !Enum.IsDefined(key)) || keys.Distinct().Count() != keys.Count)
+            throw new ArgumentOutOfRangeException(nameof(keys), "音游按键必须是不同的有效按键。");
+        var scans = keys.Select(key => checked((ushort)MapVirtualKey((uint)key, 0))).ToArray();
+        if (scans.Any(scan => scan == 0)) throw new InvalidOperationException("无法映射音游按键。");
+        return scans;
+    }
+
     public async Task HoldKeyAsync(FrameSnapshot frame, GameKey key, TimeSpan duration, CancellationToken token)
     {
         RequireNoContinuousHold();
@@ -601,12 +773,108 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         public void Stop() => _stopped = true;
         public void Dispose() { lock (owner._holdGate) { if (owner._continuous == this) owner.ReleaseAll(); } }
     }
+    private void ReleaseRhythmHold(RhythmHold hold)
+    {
+        hold.MarkReleased();
+        // Remove first: ReleaseRhythmScans treats every remaining hold as a co-owner of its keys.
+        // Releasing before the removal would make the hold block its own key-up and leave the key stuck down.
+        _rhythmHolds.Remove(hold);
+        ReleaseRhythmScans(hold.Scans);
+    }
+
+    private void ReleaseRhythmScans(ushort[] scans)
+    {
+        foreach (var scan in scans) _shortPressReleases.Remove(scan);
+        // Another running hold may share these keys; only the last owner lifts them.
+        var shared = _rhythmHolds.SelectMany(hold => hold.Scans).ToHashSet();
+        var releasing = scans.Where(scan => _heldScans.Contains(scan) && !shared.Contains(scan)).ToArray();
+        if (releasing.Length == 0) return;
+        var releases = releasing.Select(scan => KeyboardEvent(scan, true)).ToArray();
+        if (SendInput((uint)releases.Length, releases, Marshal.SizeOf<Input>()) != releases.Length)
+            throw new InvalidOperationException("音游按键释放失败，请手动松开按键并停止功能。");
+        var releasedAt = WindowsGraphicsFrameSource.SystemNow;
+        foreach (var scan in releasing)
+        {
+            _heldScans.Remove(scan);
+            _lastRhythmKeyUpAt[scan] = releasedAt;
+        }
+    }
+
+    private sealed class RhythmHold(WindowsGameInput owner, FrameSnapshot frame, ushort[] scans, CancellationToken token) : IRhythmHold
+    {
+        private FrameSnapshot _frame = frame;
+        private bool _released;
+        private Exception? _fault;
+        internal ushort[] Scans => scans;
+        public void Start() => _ = Task.Run(WatchAsync);
+        internal void MarkReleased() => _released = true;
+
+        public Task RefreshAsync(FrameSnapshot observation, CancellationToken cancellation)
+        {
+            lock (owner._holdGate)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                if (_fault is not null) throw new InputUnavailableException(_fault.Message);
+                if (_released || !owner._rhythmHolds.Contains(this)) throw new ObservationInvalidatedException();
+                owner.ValidateHoldFrame(observation);
+                if (observation.WindowHandle != _frame.WindowHandle || observation.ProcessId != _frame.ProcessId
+                    || observation.ViewportVersion != _frame.ViewportVersion || observation.SystemTimestamp <= _frame.SystemTimestamp)
+                    throw new InputUnavailableException("音游长按必须由同一视口的新画面续期。");
+                _frame = observation;
+                return Task.CompletedTask;
+            }
+        }
+
+        public Task ReleaseAsync(FrameSnapshot observation, CancellationToken cancellation)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            lock (owner._holdGate) owner.ReleaseRhythmHold(this);
+            return Task.CompletedTask;
+        }
+
+        public void Dispose()
+        {
+            lock (owner._holdGate) if (!_released) owner.ReleaseRhythmHold(this);
+        }
+
+        private async Task WatchAsync()
+        {
+            while (true)
+            {
+                await Task.Delay(20).ConfigureAwait(false);
+                lock (owner._holdGate)
+                {
+                    if (_released) return;
+                    try
+                    {
+                        token.ThrowIfCancellationRequested();
+                        owner.ValidateObservation(_frame);
+                        if (WindowsGraphicsFrameSource.SystemNow - _frame.SystemTimestamp > TimeSpan.FromMilliseconds(800))
+                            throw new InputUnavailableException("音游长按未收到新画面，已自动松开。");
+                    }
+                    catch (Exception error)
+                    {
+                        _fault = error;
+                        try { owner.ReleaseRhythmHold(this); } catch (Exception releaseError) { _fault = releaseError; }
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     public void ReleaseAll()
     {
         lock (_holdGate)
         {
             _continuous?.Stop();
             _continuous = null;
+            _shortPressReleases.Clear();
+            _shortPressFault = null;
+            foreach (var hold in _rhythmHolds.ToArray()) hold.MarkReleased();
+            _rhythmHolds.Clear();
+            _lastRhythmKeyUpAt.Clear();
             ReleasePressedInputs();
         }
     }

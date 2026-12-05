@@ -8,6 +8,7 @@ using AzurAssistant.Features.ActivityClaims;
 using AzurAssistant.Features.BattlePass;
 using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.Realtime;
+using AzurAssistant.Features.Rhythm;
 using AzurAssistant.Features.StartJourney;
 using AzurAssistant.Features.ExitGame;
 using AzurAssistant.Game.Ui;
@@ -34,7 +35,10 @@ public sealed class FeatureCatalog : IDisposable
     private readonly Lazy<StartJourneyRecognizer> _journey;
     private readonly Lazy<InteractionAssets> _realtimeAssets = new(() =>
         InteractionAssets.Load(Path.Combine(AppContext.BaseDirectory, "assets", "realtime")));
+    private readonly Lazy<TemplateCatalog> _rhythmTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "rhythm")));
     private readonly Func<PickupPreferences>? _pickupPreferences;
+    private readonly string? _debugDirectory;
     private readonly Lazy<DiningSatietyReader> _dining;
     private readonly Lazy<HatcheryRecognizer> _hatchery;
     private readonly Lazy<TemplateCatalog> _homeCraftTemplates;
@@ -51,7 +55,7 @@ public sealed class FeatureCatalog : IDisposable
     public FeatureCatalog(CommissionSettingsStore? commissionSettings = null, WeeklyProgressStore? weekly = null,
         Func<TimeSpan, CancellationToken, Task>? closeGame = null,
         Func<AssistantSettings, Func<FrameSnapshot, TaskContext, CancellationToken, Task<FrameSnapshot>>>? reconnect = null, string? routesDirectory = null,
-        Func<PickupPreferences>? pickupPreferences = null, string? logDirectory = null)
+        Func<PickupPreferences>? pickupPreferences = null, string? logDirectory = null, string? debugDirectory = null)
     {
         _commissionSettings = commissionSettings ?? new(Path.Combine(AppContext.BaseDirectory, "commissions.json"));
         _weekly = weekly ?? new(Path.Combine(AppContext.BaseDirectory, "weekly-progress.json"));
@@ -65,6 +69,7 @@ public sealed class FeatureCatalog : IDisposable
         _journey = new(() => JourneyAssets.CreateRecognizer(_ocr, _daily.Value));
         _shop = new(() => new ShopRecognizer(_daily.Value, new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "shop"))));
         _pickupPreferences = pickupPreferences;
+        _debugDirectory = debugDirectory ?? (logDirectory is null ? null : Path.Combine(logDirectory, "debug"));
         _navigation = new(() => new NavigationRecognizer(_daily.Value, _ocr));
         _dining = new(() => new DiningSatietyReader(_ocr));
         _hatchery = new(() => new HatcheryRecognizer(_daily.Value, new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "hatchery")), _ocr));
@@ -182,9 +187,19 @@ public sealed class FeatureCatalog : IDisposable
             RequiredObservations = defaults.RequiredObservations
         };
         var recognizer = new RealtimeRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist));
+        RhythmCoordinator? rhythm = null;
+        if (settings.HasMiniGameSelection)
+        {
+            var session = new RhythmSession(RhythmTiming.Default);
+            var debug = settings.DebugMode && _debugDirectory is not null
+                ? new RhythmDebugCapture(_debugDirectory) : null;
+            rhythm = new RhythmCoordinator(new RhythmRecognizer(),
+                new RhythmPageGate(_rhythmTemplates.Value), session, debug);
+        }
         return new RealtimeTask(recognizer, settings.AutoSkipDialogue, settings.AutoPickup, timing,
             autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport,
-            combatTemplate: settings.AutoCombat ? CombatTemplates.Load(settings.CombatTemplateName) : null);
+            combatTemplate: settings.AutoCombat ? CombatTemplates.Load(settings.CombatTemplateName) : null,
+            rhythm: rhythm);
     }
 
     private HomeCenterTask CreateHomeCenter(AssistantSettings settings, DailyUiTiming timing, bool keepMenuOpen, CombatMenuRecovery combat)
