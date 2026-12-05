@@ -22,6 +22,8 @@ public interface IRealtimeMiniGame : IDisposable
     MiniGamePriority Priority { get; }
     TimeSpan IdleProbeInterval { get; }
     bool IsActive { get; }
+    /// <summary>When true and <see cref="IsActive"/> is true, requests full-speed expedited frames without PollInterval sleep.</summary>
+    bool WantsExpeditedFrames => false;
     Task<bool> TryHandleAsync(FrameSnapshot frame, TaskContext context, CancellationToken token);
     /// <summary>Called when the outer realtime recognizer confirms a standard non-minigame page (World/Dialogue/Map).</summary>
     void NotifyExternalPage() { }
@@ -42,6 +44,7 @@ public sealed class RealtimeMiniGameHub : IDisposable
     }
 
     public bool HasGames => _games.Length > 0;
+    public bool WantsExpeditedFrames => _games.Any(game => game.IsActive && game.WantsExpeditedFrames);
 
     public string DescribeEnabled() => string.Join("，", _games.Select(game => $"自动小游戏-{game.DisplayName}"));
 

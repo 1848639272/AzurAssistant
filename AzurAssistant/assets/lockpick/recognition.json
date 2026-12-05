@@ -1,0 +1,46 @@
+{
+  "SchemaVersion": 2,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "lockpick-title": {
+      "File": "title.png",
+      "Search": {
+        "X": 26,
+        "Y": 16,
+        "Width": 178,
+        "Height": 58
+      },
+      "Sha256": "A879C0CFE795AE35D7997AA376EC0D082BB68381F8D6B1A905F5FE27BEC5416D",
+      "Threshold": 0.8,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 宝箱开锁标题"
+    },
+    "lockpick-prompt": {
+      "File": "prompt.png",
+      "Search": {
+        "X": 904,
+        "Y": 96,
+        "Width": 146,
+        "Height": 46
+      },
+      "Sha256": "803DA0A6B82A7BCDD164EC0EB81E9F4B7BD1FE43D270EA5D1E285C7594CDA012",
+      "Threshold": 0.8,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 宝箱开锁操作提示"
+    },
+    "lockpick-track-bottom": {
+      "File": "track-bottom.png",
+      "Search": {
+        "X": 1294,
+        "Y": 820,
+        "Width": 62,
+        "Height": 58
+      },
+      "Sha256": "E7D126148A4B58E3FCAD79830C3491AE7C0E6F9C656B043A0C117ABA072792E0",
+      "Threshold": 0.78,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 宝箱开锁滑轨底部"
+    }
+  }
+}

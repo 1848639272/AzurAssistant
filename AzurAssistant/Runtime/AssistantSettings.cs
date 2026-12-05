@@ -144,6 +144,7 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool AutoMiniGames { get; init; }
     public bool AutoRhythm { get; init; }
     public bool AutoLinkGame { get; init; }
+    public bool AutoLockpick { get; init; }
     public bool HideUid { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
@@ -152,5 +153,5 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool HasRealtimeActions => AutoCombat || AutoSkipDialogue || AutoPickup || AutoMining || AutoLogging || AutoTeleport
         || HasMiniGameSelection;
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool HasMiniGameSelection => AutoMiniGames && (AutoRhythm || AutoLinkGame);
+    public bool HasMiniGameSelection => AutoMiniGames && (AutoRhythm || AutoLinkGame || AutoLockpick);
 }

@@ -8,6 +8,7 @@ using AzurAssistant.Features.ActivityClaims;
 using AzurAssistant.Features.BattlePass;
 using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.LinkGame;
+using AzurAssistant.Features.Lockpick;
 using AzurAssistant.Features.Realtime;
 using AzurAssistant.Features.Rhythm;
 using AzurAssistant.Features.StartJourney;
@@ -40,6 +41,8 @@ public sealed class FeatureCatalog : IDisposable
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "rhythm")));
     private readonly Lazy<TemplateCatalog> _linkGameTemplates = new(() =>
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "linkgame")));
+    private readonly Lazy<TemplateCatalog> _lockpickTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "lockpick")));
     private readonly Func<PickupPreferences>? _pickupPreferences;
     private readonly string? _debugDirectory;
     private readonly Lazy<DiningSatietyReader> _dining;
@@ -207,6 +210,15 @@ public sealed class FeatureCatalog : IDisposable
                 new LinkGamePageGate(_linkGameTemplates.Value),
                 new LinkGameBoardRecognizer(),
                 debug: linkDebug));
+        }
+        if (settings.AutoMiniGames && settings.AutoLockpick)
+        {
+            var lockpickDebug = settings.DebugMode && _debugDirectory is not null
+                ? new LockpickDebugCapture(_debugDirectory) : null;
+            miniGames.Add(new LockpickCoordinator(
+                new LockpickPageGate(_lockpickTemplates.Value),
+                new LockpickRecognizer(),
+                debug: lockpickDebug));
         }
         return new RealtimeTask(recognizer, settings.AutoSkipDialogue, settings.AutoPickup, timing,
             autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport,

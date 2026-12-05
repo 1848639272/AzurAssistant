@@ -489,6 +489,9 @@
            <CheckBox x:Name="AutoLinkGameOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoLinkGame}" AutomationProperties.Name="连连看（奇波好伙伴）" Margin="0,8,0,0">
             <StackPanel><TextBlock Text="连连看（奇波好伙伴）" FontWeight="SemiBold" /><TextBlock Text="拟人化自动游玩连连看，检测到手动操作将立即退出本局" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel>
            </CheckBox>
+           <CheckBox x:Name="AutoLockpickOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoLockpick}" AutomationProperties.Name="宝箱开锁" Margin="0,8,0,0">
+            <StackPanel><TextBlock Text="宝箱开锁" FontWeight="SemiBold" /><TextBlock Text="自动识别右侧白条与移动钥匙，在精准时机按下鼠标左键开锁" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel>
+           </CheckBox>
           </StackPanel>
          </StackPanel>
         </Border>

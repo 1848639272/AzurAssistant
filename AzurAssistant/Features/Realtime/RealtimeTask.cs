@@ -73,7 +73,8 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            var wantsRetry = pending is "teleport" || pending?.StartsWith("dialogue:", StringComparison.Ordinal) == true;
+            var wantsExpedited = miniGameHub.WantsExpeditedFrames;
+            var wantsRetry = wantsExpedited || pending is "teleport" || pending?.StartsWith("dialogue:", StringComparison.Ordinal) == true;
             var frame = wantsRetry ? await context.Frames.ReadForInputCheckAsync(after, token)
                 : await context.Frames.ReadAfterAsync(after, token);
             if (frame is null) { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
@@ -104,7 +105,8 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             if (miniGameHub.HasGames && await miniGameHub.HandlePriorityAsync(frame, context, token))
             {
                 after = frame.SystemTimestamp;
-                await context.Execution.DelayAsync(delays.PollInterval, token);
+                if (!miniGameHub.WantsExpeditedFrames)
+                    await context.Execution.DelayAsync(delays.PollInterval, token);
                 continue;
             }
             var confirmation = autoTeleport && context.Execution.Elapsed < trackedConfirmUntil ? recognizer.TrackedTeleportConfirmation(frame) : null;
