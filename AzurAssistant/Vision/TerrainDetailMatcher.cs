@@ -35,7 +35,8 @@ internal sealed class TerrainDetailMatcher : IDisposable
 
     internal sealed record Peak(Point2f Center, double Score, double Alternative)
     {
-        internal bool IsUnique(double otherMapScore) => Score >= .54 && Score - Math.Max(Alternative, otherMapScore) >= .15;
+        internal bool IsUnique(double otherMapScore, double minimumScore = .54, double minimumMargin = .15) =>
+            Score >= minimumScore && Score - Math.Max(Alternative, otherMapScore) >= minimumMargin;
     }
     internal Peak Search(Query query, CancellationToken token, Point2d? near = null, double radius = 0, int excludeBins = 7)
     {
@@ -105,7 +106,7 @@ internal sealed class TerrainDetailMatcher : IDisposable
     // Two opposite parts of the disk each search the complete reachable neighborhood.
     // Leave a gap between them so a single icon or contour at the center cannot vote twice.
     internal MapImageMatch? VerifyTrackedRegions(Query query, Peak peak, ClientPoint center,
-        Point2d near, double radius, CancellationToken token)
+        Point2d near, double radius, CancellationToken token, double minimumScore = .60, double minimumMargin = .16)
     {
         foreach (var divideX in new[] { true, false })
         {
@@ -135,7 +136,7 @@ internal sealed class TerrainDetailMatcher : IDisposable
         double Error(Query half)
         {
             var own = Search(half, token, near, radius, excludeBins: 4);
-            return own.Score >= .60 && own.Score - own.Alternative >= .16
+            return own.Score >= minimumScore && own.Score - own.Alternative >= minimumMargin
                 ? Factor * double.Hypot(own.Center.X - peak.Center.X, own.Center.Y - peak.Center.Y)
                 : double.PositiveInfinity;
         }
@@ -266,7 +267,7 @@ internal sealed class TerrainDetailMatcher : IDisposable
             Norm = Cv2.Norm(Descriptor);
         }
 
-        internal Query(FrameSnapshot frame, ClientPoint center)
+        internal Query(FrameSnapshot frame, ClientPoint center, int outerRadius = 83)
         {
             using var input=MapImageMatcher.ReadRegion(frame,new(center.X-92,center.Y-92,185,185));
             using var gray=new Mat(); Cv2.CvtColor(input,gray,ColorConversionCodes.BGRA2GRAY);
@@ -295,7 +296,7 @@ internal sealed class TerrainDetailMatcher : IDisposable
             for (var x=0;x<Size;x++)
             {
                 var distance=double.Hypot(x-Size/2,y-Size/2)*inverse;
-                var use=distance is >16 and <83 && excluded.At<byte>(y,x)==0;
+                var use=distance > 16 && distance < outerRadius && excluded.At<byte>(y,x)==0;
                 Used[y*Size+x]=use;
                 Mask.Set(y,x,use?1f:0f);
                 if (!use) Descriptor.Set(y,x,0f);

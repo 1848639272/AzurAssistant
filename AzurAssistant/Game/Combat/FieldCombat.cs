@@ -1,0 +1,115 @@
+using System.Diagnostics;
+using System.IO;
+using AzurAssistant.Contracts;
+using AzurAssistant.Game.Interaction;
+using AzurAssistant.Runtime;
+using AzurAssistant.Vision;
+
+namespace AzurAssistant.Game.Combat;
+
+/// <summary>Executes the configured rotation using only the caller's input and fresh fight observations.</summary>
+internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, bool>? worldHud = null,
+    bool resetAfterGap = true)
+{
+    private static readonly Lazy<InteractionAssets> DefaultHud = new(() =>
+        InteractionAssets.Load(Path.Combine(AppContext.BaseDirectory, "assets", "realtime")));
+    private readonly SlotRotation? _slots = template.Version == 2 ? new() : null;
+    private TimeSpan _nextBreak;
+    private TimeSpan? _clearSince, _lastClear;
+    private int _step, _generation = -1;
+    private TimeSpan _next, _last = TimeSpan.MinValue;
+    private long _lastId;
+    private FrameSnapshot? _surface;
+
+    public async Task<bool> ObserveAsync(FrameSnapshot frame, TaskContext context, CancellationToken token)
+    {
+        var shield = CombatHud.BreakPrompt(frame);
+        if (!shield && !EnemyHealthBars.Visible(frame))
+        {
+            if (_slots is not null && resetAfterGap)
+            {
+                if (_lastClear is null || frame.SystemTimestamp - _lastClear > TimeSpan.FromMilliseconds(800))
+                    _clearSince = frame.SystemTimestamp;
+                _lastClear = frame.SystemTimestamp;
+                if (frame.SystemTimestamp - _clearSince >= TimeSpan.FromSeconds(2.5)) _surface = null;
+            }
+            return false;
+        }
+        _lastClear = _clearSince = null;
+        if (_generation != context.Execution.Generation || _surface is null || !_surface.SameViewport(frame) ||
+            (_slots is null && resetAfterGap && frame.SystemTimestamp - _last > TimeSpan.FromSeconds(2)))
+        {
+            _generation = context.Execution.Generation;
+            _surface = frame;
+            _step = 0;
+            _nextBreak = TimeSpan.Zero;
+            _slots?.Reset();
+            _next = TimeSpan.Zero;
+            _last = frame.SystemTimestamp;
+            _lastId = frame.Id;
+            if (shield) await BreakAsync(frame, context, token);
+            return true;
+        }
+        if (frame.Id <= _lastId || frame.SystemTimestamp <= _last) return true;
+        _last = frame.SystemTimestamp;
+        _lastId = frame.Id;
+        if (shield) { await BreakAsync(frame, context, token); return true; }
+        if (_slots is not null)
+        {
+            var action = _slots.Observe(CombatHud.Read(frame), context.Execution.Elapsed);
+            if (action is CombatAction.Attack) await context.Input.HoldCurrentMouseAsync(frame, TimeSpan.FromMilliseconds(30), token);
+            else if (action is { } key) await context.Input.PressKeyAsync(frame, Enum.Parse<GameKey>(key.ToString()), token);
+            return true;
+        }
+        if (context.Execution.Elapsed < _next) return true;
+        var move = template.Steps[_step];
+        if (move.Action == CombatAction.Attack)
+        {
+            var start = context.Execution.Elapsed;
+            var duration = TimeSpan.FromMilliseconds(move.DelayMs);
+            var finalTap = start + duration - TimeSpan.FromMilliseconds(62);
+            var current = frame;
+            var release = start;
+            while (context.Execution.Elapsed <= finalTap)
+            {
+                token.ThrowIfCancellationRequested();
+                if (_generation != context.Execution.Generation || !context.Execution.IsObservationCurrent(current)) break;
+                if (Stopwatch.GetElapsedTime(0) - current.SystemTimestamp > TimeSpan.FromMilliseconds(150))
+                {
+                    var fresh = await context.Frames.ReadForInputCheckAsync(current.SystemTimestamp, token);
+                    if (fresh is null || !frame.SameViewport(fresh) || fresh.Id <= current.Id ||
+                        fresh.SystemTimestamp <= current.SystemTimestamp || !context.Execution.IsObservationCurrent(fresh) ||
+                        !(worldHud?.Invoke(fresh) ?? DefaultHud.Value.HasWorldHud(fresh))) break;
+                    if (CombatHud.BreakPrompt(fresh)) { await BreakAsync(fresh, context, token); return true; }
+                    if (!EnemyHealthBars.Visible(fresh)) break;
+                    current = fresh;
+                }
+                if (context.Execution.Elapsed > finalTap) break;
+                var nextTap = context.Execution.Elapsed + TimeSpan.FromMilliseconds(50);
+                await context.Input.HoldCurrentMouseAsync(current, TimeSpan.FromMilliseconds(12), token);
+                release = context.Execution.Elapsed;
+                if (nextTap > release) await context.Execution.DelayAsync(nextTap - release, token);
+            }
+            _last = current.SystemTimestamp;
+            _lastId = current.Id;
+            _next = start + duration;
+            if (_next - release < TimeSpan.FromMilliseconds(50)) _next = release + TimeSpan.FromMilliseconds(50);
+        }
+        else
+        {
+            if (move.Action == CombatAction.HeavyAttack)
+                await context.Input.HoldCurrentMouseAsync(frame, TimeSpan.FromSeconds(1), token);
+            else await context.Input.PressKeyAsync(frame, Enum.Parse<GameKey>(move.Action.ToString()), token);
+            _next = context.Execution.Elapsed + TimeSpan.FromMilliseconds(move.DelayMs);
+        }
+        _step = (_step + 1) % template.Steps.Length;
+        return true;
+    }
+
+    private async Task BreakAsync(FrameSnapshot frame, TaskContext context, CancellationToken token)
+    {
+        if (context.Execution.Elapsed < _nextBreak) return;
+        await context.Input.PressKeyAsync(frame, GameKey.Interact, token);
+        _nextBreak = context.Execution.Elapsed + TimeSpan.FromMilliseconds(400);
+    }
+}

@@ -71,11 +71,117 @@ public partial class MainWindow : Window
         if (!firstInstall) await CheckUpdatesAsync(automatic: true);
         if (!_closing && !_updateLaunched && !ViewModel.RestartRequested) ViewModel.Initialize();
     }
+    private void OnAddTaskGroup(object sender, RoutedEventArgs e)
+    {
+        var name = Microsoft.VisualBasic.Interaction.InputBox("输入新任务组名称", "新增任务组");
+        if (!string.IsNullOrWhiteSpace(name) && ViewModel.SwitchTaskGroup(name, create: true) is { } error)
+            MessageBox.Show(this, error, "任务组");
+    }
+    private void OnDeleteTaskGroup(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show(this, $"删除任务组“{ViewModel.ActiveTaskGroup}”？", "任务组", MessageBoxButton.YesNo) == MessageBoxResult.Yes
+            && ViewModel.SwitchTaskGroup(AssistantSettings.DefaultTaskGroup, removeCurrent: true) is { } error)
+            MessageBox.Show(this, error, "任务组");
+    }
     private void OnConnect(object sender, RoutedEventArgs e) => ViewModel.Connect();
     private async void OnStop(object sender, RoutedEventArgs e) => await ViewModel.StopAsync();
-    private void OnStartDaily(object sender, RoutedEventArgs e) => ViewModel.StartDaily();
+    private void OnStartDaily(object sender, RoutedEventArgs e) {
+        if (ViewModel.EmptyDailyRouteQueue)
+        {
+            MessageBox.Show(this, "自定义路线尚未添加任何路线。请添加路线或取消勾选自定义路线。", "无法开始一条龙", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (ViewModel.CanStartDaily) ViewModel.StartDaily();
+    }
     private void OnSaveCommissions(object sender, RoutedEventArgs e) => ViewModel.SaveCommissionSettings();
     private void OnResetWeekly(object sender, RoutedEventArgs e) => ViewModel.ResetWeeklyProgress();
+    private void RefreshCombatList()
+    {
+        var selected = ViewModel.CombatTemplateName;
+        CombatTemplateBox.ItemsSource = Runtime.CombatTemplates.Names();
+        CombatTemplateBox.SelectedItem = selected;
+    }
+    private void OnCombatListLoaded(object sender, RoutedEventArgs e) => RefreshCombatList();
+    private void OnCombatListOpened(object sender, EventArgs e) => RefreshCombatList();
+    private void OnCombatSelection(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsLoaded && CombatTemplateBox.SelectedItem is string name) ViewModel.CombatTemplateName = name;
+    }
+    private void OnCombatCreate(object sender, RoutedEventArgs e) => EditCombat(null);
+    private void OnCombatEdit(object sender, RoutedEventArgs e) => EditCombat(ViewModel.CombatTemplateName);
+    private void OnRouteCombatSettings(object sender, RoutedEventArgs e)
+    {
+        var choices = new ComboBox { MinWidth = 230, Margin = new Thickness(0, 6, 0, 16) };
+        var page = new StackPanel { Margin = new Thickness(20) };
+        var dialog = new Window { Owner = this, Title = "路线战斗模板", Content = page,
+            SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        void Refresh(string? selected)
+        {
+            if (selected is not null) selected = Runtime.CombatTemplates.ResolveName(selected);
+            choices.Items.Clear();
+            choices.Items.Add($"跟随实时辅助（{ViewModel.CombatTemplateName}）");
+            foreach (var name in Runtime.CombatTemplates.Names()) choices.Items.Add(name);
+            if (selected is not null && !choices.Items.Contains(selected)) choices.Items.Add(selected);
+            choices.SelectedIndex = selected is null ? 0 : choices.Items.IndexOf(selected);
+        }
+        Refresh(ViewModel.DraftCombatTemplateName);
+        page.Children.Add(new TextBlock { Text = "战斗模板" });
+        page.Children.Add(choices);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal };
+        var edit = new Button { Content = "编辑模板", Margin = new Thickness(0, 0, 8, 0) };
+        edit.Click += (_, _) =>
+        {
+            var name = choices.SelectedIndex == 0 ? ViewModel.CombatTemplateName : (string)choices.SelectedItem;
+            if (EditCombatTemplate(name, dialog) is { } saved)
+                Refresh(choices.SelectedIndex == 0 && saved == name ? null : saved);
+        };
+        var apply = new Button { Content = "确定", IsDefault = true };
+        apply.Click += (_, _) => dialog.DialogResult = true;
+        actions.Children.Add(edit);
+        actions.Children.Add(apply);
+        page.Children.Add(actions);
+        ThemePalette.Apply(dialog, ViewModel.EffectiveDarkMode);
+        if (dialog.ShowDialog() == true)
+            ViewModel.DraftCombatTemplateName = choices.SelectedIndex == 0 ? null : (string)choices.SelectedItem;
+    }
+
+    private void EditCombat(string? existing)
+    {
+        if (EditCombatTemplate(existing, this) is not { } name) return;
+        ViewModel.CombatTemplateName = name;
+        RefreshCombatList();
+    }
+
+    private static string? EditCombatTemplate(string? existing, Window owner)
+    {
+        try
+        {
+            var original = existing is null ? null : Runtime.CombatTemplates.Load(existing);
+            var editor = new CombatTemplateWindow(original) { Owner = owner };
+            if (editor.ShowDialog() == true && editor.Result is { } result)
+            {
+                Runtime.CombatTemplates.Save(result, overwrite: existing == result.Name);
+                return result.Name;
+            }
+        }
+        catch (Exception ex) { MessageBox.Show(owner, ex.Message, "战斗模板"); }
+        return null;
+    }
+    private void OnCombatImport(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Filter = "战斗模板 (*.json)|*.json" };
+        if (dialog.ShowDialog(this) != true) return;
+        try { var value = Runtime.CombatTemplates.Read(dialog.FileName); Runtime.CombatTemplates.Save(value, false); ViewModel.CombatTemplateName = value.Name; RefreshCombatList(); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message,"导入战斗模板"); }
+    }
+    private void OnCombatExport(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SaveFileDialog { Filter = "战斗模板 (*.json)|*.json", FileName = ViewModel.CombatTemplateName == Runtime.CombatTemplates.BuiltInName ? "默认战斗方案" : ViewModel.CombatTemplateName };
+        if (dialog.ShowDialog(this) != true) return;
+        try { Runtime.CombatTemplates.Export(ViewModel.CombatTemplateName,dialog.FileName); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message,"导出战斗模板"); }
+    }
     private void OnStartRealtime(object sender, RoutedEventArgs e) => ViewModel.StartRealtime();
     private void OnOpenPickupAllowlist(object sender, RoutedEventArgs e)
     {
@@ -107,9 +213,32 @@ public partial class MainWindow : Window
         if (!_closing) Activate();
     }
     private async void OnCancelRouteRecording(object sender, RoutedEventArgs e) => await ViewModel.CancelRouteRecordingAsync();
-    private void OnSaveRecordedRoute(object sender, RoutedEventArgs e) => ViewModel.SaveRecordedRoute();
+    private void OnSaveRecordedRoute(object sender, RoutedEventArgs e) => ViewModel.SaveRecordedRoute((name, suggested) => Microsoft.VisualBasic.Interaction.InputBox($"已有“{name}”路线，请确认新路线名称。", "另存路线", suggested));
     private void OnOpenRouteDirectory(object sender, RoutedEventArgs e) => ViewModel.OpenRouteDirectory();
     private void OnEditRoute(object sender, RoutedEventArgs e) => ViewModel.EditSelectedRoute();
+    private void OnAddQueue(object sender, RoutedEventArgs e) { if (ViewModel.SelectedRoute is { } item) ViewModel.RouteQueue.Add(item); }
+    private void OnRemoveQueue(object sender, RoutedEventArgs e) { if (QueueList.SelectedIndex is var i && i >= 0) ViewModel.RouteQueue.RemoveAt(i); }
+    private void OnRunQueue(object sender, RoutedEventArgs e) => ViewModel.RunQueue();
+    private void OnMovePoint(object sender, RoutedEventArgs e)
+    { if (sender is FrameworkElement { DataContext: RoutePointDraft point, Tag: string dir }) ViewModel.MovePoint(point, dir == "up" ? -1 : 1); }
+    private void OnAddRouteAttack(object sender, RoutedEventArgs e) => ViewModel.AddAction(new("attack"));
+    private void OnRouteAction(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: string kind }) return;
+        if (kind is "flying" or "ground")
+        {
+            var slot = Microsoft.VisualBasic.Interaction.InputBox("输入骑乘轮盘栏位（顶部为 1，顺时针至 8）", "骑乘奇波", "1");
+            if (int.TryParse(slot, out var index) && index is >= 1 and <= 8) ViewModel.AddAction(new("mount", kind, index));
+        }
+        else if (kind == "dismount") ViewModel.AddAction(new(kind));
+        else
+        {
+            var value = Microsoft.VisualBasic.Interaction.InputBox("输入持续秒数", "飞行升降", "1");
+            if (double.TryParse(value, out var seconds) && seconds is > 0 and <= 180) ViewModel.AddAction(new(kind, Seconds: seconds));
+        }
+    }
+    private void OnActionMenu(object sender, RoutedEventArgs e)
+    { if (sender is Button { ContextMenu: { } menu } button) { menu.PlacementTarget = button; menu.IsOpen = true; } }
     private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute();
     private void OnRemoveRoutePoint(object sender, RoutedEventArgs e)
     { if (sender is FrameworkElement { DataContext: RoutePointDraft point }) ViewModel.RemoveRecordedPoint(point); }

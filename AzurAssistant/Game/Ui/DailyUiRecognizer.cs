@@ -5,7 +5,8 @@ namespace AzurAssistant.Game.Ui;
 
 public enum DailyPage { Unknown, World, Menu, Mail, MailReward, HomeCenter, Buildings, Ranch, HomeReward, MailEmpty, DiningTable, HomeLevelUp,
     ActivityDay, ActivityWeek, PassTasks, PassRewards, PassLevelUp, PassReward, PassSpecialReward,
-    Shop, ShopFeatured, ShopLimited, ShopGiftDetail, ShopReward, Hatchery, HatchConfirmation, HatchedPet, HatchCardDepleted }
+    Shop, ShopFeatured, ShopLimited, ShopGiftDetail, ShopReward, Hatchery, HatchConfirmation, HatchedPet, HatchCardDepleted,
+    FarmHut, SeedWarehouse, HomeProduction }
 
 public record DailyUiObservation(DailyPage Page, IReadOnlyDictionary<string, ClientPoint> Targets)
 {
@@ -33,15 +34,22 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
         if (!worldCandidate) return observed;
         var esc = await hudReader.ReadEscAsync(frame, token);
         var enter = await hudReader.ReadEnterAsync(frame, token);
-        if (compactEscFallback && enter.Point is not null && esc.Point is null)
+        var secondary = enter;
+        var key = "world-enter";
+        if (enter.Point is null && (esc.Point is not null || compactEscFallback))
+        {
+            secondary = await hudReader.ReadTabAsync(frame, token);
+            key = "world-tab";
+        }
+        if (compactEscFallback && secondary.Point is not null && esc.Point is null)
             esc = await hudReader.RetryCompactEscAsync(frame, esc, token);
         token.ThrowIfCancellationRequested();
         return observed with
         {
-            Page = esc.Point is not null && enter.Point is not null ? DailyPage.World : DailyPage.Unknown,
-            Targets = esc.Point is { } point && enter.Point is { } enterPoint ? new Dictionary<string, ClientPoint>
-                { ["world-esc"] = point, ["world-enter"] = enterPoint } : observed.Targets,
-            Diagnostic = observed.Diagnostic + ", " + esc.Diagnostic + ", " + enter.Diagnostic
+            Page = esc.Point is not null && secondary.Point is not null ? DailyPage.World : DailyPage.Unknown,
+            Targets = esc.Point is { } point && secondary.Point is { } hudPoint ? new Dictionary<string, ClientPoint>
+                { ["world-esc"] = point, [key] = hudPoint } : observed.Targets,
+            Diagnostic = observed.Diagnostic + ", " + esc.Diagnostic + ", " + enter.Diagnostic + (key == "world-tab" ? ", " + secondary.Diagnostic : "")
         };
     }
 
@@ -133,6 +141,7 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
         if (homeTitle && (dining || buildings || ranch))
         {
             MatchHomeClose("home-close");
+            Match("home-farm");
             if (ranch || dining && buildings)
             {
                 // The ranch occupies the fourth bottom shortcut in this hub layout.

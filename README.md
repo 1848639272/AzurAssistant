@@ -4,7 +4,7 @@
 
 # 蔚蓝助手
 
-蓝色星原：旅谣自动化辅助 · 公测适配开发预览版 v1.0.0_rc5_20261202
+蓝色星原：旅谣自动化辅助 · 公测适配 v1.0.0
 
 蔚蓝助手（AzurAssistant）是一款基于计算机视觉的《蓝色星原：旅谣》自动化辅助，通过图像识别、OCR 与模拟键鼠操作，处理日常领奖、副本挑战、剧情与采集交互，并提供地图定位和路线管理。
 
@@ -20,9 +20,9 @@
 
 ## 功能
 
-- **一条龙**支持登录领奖、邮件、商城、家园餐桌和孵化桩、日常周常、通行证、委托副本及自定义路线。副本使用游戏内的自动战斗功能。
-- **实时辅助**支持剧情跳过、自动传送、采集、挖矿、砍树和隐藏 UID。普通与高性能模式可选。普通采集按白名单拾取，可按名称搜索、逐项关闭或添加自定义物品。
-- **路线管理**内置「夏露露村测试」食材路线，已开启自动采集。录制或编辑时勾选「开启自动采集」，保存后路线名称右侧会显示手形标记。手动运行和一条龙都按路线设置在坐标点停稳后采集。手动调试可以勾选点位，一条龙执行完整路线。支持定位坐标、前往传送点、导出路线，以及多选 JSON 或整文件夹导入。请在徒步状态下运行，并在转弯和障碍附近记录点位。
+- **一条龙**支持登录领奖、邮件、商城、家园餐桌、孵化桩、添种和制作、日常周常、通行证、委托副本及自定义路线。副本使用游戏内的自动战斗功能。
+- **实时辅助**支持剧情跳过、自动传送、大世界战斗模板、采集、挖矿、砍树和隐藏 UID。默认按高性能模式观察；开启低配模式后按普通频率观察。普通采集按白名单拾取，可按名称搜索、逐项关闭或添加自定义物品。
+- **路线管理**内置「夏露露村测试」食材路线，已开启自动采集。录制或编辑时勾选「开启自动采集」，保存后路线名称右侧会显示手形标记。手动运行和一条龙都按路线设置在坐标点停稳后采集。手动调试可以勾选点位，一条龙执行完整路线。支持定位坐标、前往传送点、导出路线，以及多选 JSON 或整文件夹导入。步行起步，编辑时可以插入骑乘、飞行升降和普攻步骤，也可给路线单独选择战斗模板。
 - **设置**可调整快捷键、性能模式、悬浮日志、状态边框和托盘行为。运行时显示蓝色，暂停时显示红色，故障时短暂显示黄色。
 
 在「设置」检查更新后可查看下载进度，选择立即或稍后安装。设置页底部可查看「使用须知」和随安装包附带的「版本更新说明」。全新安装首次启动时会显示使用须知。
@@ -45,10 +45,10 @@ dotnet build AzurAssistant.sln -c Release
 完整发布使用 PowerShell 7：
 
 ```powershell
-pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.0_rc5_20261202
+pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.0
 ```
 
-Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.0_rc5_20261202`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
+Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.0`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
 
 ### 更新源
 
@@ -144,6 +144,7 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 | `AzurAssistant/update-source.json` | GitHub 更新仓库配置 |
 | `AzurAssistant/release.json` | 开发版本标识；打包时在临时副本生成正式构建号 |
 | `scripts/Build-Release.ps1` | 完整程序与 EXE 安装包构建入口 |
+| `AzurAssistant/assets/tracked-teleport/` | 任务地图的前往按钮和传送确认识别资源 |
 | `installer/` | 安装、覆盖升级和卸载脚本及中文翻译 |
 | `global.json`、`NuGet.config` | SDK 版本与依赖还原配置 |
 | `.gitignore` | 排除构建输出、缓存和用户数据 |
@@ -158,6 +159,13 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 - **o柴v柴o** 负责蔚蓝助手的开发与维护。[GitHub 主页](https://github.com/1848639272)
 - **jinitaimei-114514** 贡献了游戏画面缩放与坐标映射，使助手能以统一尺寸识别画面，再将点击位置映射回游戏窗口。[原始贡献](https://github.com/1848639272/AzurAssistant/commit/a03e3fba6ab6165f0bb8767b2dbe6d9ffc8b145e)
 
+## 路线执行模块
+
+- `Features/Routes/RouteQueueTask.cs` 按顺序和循环次数运行选定路线。
+- `Features/Routes/RouteMount.cs` 执行骑乘、结束骑乘和飞行升降。
+- `Vision/WorldMarkerReader.cs` 识别并计数大世界中的特殊奇波和蛋标记。
+- `Features/Routes/RouteMarkers.cs` 在标记数量增加时请求记录地区地图。`assets/route-actions/` 提供骑乘界面与标记识别模板。
+
 ## 许可
 
 [![GNU GPLv3](https://www.gnu.org/graphics/gplv3-127x51.png)](LICENSE)
@@ -169,3 +177,19 @@ Copyright © 2026 o柴v柴o、jinitaimei-114514（各自贡献的部分）。
 随程序分发的第三方组件与 OCR 模型沿用各自的许可和版权声明。安装包内的 .NET 运行时使用 MIT 许可，正文和该版本的第三方通知分别见 `DotNetRuntime-MIT.txt` 与 `DotNetRuntime-ThirdPartyNotices.txt`。[第三方许可与通知](AzurAssistant/licenses/)
 
 《蓝色星原：旅谣》的游戏画面、地图和标识归各自权利人所有。游戏截图裁剪、地图数据及派生的导航特征须按相应权利人的授权使用。
+
+### 导航、战斗与家园源码索引
+
+- `Features/Routes/RouteCombat.cs` 负责路线遇敌与战后恢复，`Game/Combat/FieldCombat.cs` 执行模板，`Vision/EnemyHealthBars.cs` 识别敌方血条，`assets/preview-actions/` 存放连击提示识别资源。
+- `Runtime/CombatTemplates.cs` 管理模板文件，`UI/CombatTemplateWindow.cs` 提供模板编辑器。
+- `Features/HomeCenter/HomeCraftCatalog.cs` 定义建筑与配方，`HomeCraftRecognizer.cs` 识别制作界面，`HomeCraftWorkflow.cs` 和 `HomeFarmWorkflow.cs` 分别执行制作与添种。`assets/home-craft/` 和 `assets/daily/home-farm.png` 提供识别资源。
+- `Runtime/HomePreferences.cs` 整理配方配置，`Runtime/HomeSettingsLog.cs` 汇总家园设置，`Runtime/DiagnosticScreenshotStore.cs` 保存诊断画面，`UI/HomeRecipeChoice.cs` 绑定建筑和配方选项。
+
+
+### 默认战斗方案
+
+实时辅助和路线战斗均可使用内置的三槽轮换，也可选择已有的自定义模板。内置方案确认当前槽位后按 1、2、3 循环，每个槽位站场约 10 秒，尝试就绪的 R、E、Q 并在空档普攻。两种方案均优先响应战斗中的破韧盾牌与 F 提示。
+
+- `AzurAssistant/Game/Combat/SlotRotation.cs` 根据连续观察安排换人、技能及普攻。
+- `AzurAssistant/Vision/CombatHud.cs` 读取槽位编号、技能状态及破韧提示。
+- `AzurAssistant/assets/combat-hud/recognition.json` 登记三个技能键帽（skill-key-q/e/r）与破韧盾徽、F 键帽（break-emblem、break-key）的裁剪、校验和及适用区域。

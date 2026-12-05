@@ -1,0 +1,26 @@
+{
+  "SchemaVersion": 1,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "combat-combo": {
+      "File": "combat-combo.png",
+      "Search": {
+        "X": 210,
+        "Y": 275,
+        "Width": 425,
+        "Height": 190
+      },
+      "Threshold": 0.75,
+      "Sha256": "4E58AFFB006F26A56CD29ABB9C30EDF66A68689D88F44C38856201DB7DD2B2E7",
+      "Source": "游戏界面 · 公测",
+      "SourceCrop": {
+        "X": 435,
+        "Y": 344,
+        "Width": 73,
+        "Height": 24
+      },
+      "Version": "2026.12.05"
+    }
+  }
+}

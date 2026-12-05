@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 2,
-  "Version": "2.1.0",
+  "Version": "2.2.0",
   "Width": 1920,
   "Height": 1080,
   "Esc": {
@@ -36,7 +36,12 @@
     ]
   },
   "Source": "蓝色星原：旅谣 · 游戏界面",
+  "Tab": {
+    "Region": { "X": 119, "Y": 1025, "Width": 52, "Height": 34 },
+    "MinimumConfidence": 0.85,
+    "Scales": [3, 2]
+  },
   "EnterSource": "蓝色星原：旅谣 · 游戏界面",
-  "Purpose": "已知页面和部分弹窗优先拦截；同帧限定区域完整Esc和Enter文字共同确认世界，半透明图片模板不参与世界判定。"
+  "Purpose": "已知页面和部分弹窗优先拦截；同帧限定区域完整Esc与Enter或Tab文字共同确认世界，半透明图片模板不参与世界判定。"
 }
 

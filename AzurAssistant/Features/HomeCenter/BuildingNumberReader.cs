@@ -6,6 +6,7 @@ namespace AzurAssistant.Features.HomeCenter;
 /// <summary>Reads the four-column production list in normalized game coordinates.</summary>
 internal sealed class BuildingNumberReader(TemplateCatalog templates, PpOcrReader ocr)
 {
+    internal static PixelRegion CardTitleRegion(ClientPoint label) => new(label.X - 29, label.Y + 14, 124, 28);
     private const int ListTop = 148;
     private const int ListBottom = 932;
     private const int RowPitch = 307;
@@ -144,6 +145,8 @@ internal sealed class BuildingNumberReader(TemplateCatalog templates, PpOcrReade
         var label = new ClientPoint(LabelX(column), headerY);
         targets[numbered ? $"building-no:{number}" : "building-unbound"] = label;
         if (!numbered || !complete || !platform) return;
+        // A full numbered grass tile can be opened for title verification even when its name is obscured.
+        targets[$"building-open:{number}"] = new(x, headerY + 125);
         var basket = templates.Match(frame, "pile-basket", new PixelRegion(x - 46, headerY + 114, 94, 50));
         var titleArea = new PixelRegion(LabelX(column) - 29, headerY + 14, 124, 28);
         var pile = basket is not null || templates.Match(frame, "pile-name", titleArea) is not null;
@@ -165,7 +168,10 @@ internal sealed class BuildingNumberReader(TemplateCatalog templates, PpOcrReade
         }
         targets[$"building-checked:{number}"] = label;
         if (pile)
+        {
+            targets.Remove($"building-open:{number}");
             targets[$"{state ?? "pile-unknown"}:{number}"] = basket?.Center ?? new(x, headerY + 142);
+        }
     }
 
     private static bool HasPlatform(FrameSnapshot frame, int x, int y)

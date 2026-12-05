@@ -1,0 +1,72 @@
+{
+  "SchemaVersion": 1,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "wheel": {
+      "File": "route-wheel.png",
+      "Search": {
+        "X": 896,
+        "Y": 507,
+        "Width": 128,
+        "Height": 43
+      },
+      "Sha256": "adce3546b5a62bded63dcf699ee9c63490e4fbcc7c7a9de87915327e2211bb88",
+      "Threshold": 0.8,
+      "Source": "游戏界面",
+      "Version": "1"
+    },
+    "flying": {
+      "File": "route-flying.png",
+      "Search": {
+        "X": 1710,
+        "Y": 961,
+        "Width": 77,
+        "Height": 51
+      },
+      "Sha256": "712e511026c2fc001aedc50bcdc8f08b908ac5c6108f2e979a4d43dbbde09aab",
+      "Threshold": 0.8,
+      "Source": "游戏界面",
+      "Version": "1"
+    },
+    "ground": {
+      "File": "route-ground.png",
+      "Search": {
+        "X": 1618,
+        "Y": 961,
+        "Width": 58,
+        "Height": 52
+      },
+      "Sha256": "fd0c1ccbb62cfeed0c907e4ded09a5a2b7ff992353e6cd254047fe6a5c6f09da",
+      "Threshold": 0.8,
+      "Source": "游戏界面",
+      "Version": "1"
+    },
+    "on-foot": {
+      "File": "route-on-foot.png",
+      "Sha256": "3917b5dc78f95a9b610db1fed87790b0be87930000ed440766f90b9e373604b3",
+      "Search": {
+        "X": 1775,
+        "Y": 632,
+        "Width": 57,
+        "Height": 38
+      },
+      "Threshold": 0.68,
+      "Version": "2",
+      "Source": "游戏界面"
+    },
+    "leave-mount": {
+      "File": "route-leave-mount.png",
+      "Search": {
+        "X": 1730,
+        "Y": 624,
+        "Width": 110,
+        "Height": 55
+      },
+      "Sha256": "6e0beb3c70b4c89452dd9c1eee538f78c777e4d7e6cfe59d989a392d242448fc",
+      "Threshold": 0.85,
+      "Source": "游戏界面",
+      "Version": "1"
+    }
+  }
+}

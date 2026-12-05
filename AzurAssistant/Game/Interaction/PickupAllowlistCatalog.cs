@@ -65,9 +65,9 @@ public sealed class PickupAllowlistCatalog
 
     public PickupPreferences Normalize(PickupPreferences preferences)
     {
-        if (!preferences.CustomNames.Any(IsOfficial) && !preferences.DisabledNames.Any(n => CanonicalName(n) != n)) return preferences;
-        // Promotion changes the owning tab. Disabled entries remain disabled under the catalog spelling.
-        return new(preferences.CustomNames.Where(n => !IsOfficial(n)).ToArray(),
-            preferences.DisabledNames.Select(CanonicalName).ToArray());
+        string StoredName(string name) => name is "派派" or "普通派派" && _names.Contains("派派树") ? "派派树" : CanonicalName(name);
+        if (!preferences.CustomNames.Any(n => _names.Contains(StoredName(n))) && !preferences.DisabledNames.Any(n => StoredName(n) != n)) return preferences;
+        return new(preferences.CustomNames.Where(n => !_names.Contains(StoredName(n))).ToArray(),
+            preferences.DisabledNames.Select(StoredName).ToArray());
     }
 }

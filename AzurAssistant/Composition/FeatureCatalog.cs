@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.ClaimMail;
@@ -23,6 +24,7 @@ namespace AzurAssistant.Composition;
 public sealed class FeatureCatalog : IDisposable
 {
     private readonly string _routesDirectory;
+    private readonly string? _logDirectory;
     private readonly PpOcrReader _ocr = new();
     private readonly Lazy<TemplateCatalog> _dailyTemplates = new(() =>
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "daily")));
@@ -35,6 +37,7 @@ public sealed class FeatureCatalog : IDisposable
     private readonly Func<PickupPreferences>? _pickupPreferences;
     private readonly Lazy<DiningSatietyReader> _dining;
     private readonly Lazy<HatcheryRecognizer> _hatchery;
+    private readonly Lazy<TemplateCatalog> _homeCraftTemplates;
     private readonly Lazy<ActivityRecognizer> _activity;
     private readonly Lazy<BattlePassRecognizer> _battlePass;
     private readonly Lazy<CommissionRecognizer> _commissions;
@@ -48,13 +51,14 @@ public sealed class FeatureCatalog : IDisposable
     public FeatureCatalog(CommissionSettingsStore? commissionSettings = null, WeeklyProgressStore? weekly = null,
         Func<TimeSpan, CancellationToken, Task>? closeGame = null,
         Func<AssistantSettings, Func<FrameSnapshot, TaskContext, CancellationToken, Task<FrameSnapshot>>>? reconnect = null, string? routesDirectory = null,
-        Func<PickupPreferences>? pickupPreferences = null)
+        Func<PickupPreferences>? pickupPreferences = null, string? logDirectory = null)
     {
         _commissionSettings = commissionSettings ?? new(Path.Combine(AppContext.BaseDirectory, "commissions.json"));
         _weekly = weekly ?? new(Path.Combine(AppContext.BaseDirectory, "weekly-progress.json"));
         _closeGame = closeGame;
         _reconnect = reconnect;
         _routesDirectory = routesDirectory ?? Path.Combine(AppContext.BaseDirectory, "routes");
+        _logDirectory = logDirectory;
         _specialDungeonNotice = new(() => new SpecialDungeonNoticeReader(_dailyTemplates.Value));
         _daily = new(() => new DailyUiRecognizer(_dailyTemplates.Value,
             new WorldHudReader(_ocr)));
@@ -64,6 +68,7 @@ public sealed class FeatureCatalog : IDisposable
         _navigation = new(() => new NavigationRecognizer(_daily.Value, _ocr));
         _dining = new(() => new DiningSatietyReader(_ocr));
         _hatchery = new(() => new HatcheryRecognizer(_daily.Value, new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "hatchery")), _ocr));
+        _homeCraftTemplates = new(() => new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "home-craft")));
         _activity = new(() => new ActivityRecognizer(_daily.Value, _ocr));
         _battlePass = new(() => BattlePassRecognizer.Load(_daily.Value));
         _commissions = new(() => new CommissionRecognizer(_daily.Value, _ocr,
@@ -77,12 +82,12 @@ public sealed class FeatureCatalog : IDisposable
     {
         if (settings is null) return new ExtraRewardTask(task, _dailyTemplates.Value);
         var response = ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode);
-        var realtime = RealtimeTiming.ForMode(settings.RealtimeFastMode);
+        var realtime = RealtimeTiming.ForMode(!settings.LowPerformanceMode);
         return daily
             ? new ExtraRewardTask(task, _dailyTemplates.Value, response.Scale(DailyUiTiming.Default.PollInterval),
                 response.Scale(DailyUiTiming.Default.StableDuration), response.Scale(DailyUiTiming.Default.ActionSettle))
             : new ExtraRewardTask(task, _dailyTemplates.Value, response.Scale(realtime.PollInterval),
-                afterClick: response.Scale(realtime.DialogueCooldown), singleObservation: settings.RealtimeFastMode);
+                afterClick: response.Scale(realtime.DialogueCooldown), singleObservation: !settings.LowPerformanceMode);
     }
 
     public IGameTask CreateDaily(AssistantSettings settings)
@@ -99,9 +104,9 @@ public sealed class FeatureCatalog : IDisposable
         var tasks = new List<IGameTask>();
         var combat = new Lazy<CombatMenuRecovery>(() => CombatMenuRecovery.ForVillage(
             new CombatRestrictionReader(_ocr), _daily.Value, timing, () => _navigation.Value));
-        if ((settings.DailyCommissions || settings.WeeklyEchoes || settings.CrisisRaids || settings.StoryCommissions) && _commissionSettings.Error is { } error)
+        if ((settings.DailyCommissions || settings.WeeklyEchoes || settings.CrisisRaids || settings.StoryCommissions) && settings.GroupCommission is null && _commissionSettings.Error is { } error)
             throw new InvalidOperationException(error);
-        var commissionOptions = _commissionSettings.Current;
+        var commissionOptions = CommissionOptions.ForGroup(settings.GroupCommission, _commissionSettings.Current);
         if (settings.EnterGame) tasks.Add(new StartJourneyTask(_journey.Value,
             recognitionTimeout: response.Scale(StartJourneyTask.InitialPageTimeout), entryTimeout: response.Scale(TimeSpan.FromSeconds(60)),
             timing: timing, updateTimeout: StartJourneyTask.UpdateTimeout, reconnect: _reconnect?.Invoke(settings), windowClosed: WindowClosed));
@@ -115,8 +120,7 @@ public sealed class FeatureCatalog : IDisposable
             {
                 "claim-mail" => new ClaimMailTask(_daily.Value, timing, keepMenuOpen, combat.Value),
                 "shop" => new ShopTask(_shop.Value, timing, keepMenuOpen, combat.Value),
-                "home-center" => new HomeCenterTask(settings.HomeCollectHatched || settings.HomeStartHatching ? _hatchery.Value : _daily.Value,
-                    _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly, settings.HomeCollectHatched, settings.HomeStartHatching, combat.Value),
+                "home-center" => CreateHomeCenter(settings, timing, keepMenuOpen, combat.Value),
                 "claim-activity" => new ActivityClaimsTask(_activity.Value, timing, keepMenuOpen, combat.Value),
                 "claim-battle-pass" => new BattlePassTask(_battlePass.Value, timing, keepMenuOpen, combat.Value),
                 "daily-commissions" => CreateCommission(CommissionKind.Daily, keepMenuOpen),
@@ -137,7 +141,12 @@ public sealed class FeatureCatalog : IDisposable
                 var path = Path.Combine(store.DirectoryPath, choice.File);
                 if (Path.GetFileName(choice.File) != choice.File || !File.Exists(path))
                     throw new InvalidDataException($"找不到自定义路线“{choice.Name}”，请在一条龙中重新选择。");
-                tasks.Add(CreateRoute(store.Read(path), _ => { }, () => settings.PickupAllowlist));
+                var definition = store.Read(path);
+                definition.RequireRunnable();
+                tasks.Add(new RouteTask(_navigation.Value, definition, _ => { },
+                    definition.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist)) : null,
+                    definition.AutoPickup == true, settings.RetryDailyRoute ? Math.Clamp(settings.DailyRouteRetries, 1, 99) : 0, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
+                    combat: definition.AutoCombat == true ? CombatTemplates.Load(definition.CombatTemplateName ?? settings.CombatTemplateName) : null));
             }
         }
         var recovery = tasks.Count == 0 ? null : new MenuRecovery(_daily.Value,
@@ -149,7 +158,7 @@ public sealed class FeatureCatalog : IDisposable
             (task, context, token) => task.Id == "start-journey"
                 ? Task.FromResult(new TaskResult(true, "进入游戏自行确认登录起点"))
                 : task is RouteTask ? Task.FromResult(new TaskResult(true, "路线自行确认导航起点")) : recovery!.EnsureAsync(context, token),
-            recovery is null ? null : recovery.EnsureAsync,
+            recovery is null ? null : (context, token) => recovery.EnsureAsync(context, token, acceptHomeCenter: true),
             exit is null ? null : exit.ExecuteAsync, afterTaskName: exit?.Name,
             requireInitialGameFrame: settings.LaunchGame && tasks.Count == 0);
 
@@ -164,7 +173,7 @@ public sealed class FeatureCatalog : IDisposable
     public IGameTask CreateRealtime(AssistantSettings settings)
     {
         var response = ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode);
-        var defaults = RealtimeTiming.ForMode(settings.RealtimeFastMode);
+        var defaults = RealtimeTiming.ForMode(!settings.LowPerformanceMode);
         var timing = new RealtimeTiming(response.Scale(defaults.PollInterval), response.Scale(defaults.DialogueCooldown),
             response.Scale(defaults.PickupCooldown), response.Scale(defaults.ResultTimeout))
         {
@@ -174,7 +183,22 @@ public sealed class FeatureCatalog : IDisposable
         };
         var recognizer = new RealtimeRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist));
         return new RealtimeTask(recognizer, settings.AutoSkipDialogue, settings.AutoPickup, timing,
-            autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport);
+            autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport,
+            combatTemplate: settings.AutoCombat ? CombatTemplates.Load(settings.CombatTemplateName) : null);
+    }
+
+    private HomeCenterTask CreateHomeCenter(AssistantSettings settings, DailyUiTiming timing, bool keepMenuOpen, CombatMenuRecovery combat)
+    {
+        var production = new HomeProductionOptions(settings.HomeAddSeeds, settings.HomeCraftMaterials, settings.HomeCraftFood,
+            settings.HomeCraftGoods, (settings.HomeDisabledRecipes ?? []).ToFrozenSet(StringComparer.Ordinal),
+            (settings.HomeDisabledBuildings ?? []).ToFrozenSet(StringComparer.Ordinal),
+            settings.HomeRecipeLimits);
+        var needBuildings = settings.HomeHatchery && (settings.HomeCollectHatched || settings.HomeStartHatching) || production.AnyCraft;
+        IDailyUiRecognizer recognizer = needBuildings ? _hatchery.Value : _daily.Value;
+        if (production.Any) recognizer = new HomeCraftRecognizer(recognizer, _dailyTemplates.Value, _homeCraftTemplates.Value);
+        return new HomeCenterTask(recognizer, _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly,
+            settings.HomeCollectHatched, settings.HomeStartHatching, combat, production, _ocr,
+            settings.HomeDining, settings.HomeHatchery, _logDirectory);
     }
 
     private static bool WindowClosed(FrameSnapshot frame) => !GameWindow.Exists(frame.WindowHandle, frame.ProcessId);
@@ -187,8 +211,9 @@ public sealed class FeatureCatalog : IDisposable
     }
     public IGameTask CreateNavigation(NavigationTestRequest request, Action<NavigationStatus> report)
         => new NavigationTestTask(_navigation.Value, request, report);
-    public IGameTask CreateRoute(RouteDefinition route, Action<NavigationStatus> report, Func<PickupPreferences>? preferences = null)
+    public IGameTask CreateRoute(RouteDefinition route, Action<NavigationStatus> report, Func<PickupPreferences>? preferences = null, string? combatTemplateName = null)
         => new RouteTask(_navigation.Value, route, report,
-            route.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, route.AutoPickup == true);
+            route.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, route.AutoPickup == true, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
+            combat: route.AutoCombat == true ? CombatTemplates.Load(route.CombatTemplateName ?? combatTemplateName ?? CombatTemplates.Default.Name) : null);
     public RouteRecordingTask CreateRouteRecording(Action<NavigationStatus> report) => new(_navigation.Value, report);
 }

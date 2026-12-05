@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -9,6 +10,7 @@ using AzurAssistant.Runtime;
 using System.Diagnostics;
 using AzurAssistant.Composition;
 using AzurAssistant.Features.Commissions;
+using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.NavigationTest;
 using AzurAssistant.Game.Navigation;
 using AzurAssistant.Platform;
@@ -71,10 +73,12 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool IsHomePage => SelectedPage == "home";
     public bool IsDailyPage => SelectedPage == "daily";
     public bool IsRealtimePage => SelectedPage == "realtime";
-    public bool IsRoutesPage => SelectedPage == "routes";
+    public bool IsRouteLibraryPage => SelectedPage == "routes";
+    public bool IsRouteEditorPage => SelectedPage == "route-editor";
+    public bool IsRoutesPage => IsRouteLibraryPage || IsRouteEditorPage;
     public bool IsSettingsPage => SelectedPage == "settings";
-    private static bool IsAvailablePage(string page) => page is "home" or "daily" or "realtime" or "routes" or "settings";
-    public string PageTitle => SelectedPage switch { "daily" => "一条龙", "realtime" => "实时辅助", "routes" => "路线管理", "settings" => "设置", _ => "控制台" };
+    private static bool IsAvailablePage(string page) => page is "home" or "daily" or "realtime" or "routes" or "route-editor" or "settings";
+    public string PageTitle => SelectedPage switch { "daily" => "一条龙", "realtime" => "实时辅助", "routes" => "路线管理", "route-editor" => "路线编辑", "settings" => "设置", _ => "控制台" };
     public bool CanConfigure => !IsBusy && !IsRestarting && !IsUpdateBusy;
     public bool IsUpdateBusy { get; private set; }
     public string UpdateStatus { get; private set; } = "GitHub 更新仓库尚未配置";
@@ -176,7 +180,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     private static readonly IReadOnlyDictionary<string, IReadOnlyList<int>> DailyTiers =
         Features.Commissions.CommissionOptions.DailyChoices.ToDictionary(d => d.Name,
             d => (IReadOnlyList<int>)Array.AsReadOnly(Enumerable.Range(d.MinDifficulty, d.MaxDifficulty - d.MinDifficulty + 1).ToArray()));
-    private CommissionOptions CommissionOptions => _commissionDraft ?? automation?.CommissionSettings?.Current ?? new();
+    private CommissionOptions CommissionOptions => _commissionDraft ?? Features.Commissions.CommissionOptions.ForGroup(Settings.GroupCommission, automation?.CommissionSettings?.Current ?? new());
     public IReadOnlyList<string> DailyCategoryChoices => DailyCategories;
     public string DailyCategory
     {
@@ -310,6 +314,64 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     }
     private void SetCommissionDraft(CommissionOptions value)
     { if (value == CommissionOptions) return; _commissionDraft = value; _commissionError = null; CommissionNote = "委托设置尚未保存；运行中的任务保持原设置"; Notify(string.Empty); }
+    private string[] _taskGroupNames = [];
+    private bool _switchingTaskGroup;
+    public IReadOnlyList<string> TaskGroupNames
+    {
+        get
+        {
+            var names = Settings.InactiveTaskGroups.Select(g => g.Name).Append(Settings.ActiveTaskGroup)
+                .Where(n => n != AssistantSettings.DefaultTaskGroup).Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(n => n, StringComparer.CurrentCulture).Prepend(AssistantSettings.DefaultTaskGroup).ToArray();
+            if (!_taskGroupNames.SequenceEqual(names)) _taskGroupNames = names;
+            return _taskGroupNames;
+        }
+    }
+    public bool CanDeleteTaskGroup => Settings.ActiveTaskGroup != AssistantSettings.DefaultTaskGroup;
+    public string ActiveTaskGroup
+    {
+        get => Settings.ActiveTaskGroup;
+        set { if (!_switchingTaskGroup && value is not null && value != Settings.ActiveTaskGroup) SwitchTaskGroup(value); }
+    }
+
+    public string? SwitchTaskGroup(string name, bool create = false, bool removeCurrent = false)
+    {
+        if (_switchingTaskGroup || !CanConfigure) return "请先停止当前任务。";
+        _switchingTaskGroup = true;
+        try { return ChangeTaskGroup(name, create, removeCurrent); }
+        finally { _switchingTaskGroup = false; }
+    }
+
+    private string? ChangeTaskGroup(string name, bool create, bool removeCurrent)
+    {
+        name = name.Trim();
+        var groups = Settings.InactiveTaskGroups.ToList();
+        if (create)
+        {
+            if (groups.Count >= 9) return "最多可保存十个任务组。";
+            if (name.Length is 0 or > 10 || name.Any(char.IsControl) || name.Sum(c => c <= 127 ? 1 : 2) > 12)
+                return "名称最多六个汉字或十个英文字母，混合输入最多十二个宽度单位。";
+            if (TaskGroupNames.Contains(name, StringComparer.OrdinalIgnoreCase)) return "已有同名任务组。";
+        }
+        if (removeCurrent && !CanDeleteTaskGroup) return "默认任务组须保留。";
+        var target = groups.Find(g => g.Name == name);
+        if (!create && target is null) return "任务组不存在。";
+        if (!SaveCommissionSettings()) return CommissionError ?? "请检查委托配置。";
+        var current = Settings;
+        // Serialize as the daily base type so profiles contain only task options.
+        var snapshot = System.Text.Json.JsonSerializer.SerializeToElement<DailyTaskSettings>(current)
+            .Deserialize<DailyTaskSettings>()! with { GroupCommission = System.Text.Json.JsonSerializer.SerializeToElement(CommissionOptions) };
+        if (target is not null) groups.Remove(target);
+        if (!removeCurrent) groups.Add(new(current.ActiveTaskGroup, snapshot));
+        var next = (target?.Tasks ?? new DailyTaskSettings { EnterGame = false, HomeDining = false, HomeHatchery = false, GroupCommission = System.Text.Json.JsonSerializer.SerializeToElement(new CommissionOptions()) }).ApplyTo(current) with { ActiveTaskGroup = name, InactiveTaskGroups = groups.ToArray() };
+        if (!SaveSettings(next)) return "任务组未能保存。";
+        _commissionDraft = null;
+        _dailyCategory = null;
+        _claimLimitDrafts.Clear();
+        Notify(string.Empty);
+        return null;
+    }
+
     public bool SaveCommissionSettings()
     {
         try
@@ -324,7 +386,12 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
                 CrisisNormalClaimLimit = ParseClaimLimit(CrisisNormalEnabled && CrisisNormalClaimLimitEnabled, CrisisNormalClaimLimitText, CommissionOptions.CrisisNormalClaimLimit, "危机普通副本")
             };
             options.Validate();
-            if (automation?.CommissionSettings is { } store)
+            if (Settings.GroupCommission is not null || Settings.InactiveTaskGroups.Length > 0)
+            {
+                if (!SaveSettings(Settings with { GroupCommission = System.Text.Json.JsonSerializer.SerializeToElement(options) })) return false;
+                _commissionDraft = null;
+            }
+            else if (automation?.CommissionSettings is { } store)
             {
                 if (!store.Save(options)) { _commissionError = store.Error; Notify(string.Empty); return false; }
                 _commissionDraft = null;
@@ -340,7 +407,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         .Concat(OrderedDailyTasks.Select(c => (c.IsSelected, c.Name))).Append((CustomRoutes, "自定义路线")).Append((ExitGame, "关闭游戏")).ToArray());
     public string RealtimeSelectionText => RealtimeNames(Settings);
     private static string RealtimeNames(AssistantSettings s) => SelectionText([(s.AutoSkipDialogue, "自动跳过对话"), (s.AutoPickup, "自动拾取采集物"),
-        (s.AutoMining, "自动挖矿"), (s.AutoLogging, "自动砍树"), (s.AutoTeleport, "自动点击传送"), (s.HideUid, "隐藏 UID")]);
+        (s.AutoCombat,"自动战斗"), (s.AutoMining, "自动挖矿"), (s.AutoLogging, "自动砍树"), (s.AutoTeleport, "自动点击传送"), (s.HideUid, "隐藏 UID")]);
     public bool ShowGameStatusBorder { get => Settings.ShowGameStatusBorder; set => SaveSettings(Settings with { ShowGameStatusBorder = value }); }
     public bool ShowGameStatusLog { get => Settings.ShowGameStatusLog; set => SaveSettings(Settings with { ShowGameStatusLog = value }); }
     public int GameStatusLogScalePercent
@@ -470,7 +537,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             Notify(nameof(ExitGameDelayText));
             Notify(nameof(ExitGameDelayError));
             Notify(nameof(HasExitGameDelayError));
-            Notify(nameof(CanStartDaily));
+            Notify(nameof(CanStartDaily)); Notify(nameof(CanClickDaily)); Notify(nameof(DailyStartOpacity));
         }
     }
     public string? ExitGameDelayError { get; private set; }
@@ -483,10 +550,61 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool LaunchGame { get => Settings.LaunchGame; set => SaveSettings(Settings with { LaunchGame = value }); }
     public bool EnterGame { get => Settings.EnterGame; set => SaveSettings(Settings with { EnterGame = value }); }
     public bool ClaimMail { get => Settings.ClaimMail; set => SaveSettings(Settings with { ClaimMail = value }); }
+    public bool HomeDining { get => Settings.HomeDining; set => SaveSettings(Settings with { HomeDining = value }); }
     public bool HomeCakesOnly { get => Settings.HomeCakesOnly; set => SaveSettings(Settings with { HomeCakesOnly = value }); }
+    public bool HomeHatchery { get => Settings.HomeHatchery; set => SaveSettings(Settings with { HomeHatchery = value }); }
     public bool HomeCollectHatched { get => Settings.HomeCollectHatched; set => SaveSettings(Settings with { HomeCollectHatched = value }); }
     public bool HomeStartHatching { get => Settings.HomeStartHatching; set => SaveSettings(Settings with { HomeStartHatching = value }); }
+    public bool HomeAddSeeds { get => Settings.HomeAddSeeds; set => SaveSettings(Settings with { HomeAddSeeds = value }); }
+    public bool HomeCraftMaterials { get => Settings.HomeCraftMaterials; set => SaveSettings(Settings with { HomeCraftMaterials = value }); }
+    public bool HomeCraftFood { get => Settings.HomeCraftFood; set => SaveSettings(Settings with { HomeCraftFood = value }); }
+    public bool HomeCraftGoods { get => Settings.HomeCraftGoods; set => SaveSettings(Settings with { HomeCraftGoods = value }); }
     public bool HomeCenter { get => Settings.HomeCenter; set => SaveSettings(Settings with { HomeCenter = value }); }
+    internal IReadOnlyList<string> SettingsDisabledRecipes => Settings.HomeDisabledRecipes ?? [];
+    internal IReadOnlyList<string> SettingsDisabledBuildings => Settings.HomeDisabledBuildings ?? [];
+    private IReadOnlyList<HomeBuildingChoice>? _homeMaterialBuildings;
+    private IReadOnlyList<HomeBuildingChoice>? _homeFoodBuildings;
+    private IReadOnlyList<HomeBuildingChoice>? _homeGoodsBuildings;
+    public IReadOnlyList<HomeBuildingChoice> HomeMaterialBuildings => _homeMaterialBuildings ??= CreateHomeBuildings(HomeCraftKind.Materials);
+    public IReadOnlyList<HomeBuildingChoice> HomeFoodBuildings => _homeFoodBuildings ??= CreateHomeBuildings(HomeCraftKind.Food);
+    public IReadOnlyList<HomeBuildingChoice> HomeGoodsBuildings => _homeGoodsBuildings ??= CreateHomeBuildings(HomeCraftKind.Goods);
+    private IReadOnlyList<HomeBuildingChoice> CreateHomeBuildings(HomeCraftKind kind) => HomeCraftCatalog.Buildings
+        .Where(building => building.Kind == kind)
+        .Select(building => new HomeBuildingChoice(this, building.Name,
+            building.Recipes.Select(recipe => new HomeRecipeChoice(this, building.Name, recipe)).ToArray())).ToArray();
+    private IEnumerable<HomeBuildingChoice> AllHomeBuildings()
+        => new[] { _homeMaterialBuildings, _homeFoodBuildings, _homeGoodsBuildings }.OfType<IReadOnlyList<HomeBuildingChoice>>().SelectMany(list => list);
+    internal void SetHomeRecipeEnabled(string building, string name, bool enabled)
+    {
+        var key = building + "/" + name;
+        var disabled = (Settings.HomeDisabledRecipes ?? []).ToList();
+        if (enabled) disabled.Remove(key);
+        else if (!disabled.Contains(key)) disabled.Add(key);
+        SaveSettings(Settings with { HomeDisabledRecipes = disabled.ToArray() });
+    }
+    internal void SetHomeBuildingEnabled(string building, bool enabled)
+    {
+        var disabled = (Settings.HomeDisabledBuildings ?? []).ToList();
+        if (enabled) disabled.Remove(building);
+        else if (!disabled.Contains(building)) disabled.Add(building);
+        SaveSettings(Settings with { HomeDisabledBuildings = disabled.ToArray() });
+    }
+    internal int GetHomeRecipeLimit(string building, string name)
+    {
+        var key = building + "/" + name;
+        return Settings.HomeRecipeLimits is { } limits && limits.TryGetValue(key, out var limit)
+            ? limit : AssistantSettings.DefaultHomeRecipeLimit;
+    }
+    internal void SetHomeRecipeLimit(string building, string name, int limit)
+    {
+        if (GetHomeRecipeLimit(building, name) == limit) return;
+        var key = building + "/" + name;
+        var limits = (Settings.HomeRecipeLimits ?? new Dictionary<string, int>())
+            .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
+        if (limit == AssistantSettings.DefaultHomeRecipeLimit) limits.Remove(key);
+        else limits[key] = limit;
+        SaveSettings(Settings with { HomeRecipeLimits = limits });
+    }
     public bool ClaimActivity { get => Settings.ClaimActivity; set => SaveSettings(Settings with { ClaimActivity = value }); }
     public bool ClaimBattlePass { get => Settings.ClaimBattlePass; set => SaveSettings(Settings with { ClaimBattlePass = value }); }
     public bool IsDailySelected(string id) => DailyFeatureOrder.Choices.Single(c => c.Id == id).Selected(Settings);
@@ -503,6 +621,8 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool AutoPickup { get => Settings.AutoPickup; set => SaveSettings(Settings with { AutoPickup = value }); }
     internal PickupPreferences PickupAllowlist => Settings.PickupAllowlist;
     internal bool SavePickupAllowlist(PickupPreferences value) => SaveSettings(Settings with { PickupAllowlist = value });
+    public bool AutoCombat { get => Settings.AutoCombat; set => SaveSettings(Settings with { AutoCombat = value }); }
+    public string CombatTemplateName { get => CombatTemplates.ResolveName(Settings.CombatTemplateName); set => SaveSettings(Settings with { CombatTemplateName = value }); }
     public bool AutoMining { get => Settings.AutoMining; set => SaveSettings(Settings with { AutoMining = value }); }
     public bool HideUid { get => Settings.HideUid; set => SaveSettings(Settings with { HideUid = value }); }
     public int RealtimeModeIndex { get => Settings.RealtimeFastMode ? 1 : 0; set { if (value is 0 or 1) SaveSettings(Settings with { RealtimeFastMode = value == 1 }); } }
@@ -536,7 +656,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     {
         if (!IsAvailablePage(page) || page == SelectedPage) return;
         SelectedPage = page;
-        if (page is "routes" or "daily") LoadRoutes();
+        if (page is "routes" or "route-editor" or "daily" && !IsRouteDraftOpen) LoadRoutes();
         Refresh();
     }
     private bool SaveSettings(AssistantSettings settings)
@@ -581,7 +701,12 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         catch (Exception ex) { log.Write($"无法打开日志文件夹：{ex.Message}"); }
     }
 
-    public void Refresh() => Refresh(DateTimeOffset.UtcNow);
+    public void Refresh()
+    {
+        foreach (var group in AllHomeBuildings())
+            group.Refresh();
+        Refresh(DateTimeOffset.UtcNow);
+    }
 
     internal void Refresh(DateTimeOffset statusTime)
     {
@@ -676,7 +801,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         Notify(nameof(PreviewHint));
         Notify(nameof(ConnectLabel));
         Notify(nameof(CanConfigure));
-        Notify(nameof(CanStartDaily));
+        Notify(nameof(CanStartDaily)); Notify(nameof(CanClickDaily)); Notify(nameof(DailyStartOpacity));
         Notify(nameof(CanStartRealtime));
         Notify(nameof(CanStartNavigation));
         Notify(nameof(CanMoveToCoordinate));

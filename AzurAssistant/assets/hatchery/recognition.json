@@ -316,15 +316,15 @@
         "Height": 730
       },
       "Threshold": 0.85,
-      "Sha256": "373a183d28772d8108621a054c848a5937995d8b4ac37191739036f6b919027e",
+      "Sha256": "53349df2785f2e7cc6b746839c777e378d34ae02be723ae52ddb049f1ddbb57d",
       "Source": "蓝色星原：旅谣 · 家园孵化桩",
       "SourceCrop": {
-        "X": 685,
-        "Y": 263,
-        "Width": 58,
-        "Height": 24
+        "X": 688,
+        "Y": 266,
+        "Width": 52,
+        "Height": 18
       },
-      "Version": "2026.11.29"
+      "Version": "2026.12.04"
     },
     "finish": {
       "File": "finish.png",

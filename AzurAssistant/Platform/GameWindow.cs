@@ -14,13 +14,21 @@ public sealed class GameWindow(nint handle, int processId)
         return currentPid == processId && NativeMethods.IsWindow(handle);
     }
 
+    internal static readonly string[] GameNames = ["AzurPromilia", "AzurPromiliaJP"];
+    internal static bool IsGameName(string name) => GameNames.Contains(name, StringComparer.OrdinalIgnoreCase);
+    public static GameWindow FindGame() => FindIfPresent(GameNames)
+        ?? throw new InvalidOperationException("未找到国服或日服游戏窗口。");
+    public static GameWindow? FindGameIfPresent() => FindIfPresent(GameNames);
+
     public static GameWindow Find(string processName) => FindIfPresent(processName)
         ?? throw new InvalidOperationException($"未找到 {processName}.exe 的游戏窗口，请打开游戏后重新连接。");
 
-    public static GameWindow? FindIfPresent(string processName)
+    public static GameWindow? FindIfPresent(string processName) => FindIfPresent([processName]);
+
+    private static GameWindow? FindIfPresent(string[] processNames)
     {
         var ids = new HashSet<int>();
-        foreach (var process in Process.GetProcessesByName(processName))
+        foreach (var process in processNames.SelectMany(Process.GetProcessesByName))
         {
             using (process) ids.Add(process.Id);
         }

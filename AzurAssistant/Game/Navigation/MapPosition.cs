@@ -55,12 +55,14 @@ public sealed record NavigationStatus(MapPosition? Position, DateTimeOffset Obse
 public sealed record NavigationObservation(FrameSnapshot Frame, NavigationPage Page, MapPosition? Position = null,
     MapImageMatch? Registration = null, ClientPoint? TeleportIcon = null, ClientPoint? TeleportButton = null,
     ClientPoint? OverlapChoice = null, string? SelectedName = null, double? FacingDegrees = null, string Diagnostic = "",
-    string? DisplayedMapId = null, ClientPoint? WorldMapButton = null, ClientPoint? WorldRegion = null, bool HasPendingPosition = false);
+    string? DisplayedMapId = null, ClientPoint? WorldMapButton = null, ClientPoint? WorldRegion = null, bool HasPendingPosition = false, bool IsAnchorRelative = false);
 public interface INavigationRecognizer
 {
     NavigationLayout Layout { get; }
     IReadOnlyList<NavigationMap> Maps => [NavigationMap.From(Layout)];
     void SelectTeleport(string mapId, string teleportId) { }
+    bool HasTravelHud(FrameSnapshot frame) => false;
+    string? ProbeAnchorTerrain(FrameSnapshot frame, MapPosition anchor, CancellationToken token) => null;
     void BeginLocalization(MapPosition? landingHint = null) { }
     void FinishLanding() { }
     Task<NavigationObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token);

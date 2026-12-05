@@ -9,6 +9,14 @@ public enum NavigationStability { Page, Position, Stationary, Facing, Target, Re
 public sealed partial class NavigationSession(TaskContext context, INavigationRecognizer recognizer,
     Action<NavigationObservation>? report = null)
 {
+    internal const double GroundArrivalRadius = 5;
+    internal const double FlightArrivalRadius = 15;
+    internal double ArrivalRadius => Flying ? FlightArrivalRadius : GroundArrivalRadius;
+    internal bool Mounted { get; private set; }
+    internal bool Flying { get; private set; }
+    internal Task<NavigationObservation> WorldPageReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveWorldPageAsync(frame, token);
+    internal void SetMount(bool mounted, bool flying = false) { Mounted = mounted; Flying = mounted && flying; }
+    internal Action<NavigationObservation>? ObserveRouteWorld { get; set; }
     private TimeSpan _after = Now;
     private long _lastId;
     private FrameSnapshot? _identity;
@@ -21,11 +29,13 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     public static bool Fresh(FrameSnapshot frame, double milliseconds = 500) => Age(frame) is var age
         && age >= TimeSpan.Zero && age < TimeSpan.FromMilliseconds(milliseconds);
 
+    internal bool HasTravelHud(FrameSnapshot frame) => recognizer.HasTravelHud(frame);
+
     public async Task<NavigationObservation> WaitAsync(Func<NavigationObservation, bool> accept, string step,
         CancellationToken token, double timeoutSeconds = 12, double stableMilliseconds = 300,
         NavigationStability stability = NavigationStability.Position, bool minimapOnly = false, bool teleportOnly = false,
         bool observationOnly = false, bool requestFreshFrame = false,
-        Func<FrameSnapshot, CancellationToken, Task<NavigationObservation>>? observe = null)
+        Func<FrameSnapshot, CancellationToken, Task<NavigationObservation>>? observe = null, TimeSpan? capturedAfter = null)
     {
         if (!_started) { recognizer.BeginLocalization(); _started = true; }
         using var deadline = context.Execution.CreateDeadline(token);
@@ -42,7 +52,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 if (generation != context.Execution.Generation)
                 { previous = null; _after = Now; generation = context.Execution.Generation; }
                 var frame = requestFreshFrame
-                    ? await context.Frames.ReadForInputCheckAsync(Now, deadline.Token)
+                    ? await context.Frames.ReadForInputCheckAsync(capturedAfter is { } boundary && boundary < _after ? _after : capturedAfter ?? Now, deadline.Token)
                     : await context.Frames.ReadAfterAsync(_after, deadline.Token);
                 if (frame is null)
                 { previous = null; await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
@@ -61,6 +71,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                     previous = null;
                     continue;
                 }
+                if (observation.Page == NavigationPage.World && observation.Position is not null) ObserveRouteWorld?.Invoke(observation);
                 report?.Invoke(observation);
                 diagnostic = $"{observation.Page}；{observation.Diagnostic}；位置{(observation.Position is null ? "未知" : "有效")}；节点{(observation.TeleportIcon is null ? "未见" : "可见")}";
                 if (!accept(observation)) { previous = null; continue; }
@@ -187,7 +198,30 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             {
                 await context.Execution.WaitAsync(token);
                 var generation = context.Execution.Generation;
-                var current = await EnsureWorldAsync(token);
+                NavigationObservation current;
+                try { current = await EnsureWorldAsync(token); }
+                catch (NavigationWaitTimeoutException) when (expectedMapId is not null)
+                {
+                    // A known route map permits an independent read of the player's arrow, even after dismounting.
+                    // Require a fresh world HUD before opening M. A task menu or loading screen cannot authorize it.
+                    var hud = await WaitAsync(o => o.Page == NavigationPage.World, "起点失锁后确认大世界", token,
+                        3, 150, NavigationStability.Page, observationOnly: true, observe: recognizer.ObserveWorldPageAsync);
+                    context.Log("起点小地图未能确认坐标，停步使用地区地图定位");
+                    var anchor = await ReadLocalAnchorAsync(null, hud.Frame, 0, false, token, expectedMapId);
+                    recognizer.BeginLocalization(anchor.Position);
+                    try
+                    {
+                        current = await WaitAsync(o => o.Page == NavigationPage.World && o.Position is { } p
+                            && p.SameMap(anchor.Position) && p.DistanceTo(anchor.Position) <= 8,
+                            "地区地图定位后复核起点", token, 1.5, 150, minimapOnly: true, observationOnly: true);
+                    }
+                    catch (NavigationWaitTimeoutException)
+                    {
+                        current = anchor.World with { Position = anchor.Position, FacingDegrees = anchor.FacingDegrees,
+                            Diagnostic = "地区地图已确认路线起点" };
+                    }
+                    finally { recognizer.FinishLanding(); }
+                }
                 if (expectedMapId is not null && current.Position!.MapId != expectedMapId)
                     throw new NavigationException("角色当前不在路线或目标坐标所属地图，请先传送到对应地图。");
                 if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
@@ -200,15 +234,17 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
 
     private TimeSpan _earliestCtrl;
 
-    public async Task JumpAsync(IContinuousKeyHold hold, FrameSnapshot frame, CancellationToken token)
+    internal TimeSpan LandingDelay => _earliestCtrl - context.Execution.Elapsed;
+    public async Task JumpAsync(IContinuousKeyHold hold, FrameSnapshot frame, CancellationToken token, bool doubleJump = false)
     {
         // A partial double tap can also leave the character airborne.
-        try { await hold.JumpAsync(frame, token); }
+        try { await hold.JumpAsync(frame, token, doubleJump); }
         finally { _earliestCtrl = context.Execution.Elapsed + TimeSpan.FromSeconds(2); }
     }
 
     public async Task<NavigationObservation> SetMovementModeAsync(MovementMode desired, CancellationToken token)
     {
+        if (Mounted) return await LocateMinimapAsync("骑乘移动前定位", token, observationOnly: true);
         if (desired == MovementMode.Unknown) throw new ArgumentOutOfRangeException(nameof(desired));
         var generation = context.Execution.Generation;
         if (_modeGeneration != generation) { _movementMode = MovementMode.Unknown; _modeGeneration = generation; _modeConfirmedAt = null; }
@@ -261,7 +297,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
-                if (resynchronized || attempt == 2) throw new NavigationException("再次切换后仍未读到移动状态，已停步。");
+                if (resynchronized || attempt == 2) throw new MovementModeUnavailableException("再次切换后仍未读到移动状态，已停步。");
                 resynchronized = true;
                 context.Log("未读到 Ctrl 提示，停步重新定位并核对移动状态");
                 current = await LocateMinimapAsync("重新同步移动状态", token, requestFreshFrame: true);
@@ -279,7 +315,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
 
     public async Task ConfirmArrivalAsync(MapPosition target, CancellationToken token)
     {
-        var confirmed = await WaitAsync(o => o.Page == NavigationPage.World && o.Position is { } p && p.SameMap(target) && p.DistanceTo(target) <= 4,
+        var confirmed = await WaitAsync(o => o.Page == NavigationPage.World && o.Position is { } p && p.SameMap(target) && p.DistanceTo(target) <= ArrivalRadius,
             "路线结束：确认世界画面和到达坐标", token, 5, 650, NavigationStability.Stationary, observationOnly: true);
         context.Log($"已到达 ({confirmed.Position!.X:F1}, {confirmed.Position.Y:F1})；目标 ({target.X:F1}, {target.Y:F1})");
     }
@@ -325,4 +361,5 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
 
 public class NavigationException(string message) : Exception(message);
 internal sealed class NavigationWaitTimeoutException(string message) : NavigationException(message);
+internal sealed class MovementModeUnavailableException(string message) : NavigationException(message);
 public sealed class MinimapUnavailableException(string message) : NavigationException(message);

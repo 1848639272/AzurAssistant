@@ -24,6 +24,6 @@ public sealed class ExitGameTask(Func<CancellationToken, Task> closeGame, int de
         token.ThrowIfCancellationRequested();
         using (await context.Execution.EnterActionAsync(token)) await closeGame(token);
         token.ThrowIfCancellationRequested();
-        return new(true, "关闭游戏完成：已确认 AzurPromilia.exe 关闭", RequestApplicationExit: closeAssistantAfterExitGame);
+        return new(true, "关闭游戏完成：已确认 游戏客户端 关闭", RequestApplicationExit: closeAssistantAfterExitGame);
     }
 }

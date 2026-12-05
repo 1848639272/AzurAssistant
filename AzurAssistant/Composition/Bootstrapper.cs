@@ -18,15 +18,18 @@ public static class Bootstrapper
         bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true)
     {
         var log = startupLog ?? new DailyLogStore(Path.Combine(DataRoot(), "logs"));
-        log.Write("蔚蓝助手 v1.0.0_rc5_20261202 已就绪");
+        log.Write("蔚蓝助手 v1.0.0 已就绪");
         var preview = new CapturePreviewService(
-            () => new ReferenceSpaceFrameSource(new WindowsGraphicsFrameSource(GameWindow.Find("AzurPromilia"))), log.Write);
+            () => new ReferenceSpaceFrameSource(new WindowsGraphicsFrameSource(GameWindow.FindGame())), log.Write);
         var launcher = new LauncherPreparation();
         var nativeInput = new WindowsGameInput(launcher.InputWindow);
         var input = new InputCoordinator(nativeInput, timing => nativeInput.SetActivationTiming(
             timing.Scale(TimeSpan.FromSeconds(3)), timing.Scale(TimeSpan.FromMilliseconds(200)), timing.Scale(TimeSpan.FromMilliseconds(40))));
         var settings = new SettingsStore(settingsPath ?? Path.Combine(DataRoot(), "settings.json"),
             preferences => PickupAllowlistCatalog.Default.Normalize(preferences));
+        log.Write(settings.Error is null
+            ? HomeSettingsLog.Describe(settings.Current)
+            : settings.Error + "；" + HomeSettingsLog.Describe(settings.Current));
         var dataDirectory = Path.GetDirectoryName(settingsPath ?? Path.Combine(DataRoot(), "settings.json"))!;
         var commissionSettings = new CommissionSettingsStore(Path.Combine(dataDirectory, "commissions.json"));
         var weekly = new WeeklyProgressStore(Path.Combine(dataDirectory, "weekly-progress.json"));
@@ -35,7 +38,7 @@ public static class Bootstrapper
         {
             await preview.StopAsync();
             await GameCloser.CloseAsync(log.Write, timeout, token);
-        }, options => new JourneyRestartConnection(preview, () => GameWindow.FindIfPresent("AzurPromilia"), async (context, token) =>
+        }, options => new JourneyRestartConnection(preview, () => GameWindow.FindGameIfPresent(), async (context, token) =>
         {
             var path = options.GameExecutablePath;
             if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !File.Exists(path)
@@ -48,7 +51,7 @@ public static class Bootstrapper
             var timing = ResponseTiming.FromLowPerformanceMode(options.LowPerformanceMode);
             await launcher.RunAsync(path, context.Log, context.Execution, context.Input, StartJourneyTask.RestartTimeout,
                 timing.Scale(TimeSpan.FromMilliseconds(250)), token);
-        }).ReconnectAsync, routesDirectory, pickupPreferences: () => settings.Current.PickupAllowlist);
+        }).ReconnectAsync, routesDirectory, pickupPreferences: () => settings.Current.PickupAllowlist, logDirectory: log.DirectoryPath);
         var runner = new TaskRunner(preview, input, log, frameInterruption: new FrameInterruptionPolicy(
             features.IsSpecialDungeonNoticeVisible, TimeSpan.FromSeconds(10), "特殊副本提醒挡住当前目标，10 秒后复查")
             { Locate = features.LocateSpecialDungeonNotice });
@@ -65,7 +68,7 @@ public static class Bootstrapper
             commissionSettings: commissionSettings, weeklyProgress: weekly, createNavigation: features.CreateNavigation,
             createRoute: (route, report) =>
             {
-                var task = features.CreateRoute(route, report);
+                var task = features.CreateRoute(route, report, combatTemplateName: settings.Current.CombatTemplateName);
                 return route.AutoPickup == true ? features.WithExtraRewards(task) : task;
             }, createRouteRecording: features.CreateRouteRecording,
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
@@ -83,14 +86,14 @@ public static class Bootstrapper
         {
             if (AssistantRestarter.TryRestart(log.Write, elevated: true)) System.Windows.Application.Current.MainWindow?.Close();
         }, automation, runDailyFromCommandLine, applyHotkeys: (pause, stop) => hotkeys?.TryRebind(pause, stop), routesDirectory: routesDirectory));
-        window.AttachGamePresentation(() => GameWindow.FindIfPresent("AzurPromilia"), enableStartupActions && !runDailyFromCommandLine);
+        window.AttachGamePresentation(() => GameWindow.FindGameIfPresent(), enableStartupActions && !runDailyFromCommandLine);
         try
         {
             var source = JsonSerializer.Deserialize<UpdateSource>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "update-source.json")))!;
             var release = JsonSerializer.Deserialize<AssistantRelease>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "release.json")))!;
             source.Validate(); release.Validate();
             var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-            var client = new GitHubReleaseClient(http, source);
+            var client = new GitHubReleaseClient(source);
             var mirrorApi = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
             var mirror = new MirrorChyanReleaseClient(mirrorApi, http);
             window.Closed += (_, _) => mirrorApi.Dispose();

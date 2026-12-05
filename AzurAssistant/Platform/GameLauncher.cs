@@ -10,7 +10,7 @@ public static class GameLauncher
 {
     public static bool IsGameRunning()
     {
-        var processes = Process.GetProcessesByName("AzurPromilia");
+        var processes = GameWindow.GameNames.SelectMany(Process.GetProcessesByName).ToArray();
         foreach (var process in processes) process.Dispose();
         return processes.Length > 0;
     }

@@ -20,6 +20,7 @@ public sealed record RealtimeObservation(RealtimePage Page, ClientPoint? SkipPoi
 
 public interface IRealtimeRecognizer : IPickupSelection
 {
+    RealtimeObservation? TrackedTeleportConfirmation(FrameSnapshot frame) => null;
     bool IsToolActive(FrameSnapshot frame, PickupKind kind) => false;
     bool AllowsPickup(string name) => true;
     Task<RealtimeObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token);
@@ -31,6 +32,14 @@ public interface IRealtimeRecognizer : IPickupSelection
 
 public sealed class RealtimeRecognizer : IRealtimeRecognizer
 {
+    private readonly Lazy<TemplateCatalog> _tracked = new(() => new(Path.Combine(AppContext.BaseDirectory, "assets", "tracked-teleport")));
+    public RealtimeObservation? TrackedTeleportConfirmation(FrameSnapshot frame)
+    {
+        if (frame.Width != _assets.Width || frame.Height != _assets.Height) return null;
+        var ui = _tracked.Value;
+        if ((ui.Match(frame,"nearby") ?? ui.Match(frame,"target")) is null || ui.Match(frame,"confirm") is not { } confirm) return null;
+        return new(RealtimePage.TeleportDetail, TeleportButton: confirm.Center, TeleportTarget: "tracked-confirm");
+    }
     private readonly PpOcrReader _ocr;
     private readonly InteractionAssets _assets;
     private readonly PickupRecognizer _pickup;
@@ -60,6 +69,9 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
     public async Task<RealtimeObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, bool autoTeleport, bool readDialogueText = true, bool readPickup = true)
     {
         token.ThrowIfCancellationRequested();
+        if (autoTeleport && frame.Width == _assets.Width && frame.Height == _assets.Height
+            && _tracked.Value.Match(frame,"go") is { } go && _tracked.Value.Match(frame,"tracking") is not null)
+            return new(RealtimePage.TeleportDetail, TeleportButton: go.Center, TeleportTarget: "tracked-go");
         if (autoTeleport && frame.Width == _assets.Width && frame.Height == _assets.Height
             && NavigationRecognizer.HasAdventureTitle(_map.Value, frame, _nodeTitles.Value))
         {
@@ -178,7 +190,6 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
             return new(RealtimePage.Dialogue, narration.Center);
         var auto = _assets.Find(frame, "dialogue-auto");
         var skip = _assets.HasLoginReminder ? _assets.Find(frame, "dialogue-skip-label") : null;
-        skip ??= _assets.Find(frame, "dialogue-skip");
         if (_assets.HasLoginReminder)
         {
             auto ??= _assets.Find(frame, "dialogue-auto-label");

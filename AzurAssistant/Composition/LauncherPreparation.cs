@@ -9,7 +9,7 @@ namespace AzurAssistant.Composition;
 public sealed class LauncherPreparation
 {
     private GameWindow? _launcher;
-    public GameWindow InputWindow() => _launcher ?? GameWindow.Find("AzurPromilia");
+    public GameWindow InputWindow() => _launcher ?? GameWindow.FindGame();
 
     public async Task RunAsync(string path, Action<string> log, TaskExecution execution, IGameInput input,
         TimeSpan budget, TimeSpan poll, CancellationToken token)
@@ -26,7 +26,7 @@ public sealed class LauncherPreparation
             {
                 path = Path.GetFullPath(path);
                 var filename = Path.GetFileName(path);
-                if (filename.Equals("AzurPromilia.exe", StringComparison.OrdinalIgnoreCase))
+                if (GameWindow.IsGameName(Path.GetFileNameWithoutExtension(filename)))
                     throw new InvalidOperationException("请在设置中选择官方启动器 launcher.exe，公测客户端需要从启动器进入。");
                 var official = filename.Equals("launcher.exe", StringComparison.OrdinalIgnoreCase);
                 if (!official || GameLauncher.FindLauncher(path) is null)
@@ -56,8 +56,8 @@ public sealed class LauncherPreparation
                 }
             }
             _launcher = null;
-            stage = awaitingLaunch ? "等待游戏窗口并从启动器切换到游戏" : "等待 AzurPromilia.exe 的游戏窗口";
-            await WaitForGameAsync(() => GameWindow.FindIfPresent("AzurPromilia"), awaitingLaunch, execution, input, log, poll, runToken);
+            stage = awaitingLaunch ? "等待游戏窗口并从启动器切换到游戏" : "等待 游戏客户端 的游戏窗口";
+            await WaitForGameAsync(() => GameWindow.FindGameIfPresent(), awaitingLaunch, execution, input, log, poll, runToken);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         { throw new TimeoutException($"启动游戏超时（{stage}），请检查启动器、游戏更新或登录提示。"); }

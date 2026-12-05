@@ -18,13 +18,23 @@ public sealed class InterruptedDragException(string message, Exception inner) : 
 internal sealed class ForegroundLostException() : InputUnavailableException("游戏暂时不在前台，需要重新观察。");
 public class InputUnavailableException(string message) : InvalidOperationException(message);
 /// <summary>Resuming invalidated an observation before any input was sent; callers must observe again.</summary>
-public sealed class ObservationInvalidatedException() : InputUnavailableException("窗口状态变化，原画面已失效，请重新观察。");
+public sealed class ObservationInvalidatedException(bool expiredBeforeInput = false)
+    : InputUnavailableException(expiredBeforeInput ? "行动前画面过期，需要重新观察。" : "窗口状态变化，原画面已失效，请重新观察。")
+{
+    public bool ExpiredBeforeInput { get; } = expiredBeforeInput;
+}
+public sealed class TaskLogBranch
+{
+    public string? Sub { get; set; }
+}
+
 public sealed record TaskContext(IFrameFeed Frames, IGameInput Input, Action<string> Log,
     ITaskFailureReporter? Failures = null, TaskExecution? ExecutionControl = null)
 {
     public TaskExecution Execution => ExecutionControl ?? TaskExecution.Uncontrolled;
     public string? TaskPath { get; private init; }
     private Action<string>? LogSink { get; init; }
+    private TaskLogBranch? Branch { get; init; }
 
     /// <summary>Names a child operation while sharing the same capture, input owner, execution and failure session.</summary>
     public TaskContext ForTask(string name)
@@ -32,7 +42,24 @@ public sealed record TaskContext(IFrameFeed Frames, IGameInput Input, Action<str
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         var path = TaskPath is null ? name : $"{TaskPath}-{name}";
         var sink = LogSink ?? Log;
-        return this with { TaskPath = path, LogSink = sink, Log = message => sink($"[{name}] {message}") };
+        var branch = Branch ?? new TaskLogBranch();
+        return this with
+        {
+            TaskPath = path,
+            LogSink = sink,
+            Branch = branch,
+            Log = message =>
+            {
+                var label = string.IsNullOrEmpty(branch.Sub) ? name : $"{name}/{branch.Sub}";
+                sink($"[{label}] {message}");
+            }
+        };
+    }
+
+    /// <summary>Sets the sub-step label under the current task name, e.g. 餐桌 under 家园中枢.</summary>
+    public void SetSubLog(string? sub)
+    {
+        if (Branch is { } branch) branch.Sub = string.IsNullOrWhiteSpace(sub) ? null : sub;
     }
 }
 
@@ -53,14 +80,14 @@ public interface IFrameFeed
 
 public readonly record struct ClientPoint(int X, int Y);
 public enum GameKey { Escape = 0x1B, Interact = 0x46, AutoBattle = 0x70, Slot1 = 0x31, Slot2 = 0x32, Slot3 = 0x33, Q = 0x51, E = 0x45, R = 0x52,
-    Map = 0x4D, Forward = 0x57, Left = 0x41, Backward = 0x53, Right = 0x44, MovementMode = 0x11, Jump = 0x20 }
+    Map = 0x4D, Forward = 0x57, Left = 0x41, Backward = 0x53, Right = 0x44, Mount = 0x54, MovementMode = 0x11, Jump = 0x20 }
 
 /// <summary>A single held movement key that expires without fresh observations; pause, cancellation and disposal release it.</summary>
 public interface IContinuousKeyHold : IDisposable
 {
     Task RefreshAsync(FrameSnapshot observation, CancellationToken token);
-    /// <summary>Performs a double jump during the forward hold, targeting 50 ms between Space key-downs.</summary>
-    Task JumpAsync(FrameSnapshot observation, CancellationToken token) => throw new NotSupportedException("当前输入不支持向前跳跃。");
+    /// <summary>Taps Space once during the forward hold, or twice 50 ms apart for a confirmed retry.</summary>
+    Task JumpAsync(FrameSnapshot observation, CancellationToken token, bool doubleJump = false) => throw new NotSupportedException("当前输入不支持向前跳跃。");
 }
 
 /// <summary>Foreground ownership and client geometry of the explicitly selected input window.</summary>
@@ -88,9 +115,11 @@ public interface IGameInput
     /// <summary>Clicks at the current pointer position without moving the mouse.</summary>
     Task ClickCurrentAsync(FrameSnapshot observation, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持原位点击。");
+    Task HoldCurrentMouseAsync(FrameSnapshot frame, TimeSpan duration, CancellationToken token)
+        => throw new NotSupportedException("当前输入后端不支持原位按住鼠标。");
     Task PressKeyAsync(FrameSnapshot observation, GameKey key, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持键盘。");
-    /// <summary>Holds one movement key for at most 400ms, revalidating foreground/geometry and releasing on every exit.</summary>
+    /// <summary>Holds one movement key for at most 500ms, revalidating foreground/geometry and releasing on every exit.</summary>
     Task HoldKeyAsync(FrameSnapshot observation, GameKey key, TimeSpan duration, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持短步移动。");
     /// <summary>A bounded relative pointer movement without pressing a button, guarded by the same observation and lease.</summary>

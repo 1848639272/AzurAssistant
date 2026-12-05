@@ -384,7 +384,26 @@
       },
       "Version": "2026.11.26"
     },
-    "dining-title": {
+    "home-farm": {
+      "File": "home-farm.png",
+      "Search": {
+        "X": 1220,
+        "Y": 979,
+        "Width": 140,
+        "Height": 64
+      },
+      "Threshold": 0.85,
+      "Sha256": "B91B92219BECDD05F59A73B773D0D71E883502A3C0160C175E69B5F7169EC8CC",
+      "Source": "蓝色星原：旅谣 · 家园中枢",
+      "SourceCrop": {
+        "X": 1248,
+        "Y": 998,
+        "Width": 88,
+        "Height": 28
+      },
+      "Version": "2026.12.01"
+    },
+        "dining-title": {
       "File": "dining-title.png",
       "Search": {
         "X": 60,
@@ -694,10 +713,10 @@
     },
     "buildings-back": {
       "File": "buildings-back.png",
-      "Threshold": 0.85,
-      "Source": "游戏界面 · 公测 3217420",
-      "Version": "2026.11.26",
-      "Sha256": "611082DE535C08DFB4CE576B41FC5C8199C8BBDCCD8A9EE14E5ACD863D800D5E",
+      "Threshold": 0.75,
+      "Source": "游戏界面 · 公测 3217420；2026-12-02 22:01 建筑管理列表底部实机失败帧重裁（最佳对齐 1849,26；旧模板在该帧 CCoeffNormed=0.789，低于原阈值 0.80）",
+      "Version": "2026.12.02-2",
+      "Sha256": "CADDCC153CC2F8CA182C1657246CC883446D28D10EA05ED752DB5BCA8DB689A3",
       "Crop": {
         "X": 1849,
         "Y": 26,
@@ -705,10 +724,10 @@
         "Height": 37
       },
       "Search": {
-        "X": 1829,
-        "Y": 9,
-        "Width": 84,
-        "Height": 75
+        "X": 1815,
+        "Y": 5,
+        "Width": 105,
+        "Height": 90
       }
     },
     "ranch-management": {

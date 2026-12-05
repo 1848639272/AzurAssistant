@@ -29,6 +29,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
             var distance = pass == 0 ? 255 : 130;
             var stationary = 0;
             var drags = 0;
+            var interruptedWithoutMovement = 0;
             while (true)
             {
                 if (!buildings.Ui.Has("shelf"))
@@ -97,12 +98,28 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                 if (++drags > 60) throw new UiStepException("生产建筑列表在限定次数内未到达边界");
                 var dragStart = new ClientPoint(stationary == 0 ? 1120 : 790, down ? 785 : 445);
                 var dragEnd = dragStart with { Y = dragStart.Y + (down ? -distance : distance) };
-                buildings = await navigator.DragRowAsync(buildings, dragStart, dragEnd, down ? "向下查找孵化桩" : "向上查找孵化桩", token);
+                var interrupted = false;
+                try
+                {
+                    buildings = await navigator.DragRowAsync(buildings, dragStart, dragEnd,
+                        down ? "向下查找孵化桩" : "向上查找孵化桩", token);
+                }
+                catch (InterruptedDragException ex) when (ex.InnerException?.GetType() == typeof(InputUnavailableException))
+                {
+                    // The mouse was released; the list may already have scrolled.
+                    interrupted = true;
+                    navigator.Log("建筑列表翻页中断，重新确认可见编号");
+                    buildings = await navigator.WaitAsync("重新读取翻页后的建筑列表", token, "shelf", DailyPage.Buildings);
+                }
                 if (!buildings.Ui.Has("shelf"))
                     buildings = await navigator.WaitAsync("确认翻页后的生产建筑编号", token, "shelf", DailyPage.Buildings);
                 var after = NumberedTargets(buildings, "building-no:");
-                stationary = labels.Count == after.Count && labels.All(p => after.TryGetValue(p.Key, out var other)
-                    && Math.Abs(p.Value.Y - other.Y) <= 3) ? stationary + 1 : 0;
+                var unchanged = labels.Count == after.Count && labels.All(p => after.TryGetValue(p.Key, out var other)
+                    && Math.Abs(p.Value.Y - other.Y) <= 3);
+                interruptedWithoutMovement = interrupted && unchanged ? interruptedWithoutMovement + 1 : 0;
+                if (interruptedWithoutMovement >= 2)
+                    throw new UiStepException("建筑列表连续两次翻页中断且编号未移动");
+                stationary = !interrupted && unchanged ? stationary + 1 : 0;
             }
         }
         var missing = Enumerable.Range(1, highestSeen).Where(n => !inspected.Contains(n)).Take(8).ToArray();
@@ -137,28 +154,28 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                 pages: [DailyPage.Hatchery]);
             Collected++;
         }
-        var nextEggIndex = 0;
+        var skippedEggs = new HashSet<string>(StringComparer.Ordinal);
         while (CanIncubate)
         {
             var idle = Count(pile, "slot-idle-");
             if (idle == 0) break;
-            var candidate = FirstEgg(pile, nextEggIndex);
-            if (candidate is null)
+            var egg = First(pile, "egg-", skippedEggs);
+            if (egg is null)
             {
-                if (pile.Ui.Has("egg-list-end") || nextEggIndex > 0) break;
+                if (pile.Ui.Has("egg-list-end") || skippedEggs.Count > 0) break;
                 throw new UiStepException("有空闲孵化位，未能确认靠前的可用蛋或蛋列表末尾");
             }
-            var (eggIndex, egg) = candidate.Value;
             var start = "start-" + egg;
             if (!pile.Ui.Has(start))
             {
                 pile = await navigator.TransitionAsync(pile, egg, "选择靠前的可用奇波蛋", token,
                     allowRetry: false,
-                    accept: (current, _) => Task.FromResult(current.Ui.Has(start) || current.Ui.Has("cancel-egg")),
+                    accept: (current, _) => Task.FromResult(current.Ui.Has(start) || current.Ui.Has("busy-" + egg)),
                     pages: [DailyPage.Hatchery]);
                 if (!pile.Ui.Has(start))
                 {
-                    nextEggIndex = eggIndex + 1;
+                    navigator.Log("靠前的奇波蛋已在其他孵化桩孵化或排队，跳过并继续选择下一枚");
+                    skippedEggs.Add(egg);
                     continue;
                 }
             }
@@ -179,25 +196,17 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                     "close", pages: [DailyPage.Hatchery]);
             }
             Started++;
-            nextEggIndex = eggIndex + 1;
+            skippedEggs.Clear();
         }
         return pile;
     }
 
     private static string? First(ObservedUi pile, string prefix) => pile.Ui.Targets.Keys.FirstOrDefault(k =>
         k.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(k.AsSpan(prefix.Length), out _));
-    private static (int Index, string Key)? FirstEgg(ObservedUi pile, int minIndex)
-    {
-        int? best = null;
-        string? key = null;
-        foreach (var candidate in pile.Ui.Targets.Keys)
-        {
-            if (!candidate.StartsWith("egg-", StringComparison.Ordinal) || !int.TryParse(candidate.AsSpan(4), out var index) || index < minIndex)
-                continue;
-            if (best is null || index < best) { best = index; key = candidate; }
-        }
-        return best is int found ? (found, key!) : null;
-    }
+    private static string? First(ObservedUi pile, string prefix, HashSet<string> skipped) => pile.Ui.Targets.Keys
+        .Where(k => k.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(k.AsSpan(prefix.Length), out _))
+        .OrderBy(k => int.Parse(k.AsSpan(prefix.Length)))
+        .FirstOrDefault(k => !skipped.Contains(k));
     private static int Count(ObservedUi page, string prefix) => page.Ui.Targets.Keys.Count(k => k.StartsWith(prefix, StringComparison.Ordinal));
     private static bool SlotsKnown(ObservedUi page)
     {

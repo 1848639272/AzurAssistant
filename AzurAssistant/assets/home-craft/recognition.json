@@ -1,0 +1,216 @@
+{
+  "SchemaVersion": 1,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "farm-title": {
+      "File": "farm-title.png",
+      "Search": {
+        "X": 50,
+        "Y": 160,
+        "Width": 220,
+        "Height": 90
+      },
+      "Threshold": 0.85,
+      "Sha256": "CD8D690F2C05C263E41A6211A44E27B8258CE4FD41FF9F449A48E64A00413969",
+      "Source": "蓝色星原：旅谣 · 家园中枢",
+      "SourceCrop": {
+        "X": 80,
+        "Y": 192,
+        "Width": 150,
+        "Height": 36
+      },
+      "Version": "2026.12.01"
+    },
+    "farm-seeds": {
+      "File": "farm-seeds.png",
+      "Search": {
+        "X": 1480,
+        "Y": 980,
+        "Width": 200,
+        "Height": 70
+      },
+      "Threshold": 0.85,
+      "Sha256": "21EC921F60F9FF30F48746904000346D8012083CB900D65872B7402D771F68B7",
+      "Source": "蓝色星原：旅谣 · 家园中枢",
+      "SourceCrop": {
+        "X": 1528,
+        "Y": 1008,
+        "Width": 106,
+        "Height": 24
+      },
+      "Version": "2026.12.01"
+    },
+    "seed-title": {
+      "File": "seed-title.png",
+      "Search": {
+        "X": 820,
+        "Y": 240,
+        "Width": 280,
+        "Height": 90
+      },
+      "Threshold": 0.85,
+      "Sha256": "DB87EE5118DB1AE4C4E5D2873D3A599702AFE5F1B1020C0EF8318549FC13E7D8",
+      "Source": "蓝色星原：旅谣 · 家园中枢",
+      "SourceCrop": {
+        "X": 890,
+        "Y": 270,
+        "Width": 140,
+        "Height": 40
+      },
+      "Version": "2026.12.01"
+    },
+    "seed-add": {
+      "File": "seed-add.png",
+      "Search": {
+        "X": 1620,
+        "Y": 900,
+        "Width": 160,
+        "Height": 160
+      },
+      "Threshold": 0.85,
+      "Sha256": "369977CE89EFBFD7E0478E99D97BBF0BBAF059DBBE1A2E95A460EC05E3F34218",
+      "Source": "蓝色星原：旅谣 · 家园中枢",
+      "SourceCrop": {
+        "X": 1662,
+        "Y": 934,
+        "Width": 70,
+        "Height": 70
+      },
+      "Version": "2026.12.01"
+    },
+    "close": {
+      "File": "close.png",
+      "Search": {
+        "X": 1828,
+        "Y": 12,
+        "Width": 84,
+        "Height": 70
+      },
+      "Threshold": 0.85,
+      "Sha256": "2A8D1E4ADD4782638096DBBCF6F2CAE274E35C1BC8F4FDAA6F07271986BC2CC0",
+      "Source": "蓝色星原：旅谣 · 家园中枢",
+      "SourceCrop": {
+        "X": 1848,
+        "Y": 25,
+        "Width": 39,
+        "Height": 37
+      },
+      "Version": "2026.12.01"
+    },
+    "start": {
+      "File": "start.png",
+      "Search": {
+        "X": 1500,
+        "Y": 860,
+        "Width": 230,
+        "Height": 90
+      },
+      "Threshold": 0.85,
+      "Sha256": "1F920C19A3E68965D8EF791F17AD7B20C5407AF4D8399399F175FD8FA520E160",
+      "Source": "蓝色星原：旅谣 · 家园中枢",
+      "SourceCrop": {
+        "X": 1528,
+        "Y": 888,
+        "Width": 145,
+        "Height": 36
+      },
+      "Version": "2026.12.01"
+    },
+    "max": {
+      "File": "max.png",
+      "Search": {
+        "X": 1615,
+        "Y": 798,
+        "Width": 100,
+        "Height": 55
+      },
+      "Threshold": 0.85,
+      "Sha256": "5195710D920C8B5065B2A8DDBF7A34DEE71A66FBE3D035B10B99041360DD856E",
+      "Source": "蓝色星原：旅谣 · 家园中枢",
+      "SourceCrop": {
+        "X": 1648,
+        "Y": 818,
+        "Width": 44,
+        "Height": 22
+      },
+      "Version": "2026.12.01"
+    },
+    "done": {
+      "File": "done.png",
+      "Search": {
+        "X": 280,
+        "Y": 560,
+        "Width": 130,
+        "Height": 355
+      },
+      "Threshold": 0.85,
+      "Sha256": "65BA860B89C4B2EC3FB970E9C8020604F6173E602CBDE72D071FED3AAACC2AA8",
+      "Source": "蓝色星原：旅谣 · 家园中枢",
+      "SourceCrop": {
+        "X": 292,
+        "Y": 600,
+        "Width": 108,
+        "Height": 24
+      },
+      "Version": "2026.12.02"
+    },
+    "idle": {
+      "File": "idle.png",
+      "Search": {
+        "X": 280,
+        "Y": 560,
+        "Width": 130,
+        "Height": 355
+      },
+      "Threshold": 0.85,
+      "Sha256": "D991B986B6AD29C6D394008D09A45C8298C0C3AFA159C445F729FDE77A97F8E4",
+      "Source": "蓝色星原：旅谣 · 家园中枢",
+      "SourceCrop": {
+        "X": 304,
+        "Y": 870,
+        "Width": 88,
+        "Height": 24
+      },
+      "Version": "2026.12.02"
+    },
+    "tab-all-selected": {
+      "File": "tab-all-selected.png",
+      "Search": {
+        "X": 470,
+        "Y": 145,
+        "Width": 760,
+        "Height": 120
+      },
+      "Threshold": 0.85,
+      "Sha256": "513033C00C32175EA2F3E94A94AF17FE93EA0F7B3E093C403ADB8C21B20A8A80",
+      "Source": "蓝色星原：旅谣 · 家园中枢",
+      "SourceCrop": {
+        "X": 662,
+        "Y": 206,
+        "Width": 58,
+        "Height": 26
+      },
+      "Version": "2026.12.03"
+    },
+    "tab-goods-selected": {
+      "File": "tab-goods-selected.png",
+      "Search": {
+        "X": 470,
+        "Y": 145,
+        "Width": 760,
+        "Height": 120
+      },
+      "Threshold": 0.85,
+      "Sha256": "1EBFC3A38A21CB5F67F18A4593178AD3AD2C02E404EB49321FBC9AB82F3D4BBE",
+      "Source": "蓝色星原：旅谣 · 家园中枢",
+      "SourceCrop": {
+        "X": 886,
+        "Y": 208,
+        "Width": 48,
+        "Height": 24
+      },
+      "Version": "2026.12.03"
+    }
+  }
+}

@@ -27,6 +27,12 @@
           "SkiaSharp.NativeAssets.Linux.NoDependencies": "3.119.1"
         }
       },
+      "System.Net.Http.WinHttpHandler": {
+        "type": "Direct",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "DovV81863cTXxSRSMsbb5ghGT4ABuKxMGmQ59eP1DxFN1+9OdPFL8oEQ6NhybKTcjIo/oHJ8NwjHrgsF0HyqBw=="
+      },
       "Clipper2": {
         "type": "Transitive",
         "resolved": "2.0.0",

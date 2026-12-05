@@ -51,11 +51,62 @@ public partial class App : Application
         if (!_ownsInstance) { FailStartup("蔚蓝助手已经运行，本次未执行任务；请先关闭已有窗口。"); return; }
         try
         {
+            Window? splash = null;
+            var introClock = System.Diagnostics.Stopwatch.StartNew();
+            if (!options.RunDaily)
+            {
+                splash = CreateStartupSplash();
+                splash.Show();
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+            }
             MainWindow = Bootstrapper.CreateWindow(options.RunDaily, enableStartupActions: !options.SkipStartupActions,
                 exitAfterDaily: options.ExitAfterDaily, startupLog: _log);
+            if (splash != null)
+            {
+                var intro = splash;
+                MainWindow.ContentRendered += async (_, _) =>
+                {
+                    var hold = TimeSpan.FromMilliseconds(650) - introClock.Elapsed;
+                    if (hold > TimeSpan.Zero) await Task.Delay(hold);
+                    if (!intro.IsVisible) return;
+                    var fade = new System.Windows.Media.Animation.DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(300));
+                    fade.Completed += (_, _) => intro.Close();
+                    intro.BeginAnimation(Window.OpacityProperty, fade);
+                };
+                MainWindow.SourceInitialized += (_, _) =>
+                {
+                    intro.Background = MainWindow.Background;
+                    intro.Owner = MainWindow;
+                    intro.Left = MainWindow.Left;
+                    intro.Top = MainWindow.Top;
+                    intro.Width = MainWindow.ActualWidth > 0 ? MainWindow.ActualWidth : MainWindow.Width;
+                    intro.Height = MainWindow.ActualHeight > 0 ? MainWindow.ActualHeight : MainWindow.Height;
+                };
+            }
             MainWindow.Show();
         }
         catch (Exception ex) { FailStartup($"初始化失败：{ex}"); }
+    }
+
+    internal static Window CreateStartupSplash()
+    {
+        var area = SystemParameters.WorkArea;
+        var logo = new System.Windows.Controls.Image
+        {
+            Width = 148, Height = 148, HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center, Stretch = System.Windows.Media.Stretch.Uniform,
+            Source = System.Windows.Media.Imaging.BitmapDecoder.Create(
+                new Uri("pack://application:,,,/AzurAssistant;component/assets/branding/app.ico"),
+                System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
+                System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames.MaxBy(image => image.PixelWidth)
+        };
+        return new Window
+        {
+            Width = Math.Min(1180, area.Width), Height = Math.Min(820, area.Height),
+            AllowsTransparency = true, Content = logo, Background = (System.Windows.Media.Brush)Application.Current.FindResource("WindowBackground"),
+            WindowStartupLocation = WindowStartupLocation.CenterScreen, WindowStyle = WindowStyle.None,
+            IsHitTestVisible = false, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false
+        };
     }
 
     protected override void OnExit(ExitEventArgs e)

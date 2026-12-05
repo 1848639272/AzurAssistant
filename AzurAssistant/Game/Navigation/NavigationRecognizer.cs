@@ -104,6 +104,43 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     public Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.None);
     public Task<NavigationObservation> ObserveMapAnchorAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.GroundAnchor);
 
+    private readonly Lazy<AzurAssistant.Game.Interaction.InteractionAssets> _travelHud = new(() => AzurAssistant.Game.Interaction.InteractionAssets.Load(Path.Combine(AppContext.BaseDirectory,"assets","realtime")));
+    public bool HasTravelHud(FrameSnapshot frame) => _travelHud.Value.HasWorldHud(frame);
+    private MapPosition? _ringPosition;
+    private TimeSpan _ringReferenceAt;
+    private FrameSnapshot? _ringFrame;
+
+    public string? ProbeAnchorTerrain(FrameSnapshot frame, MapPosition anchor, CancellationToken token)
+        => RingPosition(frame, anchor, 8, token, out _) is { } p ? $"双环带一致：({p.X:F1},{p.Y:F1})" : null;
+
+    private MapPosition? RingPosition(FrameSnapshot frame, MapPosition anchor, double reach, CancellationToken token, out bool independent)
+    {
+        independent = false;
+        if (!_detailTerrain.TryGetValue(anchor.MapId, out var terrain) || !HasTravelHud(frame)) return null;
+        var center = Layout.MinimapCenter;
+        using var inner = new TerrainDetailMatcher.Query(frame, center, 67);
+        using var outer = new TerrainDetailMatcher.Query(frame, center);
+        if (inner.Norm < 14 || outer.Norm < 14) return null;
+        var near = new Point2d(anchor.X, anchor.Y);
+        var a = terrain.Value.Search(inner, token, near, Math.Max(90, reach));
+        var b = terrain.Value.Search(outer, token, near, Math.Max(90, reach));
+        // In a bounded neighborhood both ring sizes must place the player on the same terrain.
+        static bool DistinctRingPeak(TerrainDetailMatcher.Peak peak) => peak.IsUnique(0, .52, .12);
+        if (!DistinctRingPeak(a) || !DistinctRingPeak(b) || a.Center.DistanceTo(b.Center) * TerrainDetailMatcher.Factor > 2.5) return null;
+        var p = anchor with { X = (b.Center.X + .5) * TerrainDetailMatcher.Factor - .5,
+            Y = (b.Center.Y + .5) * TerrainDetailMatcher.Factor - .5 };
+        if (p.DistanceTo(anchor) > reach) return null;
+        // In a stationary map handoff, ask the whole confirmed map for its strongest competing peak.
+        // Only corroborate a local ring fix if distant lookalikes lose and disjoint regions agree.
+        if (_checkingLanding)
+        {
+            var global = terrain.Value.Search(outer, token);
+            independent = DistinctRingPeak(global) && global.Center.DistanceTo(b.Center) * TerrainDetailMatcher.Factor <= 2.5
+                && terrain.Value.VerifyTrackedRegions(outer, global, center, near, 120, token, minimumScore: .55, minimumMargin: .14) is not null;
+        }
+        return p;
+    }
+
     public async Task<NavigationObservation> ObserveWorldPageAsync(FrameSnapshot frame, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -240,6 +277,23 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             if (_lastFixFrame is { } last && (!frame.SameViewport(last) || frame.Id <= last.Id
                 || frame.SystemTimestamp < last.SystemTimestamp || frame.SystemTimestamp - last.SystemTimestamp >= TimeSpan.FromSeconds(3)))
                 _lastFixFrame = null;
+            // A landing hint or recent independently registered terrain bounds the search.
+            // Ring-only fixes never extend the time since that independent reference.
+            var origin = _checkingLanding ? _landingHint : _ringPosition;
+            var elapsed = _ringFrame is null ? 0 : (frame.SystemTimestamp - _ringFrame.SystemTimestamp).TotalSeconds;
+            if (origin is not null && (_checkingLanding || (_ringFrame is not null && _ringFrame.SameViewport(frame)
+                && frame.Id > _ringFrame.Id && elapsed is > 0 and < 1 && frame.SystemTimestamp - _ringReferenceAt < TimeSpan.FromSeconds(6))))
+            {
+                var reach = _checkingLanding ? 8 : Math.Clamp(5 + elapsed * 130, 8, 45);
+                if (RingPosition(frame, origin, reach, token, out var independent) is { } ringPoint)
+                {
+                    if (_checkingLanding) _ringReferenceAt = frame.SystemTimestamp;
+                    _ringPosition = ringPoint;
+                    _ringFrame = frame;
+                    return Task.FromResult(new NavigationObservation(frame, NavigationPage.World, ringPoint,
+                        FacingDegrees: ReadFacing(frame), Diagnostic: independent ? "全图独立峰与分区地形一致" : "已复核锚点附近的双环带地形", IsAnchorRelative: !independent));
+                }
+            }
             var pendingRegions = IsRegionCandidate(frame);
             if (!pendingRegions) _regionCandidate = null;
             var pending = pendingRegions || _candidate is not null && _candidateFrame == frame.Id && _candidateAt == frame.SystemTimestamp;
@@ -250,6 +304,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         if (!mini.UsesTerrainRegions) _regionCandidate = null;
         var point = mini.Project(Layout.MinimapCenter.X, Layout.MinimapCenter.Y);
         var location = PositionOrNull(map, point);
+        _ringPosition = location; _ringFrame = frame; _ringReferenceAt = frame.SystemTimestamp;
         _lastPosition = location;
         _lastScale = mini.Scale;
         _lastFixUsedTerrainBlocks = mini.UsesTerrainBlocks;
@@ -269,6 +324,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     public void BeginLocalization(MapPosition? landingHint = null)
     {
         _lastPosition = null; _lastFixFrame = null; _candidate = null; _regionCandidate = null; _lastMiniMap = null;
+        _ringPosition = null; _ringFrame = null;
         _landingHint = landingHint;
         _checkingLanding = landingHint is not null;
     }
@@ -689,12 +745,26 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     {
         using var color = MapImageMatcher.ReadRegion(frame, new(30, 95, 1750, 855));
         using var binary = ArrowMask(color);
-        Cv2.FindContours(binary, out var contours, out _, RetrievalModes.List, ContourApproximationModes.ApproxSimple);
-        var candidates = new List<(ClientPoint Point, double? ImageAngle)>();
-        foreach (var contour in contours)
+        using var gold = ArrowMask(color, gold: true);
+        // The outline can join the pulsing ring or a nearby map icon. The gold core
+        // supplies independent search windows. Both still need the same rotated template.
+        var windows = new List<Rect>();
+        void CollectWindows(Mat mask)
         {
-            var box = Cv2.BoundingRect(contour);
-            if (Cv2.ContourArea(contour) is < 45 or > 1100 || box.Width is < 13 or > 48 || box.Height is < 13 or > 48) continue;
+            Cv2.FindContours(mask, out var contours, out _, RetrievalModes.List, ContourApproximationModes.ApproxSimple);
+            foreach (var contour in contours)
+            {
+                var box = Cv2.BoundingRect(contour);
+                if (Cv2.ContourArea(contour) is < 45 or > 1100 || box.Width is < 13 or > 48 || box.Height is < 13 or > 48) continue;
+                if (!windows.Any(existing => Math.Abs(existing.X + existing.Width / 2 - box.X - box.Width / 2) <= 2
+                    && Math.Abs(existing.Y + existing.Height / 2 - box.Y - box.Height / 2) <= 2)) windows.Add(box);
+            }
+        }
+        CollectWindows(binary);
+        CollectWindows(gold);
+        var candidates = new List<(ClientPoint Point, double? ImageAngle)>();
+        foreach (var box in windows)
+        {
             var x = box.X + box.Width / 2 - 32; var y = box.Y + box.Height / 2 - 32;
             if (x < 0 || y < 0 || x + 65 > binary.Width || y + 65 > binary.Height) continue;
             using var area = new Mat(binary, new Rect(x, y, 65, 65));

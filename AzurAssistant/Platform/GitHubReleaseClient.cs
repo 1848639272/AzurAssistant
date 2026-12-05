@@ -6,14 +6,45 @@ using AzurAssistant.Runtime;
 namespace AzurAssistant.Platform;
 
 /// <summary>Reads published releases including beta releases, and downloads only validated full installers.</summary>
-public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
+public sealed class GitHubReleaseClient(UpdateSource source)
 {
+    private readonly HttpClient? _sharedClient;
+    public GitHubReleaseClient(HttpClient http, UpdateSource source) : this(source) => _sharedClient = http;
+
+    internal Func<Uri, CancellationToken, Task<HttpClient>> OpenNetworkAsync { get; init; } = CreateNetworkAsync;
+
+    private static async Task<HttpClient> CreateNetworkAsync(Uri uri, CancellationToken token)
+    {
+        // Prefer the active Windows route. Keep environment-only proxy setups working when Windows chooses direct.
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HTTPS_PROXY")) ||
+            !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ALL_PROXY")))
+        {
+            try
+            {
+                var proxy = await Windows.Networking.Connectivity.NetworkInformation.GetProxyConfigurationAsync(uri).AsTask(token);
+                if (proxy.CanConnectDirectly && proxy.ProxyUris.Count == 0)
+                    return new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
+            {
+                // WinHTTP can still resolve the system proxy when the connectivity query is unavailable.
+                token.ThrowIfCancellationRequested();
+            }
+        }
+        var handler = new WinHttpHandler
+        {
+            WindowsProxyUsePolicy = WindowsProxyUsePolicy.UseWinInetProxy,
+            CookieUsePolicy = CookieUsePolicy.IgnoreCookies
+        };
+        return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     private HttpRequestMessage Request(Uri uri)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.UserAgent.ParseAdd("AzurAssistant/1.0.0_rc5_20261202");
+        request.Headers.UserAgent.ParseAdd("AzurAssistant/1.0.0");
         if (uri.Host == "api.github.com")
         {
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
@@ -30,6 +61,8 @@ public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         token = timeout.Token;
         using var request = Request(new Uri($"https://api.github.com/repos/{source.GitHubRepository}/releases?per_page=100"));
+        using var ownedClient = _sharedClient is null ? await OpenNetworkAsync(request.RequestUri!, token) : null;
+        var http = _sharedClient ?? ownedClient!;
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         response.EnsureSuccessStatusCode();
         using var document = JsonDocument.Parse(await InstallerDownload.ReadLimitedAsync(response, 4_000_000, token));
@@ -83,6 +116,7 @@ public sealed class GitHubReleaseClient(HttpClient http, UpdateSource source)
         if (update.DownloadUri.Scheme != "https" || update.DownloadUri.Host != "github.com" || !update.DownloadUri.IsDefaultPort || update.DownloadUri.AbsolutePath != expectedPath
             || !string.IsNullOrEmpty(update.DownloadUri.UserInfo) || !string.IsNullOrEmpty(update.DownloadUri.Query) || !string.IsNullOrEmpty(update.DownloadUri.Fragment))
             throw new InvalidDataException("安装包地址不属于已配置的 GitHub 仓库。");
-        return await InstallerDownload.SaveAsync(http, update, directory, progress, token);
+        using var ownedClient = _sharedClient is null ? await OpenNetworkAsync(update.DownloadUri, token) : null;
+        return await InstallerDownload.SaveAsync(_sharedClient ?? ownedClient!, update, directory, progress, token);
     }
 }

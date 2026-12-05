@@ -12,7 +12,7 @@ public sealed class WorldHudReader
     private readonly PpOcrReader _ocr;
     private readonly Settings _settings;
     private sealed record Label(PixelRegion Region, int[] Scales, double MinimumConfidence, PixelRegion? Region900 = null);
-    private sealed record Settings(int SchemaVersion, int Width, int Height, Label Esc, Label Enter);
+    private sealed record Settings(int SchemaVersion, int Width, int Height, Label Esc, Label Enter, Label Tab);
 
     public WorldHudReader(PpOcrReader ocr, string? directory = null)
     {
@@ -21,9 +21,9 @@ public sealed class WorldHudReader
             directory ?? Path.Combine(AppContext.BaseDirectory, "assets", "daily"), "world-ocr.json")))
             ?? throw new InvalidDataException("大世界OCR配置为空。");
         if (_settings.SchemaVersion != 2 || _settings.Width != 1920 || _settings.Height != 1080
-            || _settings.Esc is null || _settings.Enter is null)
+            || _settings.Esc is null || _settings.Enter is null || _settings.Tab is null)
             throw new InvalidDataException("大世界OCR配置版本或参数不受支持。");
-        foreach (var label in new[] { _settings.Esc, _settings.Enter })
+        foreach (var label in new[] { _settings.Esc, _settings.Enter, _settings.Tab })
         {
             if (label.Scales is null || label.Scales.Length is < 1 or > 2 || label.Scales.Any(s => s is < 1 or > 3)
                 || label.Scales.Distinct().Count() != label.Scales.Length || !double.IsFinite(label.MinimumConfidence) || label.MinimumConfidence is <= 0 or > 1)
@@ -35,6 +35,8 @@ public sealed class WorldHudReader
 
     public Task<WorldHudEvidence> ReadEscAsync(FrameSnapshot frame, CancellationToken token) => ReadAsync(frame, _settings.Esc, "Esc", token);
     public Task<WorldHudEvidence> ReadEnterAsync(FrameSnapshot frame, CancellationToken token) => ReadAsync(frame, _settings.Enter, "Enter", token);
+
+    internal Task<WorldHudEvidence> ReadTabAsync(FrameSnapshot frame, CancellationToken token) => ReadAsync(frame, _settings.Tab, "Tab", token);
 
     // A bright terrain edge beside the translucent Esc label can join its OCR text box.
     internal Task<WorldHudEvidence> RetryCompactEscAsync(FrameSnapshot frame, WorldHudEvidence previous, CancellationToken token)

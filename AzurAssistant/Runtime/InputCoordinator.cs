@@ -70,6 +70,8 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             => frame.DeferIfObscured(point.X, point.Y, 1, 1)
                 ? Task.FromException(new ObservationInvalidatedException())
                 : ClickWhenReadyAsync(frame, () => backend.ClickAsync(frame, point, token), token);
+        public Task HoldCurrentMouseAsync(FrameSnapshot frame, TimeSpan duration, CancellationToken token)
+            => ActAsync(frame, () => backend.HoldCurrentMouseAsync(frame, duration, token), token);
         public Task ClickCurrentAsync(FrameSnapshot frame, CancellationToken token)
             => ClickWhenReadyAsync(frame, () => backend.ClickCurrentAsync(frame, token), token);
 
@@ -124,10 +126,10 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
         private sealed class ContinuousLease(Lease owner, IContinuousKeyHold backendHold, int generation) : IContinuousKeyHold
         {
             private bool _disposed;
-            public Task JumpAsync(FrameSnapshot frame, CancellationToken token)
+            public Task JumpAsync(FrameSnapshot frame, CancellationToken token, bool doubleJump = false)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                return owner.ActAsync(frame, () => backendHold.JumpAsync(frame, token), token, holdGeneration: generation);
+                return owner.ActAsync(frame, () => backendHold.JumpAsync(frame, token, doubleJump), token, holdGeneration: generation);
             }
             public Task RefreshAsync(FrameSnapshot frame, CancellationToken token)
             {

@@ -193,7 +193,8 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
 
     public async Task ClickAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
     {
-        RequireNoContinuousHold();
+        lock (_holdGate)
+            if (_continuous is { AllowsMountSelection: false }) throw new InvalidOperationException("请先结束持续移动。");
         token.ThrowIfCancellationRequested();
         var target = _target ?? throw new InvalidOperationException("必须先激活游戏窗口。");
         var geometry = target.Observe();
@@ -243,8 +244,13 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         finally { ReleaseAll(); }
     }
 
-    public async Task ClickCurrentAsync(FrameSnapshot frame, CancellationToken token)
+    public Task ClickCurrentAsync(FrameSnapshot frame, CancellationToken token)
+        => HoldCurrentMouseAsync(frame, TimeSpan.FromMilliseconds(60), token);
+
+    public async Task HoldCurrentMouseAsync(FrameSnapshot frame, TimeSpan duration, CancellationToken token)
     {
+        if (duration < TimeSpan.FromMilliseconds(10) || duration > TimeSpan.FromSeconds(1))
+            throw new ArgumentOutOfRangeException(nameof(duration));
         RequireNoContinuousHold();
         token.ThrowIfCancellationRequested();
         var target = ValidateObservation(frame);
@@ -259,7 +265,18 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         {
             _leftHeld = SendInput(1, [MouseEvent(0x0002)], Marshal.SizeOf<Input>()) == 1;
             if (!_leftHeld) throw new InvalidOperationException("Windows 拒绝鼠标输入，请检查运行权限。");
-            await Task.Delay(60, token);
+            var clock = Stopwatch.StartNew();
+            while (clock.Elapsed < duration)
+            {
+                var remaining = duration - clock.Elapsed;
+                if (remaining <= TimeSpan.Zero) break;
+                await Task.Delay(remaining > TimeSpan.FromMilliseconds(40) ? TimeSpan.FromMilliseconds(40) : remaining, token);
+                RequireForeground(target);
+                var geometry = target.Observe();
+                if (!_leftHeld || geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop ||
+                    geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight)
+                    throw new ObservationInvalidatedException();
+            }
         }
         finally { ReleaseAll(); }
     }
@@ -274,9 +291,21 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         if (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1)
             || geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
             || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight)
-            throw new InputUnavailableException("输入前观察帧或游戏前台已失效，请重新开始。");
+            throw new InputUnavailableException("输入前观察帧或游戏前台已失效，请重新开始。" + DescribeObservationFailure(frame, geometry, age));
         RequireForeground(target);
         return target;
+    }
+
+    // Keep the 0–1s age window and geometry equality checks unchanged; only explain why they failed.
+    private static string DescribeObservationFailure(FrameSnapshot frame, WindowGeometry geometry, TimeSpan age)
+    {
+        var parts = new List<string>();
+        if (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1))
+            parts.Add($"观察帧年龄不在 0–1 秒（实测 {age.TotalSeconds:0.000} 秒）");
+        if (geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
+            || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight)
+            parts.Add($"窗口客户区几何已变化（旧 X={frame.ClientLeft} Y={frame.ClientTop} 宽={frame.ContentWidth} 高={frame.ContentHeight}；新 X={geometry.X} Y={geometry.Y} 宽={geometry.Width} 高={geometry.Height}）");
+        return parts.Count == 0 ? "" : "；" + string.Join("；", parts);
     }
 
     private void RequireForeground(GameWindow target)
@@ -342,7 +371,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             }
         }
         catch (InputUnavailableException error) when (_leftHeld)
-        { throw new InterruptedDragException("拖动中窗口或观察失效，已松开鼠标。", error); }
+        { throw new InterruptedDragException("拖动中窗口或观察失效，已松开鼠标。" + (string.IsNullOrEmpty(error.Message) ? "" : "；" + error.Message), error); }
         finally { ReleaseAll(); }
     }
 
@@ -381,12 +410,12 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
     {
         RequireNoContinuousHold();
         if (key is not (GameKey.Forward or GameKey.Left or GameKey.Backward or GameKey.Right)
-            || duration < TimeSpan.FromMilliseconds(40) || duration > TimeSpan.FromMilliseconds(400))
-            throw new ArgumentOutOfRangeException(nameof(duration), "短步只允许 WASD，时长 40–400ms。");
+            || duration < TimeSpan.FromMilliseconds(40) || duration > TimeSpan.FromMilliseconds(500))
+            throw new ArgumentOutOfRangeException(nameof(duration), "短步只允许 WASD，时长 40–500ms。");
         token.ThrowIfCancellationRequested();
-        ValidateObservation(frame);
         if (WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp > TimeSpan.FromMilliseconds(500))
-            throw new InputUnavailableException("短步移动需要 500ms 内的新观察。");
+            throw new ObservationInvalidatedException(expiredBeforeInput: true);
+        ValidateObservation(frame);
         var scan = checked((ushort)MapVirtualKey((uint)key, 0));
         if (scan == 0) throw new InvalidOperationException("无法映射移动按键。");
         try
@@ -423,9 +452,9 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         if (horizontal is < -240 or > 240 || vertical is < -240 or > 240 || (horizontal == 0 && vertical == 0))
             throw new ArgumentOutOfRangeException(nameof(horizontal), "单次相对鼠标移动必须在240单位内且非零。");
         token.ThrowIfCancellationRequested();
-        ValidateObservation(frame);
         if (WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp > TimeSpan.FromMilliseconds(500))
-            throw new InputUnavailableException("转向需要500ms内的新观察。");
+            throw new ObservationInvalidatedException(expiredBeforeInput: true);
+        ValidateObservation(frame);
         var movement = MouseEvent(0x0001); movement.Value.Mouse.X = horizontal; movement.Value.Mouse.Y = vertical;
         token.ThrowIfCancellationRequested();
         ValidateObservation(frame);
@@ -436,7 +465,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
 
     public Task<IContinuousKeyHold> BeginKeyHoldAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
     {
-        if (key != GameKey.Forward) throw new ArgumentOutOfRangeException(nameof(key), "持续移动当前只允许W。");
+        if (key is not (GameKey.Forward or GameKey.Mount or GameKey.MovementMode or GameKey.Jump)) throw new ArgumentOutOfRangeException(nameof(key));
         token.ThrowIfCancellationRequested();
         lock (_holdGate)
         {
@@ -449,7 +478,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             _heldScans.Add(scan);
             try
             {
-                var hold = new ContinuousHold(this, frame, token);
+                var hold = new ContinuousHold(this, frame, key, token);
                 _continuous = hold;
                 hold.Start();
                 return Task.FromResult<IContinuousKeyHold>(hold);
@@ -459,25 +488,28 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
     }
     private void ValidateHoldFrame(FrameSnapshot frame)
     {
-        ValidateObservation(frame);
         if (WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp > TimeSpan.FromMilliseconds(500))
-            throw new InputUnavailableException("长按续期需要500ms内的新定位画面。");
+            throw new ObservationInvalidatedException(expiredBeforeInput: true);
+        ValidateObservation(frame);
     }
     private void RequireNoContinuousHold()
     {
         lock (_holdGate)
             if (_continuous is not null) throw new InvalidOperationException("其他按键或点击前必须结束持续移动。");
     }
-    private sealed class ContinuousHold(WindowsGameInput owner, FrameSnapshot frame, CancellationToken token) : IContinuousKeyHold
+    private sealed class ContinuousHold(WindowsGameInput owner, FrameSnapshot frame, GameKey key, CancellationToken token) : IContinuousKeyHold
     {
+        public bool AllowsMountSelection => key == GameKey.Mount;
         private FrameSnapshot _frame = frame;
         private bool _stopped;
         private Exception? _fault;
         public void Start() => _ = Task.Run(WatchAsync);
-        public async Task JumpAsync(FrameSnapshot observation, CancellationToken cancellation)
+        public async Task JumpAsync(FrameSnapshot observation, CancellationToken cancellation, bool doubleJump = false)
         {
             var scan = checked((ushort)MapVirtualKey((uint)GameKey.Jump, 0));
+            if (key != GameKey.Forward) throw new InvalidOperationException("向前跳跃需要保持 W。");
             var firstDown = await TapJumpAsync(scan, observation, cancellation).ConfigureAwait(false);
+            if (!doubleJump) return;
             var interval = TimeSpan.FromMilliseconds(50);
             while (Stopwatch.GetElapsedTime(firstDown) < interval)
             {

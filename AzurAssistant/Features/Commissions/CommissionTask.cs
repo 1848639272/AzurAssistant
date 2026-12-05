@@ -66,7 +66,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             var reward = await FightAsync(s, token);
             if (reward.Ui.Page == CommissionPage.Reward)
                 reward = await RewardAsync(s, RewardResource.Stamina, isWeekly, token);
-            if (IsDirectDailyResult(reward.Ui)) return await FinishDirectDailyResultAsync(s, reward, claims, token);
+            if (IsDirectStaminaResult(reward.Ui)) return await FinishDirectStaminaResultAsync(s, reward, claims, token);
             if (reward.Ui.Cost / reward.Ui.Multiplier != cost)
                 throw new CommissionStepException("宝箱单次消耗与所选副本不一致，未领取");
             if (lastRemainingStamina is { } previous && reward.Ui.Stamina > previous + 2)
@@ -79,8 +79,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             if (multiplier == 0)
             {
                 reward = await s.DelayAndObserveAsync("确认不领取页面已稳定", ActionTiming.ResultDelay,
-                    u => IsDirectDailyResult(u) || u.Page == CommissionPage.Reward && u.Has("skip"), token);
-                if (IsDirectDailyResult(reward.Ui)) return await FinishDirectDailyResultAsync(s, reward, claims, token);
+                    u => IsDirectStaminaResult(u) || u.Page == CommissionPage.Reward && u.Has("skip"), token);
+                if (IsDirectStaminaResult(reward.Ui)) return await FinishDirectStaminaResultAsync(s, reward, claims, token);
                 await s.ClickAsync(reward, "skip", "资源不足或达到领取上限，不领取并结算", token);
                 var noClaim = await ResultReadyAsync(s, "等待不领取结算", token, CommissionPage.Result);
                 await s.ClickAsync(noClaim, "return", "返回委托菜单", token);
@@ -88,7 +88,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                 return new(true, $"{Name}完成，已领取 {claims} 次；剩余资源不足");
             }
             reward = await SelectMultiplierAsync(s, reward, multiplier, cost, RewardResource.Stamina, isWeekly, token);
-            if (IsDirectDailyResult(reward.Ui)) return await FinishDirectDailyResultAsync(s, reward, claims, token);
+            if (IsDirectStaminaResult(reward.Ui)) return await FinishDirectStaminaResultAsync(s, reward, claims, token);
             var remaining = reward.Ui.Stamina!.Value - cost * multiplier;
             var weeklyLeft = isWeekly ? reward.Ui.WeeklyRemaining!.Value - 1 : 0;
             await s.ClickAsync(reward, "claim", $"领取并结算（{multiplier} 倍，消耗 {cost * multiplier} 体力）", token);
@@ -362,23 +362,23 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             && u.Difficulty == options.CrisisDifficulty, token);
     }
 
-    private bool IsDirectDailyResult(CommissionObservation ui) =>
-        kind == CommissionKind.Daily && ui.Page == CommissionPage.Result && ui.Has("return") && ui.Has("again");
+    private bool IsDirectStaminaResult(CommissionObservation ui) =>
+        kind != CommissionKind.Crisis && ui.Page == CommissionPage.Result && ui.Has("return");
 
-    private async Task<TaskResult> FinishDirectDailyResultAsync(CommissionSession s, CommissionFrame result, int previousClaims, CancellationToken token)
+    private async Task<TaskResult> FinishDirectStaminaResultAsync(CommissionSession s, CommissionFrame result, int previousClaims, CancellationToken token)
     {
-        s.Log("日常委托已直接进入结算，本场领取份数和体力消耗未核实，结束本项挑战");
+        s.Log("跳过领取倍数选择，确认设置中是否开启自动托管获取奖励倍数");
         result = await ResultReadyAsync(s, "确认直接结算的返回按钮", token, CommissionPage.Result, initial: result);
         await s.ClickAsync(result, "return", "返回委托菜单", token);
-        var endpoint = await FinishAtBoundaryAsync(s, token);
-        return new(true, $"日常委托已结算并结束，本场领取未核实，此前已确认领取 {previousClaims} 份，{endpoint}");
+        var endpoint = await FinishAtBoundaryAsync(s, token, afterWeeklyResult: kind == CommissionKind.Weekly);
+        return new(true, $"{Name}已结算并结束，本场领取未核实，此前已确认领取 {previousClaims} 份，{endpoint}");
     }
 
     private async Task<CommissionFrame> FightAsync(CommissionSession s, CancellationToken token)
     {
         s.Log("等待副本加载并确认自动战斗状态");
         static bool InDungeon(CommissionObservation ui) => ui.Page is CommissionPage.Battle or CommissionPage.Reward or CommissionPage.Investigation;
-        bool EndOfBattle(CommissionObservation ui) => ui.Page == CommissionPage.Reward || IsDirectDailyResult(ui);
+        bool EndOfBattle(CommissionObservation ui) => ui.Page == CommissionPage.Reward || IsDirectStaminaResult(ui);
         var battle = await s.WaitAsync("等待副本加载与自动战斗按钮", u => InDungeon(u) || u.Page == CommissionPage.LeaveParty,
             token, timeout: loadingTimeout ?? TimeSpan.FromSeconds(90));
         if (battle.Ui.Page == CommissionPage.LeaveParty)
@@ -397,7 +397,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             }
             catch (CommissionStepException)
             {
-                battle = await s.WaitAsync("重新核对副本挑战目标", u => InDungeon(u) || IsDirectDailyResult(u), token);
+                battle = await s.WaitAsync("重新核对副本挑战目标", u => InDungeon(u) || IsDirectStaminaResult(u), token);
                 if (battle.Ui.Page == CommissionPage.Investigation)
                     throw new CommissionStepException("当前目标仍为「前往调查 0/1」，未出现 F1 自动战斗入口。请确认所选难度已解锁自动战斗，或手动继续。", allowPageRecovery: false);
             }
@@ -424,7 +424,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
     }
 
     private Task<CommissionFrame> RewardAsync(CommissionSession s, RewardResource resource, bool weekly, CancellationToken token)
-        => s.WaitAsync("核对宝箱消耗与可用资源", u => IsDirectDailyResult(u) || u.Page == CommissionPage.Reward && u.Resource == resource
+        => s.WaitAsync("核对宝箱消耗与可用资源", u => IsDirectStaminaResult(u) || u.Page == CommissionPage.Reward && u.Resource == resource
             && u.Cost is > 0 && u.Multiplier is >= 1 and <= 3 && u.Cost % u.Multiplier == 0
             && (resource == RewardResource.Stamina ? u.Stamina is not null : u.BlueKeys is not null && u.YellowKeys is not null)
             && (!weekly || u.WeeklyRemaining is not null && u.Multiplier == 1), token);
@@ -435,18 +435,18 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         if (reward.Ui.Multiplier != multiplier)
         {
             await s.ClickAsync(reward, "multiplier", "打开领取倍数", token);
-            var dropdown = await s.WaitAsync("确认倍数列表", u => IsDirectDailyResult(u) || u.Page == CommissionPage.Multiplier, token);
-            if (IsDirectDailyResult(dropdown.Ui)) return dropdown;
+            var dropdown = await s.WaitAsync("确认倍数列表", u => IsDirectStaminaResult(u) || u.Page == CommissionPage.Multiplier, token);
+            if (IsDirectStaminaResult(dropdown.Ui)) return dropdown;
             await s.ClickAsync(dropdown, $"multiplier-{multiplier}", $"选择 {multiplier} 倍领取", token);
         }
         reward = await RewardAsync(s, resource, weekly, token);
-        if (IsDirectDailyResult(reward.Ui)) return reward;
+        if (IsDirectStaminaResult(reward.Ui)) return reward;
         var before = Available(reward.Ui, resource);
         var weeklyBefore = reward.Ui.WeeklyRemaining;
         reward = await s.DelayAndObserveAsync("等待领取按钮稳定并重新核对资源", ActionTiming.ResultDelay,
-            u => IsDirectDailyResult(u) || u.Page == CommissionPage.Reward && u.Resource == resource && u.Multiplier == multiplier
+            u => IsDirectStaminaResult(u) || u.Page == CommissionPage.Reward && u.Resource == resource && u.Multiplier == multiplier
                 && u.Cost == unitCost * multiplier && (!weekly || u.WeeklyRemaining == weeklyBefore), token);
-        if (IsDirectDailyResult(reward.Ui)) return reward;
+        if (IsDirectStaminaResult(reward.Ui)) return reward;
         var available = resource switch { RewardResource.Stamina => reward.Ui.Stamina, RewardResource.BlueKey => reward.Ui.BlueKeys, _ => reward.Ui.YellowKeys };
         if (reward.Ui.Multiplier != multiplier || reward.Ui.Cost != unitCost * multiplier || available is null
             || available < reward.Ui.Cost || before is null || available < before || available > before + (resource == RewardResource.Stamina ? 2 : 0))

@@ -1,0 +1,102 @@
+{
+  "SchemaVersion": 1,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "go": {
+      "File": "go.png",
+      "Search": {
+        "X": 1515,
+        "Y": 976,
+        "Width": 100,
+        "Height": 55
+      },
+      "Threshold": 0.86,
+      "Sha256": "C87828A6F9F59CCD62B8AD7F011F5CB1976052A2CB35D579F507EC6B95D35206",
+      "Source": "游戏界面 · 公测",
+      "SourceCrop": {
+        "X": 1537,
+        "Y": 990,
+        "Width": 48,
+        "Height": 25
+      },
+      "Version": "2026.12.04"
+    },
+    "tracking": {
+      "File": "tracking.png",
+      "Search": {
+        "X": 1715,
+        "Y": 975,
+        "Width": 145,
+        "Height": 59
+      },
+      "Threshold": 0.86,
+      "Sha256": "50B41B73370A9CF3A54F97C7AE1AF5C6032CF413193A801E0CB712A0852546AF",
+      "Source": "游戏界面 · 公测",
+      "SourceCrop": {
+        "X": 1743,
+        "Y": 990,
+        "Width": 96,
+        "Height": 25
+      },
+      "Version": "2026.12.04"
+    },
+    "nearby": {
+      "File": "nearby.png",
+      "Search": {
+        "X": 980,
+        "Y": 515,
+        "Width": 205,
+        "Height": 50
+      },
+      "Threshold": 0.86,
+      "Sha256": "DA77F5BAED39E758BFEF57EF0F77A299C25CEF5023AC2F4305EBB075628A94E4",
+      "Source": "游戏界面 · 公测",
+      "SourceCrop": {
+        "X": 1012,
+        "Y": 525,
+        "Width": 127,
+        "Height": 25
+      },
+      "Version": "2026.12.04"
+    },
+    "target": {
+      "File": "target.png",
+      "Search": {
+        "X": 840,
+        "Y": 515,
+        "Width": 241,
+        "Height": 50
+      },
+      "Threshold": 0.86,
+      "Sha256": "4D6DA737650F502A6BEC30100A4BDE4E0C65B6C6063BE0B9B4B735C190F82987",
+      "Source": "游戏界面 · 公测",
+      "SourceCrop": {
+        "X": 870,
+        "Y": 525,
+        "Width": 177,
+        "Height": 25
+      },
+      "Version": "2026.12.04"
+    },
+    "confirm": {
+      "File": "confirm.png",
+      "Search": {
+        "X": 1205,
+        "Y": 636,
+        "Width": 110,
+        "Height": 58
+      },
+      "Threshold": 0.86,
+      "Sha256": "2E7C734B232558119792E5E999AF785984506866C14F2121E779593358AEBE6F",
+      "Source": "游戏界面 · 公测",
+      "SourceCrop": {
+        "X": 1230,
+        "Y": 648,
+        "Width": 58,
+        "Height": 28
+      },
+      "Version": "2026.12.04"
+    }
+  }
+}

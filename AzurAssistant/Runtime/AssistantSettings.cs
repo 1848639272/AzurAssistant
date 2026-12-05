@@ -32,8 +32,88 @@ public sealed class DailyRouteListConverter : JsonConverter<DailyRouteList>
         JsonSerializer.Serialize(writer, value.ToArray(), options);
 }
 
-public sealed record AssistantSettings
+public record DailyTaskSettings
 {
+    public bool LaunchGame { get; init; }
+    public bool EnterGame { get; init; } = true;
+    public bool RetryDailyRoute { get; init; }
+    public int DailyRouteRetries { get; init; } = 1;
+    public bool CustomRoutes { get; init; }
+    public DailyRouteList DailyRoutes { get; init; } = new([]);
+    public bool ExitGame { get; init; }
+    public int ExitGameDelaySeconds { get; init; }
+    public bool CloseAssistantAfterExitGame { get; init; }
+    public bool ClaimMail { get; init; }
+    public bool Shop { get; init; }
+    public bool HomeDining { get; init; } = true;
+    public bool HomeCakesOnly { get; init; }
+    public bool HomeHatchery { get; init; } = true;
+    public bool HomeCollectHatched { get; init; }
+    public bool HomeStartHatching { get; init; }
+    public bool HomeAddSeeds { get; init; } = false;
+    public bool HomeCraftMaterials { get; init; } = false;
+    public bool HomeCraftFood { get; init; } = false;
+    public bool HomeCraftGoods { get; init; } = false;
+    public IReadOnlyList<string> HomeDisabledBuildings { get; init; } = HomePreferences.Names(null);
+    public IReadOnlyList<string> HomeDisabledRecipes { get; init; } = HomePreferences.Names(null);
+    public IReadOnlyDictionary<string, int> HomeRecipeLimits { get; init; } = HomePreferences.Limits(null);
+    public const int DefaultHomeRecipeLimit = 1000;
+    public const int MinHomeRecipeLimit = 0;
+    public const int MaxHomeRecipeLimit = 99_999;
+    public bool HomeCenter { get; init; }
+    public bool ClaimActivity { get; init; }
+    public bool ClaimBattlePass { get; init; }
+    public bool DailyCommissions { get; init; }
+    public bool WeeklyEchoes { get; init; }
+    public bool CrisisRaids { get; init; }
+    public bool StoryCommissions { get; init; }
+    public string DailyTaskOrder { get; init; } = "";
+    public JsonElement? GroupCommission { get; init; }
+
+    public AssistantSettings ApplyTo(AssistantSettings settings) => settings with
+    {
+        LaunchGame = LaunchGame,
+        EnterGame = EnterGame,
+        RetryDailyRoute = RetryDailyRoute,
+        DailyRouteRetries = DailyRouteRetries,
+        CustomRoutes = CustomRoutes,
+        DailyRoutes = DailyRoutes,
+        ExitGame = ExitGame,
+        ExitGameDelaySeconds = ExitGameDelaySeconds,
+        CloseAssistantAfterExitGame = CloseAssistantAfterExitGame,
+        ClaimMail = ClaimMail,
+        Shop = Shop,
+        HomeDining = HomeDining,
+        HomeCakesOnly = HomeCakesOnly,
+        HomeHatchery = HomeHatchery,
+        HomeCollectHatched = HomeCollectHatched,
+        HomeStartHatching = HomeStartHatching,
+        HomeAddSeeds = HomeAddSeeds,
+        HomeCraftMaterials = HomeCraftMaterials,
+        HomeCraftFood = HomeCraftFood,
+        HomeCraftGoods = HomeCraftGoods,
+        HomeDisabledBuildings = HomeDisabledBuildings,
+        HomeDisabledRecipes = HomeDisabledRecipes,
+        HomeRecipeLimits = HomeRecipeLimits,
+        HomeCenter = HomeCenter,
+        ClaimActivity = ClaimActivity,
+        ClaimBattlePass = ClaimBattlePass,
+        DailyCommissions = DailyCommissions,
+        WeeklyEchoes = WeeklyEchoes,
+        CrisisRaids = CrisisRaids,
+        StoryCommissions = StoryCommissions,
+        DailyTaskOrder = DailyTaskOrder,
+        GroupCommission = GroupCommission,
+    };
+}
+
+public sealed record DailyTaskGroup(string Name, DailyTaskSettings Tasks);
+public sealed record AssistantSettings : DailyTaskSettings
+{
+    public const string DefaultTaskGroup = "默认任务组";
+    public string ActiveTaskGroup { get; init; } = DefaultTaskGroup;
+    public DailyTaskGroup[] InactiveTaskGroups { get; init; } = [];
+
     public int SchemaVersion { get; init; } = 1;
     public string GameExecutablePath { get; init; } = "";
     public bool AutoConnect { get; init; }
@@ -51,29 +131,11 @@ public sealed record AssistantSettings
     public bool DarkMode { get; init; }
     public string PauseHotkey { get; init; } = "F9";
     public string StopHotkey { get; init; } = "F10";
-    public bool LaunchGame { get; init; }
-    public bool EnterGame { get; init; } = true;
-    public bool CustomRoutes { get; init; }
-    public DailyRouteList DailyRoutes { get; init; } = new([]);
-    public bool ExitGame { get; init; }
-    public int ExitGameDelaySeconds { get; init; }
-    public bool CloseAssistantAfterExitGame { get; init; }
-    public bool ClaimMail { get; init; }
-    public bool Shop { get; init; }
-    public bool HomeCakesOnly { get; init; }
-    public bool HomeCollectHatched { get; init; }
-    public bool HomeStartHatching { get; init; }
-    public bool HomeCenter { get; init; }
-    public bool ClaimActivity { get; init; }
-    public bool ClaimBattlePass { get; init; }
-    public bool DailyCommissions { get; init; }
-    public bool WeeklyEchoes { get; init; }
-    public bool CrisisRaids { get; init; }
-    public bool StoryCommissions { get; init; }
-    public string DailyTaskOrder { get; init; } = "";
     public bool AutoSkipDialogue { get; init; }
     public bool AutoPickup { get; init; }
     public PickupPreferences PickupAllowlist { get; init; } = PickupPreferences.AllEnabled;
+    public bool AutoCombat { get; init; }
+    public string CombatTemplateName { get; init; } = CombatTemplates.BuiltInName;
     public bool AutoMining { get; init; }
     public bool AutoLogging { get; init; }
     public bool RealtimeFastMode { get; init; }
@@ -83,5 +145,5 @@ public sealed record AssistantSettings
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasRealtimeSelection => HasRealtimeActions || HideUid;
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool HasRealtimeActions => AutoSkipDialogue || AutoPickup || AutoMining || AutoLogging || AutoTeleport;
+    public bool HasRealtimeActions => AutoCombat || AutoSkipDialogue || AutoPickup || AutoMining || AutoLogging || AutoTeleport;
 }

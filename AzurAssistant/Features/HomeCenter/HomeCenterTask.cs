@@ -1,11 +1,14 @@
 using AzurAssistant.Contracts;
+using AzurAssistant.Runtime;
 using AzurAssistant.Game.Ui;
+using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.HomeCenter;
 
 public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatietyReader dining, DailyUiTiming? timing = null,
     bool keepMenuOpen = false, bool cakesOnly = false, bool collectHatched = false, bool startHatching = false,
-    CombatMenuRecovery? combat = null) : IGameTask
+    CombatMenuRecovery? combat = null, HomeProductionOptions? production = null, PpOcrReader? ocr = null,
+    bool diningEnabled = true, bool hatcheryEnabled = true, string? logDirectory = null) : IGameTask
 {
     public string Id => "home-center";
     public string Name => "家园中枢";
@@ -17,9 +20,23 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
         var pendingClaim = "";
         var diningDiagnostic = "";
         var collectionOutcomes = new List<string>();
+        var incomplete = new List<string>();
+        ObservedUi? center = null;
+        ObservedUi? buildings = null;
+        var plan = production ?? new(false, false, false, false, new HashSet<string>());
+        var diningOutcome = "餐桌未执行";
+        void Sub(string? name) => context.SetSubLog(name);
+        context.Log("本轮家园中枢使用："
+            + $"餐桌={HomeSettingsLog.On(diningEnabled)}（只做波波饼={HomeSettingsLog.On(cakesOnly)}），"
+            + $"孵化={HomeSettingsLog.On(hatcheryEnabled)}（收取={HomeSettingsLog.On(collectHatched)}，开始={HomeSettingsLog.On(startHatching)}），"
+            + $"添种={HomeSettingsLog.On(plan.AddSeeds)}，"
+            + $"制作材料={HomeSettingsLog.On(plan.CraftMaterials)}，制作食物={HomeSettingsLog.On(plan.CraftFood)}，制作商品={HomeSettingsLog.On(plan.CraftGoods)}，"
+            + $"禁用建筑={HomeSettingsLog.Join(plan.DisabledBuildings is null ? [] : plan.DisabledBuildings.ToList())}，未勾选配方={HomeSettingsLog.Join(plan.DisabledRecipes.ToList())}");
+
         async Task<ObservedUi> CollectAsync(ObservedUi source, string target, string name, int offsetY = 0)
         {
             pendingClaim = name + "收取";
+            context.Log($"准备收取{name}产出；{DescribeVisibleBuildings(source)}");
             var attempt = context.Execution.Elapsed;
             Task<bool> AcceptResult(ObservedUi observed, CancellationToken cancellation) => Task.FromResult(
                 observed.Ui.Page != source.Ui.Page || (observed.Ui.Has(target)
@@ -38,16 +55,105 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 return reward;
             }
             collectionOutcomes.Add(name + "已确认收获");
-            context.Log($"已确认{name}收获物品");
+            var rewardTargets = string.Join("、", reward.Ui.Targets.Keys.OrderBy(key => key, StringComparer.Ordinal));
+            context.Log($"已确认{name}收获物品；现有识别未提供收获物品名称，仅确认出现收获弹窗；弹窗目标={((rewardTargets.Length == 0) ? "无" : rewardTargets)}");
             var returned = await navigator.TransitionAsync(reward, "home-reward-close", $"关闭{name}收获结果", token,
                 pages: [source.Ui.Page, DailyPage.HomeLevelUp]);
             if (returned.Ui.Page == DailyPage.HomeLevelUp)
                 returned = await navigator.DismissHomeLevelUpAsync(returned, token, source.Ui.Page);
             return returned;
         }
+
+        async Task<bool> RecoverAsync(string step, UiStepException error, bool recordIncomplete = true)
+        {
+            var reason = pendingClaim.Length > 0 ? pendingClaim + "结果未确认；" + error.Message : error.Message;
+            if (diningDiagnostic.Length > 0) reason += "；" + diningDiagnostic;
+            if (recordIncomplete)
+            {
+                incomplete.Add($"{step}：{reason}");
+                context.Log($"{step}未完成：{reason}；先尝试回到家园中枢后继续后续步骤");
+            }
+            else
+                context.Log($"{step}：{reason}；已成功的小屋已满跳过不记为未完成，先尝试回到家园中枢后继续后续步骤");
+            pendingClaim = "";
+            diningDiagnostic = "";
+            try
+            {
+                var resumed = await navigator.TryReturnToHomeWorkAsync(token);
+                if (resumed is null)
+                {
+                    context.Log("未能恢复到可继续的家园中枢页面，结束剩余子项");
+                    return false;
+                }
+                if (resumed.Ui.Page == DailyPage.Buildings) { buildings = resumed; center = null; }
+                else { center = resumed; buildings = null; }
+                context.Log(resumed.Ui.Page == DailyPage.Buildings ? "已回到建筑列表，继续后续步骤" : "已回到家园中枢，继续后续步骤");
+                return true;
+            }
+            catch (UiStepException recoverError)
+            {
+                context.Log($"回到家园中枢未完成：{recoverError.Message}；结束剩余子项");
+                return false;
+            }
+        }
+
+        async Task<ObservedUi> EnsureCenterAsync()
+        {
+            // Never treat a cached HomeCenter observation as current after leaving it.
+            var current = await navigator.WaitAsync("确认是否已在家园中枢", token, null, DailyPage.HomeCenter, DailyPage.Buildings);
+            if (current.Ui.Page == DailyPage.HomeCenter)
+            {
+                center = current;
+                buildings = null;
+                return center;
+            }
+            buildings = current;
+            center = null;
+            var from = await navigator.TryReturnFromBuildingsAsync(buildings, token);
+            if (from.Ui.Page == DailyPage.HomeCenter)
+            {
+                center = from;
+                buildings = null;
+                return center;
+            }
+            buildings = from;
+            throw new UiStepException("建筑列表未识别到返回家园中枢，无法进入家园中枢");
+        }
+
+        async Task<ObservedUi> EnsureBuildingsAsync()
+        {
+            if (buildings is { Ui.Page: DailyPage.Buildings })
+            {
+                center = null;
+                return buildings;
+            }
+            var from = await EnsureCenterAsync();
+            buildings = await navigator.TransitionAsync(from, "home-buildings", "打开建筑管理", token, "buildings-claim-label",
+                pages: [DailyPage.Buildings]);
+            center = null;
+            return buildings;
+        }
+
+        TaskResult StopRemaining() => new(false, string.Join("；", incomplete));
+
         try
         {
-            var center = await navigator.EnterFromMenuAsync("menu-home", "进入家园中枢", token, "home-dining", pages: [DailyPage.HomeCenter]);
+            Sub(null);
+            center = await navigator.EnterFromMenuAsync("menu-home", "进入家园中枢", token, "home-dining", pages: [DailyPage.HomeCenter]);
+        }
+        catch (UiStepException error)
+        {
+            return new(false, error.Message);
+        }
+
+        if (!diningEnabled)
+        {
+            diningOutcome = "餐桌未开启";
+            context.Log("奇波餐桌未开启，跳过餐桌");
+        }
+        else try
+        {
+            Sub("餐桌");
             DiningSatiety? previous = null;
             DiningSatiety? baseline = null;
             var diningGeneration = context.Execution.Generation;
@@ -65,14 +171,18 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             }
             var table = await navigator.TransitionAsync(center, "home-dining", "打开奇波餐桌并确认饱腹值", token,
                 cakesOnly ? "dining-close" : "dining-add", accept: ReadBaseline, pages: [DailyPage.DiningTable]);
-            var before = baseline!;
-            var diningOutcome = "餐桌饱腹值已满，无需补充";
-            if (before.Current < before.Capacity && cakesOnly)
+            var before = baseline;
+            if (before is null)
+                context.Log("餐桌打开后饱腹值读不到");
+            else
+                context.Log($"餐桌打开时饱腹值 {before.Current}/{before.Capacity}");
+            diningOutcome = "餐桌饱腹值已满，无需补充";
+            if (before is not null && before.Current < before.Capacity && cakesOnly)
             {
                 (table, diningOutcome) = await FeedCakesAsync(table, before, navigator, context, token);
                 context.Log(diningOutcome);
             }
-            else if (before.Current < before.Capacity)
+            else if (before is not null && before.Current < before.Capacity)
             {
                 pendingClaim = "餐桌补充";
                 previous = null;
@@ -100,20 +210,39 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 }
                 else
                 {
-                    // An unchanged value permits closing after one attempt, but does not prove an empty inventory or a successful refill.
                     diningOutcome = "餐桌已尝试添加，饱腹值未增加";
                     context.Log($"{diningOutcome}（{confirmed.Current}/{confirmed.Capacity}）；不重复添加，关闭后继续建筑与牧场");
                 }
             }
-            else context.Log($"餐桌饱腹值已满 {before.Current}/{before.Capacity}，无需补充");
+            else if (before is not null) context.Log($"餐桌饱腹值已满 {before.Current}/{before.Capacity}，无需补充");
             center = await navigator.TransitionAsync(table, "dining-close", "关闭奇波餐桌", token, "home-buildings", pages: [DailyPage.HomeCenter]);
             diningDiagnostic = "";
-            var buildings = await navigator.TransitionAsync(center, "home-buildings", "打开建筑管理", token, "buildings-claim-label", pages: [DailyPage.Buildings]);
+        }
+        catch (UiStepException error)
+        {
+            if (!await RecoverAsync("餐桌", error)) return StopRemaining();
+        }
+
+        try
+        {
+            Sub("建筑收取");
+            buildings = await EnsureBuildingsAsync();
             // The fixed claim label sits 98 px above the chest's click area in the supported 1080p layout.
             buildings = await CollectAsync(buildings, "buildings-claim-label", "建筑", offsetY: 98);
-            if (collectHatched || startHatching)
+        }
+        catch (UiStepException error)
+        {
+            if (!await RecoverAsync("建筑收取", error)) return StopRemaining();
+        }
+
+        if (hatcheryEnabled && (collectHatched || startHatching))
+        {
+            HatcheryWorkflow? hatchery = null;
+            try
             {
-                var hatchery = new HatcheryWorkflow(navigator, collectHatched, startHatching, async current =>
+                Sub(collectHatched ? "孵化收取" : "孵化开始");
+                buildings = await EnsureBuildingsAsync();
+                hatchery = new HatcheryWorkflow(navigator, collectHatched, startHatching, async current =>
                 {
                     context.Log("仍有建筑未能辨认，收取一次新产出后复查编号");
                     if (!current.Ui.Has("buildings-claim-label"))
@@ -121,9 +250,56 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                     return await CollectAsync(current, "buildings-claim-label", "建筑", offsetY: 98);
                 });
                 buildings = await hatchery.RunAsync(buildings, token);
-                collectionOutcomes.Add($"孵化桩已处理 {hatchery.Piles} 个，收取 {hatchery.Collected}，开始孵化 {hatchery.Started}");
+                collectionOutcomes.Add(HatcheryOutcome(hatchery));
             }
-            center = await navigator.TransitionAsync(buildings, "buildings-back", "返回家园中枢", token, "home-ranch", pages: [DailyPage.HomeCenter]);
+            catch (UiStepException error)
+            {
+                if (!await RecoverAsync("孵化", error))
+                    return StopRemaining();
+                if (hatchery is not null)
+                    collectionOutcomes.Add(HatcheryOutcome(hatchery));
+            }
+        }
+        else if (!hatcheryEnabled && (collectHatched || startHatching))
+            context.Log("孵化桩未开启，跳过收取与孵化");
+
+        if (plan.AnyCraft)
+        {
+            try
+            {
+                Sub("制作");
+                if (ocr is null) throw new InvalidOperationException("家园制作需要 OCR 识别器。");
+                buildings = await EnsureBuildingsAsync();
+                var craft = new HomeCraftWorkflow(navigator, ocr, plan, context, logDirectory);
+                buildings = await craft.RunAsync(buildings, token);
+                collectionOutcomes.Add(craft.Summary);
+            }
+            catch (UiStepException error)
+            {
+                if (!await RecoverAsync("制作", error)) return StopRemaining();
+            }
+        }
+
+        if (plan.AddSeeds)
+        {
+            try
+            {
+                Sub("添加种子");
+                center = await EnsureCenterAsync();
+                var farm = new HomeFarmWorkflow(navigator);
+                center = await farm.RunAsync(center, context, token);
+                collectionOutcomes.Add(farm.Summary);
+            }
+            catch (UiStepException error)
+            {
+                if (!await RecoverAsync("添加种子", error)) return StopRemaining();
+            }
+        }
+
+        try
+        {
+            Sub("牧场");
+            center = await EnsureCenterAsync();
             if (center.Ui.Has("home-ranch-locked"))
             {
                 collectionOutcomes.Add("奇波牧场尚未解锁");
@@ -139,18 +315,48 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                     const string outcome = "牧场篮子为空，无可收获产出";
                     context.Log(outcome + "；跳过收取，继续返回");
                     collectionOutcomes.Add(outcome);
+                    center = ranch;
                 }
-                else await CollectAsync(ranch, "ranch-claim", "牧场");
+                else
+                {
+                    var afterRanch = await CollectAsync(ranch, "ranch-claim", "牧场");
+                    center = afterRanch.Ui.Page == DailyPage.HomeCenter ? afterRanch
+                        : await navigator.TransitionAsync(afterRanch, afterRanch.Ui.Has("ranch-close") ? "ranch-close" : "ranch-title",
+                            "返回家园中枢", token, pages: [DailyPage.HomeCenter]);
+                }
             }
-            var endpoint = await navigator.FinishAtBoundaryAsync(keepMenuOpen, token);
-            return new(true, $"{diningOutcome}；{string.Join("；", collectionOutcomes)}；{endpoint}");
         }
         catch (UiStepException error)
         {
-            var reason = pendingClaim.Length > 0 ? pendingClaim + "结果未确认；" + error.Message : error.Message;
-            if (diningDiagnostic.Length > 0) reason += "；" + diningDiagnostic;
-            return new(false, reason);
+            if (!await RecoverAsync("牧场", error)) return StopRemaining();
         }
+
+        Sub(null);
+        string endpoint;
+        try
+        {
+            endpoint = await navigator.FinishAtBoundaryAsync(keepMenuOpen, token);
+        }
+        catch (UiStepException error)
+        {
+            context.Log("任务收尾未完成：" + error.Message + "；不因此停止整项家园中枢");
+            endpoint = "收尾未完成：" + error.Message;
+        }
+        var message = $"{diningOutcome}；{string.Join("；", collectionOutcomes)}；{endpoint}";
+        var stayInHome = endpoint.Contains("建筑列表", StringComparison.Ordinal)
+            || endpoint.Contains("收尾未完成", StringComparison.Ordinal)
+            || endpoint.Contains("未能返回", StringComparison.Ordinal);
+        if (incomplete.Count > 0)
+            return new(false, $"未完成并已继续后续步骤：{string.Join("；", incomplete)}；{message}") { AllowPageRecovery = false };
+        return stayInHome
+            ? new(true, message) { AllowPageRecovery = false }
+            : new(true, message);
+    }
+
+    private static string HatcheryOutcome(HatcheryWorkflow hatchery)
+    {
+        var note = $"孵化桩已处理 {hatchery.Piles} 个，收取 {hatchery.Collected}，开始孵化 {hatchery.Started}";
+        return note;
     }
 
     private async Task<(ObservedUi Table, string Outcome)> FeedCakesAsync(ObservedUi table, DiningSatiety satiety,
@@ -165,7 +371,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             {
                 if (++drags > 10) throw new UiStepException("餐桌食材列表未确认到达右端，停止查找波波饼");
                 var previousShelf = table.Frame;
-                table = await navigator.DragRowAsync(table, new(1420, 957), new(825, 957), "向右查找波波饼", token);
+                table = await DragDiningSearchListAsync(table, new(1420, 957), new(825, 957), "向右查找波波饼", navigator, context, token);
                 table = await navigator.WaitForStableRegionAsync(table, "等待食材列表停稳", SameShelf, token);
                 stationaryDrags = !table.Ui.Has("dining-cake") && SameShelf(previousShelf, table.Frame)
                     ? stationaryDrags + 1 : 0;
@@ -189,7 +395,61 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             added++;
             stationaryDrags = 0;
         }
-        return (table, added == 0 ? "已查至食材列表右端，未发现波波饼" : $"已添加波波饼，饱腹值 {satiety.Current}/{satiety.Capacity}");
+        return (table, added == 0
+            ? $"已查至食材列表右端，未发现波波饼（饱腹值 {satiety.Current}/{satiety.Capacity}）"
+            : $"已添加波波饼，饱腹值 {satiety.Current}/{satiety.Capacity}");
+    }
+
+    private async Task<ObservedUi> DragDiningSearchListAsync(ObservedUi table, ClientPoint from, ClientPoint to,
+        string step, UiNavigator navigator, TaskContext context, CancellationToken token)
+    {
+        table = await RefreshObservationBeforeListDragAsync(step, navigator, context, token);
+        try
+        {
+            return await navigator.DragRowAsync(table, from, to, step, token);
+        }
+        catch (Exception error) when (error is InterruptedDragException or InputUnavailableException
+            && IsAgeOnlyObservationFailure(error))
+        {
+            context.Log($"{step}：仅帧龄超限，取新鲜观察后再拖一次");
+            table = await RefreshObservationBeforeListDragAsync(step, navigator, context, token);
+            return await navigator.DragRowAsync(table, from, to, step, token);
+        }
+    }
+
+    private async Task<ObservedUi> RefreshObservationBeforeListDragAsync(string step, UiNavigator navigator,
+        TaskContext context, CancellationToken token)
+    {
+        try
+        {
+            var fresh = await navigator.ObserveFreshAsync($"{step}前取新鲜观察", token);
+            if (fresh.Ui.Page == DailyPage.DiningTable) return fresh;
+        }
+        catch (UiStepException refreshError)
+        {
+            context.Log($"{step}前取新鲜观察未完成：{refreshError.Message}；改用确认餐桌后再拖");
+        }
+        return await navigator.WaitAsync($"{step}前确认奇波餐桌已显示", token, "dining-close", DailyPage.DiningTable);
+    }
+
+    private static bool IsAgeOnlyObservationFailure(Exception error)
+    {
+        var text = error.Message ?? "";
+        if (error.InnerException is { Message: { Length: > 0 } inner }
+            && !text.Contains(inner, StringComparison.Ordinal))
+            text += "；" + inner;
+        return text.Contains("观察帧年龄不在 0–1 秒", StringComparison.Ordinal)
+            && !text.Contains("窗口客户区几何已变化", StringComparison.Ordinal);
+    }
+
+    private static string DescribeVisibleBuildings(ObservedUi page)
+    {
+        var numbers = page.Ui.Targets.Keys
+            .Where(key => key.StartsWith("building-no:", StringComparison.Ordinal))
+            .Select(key => "NO." + key["building-no:".Length..])
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+        return numbers.Length == 0 ? "当时列表未见建筑编号（现有识别未给出）" : "当时列表可见 " + string.Join("、", numbers);
     }
 
     private static bool SameShelf(FrameSnapshot left, FrameSnapshot right)

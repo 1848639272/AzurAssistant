@@ -104,32 +104,25 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
         return max - min <= 18;
     }
 
-    // Bright golden-white outer glow rings the selected egg outside the unselected shell silhouette.
+    // Two thin golden arcs outline the currently selected egg, independently of the colour of its shell.
     private static bool SelectedRim(FrameSnapshot frame, int x, int y)
     {
         var pixels = frame.Pixels.Span;
         var sides = new int[2];
-        for (var dy = -31; dy <= 12; dy++)
+        for (var dy = -31; dy <= 7; dy++)
         {
-            var ry = dy < 0 ? 41d : 33d;
-            var radius = Math.Sqrt(1 - Math.Pow(dy / ry, 2));
+            var radius = Math.Sqrt(1 - Math.Pow(dy / 39d, 2));
             for (var side = 0; side < 2; side++)
             {
-                var edge = radius * (side == 0 ? -29d : 30d);
-                for (var dx = (int)Math.Ceiling(edge - 2); dx < edge + 2; dx++)
+                var edge = radius * (side == 0 ? -28 : 29);
+                for (var dx = (int)Math.Ceiling(edge - 3); dx < edge + 3; dx++)
                 {
                     var p = (y + dy) * frame.Stride + (x + dx) * 4;
-                    var b = pixels[p];
-                    var g = pixels[p + 1];
-                    var r = pixels[p + 2];
-                    if (r >= 235 && g >= 225 && b >= 180 && r >= b - 5)
-                    {
+                    if (pixels[p+2] > 238 && pixels[p+1] > 216 && pixels[p] > 171 && pixels[p+2] - pixels[p] > 7)
                         sides[side]++;
-                        break;
-                    }
                 }
             }
         }
-        return sides[0] >= 18 && sides[1] >= 18;
+        return sides[0] >= 88 && sides[1] >= 28;
     }
 }

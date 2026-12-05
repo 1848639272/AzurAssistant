@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Interaction;
+using AzurAssistant.Game.Combat;
+using AzurAssistant.Runtime;
 
 namespace AzurAssistant.Features.Realtime;
 
@@ -20,14 +22,15 @@ public sealed record RealtimeTiming(TimeSpan PollInterval, TimeSpan DialogueCool
 }
 
 public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialogue, bool autoPickup,
-    RealtimeTiming? timing = null, bool autoMining = false, bool autoLogging = false, bool autoTeleport = false) : IGameTask
+    RealtimeTiming? timing = null, bool autoMining = false, bool autoLogging = false, bool autoTeleport = false, CombatTemplate? combatTemplate = null) : IGameTask
 {
     public string Id => "realtime-assist";
     public string Name => "实时辅助";
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        if (!skipDialogue && !autoPickup && !autoMining && !autoLogging && !autoTeleport) return new(false, "请至少选择一项实时辅助功能");
+        var combat = combatTemplate is null ? null : new FieldCombat(combatTemplate);
+        if (!skipDialogue && !autoPickup && !autoMining && !autoLogging && !autoTeleport && combat is null) return new(false, "请至少选择一项实时辅助功能");
         var delays = timing ?? RealtimeTiming.Default;
         if (delays.PollInterval <= TimeSpan.Zero || delays.DialogueCooldown <= TimeSpan.Zero
             || delays.PickupCooldown <= TimeSpan.Zero || delays.ResultTimeout <= TimeSpan.Zero
@@ -49,6 +52,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
         const int maxTeleportAttempts = 3;
         var teleportAttempts = 0;
         string? pendingTeleportTarget = null;
+        TimeSpan trackedConfirmUntil = TimeSpan.MinValue;
         string? previousTeleportTarget = null;
         var viewportNotice = false;
         string? inputWaitReason = null;
@@ -64,7 +68,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             if (frame is null) { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
             await context.Execution.WaitAsync(token);
             if (generation != context.Execution.Generation)
-            { generation = context.Execution.Generation; ResetObservation(); }
+            { generation = context.Execution.Generation; trackedConfirmUntil = TimeSpan.MinValue; ResetObservation(); }
             if (frame.SystemTimestamp <= after || (previousFrame is not null && frame.Id <= previousFrame.Id) || !Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
             { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
             after = frame.SystemTimestamp;
@@ -76,6 +80,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                     || previousFrame.ClientTop != frame.ClientTop || previousFrame.Width != frame.Width || previousFrame.Height != frame.Height)
                 {
                     ResetObservation();
+                    trackedConfirmUntil = TimeSpan.MinValue;
                     if (!viewportNotice) context.Log("游戏窗口位置或尺寸变化，等待新画面稳定后继续");
                     viewportNotice = true;
                     previousFrame = frame;
@@ -84,7 +89,8 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 }
             }
             previousFrame = frame;
-            var observation = await recognizer.ObserveAsync(frame, token, autoTeleport,
+            var confirmation = autoTeleport && context.Execution.Elapsed < trackedConfirmUntil ? recognizer.TrackedTeleportConfirmation(frame) : null;
+            var observation = confirmation ?? await recognizer.ObserveAsync(frame, token, autoTeleport,
                 readDialogueText: skipDialogue && delays.RequiredObservations > 1, readPickup: autoPickup || autoMining || autoLogging);
             await context.Execution.WaitAsync(token);
             if (!Fresh(frame) && context.Execution.IsObservationCurrent(frame) && SelectedPickup(observation) is { } candidate)
@@ -117,8 +123,12 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 DialogueAction.ConfirmPrompt => reminderRetryAfter is null || observation.LoginReminderChecked,
                 _ => true
             };
+            if (combat is not null && observation.Page == RealtimePage.World && ((observation.Pickup is null && !observation.PickupBlocked) || Vision.CombatHud.BreakPrompt(frame))
+                && await combat.ObserveAsync(frame, context, token)) continue;
             var pickup = SelectedPickup(observation);
             var key = ActionKey(observation, pickup);
+            if (observation.Page is RealtimePage.World or RealtimePage.Map or RealtimePage.Dialogue)
+                trackedConfirmUntil = TimeSpan.MinValue;
             var teleportTarget = key == "teleport" ? observation.TeleportTarget : null;
             if (teleportTarget is not null && previousTeleportTarget != teleportTarget) stable = 0;
             stable = key.Length > 0 && SamePrompt(key, previousKey) ? stable + 1 : key.Length > 0 ? 1 : 0;
@@ -194,6 +204,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                     else if (autoTeleport && observation.Page == RealtimePage.TeleportDetail && observation.TeleportButton is { } teleport)
                     {
                         await context.Input.ClickAsync(frame, teleport, token);
+                        if (teleportTarget == "tracked-go") trackedConfirmUntil = context.Execution.Elapsed + TimeSpan.FromSeconds(5);
                         teleportAttempts = retryTeleport ? teleportAttempts + 1 : 1;
                         if (!retryTeleport) pendingTeleportTarget = teleportTarget;
                         await TrySecondClickAsync(frame, teleport, observation, generation);
@@ -253,7 +264,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                     || !first.SameViewport(fresh) || !context.Execution.IsObservationCurrent(fresh)) return;
                 var teleporting = firstControl.Page == RealtimePage.TeleportDetail;
                 var next = teleporting
-                    ? await recognizer.ObserveAsync(fresh, check.Token, true, readDialogueText: false, readPickup: false)
+                    ? (firstControl.TeleportTarget == "tracked-confirm" ? recognizer.TrackedTeleportConfirmation(fresh) : null) ?? await recognizer.ObserveAsync(fresh, check.Token, true, readDialogueText: false, readPickup: false)
                     : await recognizer.ObserveDialogueControlAsync(fresh, check.Token);
                 var observedPoint = teleporting ? next.TeleportButton : next.SkipPoint;
                 if (next.Page != firstControl.Page || next.Action != firstControl.Action || observedPoint is not { } button

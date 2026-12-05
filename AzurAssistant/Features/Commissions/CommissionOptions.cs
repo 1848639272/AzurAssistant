@@ -77,6 +77,14 @@ public sealed record CommissionOptions
     public static IReadOnlyList<string> GetSpecialChoices(int difficulty)
         => difficulty >= 1 && difficulty <= SpecialByDifficulty.Length ? SpecialByDifficulty[difficulty - 1] : Array.Empty<string>();
 
+    public static CommissionOptions ForGroup(System.Text.Json.JsonElement? stored, CommissionOptions fallback)
+    {
+        var value = stored is { } document ? System.Text.Json.JsonSerializer.Deserialize<CommissionOptions>(document) ??
+            throw new InvalidDataException("任务组的委托配置为空。") : fallback;
+        value.Validate();
+        return value;
+    }
+
     public void Validate()
     {
         if (SchemaVersion != 3) throw new InvalidDataException("委托设置版本不受支持。");

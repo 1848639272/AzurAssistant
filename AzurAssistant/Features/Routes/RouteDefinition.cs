@@ -9,17 +9,67 @@ public sealed record RouteMap([property: JsonRequired] string Id, [property: Jso
     [property: JsonRequired] string CoordinateVersion);
 public sealed record RouteLanding([property: JsonRequired] RouteMap Map, [property: JsonRequired] double X,
     [property: JsonRequired] double Y);
+public sealed record RouteAction([property: JsonRequired] string Kind,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MountType = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Slot = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Seconds = null);
 public sealed record RoutePoint([property: JsonRequired] string Name,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? X,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Y,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteMap? Map = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? FacingDegrees = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TeleportId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteLanding? Landing = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteLanding? Landing = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteAction? Action = null);
 public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion, [property: JsonRequired] string Name,
     [property: JsonRequired] RouteMap Map, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AutoPickup,
-    [property: JsonRequired] IReadOnlyList<RoutePoint> Points)
+    [property: JsonRequired] IReadOnlyList<RoutePoint> Points,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? MarkEggs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? MarkKibo = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AutoCombat = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CombatTemplateName = null)
 {
+    public IReadOnlyDictionary<int, string> ActionErrors()
+    {
+        var errors = new Dictionary<int, string>();
+        string? mount = null;
+        var map = Map.Id;
+        for (var i = 0; i < Points.Count; i++)
+        {
+            var point = Points[i];
+            if (point.TeleportId is not null)
+            {
+                map = (point.Landing?.Map ?? point.Map ?? Map).Id;
+                if (map == "200000") mount = null;
+                continue;
+            }
+            if (point.Action is not { } action) continue;
+            var warning = action.Kind switch
+            {
+                "attack" when action.MountType is not null || action.Slot is not null || action.Seconds is not null => "普攻步骤不接受骑乘或时长参数",
+                "attack" => null,
+                "mount" when map == "200000" => "夏露露村无法骑乘",
+                "mount" when mount is not null => "请先结束当前骑乘",
+                "mount" when action.MountType is not ("ground" or "flying") || action.Slot is not (>= 1 and <= 8) => "骑乘类型或栏位无效",
+                "dismount" when mount is null => "当前没有骑乘",
+                "ascend" or "descend" when mount != "flying" => "此步骤需要飞行坐骑",
+                "ascend" or "descend" when action.Seconds is not (> 0 and <= 180) => "升降时长须在 0 至 180 秒之间",
+                "mount" or "dismount" or "ascend" or "descend" => null,
+                _ => "无法识别的路线动作"
+            };
+            if (warning is not null) errors.Add(i, warning);
+            else if (action.Kind == "mount") mount = action.MountType;
+            else if (action.Kind == "dismount") mount = null;
+        }
+        return errors;
+    }
+
+    public void RequireRunnable()
+    {
+        if (ActionErrors().FirstOrDefault() is { Value: { } error } problem)
+            throw new InvalidDataException($"点位 {problem.Key + 1}：{error}");
+    }
+
     public const int LandingSchema = 3;
     public const int CurrentSchema = 4;
     public NavigationMap Validate(IReadOnlyList<NavigationMap> maps)
@@ -41,6 +91,12 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
             if (SchemaVersion == 1 && (point.Map is not null || point.FacingDegrees is not null || point.TeleportId is not null))
                 throw new InvalidDataException("旧版路线不支持逐点地图、方向或传送。");
             var map = SchemaVersion == 1 ? first : Resolve(point.Map ?? throw new InvalidDataException("点位缺少所属地图。"));
+            if (point.Action is not null)
+            {
+                if (point.TeleportId is not null || point.Landing is not null || point.X is not null || point.Y is not null ||
+                    point.FacingDegrees is not null) throw new InvalidDataException("动作步骤不可同时包含移动或传送坐标。");
+                continue;
+            }
             if (point.TeleportId is { } id)
             {
                 var node = map.Teleports.SingleOrDefault(t => t.Id == id)
@@ -111,9 +167,38 @@ public sealed class RouteStore(string directory, IReadOnlyList<NavigationMap> ma
         }).ToArray();
         return route with { SchemaVersion = RouteDefinition.LandingSchema, Points = points };
     }
+    private IDisposable LockLibrary()
+    {
+        Directory.CreateDirectory(directory);
+        // FileShare.None also serializes writers from another assistant using this library.
+        try { return new FileStream(Path.Combine(directory, ".routes.lock"), FileMode.OpenOrCreate,
+            FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose); }
+        catch (IOException ex) { throw new IOException("路线目录正在写入，请稍后再试。", ex); }
+    }
+
+    private void RequireUniqueName(string name, string? exceptPath = null)
+    {
+        foreach (var path in Directory.EnumerateFiles(DirectoryPath, "*.json"))
+        {
+            if (string.Equals(path, exceptPath, StringComparison.OrdinalIgnoreCase)) continue;
+            if (new FileInfo(path).Length > 2 * 1024 * 1024) continue;
+            try
+            {
+                using var stream = File.OpenRead(path);
+                using var json = JsonDocument.Parse(stream);
+                var root = json.RootElement;
+                if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("name", out var entry)
+                    && entry.ValueKind == JsonValueKind.String && string.Equals(entry.GetString()?.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("该路线名称已使用，请重新命名。");
+            }
+            catch (JsonException) { } // An unrelated malformed route must not block saving a valid one.
+        }
+    }
     public string Save(RouteDefinition route)
     {
-        route = ForSaving(route); Directory.CreateDirectory(directory);
+        route.Validate(maps);
+        using var library = LockLibrary();
+        RequireUniqueName(route.Name);
         var name = string.Concat(route.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim().TrimEnd('.');
         if (name.Length == 0) name = "路线";
         var path = Path.Combine(directory, name + "-" + Guid.NewGuid().ToString("N")[..8] + ".json");
@@ -132,11 +217,25 @@ public sealed class RouteStore(string directory, IReadOnlyList<NavigationMap> ma
     public void Update(string path, RouteDefinition original, RouteDefinition edited)
     {
         path = OwnedPath(path);
+        using var library = LockLibrary();
         if (JsonSerializer.Serialize(Read(path), Json) != JsonSerializer.Serialize(original, Json))
             throw new IOException("路线文件已在其他位置修改，请取消编辑并重新载入。");
-        WriteAtomic(ForSaving(edited), path, WriteMode.Update);
+        edited.Validate(maps);
+        RequireUniqueName(edited.Name, path);
+        WriteAtomic(edited, path, WriteMode.Update);
     }
-    public void Export(RouteDefinition route, string path) => WriteAtomic(ForSaving(route), path, WriteMode.Export);
+    public void Export(RouteDefinition route, string path)
+    {
+        route.Validate(maps);
+        if (string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), Path.TrimEndingDirectorySeparator(DirectoryPath), StringComparison.OrdinalIgnoreCase))
+        {
+            using var library = LockLibrary();
+            RequireUniqueName(route.Name);
+            WriteAtomic(route, OwnedPath(path), WriteMode.Create);
+            return;
+        }
+        WriteAtomic(route, path, WriteMode.Export);
+    }
 
     private enum WriteMode { Create, Update, Export }
     private static void WriteAtomic(RouteDefinition route, string path, WriteMode mode)

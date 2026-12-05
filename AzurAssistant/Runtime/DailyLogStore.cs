@@ -22,6 +22,12 @@ public sealed class DailyLogStore
     private readonly TimeProvider _clock;
     private readonly StandardOutputLog _stdout;
     private DateOnly? _lastCleanup;
+    private long _bytesSinceCleanup;
+    private long _nextCleanupBytes = 64 * 1024;
+    private static readonly System.Text.RegularExpressions.Regex MarkerPhoto = new(
+        @"^(?<kind>特殊奇波|神秘的蛋)(?<ordinal>[零一二三四五六七八九十百千万亿]*)[0-9]{2}-[0-9]{2}-[0-9]{2}(?:-地图|-[0-9]+)?\.png$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private const long CapacityBytes = 256L * 1024 * 1024;
     private long _sequence;
     public string DirectoryPath { get; }
     public int RetentionDays { get; }
@@ -69,12 +75,10 @@ public sealed class DailyLogStore
                 Directory.CreateDirectory(DirectoryPath);
                 var today = DateOnly.FromDateTime(now.DateTime);
                 var path = Path.Combine(DirectoryPath, $"AzurAssistant-{today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}.log");
-                using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
-                using var writer = new StreamWriter(stream, new UTF8Encoding(false));
-                writer.WriteLine(line);
-                writer.Flush();
+                File.AppendAllText(path, line + Environment.NewLine, new UTF8Encoding(false));
                 StorageError = null;
-                if (_lastCleanup != today) { _lastCleanup = today; Cleanup(today); }
+                _bytesSinceCleanup += Encoding.UTF8.GetByteCount(line) + Environment.NewLine.Length;
+                if (_lastCleanup != today || _bytesSinceCleanup >= _nextCleanupBytes) Cleanup(today);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -89,7 +93,6 @@ public sealed class DailyLogStore
         lock (_gate)
         {
             var today = DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);
-            if (_lastCleanup == today) return;
             try { Directory.CreateDirectory(DirectoryPath); _lastCleanup = today; Cleanup(today); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { StorageError = $"日志清理失败：{ex.Message}"; }
         }
@@ -98,26 +101,68 @@ public sealed class DailyLogStore
     private void Cleanup(DateOnly today)
     {
         var oldestKept = today.AddDays(1 - RetentionDays);
-        // Only files owned by this sink, directly inside its directory; never recurse or touch arbitrary logs.
-        foreach (var path in Directory.EnumerateFiles(DirectoryPath, "AzurAssistant-????-??-??.log", SearchOption.TopDirectoryOnly))
+        var candidates = new List<(FileInfo File, DateOnly Day)>();
+        var root = new DirectoryInfo(DirectoryPath);
+        if ((root.Attributes & FileAttributes.ReparsePoint) != 0) return;
+        bool Day(string value, out DateOnly day) => DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day);
+        foreach (var file in root.EnumerateFiles("AzurAssistant-*"))
         {
-            var name = Path.GetFileNameWithoutExtension(path);
-            if (name.Length != 24 || !DateOnly.TryParseExact(name[14..], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) continue;
-            if (date >= oldestKept || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
-            try { File.Delete(path); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new IOException($"无法清理 {Path.GetFileName(path)}", ex); }
+            if ((file.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+            var name = file.Name;
+            if (name.Length == 28 && name.EndsWith(".log", StringComparison.OrdinalIgnoreCase) && Day(name.Substring(14, 10), out var logDay))
+                candidates.Add((file, logDay));
+            else if (name.StartsWith(FailureScreenshotStore.FilePrefix, StringComparison.Ordinal) &&
+                name.Length > FailureScreenshotStore.FilePrefix.Length + 10 && name[FailureScreenshotStore.FilePrefix.Length + 10] == '-' &&
+                (name.EndsWith(".png") || name.EndsWith(".json") || name.EndsWith(".png.tmp") || name.EndsWith(".json.tmp")) &&
+                Day(name.Substring(FailureScreenshotStore.FilePrefix.Length, 10), out var imageDay))
+                candidates.Add((file, imageDay));
         }
-        foreach (var path in Directory.EnumerateFiles(DirectoryPath, FailureScreenshotStore.FilePrefix + "*", SearchOption.TopDirectoryOnly))
+        var markers = new DirectoryInfo(Path.Combine(root.FullName, "特殊标记"));
+        if (markers.Exists && (markers.Attributes & FileAttributes.ReparsePoint) == 0)
+            foreach (var folder in markers.EnumerateDirectories())
+            {
+                if ((folder.Attributes & FileAttributes.ReparsePoint) != 0 || !Day(folder.Name, out var day)) continue;
+                foreach (var file in folder.EnumerateFiles())
+                {
+                    if ((file.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                        !(file.Name.StartsWith("特殊奇波", StringComparison.Ordinal) || file.Name.StartsWith("神秘的蛋", StringComparison.Ordinal))) continue;
+                    if (MarkerPhoto.Match(file.Name).Success) candidates.Add((file, day));
+                    else if (day < oldestKept && (file.Name is "特殊奇波.seq" or "神秘的蛋.seq" or "特殊奇波.seq.tmp" or "神秘的蛋.seq.tmp"
+                        || file.Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && MarkerPhoto.IsMatch(file.Name[..^4]))) file.Delete();
+                }
+            }
+        // Evict both views of a numbered marker together when the shared log budget is exhausted.
+        string GroupPath(FileInfo file)
         {
-            var name = Path.GetFileName(path);
-            var dateStart = FailureScreenshotStore.FilePrefix.Length;
-            if (!(name.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-                || name.EndsWith(".png.tmp", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".json.tmp", StringComparison.OrdinalIgnoreCase))
-                || name.Length < dateStart + 11 || name[dateStart + 10] != '-'
-                || !DateOnly.TryParseExact(name.Substring(dateStart, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
-                || date >= oldestKept || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) continue;
-            try { File.Delete(path); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new IOException($"无法清理 {name}", ex); }
+            var match = MarkerPhoto.Match(file.Name);
+            return match.Success && match.Groups["ordinal"].Length > 0
+                ? Path.Combine(file.DirectoryName!, match.Groups["kind"].Value + match.Groups["ordinal"].Value)
+                : file.FullName;
         }
+        var total = candidates.Sum(entry => entry.File.Length);
+        var groups = candidates.OrderBy(entry => entry.Day).ThenBy(entry => entry.File.LastWriteTimeUtc)
+            .GroupBy(entry => GroupPath(entry.File), StringComparer.OrdinalIgnoreCase);
+        foreach (var group in groups)
+        {
+            if (group.First().Day >= oldestKept && total <= CapacityBytes) break;
+            foreach (var entry in group)
+            {
+                try
+                {
+                    var length = entry.File.Length;
+                    entry.File.Delete();
+                    total -= length;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                { StorageError = $"无法清理 {entry.File.Name}：{ex.Message}"; }
+            }
+        }
+        if (markers.Exists && (markers.Attributes & FileAttributes.ReparsePoint) == 0)
+            foreach (var folder in markers.EnumerateDirectories())
+                if ((folder.Attributes & FileAttributes.ReparsePoint) == 0 && Day(folder.Name, out var day) && day < oldestKept
+                    && !folder.EnumerateFileSystemInfos().Any()) folder.Delete();
+        _lastCleanup = today;
+        _bytesSinceCleanup = 0;
+        _nextCleanupBytes = Math.Clamp(CapacityBytes - total + 1, 1, 64 * 1024);
     }
 }

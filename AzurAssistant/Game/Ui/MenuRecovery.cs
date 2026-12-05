@@ -24,11 +24,18 @@ internal sealed class MainMenuEvidence
 /// <summary>Verifies a daily-task boundary, using at most three observed Escape presses to dismiss other pages.</summary>
 public sealed class MenuRecovery(IDailyUiRecognizer recognizer, DailyUiTiming? timing = null)
 {
-    public async Task<TaskResult> EnsureAsync(TaskContext context, CancellationToken token)
+    public Task<TaskResult> EnsureAsync(TaskContext context, CancellationToken token)
+        => EnsureAsync(context, token, acceptHomeCenter: false);
+
+    public async Task<TaskResult> EnsureAsync(TaskContext context, CancellationToken token, bool acceptHomeCenter)
     {
         var pace = timing ?? DailyUiTiming.Default with { StepTimeout = TimeSpan.FromSeconds(5) };
-        var endpoint = new EndpointRecognizer(recognizer);
+        var endpoint = new EndpointRecognizer(recognizer, acceptHomeCenter);
         var presses = 0;
+        var confirm = acceptHomeCenter ? "确认大世界、主菜单或家园中枢" : "确认大世界或主菜单";
+        DailyPage[] pages = acceptHomeCenter
+            ? [DailyPage.World, DailyPage.Menu, DailyPage.HomeCenter, DailyPage.Unknown]
+            : [DailyPage.World, DailyPage.Menu, DailyPage.Unknown];
         context.Input.ReleaseAll();
         try
         {
@@ -37,18 +44,21 @@ public sealed class MenuRecovery(IDailyUiRecognizer recognizer, DailyUiTiming? t
                 token.ThrowIfCancellationRequested();
                 // Each attempt starts after the previous input and settling delay; no old observation is reused.
                 var navigator = new UiNavigator(context, endpoint, pace);
-                var current = await navigator.WaitAsync("确认大世界或主菜单", token, null,
-                    DailyPage.World, DailyPage.Menu, DailyPage.Unknown);
+                var current = await navigator.WaitAsync(confirm, token, null, pages);
                 token.ThrowIfCancellationRequested();
-                if (current.Ui.Page is DailyPage.World or DailyPage.Menu)
+                if (IsRecovered(current.Ui.Page, acceptHomeCenter))
                 {
-                    var page = current.Ui.Page == DailyPage.World ? "大世界" : "主菜单";
+                    var page = current.Ui.Page == DailyPage.World ? "大世界"
+                        : current.Ui.Page == DailyPage.Menu ? "主菜单" : "家园中枢";
                     var message = presses == 0 ? $"已确认{page}" : $"已恢复到{page}（{presses}/3）";
                     if (presses > 0) context.Log(message);
                     return new(true, message);
                 }
                 if (presses == 3)
-                    return new(false, $"恢复失败：已尝试 Esc 3/3，仍未识别到大世界或主菜单；{current.Ui.Diagnostic}");
+                {
+                    var expected = acceptHomeCenter ? "大世界、主菜单或家园中枢" : "大世界或主菜单";
+                    return new(false, $"恢复失败：已尝试 Esc 3/3，仍未识别到{expected}；{current.Ui.Diagnostic}");
+                }
                 if (presses == 0) context.Log("识别到未知画面，尝试恢复到主菜单");
                 context.Log($"尝试恢复页面（{presses + 1}/3）");
                 try { await context.Input.PressKeyAsync(current.Frame, GameKey.Escape, token); presses++; }
@@ -61,7 +71,10 @@ public sealed class MenuRecovery(IDailyUiRecognizer recognizer, DailyUiTiming? t
         finally { context.Input.ReleaseAll(); }
     }
 
-    private sealed class EndpointRecognizer(IDailyUiRecognizer inner) : IDailyUiRecognizer
+    private static bool IsRecovered(DailyPage page, bool acceptHomeCenter) =>
+        page is DailyPage.World or DailyPage.Menu || acceptHomeCenter && page == DailyPage.HomeCenter;
+
+    private sealed class EndpointRecognizer(IDailyUiRecognizer inner, bool acceptHomeCenter) : IDailyUiRecognizer
     {
         private FrameSnapshot? _initial;
         private long _lastId;
@@ -80,7 +93,7 @@ public sealed class MenuRecovery(IDailyUiRecognizer recognizer, DailyUiTiming? t
             token.ThrowIfCancellationRequested();
             // Only endpoints authorize handoff. Other recognized popups are unknown to this boundary,
             // regardless of their changing reward details; no popup-specific coordinates are used.
-            return observed.Page is DailyPage.World or DailyPage.Menu ? observed
+            return IsRecovered(observed.Page, acceptHomeCenter) ? observed
                 : new(DailyPage.Unknown, new Dictionary<string, ClientPoint>())
                     { Diagnostic = $"当前页面 {observed.Page}；{observed.Diagnostic}" };
         }
