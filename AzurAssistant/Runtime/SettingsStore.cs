@@ -27,7 +27,8 @@ public sealed class SettingsStore
                 ?? throw new InvalidDataException("配置内容为空。");
             Validate(value);
             _current = Normalize(value);
-            if (!_current.PickupAllowlist.Equals(value.PickupAllowlist)) Save(_current);
+            if (!_current.PickupAllowlist.Equals(value.PickupAllowlist) || _current.RealtimeMode != value.RealtimeMode
+                || value.RealtimeFastMode) Save(_current);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException)
         { Error = $"设置读取失败，已使用默认值且未自动运行：{ex.Message}"; }
@@ -73,6 +74,7 @@ public sealed class SettingsStore
         if (value.GameExecutablePath.Length > 32767) throw new ArgumentException("游戏路径过长。");
         if (value.GameStatusLogScalePercent is < 50 or > 200) throw new InvalidDataException("悬浮状态栏缩放应为 50% 至 200%。");
         if (value.ExitGameDelaySeconds is < 0 or > 3600) throw new InvalidDataException("关闭游戏前的等待时间应为 0 至 3600 秒。");
+        if (!Enum.IsDefined(value.RealtimeMode)) throw new InvalidDataException("实时辅助运行模式无效。");
         if (!HotkeyBinding.TryParsePair(value.PauseHotkey, value.StopHotkey, out _, out _, out var error))
             throw new InvalidDataException(error);
     }
@@ -80,7 +82,9 @@ public sealed class SettingsStore
     private AssistantSettings Normalize(AssistantSettings value)
     {
         HotkeyBinding.TryParsePair(value.PauseHotkey, value.StopHotkey, out var pause, out var stop, out _);
-        return value with { PauseHotkey = pause.Text, StopHotkey = stop.Text,
+        // Old settings only had a boolean high-performance switch; the default mode stays untouched.
+        var mode = value.RealtimeFastMode && value.RealtimeMode == RealtimeMode.Normal ? RealtimeMode.Fast : value.RealtimeMode;
+        return value with { PauseHotkey = pause.Text, StopHotkey = stop.Text, RealtimeMode = mode, RealtimeFastMode = false,
             PickupAllowlist = _normalizePickup?.Invoke(value.PickupAllowlist) ?? value.PickupAllowlist };
     }
 }

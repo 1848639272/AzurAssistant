@@ -11,6 +11,7 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
 {
     private readonly object _gate = new();
     private readonly SemaphoreSlim _captureRequested = new(0, 1);
+    private int _readPollMilliseconds = 30;
     private CancellationTokenSource? _cancellation;
     private Task _run = Task.CompletedTask;
     private PreviewSnapshot _current = new(PreviewState.Idle, "画面预览已停止");
@@ -32,6 +33,8 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
             if (!_run.IsCompleted) return false;
             _cancellation?.Dispose();
             _cancellation = new CancellationTokenSource();
+            // A short capture interval only pays off when waiting tasks notice new frames just as quickly.
+            Volatile.Write(ref _readPollMilliseconds, interval <= TimeSpan.FromMilliseconds(25) ? 3 : 30);
             _current = new(PreviewState.Connecting, "正在连接游戏窗口…");
             _diagnosticFrame = null;
             log?.Invoke(_current.Message);
@@ -165,7 +168,7 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
                 requestedAtId = snapshot.Frame?.Id ?? -1;
                 lock (_gate) if (_captureRequested.CurrentCount == 0) _captureRequested.Release();
             }
-            await Task.Delay(expedite ? 3 : 30, token).ConfigureAwait(false);
+            await Task.Delay(expedite ? 3 : Volatile.Read(ref _readPollMilliseconds), token).ConfigureAwait(false);
         }
     }
 }

@@ -6,7 +6,9 @@ using AzurAssistant.Features.Commissions;
 using AzurAssistant.Features.ActivityClaims;
 using AzurAssistant.Features.BattlePass;
 using AzurAssistant.Features.HomeCenter;
+using AzurAssistant.Features.LinkGame;
 using AzurAssistant.Features.Realtime;
+using AzurAssistant.Features.Rhythm;
 using AzurAssistant.Features.StartJourney;
 using AzurAssistant.Features.ExitGame;
 using AzurAssistant.Game.Ui;
@@ -32,7 +34,12 @@ public sealed class FeatureCatalog : IDisposable
     private readonly Lazy<StartJourneyRecognizer> _journey;
     private readonly Lazy<InteractionAssets> _realtimeAssets = new(() =>
         InteractionAssets.Load(Path.Combine(AppContext.BaseDirectory, "assets", "realtime")));
+    private readonly Lazy<TemplateCatalog> _rhythmTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "rhythm")));
+    private readonly Lazy<TemplateCatalog> _linkGameTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "linkgame")));
     private readonly Func<PickupPreferences>? _pickupPreferences;
+    private readonly string? _debugDirectory;
     private readonly Lazy<DiningSatietyReader> _dining;
     private readonly Lazy<HatcheryRecognizer> _hatchery;
     private readonly Lazy<ActivityRecognizer> _activity;
@@ -48,7 +55,7 @@ public sealed class FeatureCatalog : IDisposable
     public FeatureCatalog(CommissionSettingsStore? commissionSettings = null, WeeklyProgressStore? weekly = null,
         Func<TimeSpan, CancellationToken, Task>? closeGame = null,
         Func<AssistantSettings, Func<FrameSnapshot, TaskContext, CancellationToken, Task<FrameSnapshot>>>? reconnect = null, string? routesDirectory = null,
-        Func<PickupPreferences>? pickupPreferences = null)
+        Func<PickupPreferences>? pickupPreferences = null, string? debugDirectory = null)
     {
         _commissionSettings = commissionSettings ?? new(Path.Combine(AppContext.BaseDirectory, "commissions.json"));
         _weekly = weekly ?? new(Path.Combine(AppContext.BaseDirectory, "weekly-progress.json"));
@@ -61,6 +68,7 @@ public sealed class FeatureCatalog : IDisposable
         _journey = new(() => JourneyAssets.CreateRecognizer(_ocr, _daily.Value));
         _shop = new(() => new ShopRecognizer(_daily.Value, new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "shop"))));
         _pickupPreferences = pickupPreferences;
+        _debugDirectory = debugDirectory;
         _navigation = new(() => new NavigationRecognizer(_daily.Value, _ocr));
         _dining = new(() => new DiningSatietyReader(_ocr));
         _hatchery = new(() => new HatcheryRecognizer(_daily.Value, new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "hatchery")), _ocr));
@@ -77,12 +85,12 @@ public sealed class FeatureCatalog : IDisposable
     {
         if (settings is null) return new ExtraRewardTask(task, _dailyTemplates.Value);
         var response = ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode);
-        var realtime = RealtimeTiming.ForMode(settings.RealtimeFastMode);
+        var realtime = RealtimeTiming.ForMode(settings.RealtimeMode);
         return daily
             ? new ExtraRewardTask(task, _dailyTemplates.Value, response.Scale(DailyUiTiming.Default.PollInterval),
                 response.Scale(DailyUiTiming.Default.StableDuration), response.Scale(DailyUiTiming.Default.ActionSettle))
             : new ExtraRewardTask(task, _dailyTemplates.Value, response.Scale(realtime.PollInterval),
-                afterClick: response.Scale(realtime.DialogueCooldown), singleObservation: settings.RealtimeFastMode);
+                afterClick: response.Scale(realtime.DialogueCooldown), singleObservation: settings.RealtimeMode != RealtimeMode.Normal);
     }
 
     public IGameTask CreateDaily(AssistantSettings settings)
@@ -164,17 +172,37 @@ public sealed class FeatureCatalog : IDisposable
     public IGameTask CreateRealtime(AssistantSettings settings)
     {
         var response = ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode);
-        var defaults = RealtimeTiming.ForMode(settings.RealtimeFastMode);
+        var defaults = RealtimeTiming.ForMode(settings.RealtimeMode);
         var timing = new RealtimeTiming(response.Scale(defaults.PollInterval), response.Scale(defaults.DialogueCooldown),
             response.Scale(defaults.PickupCooldown), response.Scale(defaults.ResultTimeout))
         {
             ConfirmationSettle = response.Scale(defaults.ConfirmationSettle),
             TeleportRetryInterval = response.Scale(defaults.TeleportRetryInterval),
-            RequiredObservations = defaults.RequiredObservations
+            RequiredObservations = defaults.RequiredObservations,
+            ModeName = defaults.ModeName
         };
         var recognizer = new RealtimeRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist));
+        var miniGames = new List<IRealtimeMiniGame>();
+        if (settings.AutoMiniGames && settings.AutoRhythm)
+        {
+            var session = new RhythmSession(RhythmTiming.Default);
+            var debug = settings.DebugMode && _debugDirectory is not null
+                ? new RhythmDebugCapture(_debugDirectory) : null;
+            miniGames.Add(new RhythmCoordinator(new RhythmRecognizer(),
+                new RhythmPageGate(_rhythmTemplates.Value), session, debug));
+        }
+        if (settings.AutoMiniGames && settings.AutoLinkGame)
+        {
+            var linkDebug = settings.DebugMode && _debugDirectory is not null
+                ? new LinkGameDebugCapture(_debugDirectory) : null;
+            miniGames.Add(new LinkGameCoordinator(
+                new LinkGamePageGate(_linkGameTemplates.Value),
+                new LinkGameBoardRecognizer(),
+                debug: linkDebug));
+        }
         return new RealtimeTask(recognizer, settings.AutoSkipDialogue, settings.AutoPickup, timing,
-            autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport);
+            autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport,
+            miniGames: miniGames);
     }
 
     private static bool WindowClosed(FrameSnapshot frame) => !GameWindow.Exists(frame.WindowHandle, frame.ProcessId);

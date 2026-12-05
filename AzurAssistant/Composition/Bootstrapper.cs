@@ -48,7 +48,8 @@ public static class Bootstrapper
             var timing = ResponseTiming.FromLowPerformanceMode(options.LowPerformanceMode);
             await launcher.RunAsync(path, context.Log, context.Execution, context.Input, StartJourneyTask.RestartTimeout,
                 timing.Scale(TimeSpan.FromMilliseconds(250)), token);
-        }).ReconnectAsync, routesDirectory, pickupPreferences: () => settings.Current.PickupAllowlist);
+        }).ReconnectAsync, routesDirectory, pickupPreferences: () => settings.Current.PickupAllowlist,
+            debugDirectory: Path.Combine(log.DirectoryPath, "debug"));
         var runner = new TaskRunner(preview, input, log, frameInterruption: new FrameInterruptionPolicy(
             features.IsSpecialDungeonNoticeVisible, TimeSpan.FromSeconds(10), "特殊副本提醒挡住当前目标，10 秒后复查")
             { Locate = features.LocateSpecialDungeonNotice });

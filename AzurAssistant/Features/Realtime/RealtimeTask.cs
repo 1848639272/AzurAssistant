@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Interaction;
+using AzurAssistant.Features.Rhythm;
+using AzurAssistant.Runtime;
 
 namespace AzurAssistant.Features.Realtime;
 
@@ -8,6 +10,7 @@ public sealed record RealtimeTiming(TimeSpan PollInterval, TimeSpan DialogueCool
     TimeSpan PickupCooldown, TimeSpan ResultTimeout)
 {
     public int RequiredObservations { get; init; } = 2;
+    public string ModeName { get; init; } = "普通模式";
     public static TimeSpan DoubleClickGap { get; } = TimeSpan.FromMilliseconds(30);
     public TimeSpan ConfirmationSettle { get; init; } = TimeSpan.FromMilliseconds(500);
     public TimeSpan TeleportRetryInterval { get; init; } = TimeSpan.FromMilliseconds(100);
@@ -15,19 +18,40 @@ public sealed record RealtimeTiming(TimeSpan PollInterval, TimeSpan DialogueCool
     public static RealtimeTiming Default { get; } = new(TimeSpan.FromMilliseconds(100),
         TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(8));
     private static RealtimeTiming Fast { get; } = new(TimeSpan.FromMilliseconds(50),
-        TimeSpan.FromMilliseconds(150), TimeSpan.FromMilliseconds(100), Default.ResultTimeout) { RequiredObservations = 1 };
-    public static RealtimeTiming ForMode(bool fast) => fast ? Fast : Default;
+        TimeSpan.FromMilliseconds(150), TimeSpan.FromMilliseconds(100), Default.ResultTimeout)
+        { RequiredObservations = 1, ModeName = "高性能模式" };
+    // Rhythm notes cross the judgement line within a few frames, so this mode observes every captured frame.
+    private static RealtimeTiming Rhythm { get; } = new(TimeSpan.FromMilliseconds(5),
+        TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(80), Default.ResultTimeout)
+        { RequiredObservations = 1, ConfirmationSettle = TimeSpan.FromMilliseconds(300),
+          TeleportRetryInterval = TimeSpan.FromMilliseconds(50), ModeName = "音游模式" };
+    public static RealtimeTiming ForMode(RealtimeMode mode) => mode switch
+    {
+        RealtimeMode.Rhythm => Rhythm,
+        RealtimeMode.Fast => Fast,
+        _ => Default
+    };
 }
 
 public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialogue, bool autoPickup,
-    RealtimeTiming? timing = null, bool autoMining = false, bool autoLogging = false, bool autoTeleport = false) : IGameTask
+    RealtimeTiming? timing = null, bool autoMining = false, bool autoLogging = false, bool autoTeleport = false,
+    RhythmCoordinator? rhythm = null, IReadOnlyList<IRealtimeMiniGame>? miniGames = null) : IGameTask
 {
     public string Id => "realtime-assist";
     public string Name => "实时辅助";
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        if (!skipDialogue && !autoPickup && !autoMining && !autoLogging && !autoTeleport) return new(false, "请至少选择一项实时辅助功能");
+        var registeredMiniGames = new List<IRealtimeMiniGame>();
+        if (rhythm is not null) registeredMiniGames.Add(rhythm);
+        if (miniGames is not null)
+        {
+            foreach (var game in miniGames)
+                if (!registeredMiniGames.Contains(game)) registeredMiniGames.Add(game);
+        }
+        using var miniGameHub = new RealtimeMiniGameHub(registeredMiniGames);
+        if (!skipDialogue && !autoPickup && !autoMining && !autoLogging && !autoTeleport && !miniGameHub.HasGames)
+            return new(false, "请至少选择一项实时辅助功能");
         var delays = timing ?? RealtimeTiming.Default;
         if (delays.PollInterval <= TimeSpan.Zero || delays.DialogueCooldown <= TimeSpan.Zero
             || delays.PickupCooldown <= TimeSpan.Zero || delays.ResultTimeout <= TimeSpan.Zero
@@ -54,7 +78,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
         string? inputWaitReason = null;
         FrameSnapshot? previousFrame = null;
         var generation = context.Execution.Generation;
-        context.Log($"实时辅助已启动（{(delays.RequiredObservations == 1 ? "高性能模式" : "普通模式")}）");
+        context.Log($"实时辅助已启动（{delays.ModeName}{(miniGameHub.HasGames ? $"，{miniGameHub.DescribeEnabled()}" : "")}）");
         while (true)
         {
             token.ThrowIfCancellationRequested();
@@ -64,7 +88,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             if (frame is null) { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
             await context.Execution.WaitAsync(token);
             if (generation != context.Execution.Generation)
-            { generation = context.Execution.Generation; ResetObservation(); }
+            { generation = context.Execution.Generation; ResetObservation(); miniGameHub.Invalidate(); }
             if (frame.SystemTimestamp <= after || (previousFrame is not null && frame.Id <= previousFrame.Id) || !Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
             { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
             after = frame.SystemTimestamp;
@@ -76,6 +100,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                     || previousFrame.ClientTop != frame.ClientTop || previousFrame.Width != frame.Width || previousFrame.Height != frame.Height)
                 {
                     ResetObservation();
+                    miniGameHub.Invalidate();
                     if (!viewportNotice) context.Log("游戏窗口位置或尺寸变化，等待新画面稳定后继续");
                     viewportNotice = true;
                     previousFrame = frame;
@@ -84,9 +109,28 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 }
             }
             previousFrame = frame;
+            if (miniGameHub.HasGames && await miniGameHub.HandlePriorityAsync(frame, context, token))
+            {
+                after = frame.SystemTimestamp;
+                await context.Execution.DelayAsync(delays.PollInterval, token);
+                continue;
+            }
             var observation = await recognizer.ObserveAsync(frame, token, autoTeleport,
                 readDialogueText: skipDialogue && delays.RequiredObservations > 1, readPickup: autoPickup || autoMining || autoLogging);
             await context.Execution.WaitAsync(token);
+            if (miniGameHub.HasGames)
+            {
+                if (observation.Page != RealtimePage.Unknown)
+                {
+                    miniGameHub.NotifyExternalPage();
+                }
+                else if (await miniGameHub.HandleIdleLowPriorityAsync(frame, context, token))
+                {
+                    after = frame.SystemTimestamp;
+                    await context.Execution.DelayAsync(delays.PollInterval, token);
+                    continue;
+                }
+            }
             if (!Fresh(frame) && context.Execution.IsObservationCurrent(frame) && SelectedPickup(observation) is { } candidate)
             {
                 var fresh = await context.Frames.ReadForInputCheckAsync(Now, token);
