@@ -63,6 +63,14 @@ public interface IContinuousKeyHold : IDisposable
     Task JumpAsync(FrameSnapshot observation, CancellationToken token) => throw new NotSupportedException("当前输入不支持向前跳跃。");
 }
 
+/// <summary>One simultaneous A/D hold for a rhythm note; release is explicit and disposal is always safe.
+/// Several holds may overlap: keys already down are shared and only released by the last owner.</summary>
+public interface IRhythmHold : IDisposable
+{
+    Task RefreshAsync(FrameSnapshot observation, CancellationToken token);
+    Task ReleaseAsync(FrameSnapshot observation, CancellationToken token);
+}
+
 /// <summary>Foreground ownership and client geometry of the explicitly selected input window.</summary>
 public interface IGameWindowFocus
 {
@@ -90,6 +98,9 @@ public interface IGameInput
         => throw new NotSupportedException("当前输入后端不支持原位点击。");
     Task PressKeyAsync(FrameSnapshot observation, GameKey key, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持键盘。");
+    /// <summary>Presses a set of keys together for a short tap, releasing only the keys pressed by this call.</summary>
+    Task PressKeysAsync(FrameSnapshot observation, IReadOnlyList<GameKey> keys, CancellationToken token)
+        => throw new NotSupportedException("当前输入后端不支持组合按键。");
     /// <summary>Holds one movement key for at most 400ms, revalidating foreground/geometry and releasing on every exit.</summary>
     Task HoldKeyAsync(FrameSnapshot observation, GameKey key, TimeSpan duration, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持短步移动。");
@@ -100,5 +111,7 @@ public interface IGameInput
         => throw new NotSupportedException("当前输入后端不支持相对转向。");
     Task<IContinuousKeyHold> BeginKeyHoldAsync(FrameSnapshot observation, GameKey key, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持可续期长按。");
+    Task<IRhythmHold> BeginRhythmHoldAsync(FrameSnapshot observation, IReadOnlyList<GameKey> keys, CancellationToken token)
+        => throw new NotSupportedException("当前输入后端不支持音游长按。");
     void ReleaseAll();
 }

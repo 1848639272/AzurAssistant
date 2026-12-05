@@ -401,7 +401,7 @@
          <TextBlock Text="运行模式" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
          <ComboBox Grid.Column="1" x:Name="RealtimeModeSelector" SelectedIndex="{Binding RealtimeModeIndex, Mode=TwoWay}" MinWidth="104"
           VerticalAlignment="Center" Margin="12,0,0,0" AutomationProperties.Name="实时辅助运行模式">
-          <ComboBoxItem Content="普通模式" /><ComboBoxItem Content="高性能模式" />
+          <ComboBoxItem Content="普通模式" /><ComboBoxItem Content="高性能模式" /><ComboBoxItem Content="音游模式" />
          </ComboBox>
          <TextBlock Grid.Column="2" x:Name="RealtimeFastModeHint" Text="占用更多性能开销，大幅提升判断速度"
           FontSize="11" Foreground="{DynamicResource Muted}" Margin="12,0" VerticalAlignment="Center" HorizontalAlignment="Left">
@@ -410,6 +410,19 @@
             <Setter Property="Visibility" Value="Collapsed" />
             <Style.Triggers>
              <DataTrigger Binding="{Binding SelectedIndex, ElementName=RealtimeModeSelector}" Value="1">
+              <Setter Property="Visibility" Value="Visible" />
+             </DataTrigger>
+            </Style.Triggers>
+           </Style>
+          </TextBlock.Style>
+         </TextBlock>
+         <TextBlock Grid.Column="2" x:Name="RealtimeRhythmModeHint" Text="逐帧识别，适合音游，性能开销最大。非必要不要开启"
+          FontSize="11" Foreground="{DynamicResource Muted}" Margin="12,0" VerticalAlignment="Center" HorizontalAlignment="Left">
+          <TextBlock.Style>
+           <Style TargetType="TextBlock">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+             <DataTrigger Binding="{Binding SelectedIndex, ElementName=RealtimeModeSelector}" Value="2">
               <Setter Property="Visibility" Value="Visible" />
              </DataTrigger>
             </Style.Triggers>
@@ -433,6 +446,22 @@
           <StackPanel Margin="32,10,0,0" Visibility="{Binding IsChecked, ElementName=PickupToolsToggle, Converter={StaticResource BoolVisibility}}">
            <CheckBox x:Name="AutoMiningOption" Style="{StaticResource FeatureOption}" ToolTip="采集当前选中的矿物" Content="自动挖矿" IsChecked="{Binding AutoMining}" />
            <CheckBox x:Name="AutoLoggingOption" Style="{StaticResource FeatureOption}" ToolTip="采集当前选中的树木" Content="自动砍树" IsChecked="{Binding AutoLogging}" Margin="0,8,0,0" />
+          </StackPanel>
+         </StackPanel>
+        </Border>
+        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel>
+          <Grid>
+           <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+           <CheckBox x:Name="AutoMiniGamesOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoMiniGames}" AutomationProperties.Name="自动小游戏">
+            <StackPanel><TextBlock Text="自动小游戏" FontWeight="SemiBold" /><TextBlock Text="自动处理游戏内的小游戏" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel>
+           </CheckBox>
+           <ToggleButton x:Name="MiniGamesToggle" Grid.Column="1" Style="{StaticResource TaskSettingsToggleStyle}" ToolTip="展开或收起小游戏选项" AutomationProperties.Name="展开或收起小游戏选项" />
+          </Grid>
+          <StackPanel Margin="32,10,0,0" Visibility="{Binding IsChecked, ElementName=MiniGamesToggle, Converter={StaticResource BoolVisibility}}">
+           <CheckBox x:Name="AutoRhythmOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoRhythm}" AutomationProperties.Name="音游">
+            <StackPanel><TextBlock Text="音游" FontWeight="SemiBold" /><TextBlock Text="不保证100%识别，开启高性能、音游模式模式可略微提升识别率" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel>
+           </CheckBox>
           </StackPanel>
          </StackPanel>
         </Border>
@@ -492,6 +521,11 @@
          <TextBox x:Name="StopHotkeyBox" Grid.Row="1" Grid.Column="1" Tag="stop" Text="{Binding StopHotkeyText, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False" Style="{StaticResource CompactTextBox}" Width="160" AutomationProperties.Name="停止所有任务快捷键" ToolTip="可单独使用 F 键，或同时按住 Ctrl / Alt；可附加 Shift" PreviewKeyDown="OnHotkeyKeyDown" GotKeyboardFocus="OnHotkeyFocusChanged" LostKeyboardFocus="OnHotkeyFocusChanged" />
         </Grid>
         <TextBlock x:Name="HotkeyValidationMessage" Text="{Binding HotkeyError}" Visibility="{Binding HasHotkeyError, Converter={StaticResource BoolVisibility}}" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,9,0,0" />
+        <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,22,0,18" />
+        <TextBlock Text="调试" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+        <CheckBox x:Name="DebugModeOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding DebugMode}" Margin="0,0,0,18">
+         <StackPanel><TextBlock Text="调试模式" FontWeight="SemiBold" /><TextBlock Text="默认关闭；开启后保存诊断截图到日志目录，供排查问题使用" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" /></StackPanel>
+        </CheckBox>
         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,22,0,18" />
         <TextBlock Text="程序更新" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,12" />
         <CheckBox x:Name="AutoUpdateOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoUpdate}" Margin="0,0,0,14">

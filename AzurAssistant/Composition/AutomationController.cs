@@ -160,7 +160,7 @@ public sealed class AutomationController(
         { log.Write("请先在实时辅助页面选择功能。"); return false; }
         var response = ResponseTiming.FromLowPerformanceMode(snapshot.LowPerformanceMode);
         if (!Start(() => createRealtime(snapshot), new TaskRunOptions(null, ResponseTiming: response,
-            CaptureInterval: snapshot.HasRealtimeActions ? response.Scale(RealtimeTiming.ForMode(snapshot.RealtimeFastMode).PollInterval) : null))) return false;
+            CaptureInterval: snapshot.HasRealtimeActions ? response.Scale(RealtimeTiming.ForMode(snapshot.RealtimeMode).PollInterval) : null))) return false;
         _realtimeRun = runner.Completion;
         _realtimeSelection = snapshot;
         return true;

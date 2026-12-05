@@ -32,6 +32,9 @@ public sealed class DailyRouteListConverter : JsonConverter<DailyRouteList>
         JsonSerializer.Serialize(writer, value.ToArray(), options);
 }
 
+/// <summary>Realtime assistance observation speed. Rhythm games need a mode faster than the normal high-performance one.</summary>
+public enum RealtimeMode { Normal, Fast, Rhythm }
+
 public sealed record AssistantSettings
 {
     public int SchemaVersion { get; init; } = 1;
@@ -43,6 +46,7 @@ public sealed record AssistantSettings
     public bool AutoRunDaily { get; init; }
     public bool RandomInteractionDelay { get; init; }
     public bool LowPerformanceMode { get; init; }
+    public bool DebugMode { get; init; }
     public bool ShowPreview { get; init; } = true;
     public bool ShowGameStatusBorder { get; init; } = true;
     public bool ShowGameStatusLog { get; init; }
@@ -76,12 +80,21 @@ public sealed record AssistantSettings
     public PickupPreferences PickupAllowlist { get; init; } = PickupPreferences.AllEnabled;
     public bool AutoMining { get; init; }
     public bool AutoLogging { get; init; }
+    [JsonConverter(typeof(JsonStringEnumConverter<RealtimeMode>))]
+    public RealtimeMode RealtimeMode { get; init; }
+    /// <summary>Legacy switch kept for reading settings written before rhythm mode existed.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool RealtimeFastMode { get; init; }
     public bool AutoTeleport { get; init; }
+    public bool AutoMiniGames { get; init; }
+    public bool AutoRhythm { get; init; }
     public bool HideUid { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasRealtimeSelection => HasRealtimeActions || HideUid;
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool HasRealtimeActions => AutoSkipDialogue || AutoPickup || AutoMining || AutoLogging || AutoTeleport;
+    public bool HasRealtimeActions => AutoSkipDialogue || AutoPickup || AutoMining || AutoLogging || AutoTeleport
+        || HasMiniGameSelection;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasMiniGameSelection => AutoMiniGames && AutoRhythm;
 }
