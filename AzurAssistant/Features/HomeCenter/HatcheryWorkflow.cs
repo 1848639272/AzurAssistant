@@ -137,19 +137,31 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                 pages: [DailyPage.Hatchery]);
             Collected++;
         }
+        var nextEggIndex = 0;
         while (CanIncubate)
         {
             var idle = Count(pile, "slot-idle-");
             if (idle == 0) break;
-            var egg = First(pile, "egg-");
-            if (egg is null)
+            var candidate = FirstEgg(pile, nextEggIndex);
+            if (candidate is null)
             {
-                if (pile.Ui.Has("egg-list-end")) break;
+                if (pile.Ui.Has("egg-list-end") || nextEggIndex > 0) break;
                 throw new UiStepException("有空闲孵化位，未能确认靠前的可用蛋或蛋列表末尾");
             }
+            var (eggIndex, egg) = candidate.Value;
             var start = "start-" + egg;
             if (!pile.Ui.Has(start))
-                pile = await navigator.TransitionAsync(pile, egg, "选择靠前的可用奇波蛋", token, start, pages: [DailyPage.Hatchery]);
+            {
+                pile = await navigator.TransitionAsync(pile, egg, "选择靠前的可用奇波蛋", token,
+                    allowRetry: false,
+                    accept: (current, _) => Task.FromResult(current.Ui.Has(start) || current.Ui.Has("cancel-egg")),
+                    pages: [DailyPage.Hatchery]);
+                if (!pile.Ui.Has(start))
+                {
+                    nextEggIndex = eggIndex + 1;
+                    continue;
+                }
+            }
             var occupied = Count(pile, "slot-occupied-");
             bool Confirmed(ObservedUi current) => current.Ui.Page == DailyPage.Hatchery && SlotsKnown(current)
                 && Count(current, "slot-idle-") == idle - 1 && Count(current, "slot-occupied-") == occupied + 1;
@@ -167,12 +179,25 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                     "close", pages: [DailyPage.Hatchery]);
             }
             Started++;
+            nextEggIndex = eggIndex + 1;
         }
         return pile;
     }
 
     private static string? First(ObservedUi pile, string prefix) => pile.Ui.Targets.Keys.FirstOrDefault(k =>
         k.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(k.AsSpan(prefix.Length), out _));
+    private static (int Index, string Key)? FirstEgg(ObservedUi pile, int minIndex)
+    {
+        int? best = null;
+        string? key = null;
+        foreach (var candidate in pile.Ui.Targets.Keys)
+        {
+            if (!candidate.StartsWith("egg-", StringComparison.Ordinal) || !int.TryParse(candidate.AsSpan(4), out var index) || index < minIndex)
+                continue;
+            if (best is null || index < best) { best = index; key = candidate; }
+        }
+        return best is int found ? (found, key!) : null;
+    }
     private static int Count(ObservedUi page, string prefix) => page.Ui.Targets.Keys.Count(k => k.StartsWith(prefix, StringComparison.Ordinal));
     private static bool SlotsKnown(ObservedUi page)
     {

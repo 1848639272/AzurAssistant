@@ -933,6 +933,101 @@
         "Height": 55
       },
       "Version": "2026.11.29"
+    },
+    "building-workshop": {
+      "File": "building-workshop.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "9b246f5c46aaddf5d8790063a92effe2f6b33e0f71ef1dd0b2d047beb6827779",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 607,
+        "Y": 403,
+        "Width": 89,
+        "Height": 73
+      },
+      "Version": "2026.12.03"
+    },
+    "building-tannery": {
+      "File": "building-tannery.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "0e0ba85f6499e7d889decda3a4b0254c6642dca7b191c4b4f7e06367f1ecfcf2",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 1302,
+        "Y": 403,
+        "Width": 89,
+        "Height": 73
+      },
+      "Version": "2026.12.03"
+    },
+    "building-weaving": {
+      "File": "building-weaving.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "9321400975c19e196f2274f8dbd8509839603f99551eca8d96c5614204aa505b",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 260,
+        "Y": 710,
+        "Width": 89,
+        "Height": 73
+      },
+      "Version": "2026.12.03"
+    },
+    "building-smelter": {
+      "File": "building-smelter.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "7f0f44c0323cfcbfc3622f1a393472c51b96dbe63b02bc25c39507581f04cb8d",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 607,
+        "Y": 710,
+        "Width": 89,
+        "Height": 73
+      },
+      "Version": "2026.12.03"
+    },
+    "building-cooking": {
+      "File": "building-cooking.png",
+      "Search": {
+        "X": 166,
+        "Y": 145,
+        "Width": 1360,
+        "Height": 788
+      },
+      "Threshold": 0.85,
+      "Sha256": "d1a34b3b9715e97611955ff8243c125d5ae7495cc4aafeed145bd1e88a5b2ef9",
+      "Source": "蓝色星原：旅谣 · 家园孵化桩",
+      "SourceCrop": {
+        "X": 955,
+        "Y": 710,
+        "Width": 89,
+        "Height": 73
+      },
+      "Version": "2026.12.03"
     }
   }
 }
