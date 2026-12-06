@@ -484,7 +484,7 @@
           </Grid>
           <StackPanel Margin="32,10,0,0" Visibility="{Binding IsChecked, ElementName=MiniGamesToggle, Converter={StaticResource BoolVisibility}}">
            <CheckBox x:Name="AutoRhythmOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoRhythm}" AutomationProperties.Name="音游">
-            <StackPanel><TextBlock Text="音游" FontWeight="SemiBold" /><TextBlock Text="不保证100%识别，关闭低配模式可略微提升识别率" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel>
+            <StackPanel><TextBlock Text="音游" FontWeight="SemiBold" /><TextBlock Text="不保证100%识别" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel>
            </CheckBox>
            <CheckBox x:Name="AutoLinkGameOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoLinkGame}" AutomationProperties.Name="连连看（奇波好伙伴）" Margin="0,8,0,0">
             <StackPanel><TextBlock Text="连连看（奇波好伙伴）" FontWeight="SemiBold" /><TextBlock Text="拟人化自动游玩连连看，检测到手动操作将立即退出本局" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel>
