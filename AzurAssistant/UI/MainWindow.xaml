@@ -492,6 +492,9 @@
            <CheckBox x:Name="AutoLockpickOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoLockpick}" AutomationProperties.Name="宝箱开锁" Margin="0,8,0,0">
             <StackPanel><TextBlock Text="宝箱开锁" FontWeight="SemiBold" /><TextBlock Text="自动识别右侧白条与移动钥匙，在精准时机按下鼠标左键开锁" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel>
            </CheckBox>
+           <CheckBox x:Name="AutoJengaOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoJenga}" AutomationProperties.Name="祖赞卡之梯" Margin="0,8,0,0">
+            <StackPanel><TextBlock Text="祖赞卡之梯" FontWeight="SemiBold" /><TextBlock Text="自动追踪漂浮图腾与摇晃塔顶轨迹，在精准时机按 F 下落堆叠" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel>
+           </CheckBox>
           </StackPanel>
          </StackPanel>
         </Border>

@@ -408,7 +408,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public string RealtimeSelectionText => RealtimeNames(Settings);
     private static string RealtimeNames(AssistantSettings s) => SelectionText([(s.AutoSkipDialogue, "自动跳过对话"), (s.AutoPickup, "自动拾取采集物"),
         (s.AutoCombat, "自动战斗"),  (s.AutoMining, "自动挖矿"), (s.AutoLogging, "自动砍树"), (s.AutoTeleport, "自动点击传送"),
-        (s.AutoMiniGames && s.AutoRhythm, "自动小游戏-音游"), (s.AutoMiniGames && s.AutoLinkGame, "自动小游戏-连连看"), (s.AutoMiniGames && s.AutoLockpick, "自动小游戏-宝箱开锁"),  (s.HideUid, "隐藏 UID")]);
+        (s.AutoMiniGames && s.AutoRhythm, "自动小游戏-音游"), (s.AutoMiniGames && s.AutoLinkGame, "自动小游戏-连连看"), (s.AutoMiniGames && s.AutoLockpick, "自动小游戏-宝箱开锁"), (s.AutoMiniGames && s.AutoJenga, "自动小游戏-祖赞卡之梯"), (s.HideUid, "隐藏 UID")]);
     public bool ShowGameStatusBorder { get => Settings.ShowGameStatusBorder; set => SaveSettings(Settings with { ShowGameStatusBorder = value }); }
     public bool ShowGameStatusLog { get => Settings.ShowGameStatusLog; set => SaveSettings(Settings with { ShowGameStatusLog = value }); }
     public int GameStatusLogScalePercent
@@ -632,7 +632,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool AutoMiniGames
     {
         get => Settings.AutoMiniGames;
-        set => SaveSettings(Settings with { AutoMiniGames = value, AutoRhythm = value && Settings.AutoRhythm, AutoLinkGame = value && Settings.AutoLinkGame, AutoLockpick = value && Settings.AutoLockpick });
+        set => SaveSettings(Settings with { AutoMiniGames = value, AutoRhythm = value && Settings.AutoRhythm, AutoLinkGame = value && Settings.AutoLinkGame, AutoLockpick = value && Settings.AutoLockpick, AutoJenga = value && Settings.AutoJenga });
     }
     public bool AutoRhythm
     {
@@ -648,6 +648,11 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     {
         get => Settings.AutoLockpick;
         set => SaveSettings(value ? Settings with { AutoMiniGames = true, AutoLockpick = true } : Settings with { AutoLockpick = false });
+    }
+    public bool AutoJenga
+    {
+        get => Settings.AutoJenga;
+        set => SaveSettings(value ? Settings with { AutoMiniGames = true, AutoJenga = true } : Settings with { AutoJenga = false });
     }
     public string? SettingsError => automation?.SettingsError;
     public bool HasSettingsError => !string.IsNullOrWhiteSpace(SettingsError);

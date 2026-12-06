@@ -7,6 +7,7 @@ using AzurAssistant.Features.Commissions;
 using AzurAssistant.Features.ActivityClaims;
 using AzurAssistant.Features.BattlePass;
 using AzurAssistant.Features.HomeCenter;
+using AzurAssistant.Features.Jenga;
 using AzurAssistant.Features.LinkGame;
 using AzurAssistant.Features.Lockpick;
 using AzurAssistant.Features.Realtime;
@@ -43,6 +44,8 @@ public sealed class FeatureCatalog : IDisposable
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "linkgame")));
     private readonly Lazy<TemplateCatalog> _lockpickTemplates = new(() =>
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "lockpick")));
+    private readonly Lazy<TemplateCatalog> _jengaTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "jenga")));
     private readonly Func<PickupPreferences>? _pickupPreferences;
     private readonly string? _debugDirectory;
     private readonly Lazy<DiningSatietyReader> _dining;
@@ -219,6 +222,16 @@ public sealed class FeatureCatalog : IDisposable
                 new LockpickPageGate(_lockpickTemplates.Value),
                 new LockpickRecognizer(),
                 debug: lockpickDebug));
+        }
+        if (settings.AutoMiniGames && settings.AutoJenga)
+        {
+            var jengaDebug = settings.DebugMode && _debugDirectory is not null
+                ? new JengaDebugCapture(_debugDirectory) : null;
+            miniGames.Add(new JengaCoordinator(
+                new JengaPageGate(_jengaTemplates.Value),
+                new JengaVisionTracker(),
+                new JengaMotionPredictor(),
+                debug: jengaDebug));
         }
         return new RealtimeTask(recognizer, settings.AutoSkipDialogue, settings.AutoPickup, timing,
             autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport,

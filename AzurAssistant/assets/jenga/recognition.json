@@ -1,0 +1,33 @@
+{
+  "SchemaVersion": 2,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "jenga-title": {
+      "File": "title.png",
+      "Search": {
+        "X": 30,
+        "Y": 12,
+        "Width": 212,
+        "Height": 68
+      },
+      "Sha256": "012C503407861BDC43DF3D3B5D8EB5ABA8D50A36E817FFC47F04B5E5009D4DD9",
+      "Threshold": 0.78,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 祖赞卡之梯标题"
+    },
+    "jenga-counter-divider": {
+      "File": "counter-divider.png",
+      "Search": {
+        "X": 1766,
+        "Y": 90,
+        "Width": 58,
+        "Height": 86
+      },
+      "Sha256": "CC3C6C4D05570DFBD47D7CFA00B7B9F78E48B2B1BE196725EE52F140E261CB4A",
+      "Threshold": 0.85,
+      "Channel": "Gray",
+      "Source": "蓝色星原：旅谣 · 祖赞卡之梯计数牌分隔线"
+    }
+  }
+}
