@@ -9,24 +9,34 @@ using AzurAssistant.Contracts;
 using AzurAssistant.Game.Interaction;
 using System.Net.Http;
 using System.Text.Json;
+using AzurAssistant.CloudGame;
 
 namespace AzurAssistant.Composition;
 
 public static class Bootstrapper
 {
     public static MainWindow CreateWindow(bool runDailyFromCommandLine = false, bool enableStartupActions = true, string? settingsPath = null,
-        bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true)
+        bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true, string? startupTaskGroup = null)
     {
         var log = startupLog ?? new DailyLogStore(Path.Combine(DataRoot(), "logs"));
-        log.Write("蔚蓝助手 v1.0.0 已就绪");
-        var preview = new CapturePreviewService(
-            () => new ReferenceSpaceFrameSource(new WindowsGraphicsFrameSource(GameWindow.FindGame())), log.Write);
-        var launcher = new LauncherPreparation();
-        var nativeInput = new WindowsGameInput(launcher.InputWindow);
-        var input = new InputCoordinator(nativeInput, timing => nativeInput.SetActivationTiming(
-            timing.Scale(TimeSpan.FromSeconds(3)), timing.Scale(TimeSpan.FromMilliseconds(200)), timing.Scale(TimeSpan.FromMilliseconds(40))));
+        log.Write("蔚蓝助手 v1.0.1 已就绪");
         var settings = new SettingsStore(settingsPath ?? Path.Combine(DataRoot(), "settings.json"),
             preferences => PickupAllowlistCatalog.Default.Normalize(preferences));
+        // The game mode is fixed at start-up; the local client path is unchanged.
+        var cloud = settings.Current.IsCloudMode ? new CloudGameHost(DataRoot(), log.Write) : null;
+        if (cloud is not null) log.Write("运行模式：云游戏（官方网页）");
+        Func<IFrameSource> frameSource = cloud is not null ? () => new CloudFrameSource(cloud)
+            : () => new ReferenceSpaceFrameSource(new WindowsGraphicsFrameSource(GameWindow.FindGame()));
+        var preview = new CapturePreviewService(frameSource, log.Write);
+        var launcher = new LauncherPreparation();
+        InputCoordinator input;
+        if (cloud is not null) input = new InputCoordinator(new CloudGameInput(cloud));
+        else
+        {
+            var nativeInput = new WindowsGameInput(launcher.InputWindow);
+            input = new InputCoordinator(nativeInput, timing => nativeInput.SetActivationTiming(
+                timing.Scale(TimeSpan.FromSeconds(3)), timing.Scale(TimeSpan.FromMilliseconds(200)), timing.Scale(TimeSpan.FromMilliseconds(40))));
+        }
         log.Write(settings.Error is null
             ? HomeSettingsLog.Describe(settings.Current)
             : settings.Error + "；" + HomeSettingsLog.Describe(settings.Current));
@@ -34,11 +44,18 @@ public static class Bootstrapper
         var commissionSettings = new CommissionSettingsStore(Path.Combine(dataDirectory, "commissions.json"));
         var weekly = new WeeklyProgressStore(Path.Combine(dataDirectory, "weekly-progress.json"));
         var routesDirectory = Path.Combine(AppContext.BaseDirectory, "routes");
-        var features = new FeatureCatalog(commissionSettings, weekly, async (timeout, token) =>
+        try { Features.Routes.BuiltInRoutes.Install(Path.Combine(AppContext.BaseDirectory, "assets", "routes"), routesDirectory); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.Write("内置路线未能全部更新，下次启动时会重试：" + ex.Message, LogLevel.Warning);
+        }
+        var cloudDaily = cloud is null ? null : new CloudGameComposition(cloud, preview, () => settings.Current, log.Write);
+        // Cloud mode closes and restarts the game through the web page instead of AzurPromilia.exe.
+        var features = new FeatureCatalog(commissionSettings, weekly, cloudDaily is not null ? cloudDaily.CloseGameAsync : async (timeout, token) =>
         {
             await preview.StopAsync();
             await GameCloser.CloseAsync(log.Write, timeout, token);
-        }, options => new JourneyRestartConnection(preview, () => GameWindow.FindGameIfPresent(), async (context, token) =>
+        }, cloudDaily is not null ? cloudDaily.CreateReconnect : options => new JourneyRestartConnection(preview, () => GameWindow.FindGameIfPresent(), async (context, token) =>
         {
             var path = options.GameExecutablePath;
             if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !File.Exists(path)
@@ -51,42 +68,57 @@ public static class Bootstrapper
             var timing = ResponseTiming.FromLowPerformanceMode(options.LowPerformanceMode);
             await launcher.RunAsync(path, context.Log, context.Execution, context.Input, StartJourneyTask.RestartTimeout,
                 timing.Scale(TimeSpan.FromMilliseconds(250)), token);
-        }).ReconnectAsync, routesDirectory, pickupPreferences: () => settings.Current.PickupAllowlist, logDirectory: log.DirectoryPath);
+        }).ReconnectAsync, routesDirectory, pickupPreferences: () => settings.Current.PickupAllowlist,
+            logDirectory: log.DirectoryPath, exitGameMessage: cloudDaily is null ? null : CloudGameCloser.DoneMessage,
+            cloudTolerances: cloudDaily?.Tolerances);
         var runner = new TaskRunner(preview, input, log, frameInterruption: new FrameInterruptionPolicy(
             features.IsSpecialDungeonNoticeVisible, TimeSpan.FromSeconds(10), "特殊副本提醒挡住当前目标，10 秒后复查")
             { Locate = features.LocateSpecialDungeonNotice });
         MainWindow? window = null;
         var commandLineExit = exitAfterDaily && runDailyFromCommandLine && enableStartupActions;
+        Func<AssistantSettings, IGameTask> createDaily = snapshot => snapshot.CustomRoutes || snapshot.EnterGame || DailyFeatureOrder.Choices.Any(choice => choice.Selected(snapshot))
+                ? features.WithExtraRewards(features.CreateDaily(snapshot), snapshot, daily: true) : features.CreateDaily(snapshot);
+        Func<Features.Routes.RouteDefinition, Action<Game.Navigation.NavigationStatus>, IGameTask> createRoute = (route, report) =>
+        {
+            var task = features.CreateRoute(route, report, combatTemplateName: settings.Current.CombatTemplateName);
+            return route.AutoPickup == true ? features.WithExtraRewards(task) : task;
+        };
         var automation = new AutomationController(preview, runner, settings, log,
-            snapshot => snapshot.CustomRoutes || snapshot.EnterGame || DailyFeatureOrder.Choices.Any(choice => choice.Selected(snapshot))
-                ? features.WithExtraRewards(features.CreateDaily(snapshot), snapshot, daily: true) : features.CreateDaily(snapshot),
+            // Cloud mode wraps runs in a supervisor that pauses on network trouble and re-enters after a disconnect.
+            cloudDaily is null ? createDaily : snapshot => cloudDaily.SuperviseDaily(snapshot, createDaily,
+                route => features.WithExtraRewards(features.CreateRoute(route, _ => { }, () => snapshot.PickupAllowlist, snapshot.CombatTemplateName), snapshot, daily: true)),
             snapshot =>
             {
                 var actions = snapshot.HasRealtimeActions ? features.WithExtraRewards(features.CreateRealtime(snapshot), snapshot) : null;
+                // Cloud mode draws the UID mask inside the page; there is no game window to follow.
+                if (cloudDaily is not null) return cloudDaily.CreateRealtime(snapshot, actions);
                 return snapshot.HideUid ? new UidOverlayTask(actions, preview, System.Windows.Application.Current.Dispatcher) : actions!;
-            }, enableStartupActions: enableStartupActions,
-            commissionSettings: commissionSettings, weeklyProgress: weekly, createNavigation: features.CreateNavigation,
-            createRoute: (route, report) =>
-            {
-                var task = features.CreateRoute(route, report, combatTemplateName: settings.Current.CombatTemplateName);
-                return route.AutoPickup == true ? features.WithExtraRewards(task) : task;
-            }, createRouteRecording: features.CreateRouteRecording,
+            }, enableStartupActions: enableStartupActions, startupTaskGroup: startupTaskGroup,
+            commissionSettings: commissionSettings, weeklyProgress: weekly,
+            createNavigation: cloudDaily is null ? features.CreateNavigation : (request, report) => cloudDaily.SuperviseNavigation(features.CreateNavigation(request, report), createDaily),
+            createRoute: cloudDaily is null ? createRoute : (route, report) => cloudDaily.SuperviseRoute(route, r => createRoute(r, report), createDaily),
+            createRouteRecording: cloudDaily is null ? features.CreateRouteRecording : report => cloudDaily.CreateRouteRecording(() => features.CreateRouteRecording(report)),
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>
             {
+                if (cloudDaily is not null) result = await cloudDaily.OnDailyCompletedAsync(result);
                 var activeWindow = window;
                 if (activeWindow is null) return;
                 await activeWindow.Dispatcher.InvokeAsync(() => CompleteAutomaticExitAsync(Task.FromResult<TaskResult?>(result),
                     () => activeWindow.ViewModel.RestartRequested, activeWindow.ViewModel.StopAsync,
                     code => System.Windows.Application.Current.Shutdown(code), log.Write,
                     onlyIfRequested: !commandLineExit)).Task.Unwrap();
-            });
+            }, validateStart: cloudDaily is null ? null : cloudDaily.ValidateStart,
+            launchGame: cloudDaily is null ? null : cloudDaily.LaunchAsync, launchGameBudget: cloudDaily is null ? null : CloudGameComposition.LaunchBudget,
+            resumeBudget: cloudDaily is null ? null : CloudGameComposition.ResumeBudget);
         TaskHotkeys? hotkeys = null;
         window = new MainWindow(new MainViewModel(preview, log, runner, null, () =>
         {
             if (AssistantRestarter.TryRestart(log.Write, elevated: true)) System.Windows.Application.Current.MainWindow?.Close();
         }, automation, runDailyFromCommandLine, applyHotkeys: (pause, stop) => hotkeys?.TryRebind(pause, stop), routesDirectory: routesDirectory));
-        window.AttachGamePresentation(() => GameWindow.FindGameIfPresent(), enableStartupActions && !runDailyFromCommandLine);
+        window.AttachGamePresentation(cloud is null ? () => GameWindow.FindGameIfPresent() : () => null,
+            enableStartupActions && !runDailyFromCommandLine);
+        window.AttachCloudGame(cloud, log.DirectoryPath, log.Write, preview);
         try
         {
             var source = JsonSerializer.Deserialize<UpdateSource>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "update-source.json")))!;
@@ -106,9 +138,12 @@ public static class Bootstrapper
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidDataException or NullReferenceException)
         { log.Write($"更新配置读取失败：{ex.Message}"); window.ViewModel.SetUpdateStatus(false, "更新配置读取失败，请重新安装完整包。"); }
         var pendingHotkeyErrors = new List<string>();
+        var reportedHotkeyErrors = new HashSet<string>();
         void ReportHotkeyFailure(string message)
         {
             log.Write(message);
+            // Cloud mode registers the keys at every task start; report each failure once.
+            if (cloud is not null && !reportedHotkeyErrors.Add(message)) return;
             if (!window.IsLoaded) { pendingHotkeyErrors.Add(message); return; }
             // Registration can run during keyboard focus routing; show diagnostics after that route settles.
             window.Dispatcher.BeginInvoke(() => window.ShowHotkeyFailure(message));
@@ -119,8 +154,19 @@ public static class Bootstrapper
             hotkeys = new TaskHotkeys(new System.Windows.Interop.WindowInteropHelper(window).Handle,
                 automation.Settings.PauseHotkey, automation.Settings.StopHotkey,
                 window.TogglePauseFromHotkeyAsync, window.ViewModel.StopTaskAsync, ReportHotkeyFailure);
+            SyncHotkeys(afterCapture: false);
         };
-        window.HotkeyCaptureChanged += suspended => hotkeys?.SetSuspended(suspended);
+        // Cloud mode holds the pause / stop keys only while a task runs, so the game receives them otherwise.
+        void SyncHotkeys(bool afterCapture)
+        {
+            if (hotkeys is null) return;
+            var suspend = window.IsCapturingHotkey || window.CloudTaskHotkeysIdle;
+            // A rebind registers the keys even while suspended.
+            if (afterCapture && suspend) hotkeys.SetSuspended(false);
+            hotkeys.SetSuspended(suspend);
+        }
+        window.HotkeyCaptureChanged += capturing => SyncHotkeys(afterCapture: !capturing);
+        window.CloudTaskHotkeysChanged += () => SyncHotkeys(afterCapture: false);
         window.Loaded += (_, _) =>
         {
             if (pendingHotkeyErrors.Count == 0) return;
@@ -128,7 +174,7 @@ public static class Bootstrapper
             pendingHotkeyErrors.Clear();
             window.Dispatcher.BeginInvoke(() => window.ShowHotkeyFailure(message));
         };
-        window.Closed += (_, _) => { hotkeys?.Dispose(); features.Dispose(); };
+        window.Closed += (_, _) => { hotkeys?.Dispose(); features.Dispose(); cloud?.Dispose(); };
         return window;
     }
 

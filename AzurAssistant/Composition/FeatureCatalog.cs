@@ -46,16 +46,21 @@ public sealed class FeatureCatalog : IDisposable
     private readonly CommissionSettingsStore _commissionSettings;
     private readonly WeeklyProgressStore _weekly;
     private readonly Func<TimeSpan, CancellationToken, Task>? _closeGame;
+    private readonly string? _exitGameMessage;
+    private readonly CloudGame.CloudTolerances? _cloud;
     private readonly Func<AssistantSettings, Func<FrameSnapshot, TaskContext, CancellationToken, Task<FrameSnapshot>>>? _reconnect;
 
+    /// <param name="cloudTolerances">Cloud mode only; null keeps every recognizer and task as upstream.</param>
     public FeatureCatalog(CommissionSettingsStore? commissionSettings = null, WeeklyProgressStore? weekly = null,
         Func<TimeSpan, CancellationToken, Task>? closeGame = null,
         Func<AssistantSettings, Func<FrameSnapshot, TaskContext, CancellationToken, Task<FrameSnapshot>>>? reconnect = null, string? routesDirectory = null,
-        Func<PickupPreferences>? pickupPreferences = null, string? logDirectory = null)
+        Func<PickupPreferences>? pickupPreferences = null, string? logDirectory = null, string? exitGameMessage = null, CloudGame.CloudTolerances? cloudTolerances = null)
     {
+        _cloud = cloudTolerances;
         _commissionSettings = commissionSettings ?? new(Path.Combine(AppContext.BaseDirectory, "commissions.json"));
         _weekly = weekly ?? new(Path.Combine(AppContext.BaseDirectory, "weekly-progress.json"));
         _closeGame = closeGame;
+        _exitGameMessage = exitGameMessage;
         _reconnect = reconnect;
         _routesDirectory = routesDirectory ?? Path.Combine(AppContext.BaseDirectory, "routes");
         _logDirectory = logDirectory;
@@ -67,12 +72,12 @@ public sealed class FeatureCatalog : IDisposable
         _pickupPreferences = pickupPreferences;
         _navigation = new(() => new NavigationRecognizer(_daily.Value, _ocr));
         _dining = new(() => new DiningSatietyReader(_ocr));
-        _hatchery = new(() => new HatcheryRecognizer(_daily.Value, new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "hatchery")), _ocr));
+        _hatchery = new(() => new HatcheryRecognizer(_daily.Value, new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "hatchery")), _ocr, _cloud));
         _homeCraftTemplates = new(() => new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "home-craft")));
         _activity = new(() => new ActivityRecognizer(_daily.Value, _ocr));
-        _battlePass = new(() => BattlePassRecognizer.Load(_daily.Value));
+        _battlePass = new(() => BattlePassRecognizer.Load(_daily.Value, _cloud));
         _commissions = new(() => new CommissionRecognizer(_daily.Value, _ocr,
-            new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "commissions")), _commissionLayout.Value));
+            new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "commissions")), _commissionLayout.Value, _cloud));
     }
 
     public bool IsSpecialDungeonNoticeVisible(FrameSnapshot frame) => _specialDungeonNotice.Value.IsVisible(frame);
@@ -103,12 +108,12 @@ public sealed class FeatureCatalog : IDisposable
         };
         var tasks = new List<IGameTask>();
         var combat = new Lazy<CombatMenuRecovery>(() => CombatMenuRecovery.ForVillage(
-            new CombatRestrictionReader(_ocr), _daily.Value, timing, () => _navigation.Value));
+            new CombatRestrictionReader(_ocr), _daily.Value, timing, () => Navigation));
         if ((settings.DailyCommissions || settings.WeeklyEchoes || settings.CrisisRaids || settings.StoryCommissions) && settings.GroupCommission is null && _commissionSettings.Error is { } error)
             throw new InvalidOperationException(error);
         var commissionOptions = CommissionOptions.ForGroup(settings.GroupCommission, _commissionSettings.Current);
         if (settings.EnterGame) tasks.Add(new StartJourneyTask(_journey.Value,
-            recognitionTimeout: response.Scale(StartJourneyTask.InitialPageTimeout), entryTimeout: response.Scale(TimeSpan.FromSeconds(60)),
+            recognitionTimeout: response.Scale(StartJourneyTask.InitialPageTimeout), entryTimeout: response.Scale(_cloud?.EnterGameTimeout ?? TimeSpan.FromSeconds(60)),
             timing: timing, updateTimeout: StartJourneyTask.UpdateTimeout, reconnect: _reconnect?.Invoke(settings), windowClosed: WindowClosed));
         var menuTasks = DailyFeatureOrder.Resolve(settings.DailyTaskOrder).Where(c => c.Selected(settings)).ToArray();
         var scheduled = new IGameTask[menuTasks.Length];
@@ -135,15 +140,15 @@ public sealed class FeatureCatalog : IDisposable
         if (settings.CustomRoutes)
         {
             if (settings.DailyRoutes.Count == 0) throw new InvalidDataException("自定义路线列表为空。");
-            var store = new RouteStore(_routesDirectory, _navigation.Value.Maps);
+            var store = new RouteStore(_routesDirectory, Navigation.Maps);
             foreach (var choice in settings.DailyRoutes)
             {
-                var path = Path.Combine(store.DirectoryPath, choice.File);
+                var path = Path.Combine(store.DirectoryPath, BuiltInRoutes.ResolveLibraryFile(store.DirectoryPath, choice.File));
                 if (Path.GetFileName(choice.File) != choice.File || !File.Exists(path))
                     throw new InvalidDataException($"找不到自定义路线“{choice.Name}”，请在一条龙中重新选择。");
                 var definition = store.Read(path);
                 definition.RequireRunnable();
-                tasks.Add(new RouteTask(_navigation.Value, definition, _ => { },
+                tasks.Add(new RouteTask(Navigation, definition, _ => { },
                     definition.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist)) : null,
                     definition.AutoPickup == true, settings.RetryDailyRoute ? Math.Clamp(settings.DailyRouteRetries, 1, 99) : 0, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
                     combat: definition.AutoCombat == true ? CombatTemplates.Load(definition.CombatTemplateName ?? settings.CombatTemplateName) : null));
@@ -153,7 +158,7 @@ public sealed class FeatureCatalog : IDisposable
             timing with { StepTimeout = response.Scale(TimeSpan.FromSeconds(5)) });
         var exit = settings.ExitGame ? new ExitGameTask(token => (_closeGame
             ?? throw new InvalidOperationException("关闭游戏能力未装配。"))(response.Scale(TimeSpan.FromSeconds(5)), token),
-            settings.ExitGameDelaySeconds, settings.CloseAssistantAfterExitGame) : null;
+            settings.ExitGameDelaySeconds, settings.CloseAssistantAfterExitGame, _exitGameMessage) : null;
         return new TaskSequence(tasks,
             (task, context, token) => task.Id == "start-journey"
                 ? Task.FromResult(new TaskResult(true, "进入游戏自行确认登录起点"))
@@ -167,7 +172,7 @@ public sealed class FeatureCatalog : IDisposable
             loadingTimeout: response.Scale(TimeSpan.FromSeconds(90)),
             actionTiming: new(response.Scale(CommissionActionTiming.Default.AutoBattleDelay),
                 response.Scale(CommissionActionTiming.Default.ResultDelay), response.Scale(CommissionActionTiming.Default.MvpDelay))
-                { AutoBattlePollInterval = response.Scale(CommissionActionTiming.Default.AutoBattlePollInterval) }, keepMenuOpen: keepMenuOpen, combat: combat.Value);
+                { AutoBattlePollInterval = response.Scale(CommissionActionTiming.Default.AutoBattlePollInterval) }, keepMenuOpen: keepMenuOpen, combat: combat.Value, cloud: _cloud);
     }
 
     public IGameTask CreateRealtime(AssistantSettings settings)
@@ -181,7 +186,9 @@ public sealed class FeatureCatalog : IDisposable
             TeleportRetryInterval = response.Scale(defaults.TeleportRetryInterval),
             RequiredObservations = defaults.RequiredObservations
         };
-        var recognizer = new RealtimeRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist));
+        IRealtimeRecognizer recognizer = new RealtimeRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist));
+        // The cloud recognition record observes results without changing them.
+        if (_cloud?.WrapRealtimeRecognizer is { } wrap) recognizer = wrap(recognizer, _ocr, _realtimeAssets.Value);
         return new RealtimeTask(recognizer, settings.AutoSkipDialogue, settings.AutoPickup, timing,
             autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport,
             combatTemplate: settings.AutoCombat ? CombatTemplates.Load(settings.CombatTemplateName) : null);
@@ -209,11 +216,14 @@ public sealed class FeatureCatalog : IDisposable
         if (_journey.IsValueCreated) _journey.Value.Dispose();
         _ocr.Dispose();
     }
+    private INavigationRecognizer? _cloudNavigation;
+    private INavigationRecognizer Navigation => _cloud?.WrapNavigationRecognizer is { } wrap
+        ? _cloudNavigation ??= wrap(_navigation.Value, _ocr) : _navigation.Value;
     public IGameTask CreateNavigation(NavigationTestRequest request, Action<NavigationStatus> report)
-        => new NavigationTestTask(_navigation.Value, request, report);
+        => new NavigationTestTask(Navigation, request, report);
     public IGameTask CreateRoute(RouteDefinition route, Action<NavigationStatus> report, Func<PickupPreferences>? preferences = null, string? combatTemplateName = null)
-        => new RouteTask(_navigation.Value, route, report,
+        => new RouteTask(Navigation, route, report,
             route.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, route.AutoPickup == true, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
             combat: route.AutoCombat == true ? CombatTemplates.Load(route.CombatTemplateName ?? combatTemplateName ?? CombatTemplates.Default.Name) : null);
-    public RouteRecordingTask CreateRouteRecording(Action<NavigationStatus> report) => new(_navigation.Value, report);
+    public RouteRecordingTask CreateRouteRecording(Action<NavigationStatus> report) => new(Navigation, report);
 }

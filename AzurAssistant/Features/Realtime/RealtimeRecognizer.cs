@@ -70,6 +70,9 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
     {
         token.ThrowIfCancellationRequested();
         if (autoTeleport && frame.Width == _assets.Width && frame.Height == _assets.Height
+            && _tracked.Value.Match(frame, "enter-home") is not null && _tracked.Value.Match(frame, "confirm") is { } home)
+            return new(RealtimePage.TeleportDetail, TeleportButton: home.Center, TeleportTarget: "enter-home");
+        if (autoTeleport && frame.Width == _assets.Width && frame.Height == _assets.Height
             && _tracked.Value.Match(frame,"go") is { } go && _tracked.Value.Match(frame,"tracking") is not null)
             return new(RealtimePage.TeleportDetail, TeleportButton: go.Center, TeleportTarget: "tracked-go");
         if (autoTeleport && frame.Width == _assets.Width && frame.Height == _assets.Height

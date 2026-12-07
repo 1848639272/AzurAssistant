@@ -29,6 +29,15 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AutoCombat = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CombatTemplateName = null)
 {
+    public const int MaxDescriptionLength = 100;
+    private string? _description;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Description
+    {
+        get => _description;
+        init => _description = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
     public IReadOnlyDictionary<int, string> ActionErrors()
     {
         var errors = new Dictionary<int, string>();
@@ -47,7 +56,10 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
             var warning = action.Kind switch
             {
                 "attack" when action.MountType is not null || action.Slot is not null || action.Seconds is not null => "普攻步骤不接受骑乘或时长参数",
+                "attack" when mount is not null => "请在普攻前添加下坐骑步骤",
                 "attack" => null,
+                "switch" when action.Slot is >= 1 and <= 3 && action.MountType is null && action.Seconds is null => null,
+                "switch" => "切换角色需要有效的队伍位置（1 至 3）",
                 "mount" when map == "200000" => "夏露露村无法骑乘",
                 "mount" when mount is not null => "请先结束当前骑乘",
                 "mount" when action.MountType is not ("ground" or "flying") || action.Slot is not (>= 1 and <= 8) => "骑乘类型或栏位无效",
@@ -77,6 +89,8 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
         if (SchemaVersion is < 1 or > CurrentSchema) throw new InvalidDataException("不支持的路线文件版本，请使用蔚蓝助手路线 JSON。");
         if (string.IsNullOrWhiteSpace(Name) || Name.Length > 80 || Map is null || Points is not { Count: > 0 and <= 2000 })
             throw new InvalidDataException("路线名称、地图或点位数量无效（1–2000点）。");
+        if (Description is { } description && new System.Globalization.StringInfo(description).LengthInTextElements > MaxDescriptionLength)
+            throw new InvalidDataException($"路线说明最多 {MaxDescriptionLength} 字。");
         if ((SchemaVersion == 1 && !AutoPickup.HasValue) || ((SchemaVersion is 2 or LandingSchema) && AutoPickup.HasValue))
             throw new InvalidDataException("路线文件的拾取设置与格式版本不符。");
         NavigationMap Resolve(RouteMap map) => maps.SingleOrDefault(m => (m.Id, m.Floor, m.CoordinateVersion) ==
@@ -217,6 +231,7 @@ public sealed class RouteStore(string directory, IReadOnlyList<NavigationMap> ma
     public void Update(string path, RouteDefinition original, RouteDefinition edited)
     {
         path = OwnedPath(path);
+        if (BuiltInRoutes.IsBuiltIn(path)) throw new IOException("内置路线只能另存为新路线。");
         using var library = LockLibrary();
         if (JsonSerializer.Serialize(Read(path), Json) != JsonSerializer.Serialize(original, Json))
             throw new IOException("路线文件已在其他位置修改，请取消编辑并重新载入。");

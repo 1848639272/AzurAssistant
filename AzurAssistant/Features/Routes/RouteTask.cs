@@ -57,6 +57,10 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             MapPosition? finalArrival = null;
             RouteAction? activeMount = null;
             TimeSpan liftApplied = TimeSpan.Zero;
+            var stepRetries = 0;
+            var teleportIssued = false;
+            var mountSelected = false;
+            var singleInputStarted = false;
             var checkLastBoundary = watch is not null;
             for (var index = 0; index < route.Points.Count || checkLastBoundary;)
             {
@@ -73,6 +77,8 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     await RunPointAsync(index);
                     index++;
                     liftApplied = TimeSpan.Zero;
+                    stepRetries = 0;
+                    teleportIssued = mountSelected = singleInputStarted = false;
                 }
                 catch (RouteEncounter encounter) when (watch is not null)
                 {
@@ -100,6 +106,19 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     catch (NavigationException ex)
                     { throw new RouteCombatException("路线战斗交接未能确认角色位置或骑乘状态：" + ex.Message); }
                 }
+                catch (Exception ex) when (index < route.Points.Count && !singleInputStarted && !token.IsCancellationRequested
+                    && ex is NavigationException or InputUnavailableException or InterruptedDragException or OperationCanceledException)
+                {
+                    context.Input.ReleaseAll();
+                    session.ObserveRouteWorld = null;
+                    if (stepRetries >= 3)
+                        throw new NavigationException($"第 {index + 1} 步恢复 3 次仍未完成：{ex.Message}");
+                    stepRetries++;
+                    mover = null;
+                    finalArrival = null;
+                    context.Log($"第 {index + 1} 步尝试恢复（{stepRetries}/3）：{ex.Message}");
+                    await context.Execution.WaitAsync(token);
+                }
                 finally { if (watch is not null) watch.Watching = false; }
             }
             return new(true, $"路线“{route.Name}”的 {route.Points.Count} 个点位已完成");
@@ -110,14 +129,27 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 context.Log($"路线 {route.Name}：{i + 1}/{route.Points.Count}，{point.Name}");
                 var map = point.Map is { } owner ? recognizer.Maps.Single(m => m.Id == owner.Id) : firstMap;
                 session.ObserveRouteWorld = null;
-                if (point.Action?.Kind == "attack")
+                if (point.Action?.Kind is "attack" or "switch")
                 {
                     var settle = TimeSpan.FromMilliseconds(500);
                     await context.Execution.DelayAsync(settle, token);
-                    var world = await session.WaitAsync(o => o.Page == NavigationPage.World, "普攻前确认大世界",
+                    var world = await session.WaitAsync(o => o.Page == NavigationPage.World, "角色操作前确认大世界",
                         token, stableMilliseconds: 0, requestFreshFrame: true, observe: session.WorldPageReader);
                     // Use the combat input path for a single tap at the current cursor position.
-                    await context.Input.HoldCurrentMouseAsync(world.Frame, TimeSpan.FromMilliseconds(60), token);
+                    if (point.Action.Kind == "switch")
+                    {
+                        var key = point.Action.Slot switch { 1 => GameKey.Slot1, 2 => GameKey.Slot2, 3 => GameKey.Slot3,
+                            _ => throw new NavigationException("无效的队伍位置。") };
+                        singleInputStarted = true;
+                        await context.Input.PressKeyAsync(world.Frame, key, token);
+                    }
+                    else
+                    {
+                        if (session.Mounted || riding.Riding(world.Frame))
+                            throw new NavigationException("当前正在骑乘，无法执行普攻。");
+                        singleInputStarted = true;
+                        await context.Input.HoldCurrentMouseAsync(world.Frame, TimeSpan.FromMilliseconds(60), token);
+                    }
                     await context.Execution.DelayAsync(settle, token);
                     mover = null;
                     finalArrival = null;
@@ -136,7 +168,8 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                             await riding.ExecuteAsync(action with { Seconds = remaining.TotalSeconds }, activeMapId, token, prepared,
                                 elapsed => liftApplied += elapsed);
                     }
-                    else await riding.ExecuteAsync(action, activeMapId, token, prepared);
+                    else await riding.ExecuteAsync(action, activeMapId, token, prepared,
+                        mountSelected: mountSelected, selected: () => mountSelected = true);
                     if (action.Kind == "mount") activeMount = action;
                     if (action.Kind == "dismount") activeMount = null;
                     mover = null;
@@ -145,7 +178,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 }
                 if (point.TeleportId is { } id)
                 {
-                    await session.TeleportAsync(map.Id, id, token);
+                    await session.TeleportAsync(map.Id, id, token, teleportIssued, () => teleportIssued = true);
                     activeMapId = map.Teleports.Single(n => n.Id == id).ArrivalMapId;
                     if (activeMapId == "200000") { session.SetMount(false); activeMount = null; }
                     mover = null;
@@ -154,13 +187,16 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 }
                 if (mover is null)
                 {
-                    var start = await session.PrepareRouteAsync(token, map.Id);
+                    LocalMapAnchor? departure = null;
+                    var start = await session.PrepareRouteAsync(token, map.Id, checkInitialRiding ? null : anchor => departure = anchor,
+                        recoveringStep: stepRetries > 0);
                     if (checkInitialRiding)
                     {
                         start = await riding.EnsureOnFootAsync(start, token);
                         checkInitialRiding = false;
                     }
                     mover = new CoordinateMover(context, session, start, riding.OnFoot, autoPickup);
+                    if (departure is not null) mover.ResumeFromMap(departure);
                 }
                 using var deadline = context.Execution.CreateDeadline(token);
                 var started = context.Execution.Elapsed;
@@ -201,8 +237,12 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                                 catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
                                 { context.Log("特殊标记的地区地图截图保存失败：" + e.Message); }
                             });
-                        try { mover = new CoordinateMover(context, session, await session.LocateNearAnchorAsync(anchor, deadline.Token), riding.OnFoot, autoPickup); }
-                        catch (MinimapUnavailableException) { mover = new CoordinateMover(context, session, anchor.World with { Position = anchor.Position }, riding.OnFoot, autoPickup); }
+                        if (session.Flying && anchor.HasConfirmedHeading) mover.ResumeFromMap(anchor);
+                        else
+                        {
+                            try { mover = new CoordinateMover(context, session, await session.LocateNearAnchorAsync(anchor, deadline.Token), riding.OnFoot, autoPickup); }
+                            catch (MinimapUnavailableException) { mover = new CoordinateMover(context, session, anchor.World with { Position = anchor.Position }, riding.OnFoot, autoPickup); }
+                        }
                         continue;
                     }
                     finally { session.ObserveRouteWorld = null; }

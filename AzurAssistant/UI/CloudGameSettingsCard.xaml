@@ -1,0 +1,140 @@
+<UserControl x:Class="AzurAssistant.UI.CloudGameSettingsCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <UserControl.Resources>
+  <Style x:Key="CloudSection" TargetType="Border">
+   <Setter Property="CornerRadius" Value="10"/><Setter Property="Background" Value="{DynamicResource TileBackground}"/>
+   <Setter Property="Padding" Value="14,12"/><Setter Property="Margin" Value="0,0,0,10"/>
+  </Style>
+  <Style x:Key="CloudHeading" TargetType="TextBlock">
+   <Setter Property="FontSize" Value="14"/><Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Margin" Value="0,0,0,6"/>
+  </Style>
+  <Style x:Key="CloudModeChoice" TargetType="RadioButton">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Background" Value="{DynamicResource InputBackground}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/><Setter Property="Padding" Value="12,6"/>
+   <Setter Property="FontSize" Value="13"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+    <Border x:Name="Chrome" CornerRadius="7" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+     <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" RecognizesAccessKey="True"/>
+    </Border><ControlTemplate.Triggers>
+     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource SelectedBackground}"/><Setter Property="Foreground" Value="{DynamicResource NavigationSelectedInk}"/><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="CloudSliderTrackButton" TargetType="RepeatButton">
+   <Setter Property="Focusable" Value="False"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton">
+    <Grid Background="Transparent"><Border Height="4" CornerRadius="2" Background="{TemplateBinding Background}"/></Grid>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="CloudSlider" TargetType="Slider">
+   <Setter Property="MinHeight" Value="24"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+    <Track x:Name="PART_Track" Orientation="Horizontal" IsDirectionReversed="{TemplateBinding IsDirectionReversed}">
+     <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource CloudSliderTrackButton}" Background="{DynamicResource Accent}" Command="{x:Static Slider.DecreaseLarge}"/></Track.DecreaseRepeatButton>
+     <Track.Thumb><Thumb Width="16" Height="16" VerticalAlignment="Center" Cursor="Hand">
+      <Thumb.Template><ControlTemplate TargetType="Thumb">
+       <Border CornerRadius="8" Background="{DynamicResource InputBackground}" BorderBrush="{DynamicResource Accent}" BorderThickness="3"/>
+      </ControlTemplate></Thumb.Template>
+     </Thumb></Track.Thumb>
+     <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource CloudSliderTrackButton}" Background="{DynamicResource BorderBrush}" Command="{x:Static Slider.IncreaseLarge}"/></Track.IncreaseRepeatButton>
+    </Track>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </UserControl.Resources>
+ <StackPanel>
+  <Border Style="{StaticResource CloudSection}">
+   <StackPanel>
+    <TextBlock Text="运行模式" Style="{StaticResource CloudHeading}"/>
+    <WrapPanel Margin="0,2,0,2">
+     <RadioButton x:Name="LocalModeOption" Style="{StaticResource CloudModeChoice}" GroupName="GameMode" Content="本地客户端" IsChecked="{Binding IsLocalModeSelected}" IsEnabled="{Binding CanConfigure}" Margin="0,0,8,4"/>
+     <RadioButton x:Name="CloudModeOption" Style="{StaticResource CloudModeChoice}" GroupName="GameMode" Content="官方云游戏" IsChecked="{Binding IsCloudModeSelected}" IsEnabled="{Binding CanConfigure}" Margin="0,0,8,4"/>
+    </WrapPanel>
+    <TextBlock Text="{Binding GameModeHint}" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12"/>
+    <Button x:Name="RestartForModeButton" Content="立即重启助手" Click="OnRestart" HorizontalAlignment="Left" Padding="12,6" Margin="0,8,0,0" Visibility="{Binding ModeChangePending, Converter={StaticResource BoolVisibility}}"/>
+   </StackPanel>
+  </Border>
+  <StackPanel x:Name="CloudOptions" Visibility="{Binding IsCloudRunning, Converter={StaticResource BoolVisibility}}">
+  <Border Style="{StaticResource CloudSection}">
+   <StackPanel>
+    <TextBlock Text="画面与操作" Style="{StaticResource CloudHeading}"/>
+    <CheckBox x:Name="Lock1080pOption" IsChecked="{Binding CloudLock1080p}" Style="{StaticResource FeatureOption}" Margin="0,4" ToolTip="保持识别画面尺寸一致。手动游玩时使用面板实际尺寸。"><TextBlock Text="执行任务时锁定 1080p" TextWrapping="Wrap"/></CheckBox>
+    <CheckBox x:Name="RawMouseOption" IsChecked="{Binding CloudRawMouseFix}" Style="{StaticResource FeatureOption}" Margin="0,4" ToolTip="调整手动转视角时的鼠标锁定和速度。"><TextBlock Text="使用原始鼠标输入转动视角" TextWrapping="Wrap"/></CheckBox>
+     <Grid Margin="0,4">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition Width="*" MaxWidth="292"/></Grid.ColumnDefinitions>
+      <TextBlock Text="转视角速度" VerticalAlignment="Center" Margin="0,0,8,0" TextWrapping="Wrap"/>
+      <Grid Grid.Column="1" HorizontalAlignment="Stretch">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <Slider Style="{StaticResource CloudSlider}" x:Name="MouseFactorSlider" Minimum="0.1" Maximum="3" TickFrequency="0.05" SmallChange="0.05" LargeChange="0.25" IsSnapToTickEnabled="True" Value="{Binding CloudMouseFactor}" VerticalAlignment="Center" AutomationProperties.Name="转视角速度" IsEnabled="{Binding CloudRawMouseFix}"/>
+       <TextBlock Grid.Column="1" Text="{Binding CloudMouseFactorText}" MinWidth="48" Margin="10,0,0,0" VerticalAlignment="Center"/>
+      </Grid>
+     </Grid>
+     <Grid Margin="0,4">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition Width="*" MaxWidth="292"/></Grid.ColumnDefinitions>
+      <TextBlock Text="截图方式" VerticalAlignment="Center" Margin="0,0,8,0" TextWrapping="Wrap"/>
+      <ComboBox x:Name="CaptureModeSelector" Grid.Column="1" SelectedIndex="{Binding CloudCaptureModeIndex, Mode=TwoWay}" HorizontalAlignment="Stretch" AutomationProperties.Name="截图方式">
+       <ComboBoxItem Content="自动（推荐）"/><ComboBoxItem Content="网页主线程"/>
+      </ComboBox>
+     </Grid>
+   </StackPanel>
+  </Border>
+  <Border Style="{StaticResource CloudSection}">
+   <StackPanel>
+    <TextBlock Text="快捷键" Style="{StaticResource CloudHeading}"/>
+     <Grid Margin="0,4">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition Width="*" MaxWidth="292"/></Grid.ColumnDefinitions>
+      <TextBlock Text="隐藏或显示控制台" VerticalAlignment="Center" Margin="0,0,8,0" TextWrapping="Wrap"/>
+      <TextBox Grid.Column="1" x:Name="CollapseHotkeyBox" Tag="collapse" Text="{Binding CloudCollapseHotkeyText, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False" Style="{StaticResource CompactTextBox}" Width="112" HorizontalAlignment="Left" AutomationProperties.Name="隐藏或显示控制台快捷键" ToolTip="点击后按新的快捷键" PreviewKeyDown="OnHotkeyKeyDown" GotKeyboardFocus="OnHotkeyFocus" LostKeyboardFocus="OnHotkeyFocus"/>
+     </Grid>
+     <Grid Margin="0,4">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition Width="*" MaxWidth="292"/></Grid.ColumnDefinitions>
+      <TextBlock Text="切换全屏" VerticalAlignment="Center" Margin="0,0,8,0" TextWrapping="Wrap"/>
+      <TextBox Grid.Column="1" x:Name="FullscreenHotkeyBox" Tag="fullscreen" Text="{Binding CloudFullscreenHotkeyText, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False" Style="{StaticResource CompactTextBox}" Width="112" HorizontalAlignment="Left" AutomationProperties.Name="切换全屏快捷键" ToolTip="点击后按新的快捷键" PreviewKeyDown="OnHotkeyKeyDown" GotKeyboardFocus="OnHotkeyFocus" LostKeyboardFocus="OnHotkeyFocus"/>
+     </Grid>
+     <Grid Margin="0,4">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition Width="*" MaxWidth="292"/></Grid.ColumnDefinitions>
+      <TextBlock Text="录制时记录点位" VerticalAlignment="Center" Margin="0,0,8,0" TextWrapping="Wrap"/>
+      <TextBox Grid.Column="1" x:Name="RecordPointHotkeyBox" Tag="record" Text="{Binding CloudRecordPointHotkeyText, Mode=OneWay}" IsReadOnly="True" IsReadOnlyCaretVisible="False" Style="{StaticResource CompactTextBox}" Width="112" HorizontalAlignment="Left" AutomationProperties.Name="录制时记录点位快捷键" ToolTip="点击后按新的快捷键" PreviewKeyDown="OnHotkeyKeyDown" GotKeyboardFocus="OnHotkeyFocus" LostKeyboardFocus="OnHotkeyFocus"/>
+     </Grid>
+    <TextBlock Text="{Binding CloudHotkeyError}" Visibility="{Binding HasCloudHotkeyError, Converter={StaticResource BoolVisibility}}" Foreground="{DynamicResource WarningInk}" TextWrapping="Wrap"/>
+   </StackPanel>
+  </Border>
+  <Border Style="{StaticResource CloudSection}">
+   <StackPanel>
+    <TextBlock Text="启动与通知" Style="{StaticResource CloudHeading}"/>
+     <Grid Margin="0,4">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="112"/><ColumnDefinition Width="*" MaxWidth="292"/></Grid.ColumnDefinitions>
+      <TextBlock Text="最低免费时长" VerticalAlignment="Center" Margin="0,0,8,0" TextWrapping="Wrap"/>
+      <Grid Grid.Column="1" HorizontalAlignment="Stretch">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <Slider Style="{StaticResource CloudSlider}" x:Name="MinFreeMinutesSlider" Minimum="0" Maximum="300" TickFrequency="10" SmallChange="10" LargeChange="50" IsSnapToTickEnabled="True" Value="{Binding CloudMinFreeMinutes}" VerticalAlignment="Center" AutomationProperties.Name="最低免费时长" />
+       <TextBlock Grid.Column="1" Text="{Binding CloudMinFreeMinutesText}" MinWidth="48" Margin="10,0,0,0" VerticalAlignment="Center"/>
+      </Grid>
+     </Grid>
+    <TextBlock Text="没有生效的畅玩卡且免费时长不足时，一条龙会停止启动。设为 0 可关闭检查。" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,6"/>
+    <CheckBox x:Name="NotificationsOption" IsChecked="{Binding CloudNotifications}" Style="{StaticResource FeatureOption}" Margin="0,4" ToolTip="掉线重进、任务暂停、结束时通知。"><TextBlock Text="发送系统通知" TextWrapping="Wrap"/></CheckBox>
+    <CheckBox x:Name="NotificationSoundOption" IsChecked="{Binding CloudNotificationSound}" Style="{StaticResource FeatureOption}" Margin="0,4" ToolTip="通知由助手播放 Windows 提示音。"><TextBlock Text="播放提示音" TextWrapping="Wrap"/></CheckBox>
+   </StackPanel>
+  </Border>
+  <Border Style="{StaticResource CloudSection}">
+   <StackPanel>
+    <TextBlock Text="诊断与数据" Style="{StaticResource CloudHeading}"/>
+    <CheckBox x:Name="RealtimeSamplesOption" IsChecked="{Binding CloudRealtimeSamples}" Style="{StaticResource FeatureOption}" Margin="0,4" ToolTip="保存至 logs/cloud，每次最多 40 张，保留 7 天。"><TextBlock Text="保存实时辅助识别异常截图" TextWrapping="Wrap"/></CheckBox>
+    <CheckBox x:Name="NavigationSamplesOption" IsChecked="{Binding CloudNavigationSamples}" Style="{StaticResource FeatureOption}" Margin="0,4" ToolTip="保存至 logs/cloud，每次最多 30 张，保留 7 天。"><TextBlock Text="保存导航识别异常截图" TextWrapping="Wrap"/></CheckBox>
+    <WrapPanel Margin="0,6,0,0">
+     <Button x:Name="OpenDataButton" Content="打开数据目录" Click="OnOpenData" Padding="10,6" Margin="0,0,6,5"/>
+     <Button x:Name="ClearCacheButton" Content="清理缓存" Click="OnClearCache" Padding="10,6" Margin="0,0,6,5" ToolTip="保留登录状态"/>
+     <Button x:Name="ClearAllButton" Content="清除全部数据" Click="OnClearAll" Padding="10,6" Margin="0,0,6,5" ToolTip="清除云游戏浏览器数据后需要重新登录"/>
+    </WrapPanel>
+   </StackPanel>
+  </Border>
+  </StackPanel>
+ </StackPanel>
+</UserControl>

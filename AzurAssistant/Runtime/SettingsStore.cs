@@ -21,13 +21,20 @@ public sealed class SettingsStore
             if (!File.Exists(_path))
             {
                 _current = new AssistantSettings { AutoUpdate = true };
+                var firstRunReceipt = Path.Combine(Path.GetDirectoryName(_path)!, "enable-update-check.pending");
+                if (File.Exists(firstRunReceipt) && Save(_current)) File.Delete(firstRunReceipt);
                 return;
             }
             var value = JsonSerializer.Deserialize<AssistantSettings>(File.ReadAllText(_path))
                 ?? throw new InvalidDataException("配置内容为空。");
             Validate(value);
             _current = Normalize(value);
-            if (!_current.PickupAllowlist.Equals(value.PickupAllowlist)) Save(_current);
+            var receipt = Path.Combine(Path.GetDirectoryName(_path)!, "enable-update-check.pending");
+            var installed = File.Exists(receipt);
+            if (installed || !_current.PickupAllowlist.Equals(value.PickupAllowlist))
+            {
+                if (Save(installed ? _current with { AutoUpdate = true } : _current) && installed) File.Delete(receipt);
+            }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException)
         { Error = $"设置读取失败，已使用默认值且未自动运行：{ex.Message}"; }

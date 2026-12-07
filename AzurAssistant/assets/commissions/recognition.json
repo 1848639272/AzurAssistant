@@ -1613,6 +1613,44 @@
         "Width": 68,
         "Height": 67
       }
+    },
+    "crisis-selected-six-public": {
+      "File": "crisis-selected-six-public.png",
+      "Version": "2026.12.06",
+      "Source": "游戏界面 · 公测",
+      "Sha256": "A879B3AE5F4C6EC8CC84160A730A7967B74BD16EA4F2D6C6E64D2B64A423BF5F",
+      "Threshold": 0.89,
+      "Crop": {
+        "X": 70,
+        "Y": 701,
+        "Width": 53,
+        "Height": 60
+      },
+      "Search": {
+        "X": 54,
+        "Y": 143,
+        "Width": 87,
+        "Height": 650
+      }
+    },
+    "crisis-choice-five-public": {
+      "File": "crisis-choice-five-public.png",
+      "Version": "2026.12.06",
+      "Source": "游戏界面 · 公测",
+      "Sha256": "5966A60CF88DBE925482F37DBBBBAB854D4BBD40B8A6FB605C5E2A458FC0D452",
+      "Threshold": 0.89,
+      "Crop": {
+        "X": 65,
+        "Y": 584,
+        "Width": 63,
+        "Height": 57
+      },
+      "Search": {
+        "X": 55,
+        "Y": 146,
+        "Width": 86,
+        "Height": 650
+      }
     }
   }
 }

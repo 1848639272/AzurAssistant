@@ -23,7 +23,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
     }
 
     public async Task ExecuteAsync(RouteAction action, string map, CancellationToken token, NavigationObservation? prepared = null,
-        Action<TimeSpan>? liftProgress = null)
+        Action<TimeSpan>? liftProgress = null, bool mountSelected = false, Action? selected = null)
     {
         var world = prepared ?? await session.PrepareRouteAsync(token, map);
         using var budget = context.Execution.CreateDeadline(token);
@@ -38,6 +38,13 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         var frame = (await session.WorldForInputAsync(world.Frame, ct)).Frame;
         if (action.Kind == "mount")
         {
+            var expected = action.MountType == "flying" ? "flying" : "ground";
+            if (mountSelected && _icons.Match(frame, expected) is not null)
+            {
+                session.SetMount(true, expected == "flying");
+                return;
+            }
+            if (mountSelected && !OnFoot(frame)) throw new NavigationException("未确认上次选定的坐骑或步行状态。");
             if (Riding(frame)) throw new NavigationException("角色已处于骑乘状态，请从步行状态执行骑乘步骤。");
             using (var hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Mount, ct))
             {
@@ -49,9 +56,9 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
                 var angle = (action.Slot!.Value - 1) * Math.PI / 4;
                 var point = new ClientPoint(960 + (int)Math.Round(222 * Math.Sin(angle)), 512 - (int)Math.Round(222 * Math.Cos(angle)));
                 await context.Input.ClickAsync(frame, point, ct);
+                selected?.Invoke();
             }
             await context.Execution.DelayAsync(TransitionDelay, ct);
-            var expected = action.MountType == "flying" ? "flying" : "ground";
             await session.WaitAsync(o => o.Page == NavigationPage.World && _icons.Match(o.Frame, expected) is not null,
                 "确认骑乘及坐骑类型", ct, 7, 200, NavigationStability.Page, observationOnly: true);
             session.SetMount(true, expected == "flying");

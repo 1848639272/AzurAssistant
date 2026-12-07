@@ -108,6 +108,8 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
                     if (!await _focus.ReobserveIfChangedAsync(frame, token, error.InnerException is ForegroundLostException)) throw;
                 }
             }, token);
+        public Task PressRhythmChordAsync(FrameSnapshot frame,CancellationToken token)
+            => ActAsync(frame,()=>backend.PressRhythmChordAsync(frame,token),token);
         public Task PressKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
             => ActAsync(frame, () => backend.PressKeyAsync(frame, key, token), token);
         public Task HoldKeyAsync(FrameSnapshot frame, GameKey key, TimeSpan duration, CancellationToken token)

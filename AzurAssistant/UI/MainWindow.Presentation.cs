@@ -56,7 +56,8 @@ public partial class MainWindow
     // Only a user close command goes to the tray. Installer handoff, application shutdown and Close() retain their exit semantics.
     private nint TitleBarCommand(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (message == 0x0112 && (wParam.ToInt64() & 0xFFF0) == 0xF060 && !_closing && ViewModel.CloseToTray)
+        // Cloud mode never hides to the tray: a hidden browser stops painting the game.
+        if (message == 0x0112 && (wParam.ToInt64() & 0xFFF0) == 0xF060 && !_closing && ViewModel.CloseToTray && !IsCloudMode)
         {
             handled = true;
             HideInTray();
@@ -64,22 +65,41 @@ public partial class MainWindow
         return 0;
     }
 
+    private Forms.NotifyIcon EnsureTrayIcon()
+    {
+        if (_tray is not null) return _tray;
+        var iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "assets", "branding", "app.ico");
+        _trayIcon = System.IO.File.Exists(iconPath)
+            ? new System.Drawing.Icon(iconPath, Forms.SystemInformation.SmallIconSize)
+            : (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone();
+        _tray = new Forms.NotifyIcon { Icon = _trayIcon, Text = "蔚蓝助手", ContextMenuStrip = new Forms.ContextMenuStrip() };
+        _tray.ContextMenuStrip.Items.Add("打开蔚蓝助手", null, (_, _) => RestoreFromTray());
+        _tray.ContextMenuStrip.Items.Add("退出", null, (_, _) => Dispatcher.BeginInvoke(Close));
+        _tray.MouseClick += (_, args) => { if (args.Button == Forms.MouseButtons.Left) RestoreFromTray(); };
+        _tray.BalloonTipClicked += (_, _) => { RestoreFromTray(); OpenUpdateSettings(); };
+        _tray.BalloonTipClosed += (_, _) => { if (IsVisible && _tray is not null) _tray.Visible = false; };
+        return _tray;
+    }
+
+    private void ShowTrayUpdate(string message)
+    {
+        try
+        {
+            var tray = EnsureTrayIcon();
+            tray.Visible = true;
+            tray.ShowBalloonTip(8000, "蔚蓝助手 · 程序更新", message, Forms.ToolTipIcon.Info);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception or System.IO.IOException)
+        {
+            ViewModel.Report($"系统更新通知未显示：{ex.Message}");
+        }
+    }
+
     internal bool HideInTray()
     {
         try
         {
-            if (_tray is null)
-            {
-                var iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "assets", "branding", "app.ico");
-                _trayIcon = System.IO.File.Exists(iconPath)
-                    ? new System.Drawing.Icon(iconPath, Forms.SystemInformation.SmallIconSize)
-                    : (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone();
-                _tray = new Forms.NotifyIcon { Icon = _trayIcon, Text = "蔚蓝助手", ContextMenuStrip = new Forms.ContextMenuStrip() };
-                _tray.ContextMenuStrip.Items.Add("打开蔚蓝助手", null, (_, _) => RestoreFromTray());
-                _tray.ContextMenuStrip.Items.Add("退出", null, (_, _) => Dispatcher.BeginInvoke(Close));
-                _tray.MouseClick += (_, args) => { if (args.Button == Forms.MouseButtons.Left) RestoreFromTray(); };
-            }
-            _tray.Visible = true;
+            EnsureTrayIcon().Visible = true;
             _restoreState = WindowState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
             Hide();
             return true;
@@ -95,8 +115,8 @@ public partial class MainWindow
     internal void RestoreFromTray()
     {
         if (_closing) return;
-        Show();
-        WindowState = _restoreState;
+        if (!IsVisible) { Show(); WindowState = _restoreState; }
+        else if (WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(this);
         Activate();
         if (_tray is not null) _tray.Visible = false;
     }

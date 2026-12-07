@@ -15,6 +15,8 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     internal bool Mounted { get; private set; }
     internal bool Flying { get; private set; }
     internal Task<NavigationObservation> WorldPageReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveWorldPageAsync(frame, token);
+    internal Task<NavigationObservation> FlightHudReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveFlightHudAsync(frame, token);
+    internal Task<NavigationObservation> MinimapReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveMinimapAsync(frame, token);
     internal void SetMount(bool mounted, bool flying = false) { Mounted = mounted; Flying = mounted && flying; }
     internal Action<NavigationObservation>? ObserveRouteWorld { get; set; }
     private TimeSpan _after = Now;
@@ -26,7 +28,8 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     private TimeSpan? _modeConfirmedAt;
     private static TimeSpan Now => TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
     public static TimeSpan Age(FrameSnapshot frame) => Now - frame.SystemTimestamp;
-    public static bool Fresh(FrameSnapshot frame, double milliseconds = 500) => Age(frame) is var age
+    public static bool Fresh(FrameSnapshot frame) => frame.IsFreshForNavigation(Now);
+    public static bool Fresh(FrameSnapshot frame, double milliseconds) => Age(frame) is var age
         && age >= TimeSpan.Zero && age < TimeSpan.FromMilliseconds(milliseconds);
 
     internal bool HasTravelHud(FrameSnapshot frame) => recognizer.HasTravelHud(frame);
@@ -35,7 +38,8 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         CancellationToken token, double timeoutSeconds = 12, double stableMilliseconds = 300,
         NavigationStability stability = NavigationStability.Position, bool minimapOnly = false, bool teleportOnly = false,
         bool observationOnly = false, bool requestFreshFrame = false,
-        Func<FrameSnapshot, CancellationToken, Task<NavigationObservation>>? observe = null, TimeSpan? capturedAfter = null)
+        Func<FrameSnapshot, CancellationToken, Task<NavigationObservation>>? observe = null, TimeSpan? capturedAfter = null,
+        Func<NavigationObservation, bool>? acceptImmediately = null)
     {
         if (!_started) { recognizer.BeginLocalization(); _started = true; }
         using var deadline = context.Execution.CreateDeadline(token);
@@ -65,7 +69,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 await context.Execution.WaitAsync(deadline.Token);
                 if (generation != context.Execution.Generation || !context.Execution.IsObservationCurrent(frame))
                 { diagnostic = "识别期间任务或视口已变化"; previous = null; continue; }
-                if (!Fresh(frame, observationOnly ? 2000 : 500))
+                if (!(observationOnly ? Fresh(frame, 2000) : Fresh(frame)))
                 {
                     diagnostic = $"识别后画面过期，帧龄 {Age(frame).TotalMilliseconds:F0}ms；{observation.Diagnostic}；位置{(observation.Position is null ? "未知" : "有效")}";
                     previous = null;
@@ -74,6 +78,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 if (observation.Page == NavigationPage.World && observation.Position is not null) ObserveRouteWorld?.Invoke(observation);
                 report?.Invoke(observation);
                 diagnostic = $"{observation.Page}；{observation.Diagnostic}；位置{(observation.Position is null ? "未知" : "有效")}；节点{(observation.TeleportIcon is null ? "未见" : "可见")}";
+                if (acceptImmediately?.Invoke(observation) == true) return observation;
                 if (!accept(observation)) { previous = null; continue; }
                 if (stableMilliseconds <= 0) return observation;
                 if (previous is null || !Same(previous, observation, stability))
@@ -154,17 +159,47 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     }
 
     public async Task<NavigationObservation> RecoverTravelFixAsync(NavigationObservation last, double speed, bool pendingPosition,
-        CancellationToken token, double? releaseRadius = null)
+        CancellationToken token, double? releaseRadius = null, MapPosition? flightTarget = null)
     {
         var origin = last.Position!;
         _after = Now;
         var radius = releaseRadius ?? TravelRecoveryRadius(last, speed);
         if (!double.IsFinite(radius) || radius is <= 0 or > 90) throw new NavigationException("行进重定位的可达范围无效。");
         var sawUsableFrame = false;
+        var passage = Flying && flightTarget is not null ? new FlightRecoveryPassage(last, flightTarget) : null;
+        NavigationObservation? overrun = null;
+        var epoch = context.Execution.Generation;
+        bool Recovered(NavigationObservation sample)
+        {
+            if (passage is null || epoch != context.Execution.Generation || !context.Execution.IsObservationCurrent(last.Frame)) return false;
+            if (passage.Observe(sample)) return true;
+            if (passage.Collecting || sample.Position is { } inside && inside.SameMap(origin) && inside.DistanceTo(origin) <= radius)
+            {
+                overrun = null;
+                return false;
+            }
+            if (sample.Position is null && overrun is null) return false;
+            if (!IsFlightOverrun(last, sample, flightTarget!, speed))
+                throw new FlightRecoveryRadiusException();
+            if (overrun is null) { overrun = sample; return false; }
+            var dt = (sample.Frame.SystemTimestamp - overrun.Frame.SystemTimestamp).TotalSeconds;
+            var first = overrun.Position!;
+            var next = sample.Position!;
+            var travel = first.DistanceTo(origin);
+            var moved = first.DistanceTo(next);
+            var along = ((next.X - first.X) * (first.X - origin.X) + (next.Y - first.Y) * (first.Y - origin.Y)) / travel;
+            if (sample.Frame.Id <= overrun.Frame.Id || dt is <= 0 or > .9 || moved > 5 + 1.4 * speed * dt
+                || along < -4 || moved > 6 && along < .5 * moved)
+                throw new FlightRecoveryRadiusException();
+            context.Log($"飞行越过点位，两帧已确认位置，距目标 {next.DistanceTo(flightTarget!):F1}，重新调整方向");
+            return true;
+        }
         bool Nearby(NavigationObservation o)
         {
             sawUsableFrame = true;
-            if (o.Position is not { } p) return false;
+            if (o.Position is not { } p || passage?.Collecting == true || overrun is not null) return false;
+            if (Flying && p.SameMap(origin) && p.DistanceTo(origin) > radius)
+                throw new FlightRecoveryRadiusException();
             if (!p.SameMap(origin) || p.DistanceTo(origin) > radius)
                 throw new NavigationException("原地核对发现地图或坐标已超出可达范围，停止本段导航。");
             return true;
@@ -175,7 +210,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             try
             {
                 return await WaitAsync(Nearby, "原地复核行进中的小地图候选", token, 1.5, 250,
-                    NavigationStability.Position, minimapOnly: true, observationOnly: true);
+                    NavigationStability.Position, minimapOnly: true, observationOnly: true, acceptImmediately: Recovered);
             }
             catch (NavigationWaitTimeoutException) { context.Log("原地未确认连续候选，按最后可信坐标重新搜索"); }
         }
@@ -184,13 +219,32 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         try
         {
             return await WaitAsync(Nearby, "松开W后原地核对同图邻近坐标", token, 5, 350,
-                NavigationStability.Position, minimapOnly: true, observationOnly: true);
+                NavigationStability.Position, minimapOnly: true, observationOnly: true, acceptImmediately: Recovered);
         }
         catch (NavigationWaitTimeoutException ex) when (sawUsableFrame) { throw new MinimapUnavailableException(ex.Message); }
         finally { recognizer.FinishLanding(); }
     }
 
-    public async Task<NavigationObservation> PrepareRouteAsync(CancellationToken token, string? expectedMapId = null)
+    private static bool IsFlightOverrun(NavigationObservation last, NavigationObservation sample, MapPosition target, double speed)
+    {
+        if (sample.Page != NavigationPage.World || sample.IsAnchorRelative || sample.HasPendingPosition
+            || !Fresh(sample.Frame) || !sample.Frame.SameViewport(last.Frame) || sample.Frame.Id <= last.Frame.Id
+            || last.Position is not { } start || sample.Position is not { } fix || !fix.SameMap(start) || !fix.SameMap(target)
+            || !double.IsFinite(speed) || speed is < 4 or > 180) return false;
+        var elapsed = (sample.Frame.SystemTimestamp - last.Frame.SystemTimestamp).TotalSeconds;
+        if (elapsed is <= 0 or > 4 || fix.DistanceTo(start) > 8 + 1.4 * speed * elapsed
+            || fix.DistanceTo(target) > FlightArrivalRadius + .9 * speed) return false;
+        var dx = target.X - start.X;
+        var dy = target.Y - start.Y;
+        var leg = start.DistanceTo(target);
+        if (leg <= FlightArrivalRadius) return false;
+        var x = fix.X - target.X;
+        var y = fix.Y - target.Y;
+        return x * dx + y * dy >= 0 && Math.Abs(x * dy - y * dx) / leg <= FlightArrivalRadius + 8;
+    }
+
+    public async Task<NavigationObservation> PrepareRouteAsync(CancellationToken token, string? expectedMapId = null,
+        Action<LocalMapAnchor>? onFlightAnchor = null, bool recoveringStep = false)
     {
         for (var attempt = 0; attempt < 3; attempt++)
         {
@@ -199,6 +253,20 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 await context.Execution.WaitAsync(token);
                 var generation = context.Execution.Generation;
                 NavigationObservation current;
+                if (recoveringStep && expectedMapId is not null)
+                {
+                    var page = await WaitAsync(o => o.Page != NavigationPage.Unknown, "重新确认导航页面", token,
+                        5, 0, requestFreshFrame: true, observe: recognizer.ObserveMapAnchorAsync);
+                    if (page.Page is NavigationPage.LocalMap or NavigationPage.MapFilter or NavigationPage.TeleportDetail)
+                    {
+                        var anchor = await ReadLocalAnchorAsync(null, page.Frame, 0, true, token, expectedMapId);
+                        if (Flying && anchor.HasConfirmedHeading && onFlightAnchor is not null)
+                        {
+                            onFlightAnchor(anchor);
+                            return anchor.World with { Position = anchor.Position, FacingDegrees = anchor.FacingDegrees };
+                        }
+                    }
+                }
                 try { current = await EnsureWorldAsync(token); }
                 catch (NavigationWaitTimeoutException) when (expectedMapId is not null)
                 {
@@ -208,6 +276,11 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                         3, 150, NavigationStability.Page, observationOnly: true, observe: recognizer.ObserveWorldPageAsync);
                     context.Log("起点小地图未能确认坐标，停步使用地区地图定位");
                     var anchor = await ReadLocalAnchorAsync(null, hud.Frame, 0, false, token, expectedMapId);
+                    if (Flying && onFlightAnchor is not null && anchor.HasConfirmedHeading && generation == context.Execution.Generation)
+                    {
+                        onFlightAnchor(anchor);
+                        return anchor.World with { Position = anchor.Position, FacingDegrees = anchor.FacingDegrees };
+                    }
                     recognizer.BeginLocalization(anchor.Position);
                     try
                     {
@@ -322,11 +395,11 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
 
     public IReadOnlyList<NavigationMap> Maps => recognizer.Maps;
     public Task TeleportAsync(CancellationToken token) => TeleportAsync(recognizer.Layout.MapId, recognizer.Layout.Teleport.Id, token);
-    public Task TeleportAsync(string mapId, string teleportId, CancellationToken token)
+    public Task TeleportAsync(string mapId, string teleportId, CancellationToken token, bool previouslyIssued = false, Action? issued = null)
     {
         _movementMode = MovementMode.Unknown;
         _modeConfirmedAt = null;
-        return new MapTeleporter(context, recognizer, this).RunAsync(mapId, teleportId, token);
+        return new MapTeleporter(context, recognizer, this).RunAsync(mapId, teleportId, token, previouslyIssued, issued);
     }
 
     private static bool Same(NavigationObservation a, NavigationObservation b, NavigationStability stability) => a.Page == b.Page && a.DisplayedMapId == b.DisplayedMapId && (stability switch
@@ -362,4 +435,33 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
 public class NavigationException(string message) : Exception(message);
 internal sealed class NavigationWaitTimeoutException(string message) : NavigationException(message);
 internal sealed class MovementModeUnavailableException(string message) : NavigationException(message);
-public sealed class MinimapUnavailableException(string message) : NavigationException(message);
+public class MinimapUnavailableException(string message) : NavigationException(message);
+// During a glide, several distinct fixes inside the waypoint circle can be valid without ever being stationary.
+internal sealed class FlightRecoveryPassage(NavigationObservation origin, MapPosition target)
+{
+    private NavigationObservation? _previous;
+    private int _count;
+    public bool Collecting => _count > 0;
+
+    public bool Observe(NavigationObservation sample)
+    {
+        var elapsed = (sample.Frame.SystemTimestamp - origin.Frame.SystemTimestamp).TotalSeconds;
+        if (sample.Page != NavigationPage.World || sample.IsAnchorRelative || !NavigationSession.Fresh(sample.Frame)
+            || !sample.Frame.SameViewport(origin.Frame) || sample.Position is not { } p || origin.Position is not { } start
+            || !p.SameMap(target) || !p.SameMap(start) || p.DistanceTo(target) > NavigationSession.FlightArrivalRadius
+            || !CoordinateMover.FlightDisplacementPlausible(p.DistanceTo(start), elapsed))
+        {
+            _previous = null;
+            _count = 0;
+            return false;
+        }
+        var dt = _previous is null ? 0 : (sample.Frame.SystemTimestamp - _previous.Frame.SystemTimestamp).TotalSeconds;
+        var consecutive = _previous is not null && sample.Frame.Id > _previous.Frame.Id && dt is > 0 and <= .6
+            && CoordinateMover.FlightDisplacementPlausible(p.DistanceTo(_previous.Position!), dt);
+        _count = consecutive ? _count + 1 : 1;
+        _previous = sample;
+        return _count >= 3;
+    }
+}
+
+internal sealed class FlightRecoveryRadiusException() : MinimapUnavailableException("飞行复核坐标超出估算半径，改用地区地图确认。");

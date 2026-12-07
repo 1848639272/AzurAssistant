@@ -14,7 +14,10 @@ public sealed class BattlePassTask(IDailyUiRecognizer recognizer, DailyUiTiming?
         var nav = new UiNavigator(context, recognizer, timing ?? DailyUiTiming.Default, combat);
         try
         {
-            var page = await nav.EnterFromMenuAsync("menu-entry", "打开通行证", token, pages: [DailyPage.PassTasks, DailyPage.PassRewards]);
+            var page = await nav.EnterFromMenuAsync("menu-entry", "打开通行证", token, pages: [DailyPage.PassTasks, DailyPage.PassRewards, DailyPage.PassSeasonIntro]);
+            if (page.Ui.Page == DailyPage.PassSeasonIntro)
+                page = await nav.TransitionAsync(page, "season-open", "开启本期游记", token, allowRetry: false,
+                    pages: [DailyPage.PassTasks, DailyPage.PassRewards]);
             if (page.Ui.Page != DailyPage.PassTasks)
                 page = await nav.TransitionAsync(page, "tasks-label", "切换通行证任务栏", token, pages: [DailyPage.PassTasks]);
             if (page.Ui.Has("claim-all"))

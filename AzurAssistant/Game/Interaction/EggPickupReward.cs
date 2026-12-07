@@ -52,7 +52,7 @@ internal static class EggPickupReward
                 if (page == EggPickupPage.World)
                 {
                     worldSince ??= after;
-                    if (sawShowcase || after - worldSince >= TimeSpan.FromSeconds(5)) return;
+                    if (after - worldSince >= TimeSpan.FromSeconds(sawShowcase ? 1 : 5)) return;
                     continue;
                 }
                 worldSince = null;

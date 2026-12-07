@@ -1,0 +1,1352 @@
+{
+  "schemaVersion": 4,
+  "name": "【内置】新芽山谷-特殊奇波扫图测试",
+  "map": {
+    "id": "100000",
+    "floor": 0,
+    "coordinateVersion": "map-pixel-v1"
+  },
+  "autoPickup": false,
+  "points": [
+    {
+      "name": "灰石遗迹·简易节点",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "valley-fishing-hut",
+      "landing": {
+        "map": {
+          "id": "100000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 2697.72,
+        "y": 5265.95
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 2 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2717.98,
+      "y": 4927.59,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 208
+    },
+    {
+      "name": "上升 5.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2567.5,
+      "y": 4761.7,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 204
+    },
+    {
+      "name": "途径点",
+      "x": 2228.44,
+      "y": 4713.36,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 1886.71,
+      "y": 4677.5,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 1906.8,
+      "y": 4317.4,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 74.19999999999999
+    },
+    {
+      "name": "上升 1.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1714.61,
+      "y": 4303.39,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 1567.6,
+      "y": 4156.9,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 74
+    },
+    {
+      "name": "上升 2.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1524.34,
+      "y": 3882.35,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 1370.46,
+      "y": 3600.81,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 1516.46,
+      "y": 3476.32,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 1710.05,
+      "y": 3535.93,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 2.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 2.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1838.59,
+      "y": 3767.03,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 278.1
+    },
+    {
+      "name": "上升 4.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 4.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2354.55,
+      "y": 3756.28,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 2215.44,
+      "y": 3627.29,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 2 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1666.5,
+      "y": 3140.7,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 134
+    },
+    {
+      "name": "下降 1 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 1
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2157.82,
+      "y": 2243,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 2366.8,
+      "y": 2096.67,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 2.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 2.5
+      }
+    },
+    {
+      "name": "下降 2 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2738.14,
+      "y": 2032.03,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 3 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2779.86,
+      "y": 2864.45,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 339.9
+    },
+    {
+      "name": "上升 6 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 6
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2767.54,
+      "y": 2987.52,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 2663.96,
+      "y": 4313.69,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 4 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 4
+      }
+    },
+    {
+      "name": "幽湾白陵·简易节点",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "valley-white-mausoleum",
+      "landing": {
+        "map": {
+          "id": "100000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 3856.67,
+        "y": 1039.85
+      }
+    },
+    {
+      "name": "上升 3.1 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3.1
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3489.37,
+      "y": 1126.25,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 3122.02,
+      "y": 1467.59,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 3554.59,
+      "y": 1869.34,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 3481.26,
+      "y": 2123.8,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 330
+    },
+    {
+      "name": "上升 6.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 6.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3305.44,
+      "y": 2804.73,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 5.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4207.33,
+      "y": 2551.94,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 1.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4759.15,
+      "y": 2520.68,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 6 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 6
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4092.94,
+      "y": 2071.86,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 4.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 4.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4406.06,
+      "y": 1687.77,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 4478.23,
+      "y": 1141.64,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 4612.51,
+      "y": 1862.97,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "风障山坞·简易节点",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "valley-wind-hollow",
+      "landing": {
+        "map": {
+          "id": "100000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 5432.61,
+        "y": 3809.23
+      }
+    },
+    {
+      "name": "上升 11 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 11
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 5197,
+      "y": 3240.99,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 5577.45,
+      "y": 2902.87,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 5674.55,
+      "y": 2921.65,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 8 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 8
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 5992.01,
+      "y": 3509.35,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 3 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 6236.58,
+      "y": 3956.27,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 6364.84,
+      "y": 4193.92,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 1.3 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 1.3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 5978.07,
+      "y": 5291.32,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 5
+      }
+    },
+    {
+      "name": "乐乐蛙",
+      "x": 5847.05,
+      "y": 5656.29,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 4 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 4
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 5741.78,
+      "y": 5956.13,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "缘岩山地·星脉节点",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "valley-rock-highlands",
+      "landing": {
+        "map": {
+          "id": "100000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 5758.89,
+        "y": 4378.02
+      }
+    },
+    {
+      "name": "上升 6 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 6
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 5095.9,
+      "y": 4727.2,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 230
+    },
+    {
+      "name": "上升 2.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4831.95,
+      "y": 4975.42,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 4619.24,
+      "y": 5191.18,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 4316.61,
+      "y": 5124.32,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 1 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 1
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3764.13,
+      "y": 5110.25,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 284
+    },
+    {
+      "name": "下降 4 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 4
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3382.95,
+      "y": 5200.85,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 2965.81,
+      "y": 5528.53,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 1 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2734.63,
+      "y": 6014.1,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "狼嚎平原·星脉节点",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "valley-wolf-plain",
+      "landing": {
+        "map": {
+          "id": "100000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 3193.28,
+        "y": 6313.54
+      }
+    },
+    {
+      "name": "上升 1.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3262.11,
+      "y": 6591.15,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3414.09,
+      "y": 6846.99,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3595.66,
+      "y": 6950.98,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 5.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3503.65,
+      "y": 7370.33,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "残迹深涧·简易节点",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "valley-deep-ravine",
+      "landing": {
+        "map": {
+          "id": "100000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 3926.11,
+        "y": 6205.29
+      }
+    },
+    {
+      "name": "上升 1.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3669.72,
+      "y": 5874.75,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 1.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4089.64,
+      "y": 5812.46,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4745.69,
+      "y": 5697.88,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 5085.99,
+      "y": 5758.58,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 3.5 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 5012.21,
+      "y": 6034.81,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 4917.41,
+      "y": 6263.02,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 3 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4445.67,
+      "y": 6569.38,
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 4 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 4
+      }
+    },
+    {
+      "name": "倚风林地·星脉节点",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "valley-wind-woods",
+      "landing": {
+        "map": {
+          "id": "100000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 5196.62,
+        "y": 5245.22
+      }
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "100000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    }
+  ],
+  "markKibo": true,
+  "description": "这是一条新芽山谷扫描特殊奇波的扫图测试路线，需要提前将坐骑1号栏换成蝴蝶，耗时预估30min。扫描到特殊奇波会截图保存在logs文件夹内。"
+}

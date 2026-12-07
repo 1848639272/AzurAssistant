@@ -17,6 +17,7 @@ public sealed class ElevationRequiredException() : InvalidOperationException("�
 public sealed class InterruptedDragException(string message, Exception inner) : InvalidOperationException(message, inner);
 internal sealed class ForegroundLostException() : InputUnavailableException("游戏暂时不在前台，需要重新观察。");
 public class InputUnavailableException(string message) : InvalidOperationException(message);
+internal sealed class MovementFrameTimeoutException() : InputUnavailableException("持续移动未收到新定位，已自动松开W。");
 /// <summary>Resuming invalidated an observation before any input was sent; callers must observe again.</summary>
 public sealed class ObservationInvalidatedException(bool expiredBeforeInput = false)
     : InputUnavailableException(expiredBeforeInput ? "行动前画面过期，需要重新观察。" : "窗口状态变化，原画面已失效，请重新观察。")
@@ -117,6 +118,7 @@ public interface IGameInput
         => throw new NotSupportedException("当前输入后端不支持原位点击。");
     Task HoldCurrentMouseAsync(FrameSnapshot frame, TimeSpan duration, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持原位按住鼠标。");
+    Task PressRhythmChordAsync(FrameSnapshot frame,CancellationToken token) => throw new NotSupportedException("不支持双音符。");
     Task PressKeyAsync(FrameSnapshot observation, GameKey key, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持键盘。");
     /// <summary>Holds one movement key for at most 500ms, revalidating foreground/geometry and releasing on every exit.</summary>

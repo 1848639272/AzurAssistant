@@ -141,6 +141,14 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         return p;
     }
 
+    public Task<NavigationObservation> ObserveFlightHudAsync(FrameSnapshot frame, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var world = HasTravelHud(frame);
+        return Task.FromResult(new NavigationObservation(frame, world ? NavigationPage.World : NavigationPage.Unknown,
+            FacingDegrees: world ? ReadFacing(frame) : null));
+    }
+
     public async Task<NavigationObservation> ObserveWorldPageAsync(FrameSnapshot frame, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -162,6 +170,16 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     {
         token.ThrowIfCancellationRequested();
         _templates.ValidateFrame(frame);
+        if (playerRead == MapPlayerRead.GroundAnchor && _templates.Match(frame, "map-filter-heading") is not null)
+        {
+            var selected = _templates.Match(frame, "map-filter-all-selected", out var checkedScore);
+            var cleared = _templates.Match(frame, "map-filter-all-unselected", out var emptyScore);
+            if (selected is not null && checkedScore > emptyScore)
+                return new(frame, NavigationPage.MapFilter, FilterButton: selected.Center, FilterSelection: MapFilterSelection.Selected);
+            if (cleared is not null && emptyScore > checkedScore)
+                return new(frame, NavigationPage.MapFilter, FilterSelection: MapFilterSelection.Cleared);
+            return new(frame, NavigationPage.MapFilter);
+        }
         if (_templates.Match(frame, "world-map-title") is not null || _templates.Match(frame, "world-map-title-compact") is not null)
         {
             _lastFixFrame = null;
@@ -238,7 +256,8 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                 else iconDiagnostic = "；目标尚未进入可点击范围";
             }
             return new(frame, NavigationPage.LocalMap, position, match, TeleportIcon: icon, FacingDegrees: facing, Diagnostic: Describe(match) + iconDiagnostic,
-                DisplayedMapId: map.Id, WorldMapButton: world);
+                DisplayedMapId: map.Id, WorldMapButton: world, FilterButton: playerRead == MapPlayerRead.GroundAnchor && position is null
+                    ? _templates.Match(frame, "map-filter-button")?.Center : null);
         }
         var daily = playerRead == MapPlayerRead.GroundAnchor
             ? await _daily.ObserveWithCompactWorldEscAsync(frame, token)

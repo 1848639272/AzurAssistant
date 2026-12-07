@@ -60,7 +60,7 @@ public partial class App : Application
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
             }
             MainWindow = Bootstrapper.CreateWindow(options.RunDaily, enableStartupActions: !options.SkipStartupActions,
-                exitAfterDaily: options.ExitAfterDaily, startupLog: _log);
+                exitAfterDaily: options.ExitAfterDaily, startupLog: _log, startupTaskGroup: options.TaskGroup);
             if (splash != null)
             {
                 var intro = splash;

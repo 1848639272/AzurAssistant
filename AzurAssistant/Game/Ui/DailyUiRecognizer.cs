@@ -6,7 +6,7 @@ namespace AzurAssistant.Game.Ui;
 public enum DailyPage { Unknown, World, Menu, Mail, MailReward, HomeCenter, Buildings, Ranch, HomeReward, MailEmpty, DiningTable, HomeLevelUp,
     ActivityDay, ActivityWeek, PassTasks, PassRewards, PassLevelUp, PassReward, PassSpecialReward,
     Shop, ShopFeatured, ShopLimited, ShopGiftDetail, ShopReward, Hatchery, HatchConfirmation, HatchedPet, HatchCardDepleted,
-    FarmHut, SeedWarehouse, HomeProduction }
+    FarmHut, SeedWarehouse, HomeProduction, PassSeasonIntro }
 
 public record DailyUiObservation(DailyPage Page, IReadOnlyDictionary<string, ClientPoint> Targets)
 {

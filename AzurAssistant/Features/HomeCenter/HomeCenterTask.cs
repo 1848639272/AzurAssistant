@@ -254,6 +254,11 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             }
             catch (UiStepException error)
             {
+                if (logDirectory is not null && navigator.LastObservedUi is { } failure)
+                {
+                    var path = DiagnosticScreenshotStore.TrySave(logDirectory, failure.Frame, "孵化桩", failure.Ui.Page.ToString(), "操作未确认", out var saveError);
+                    context.Log(path is null ? $"孵化现场保存失败：{saveError}" : $"孵化现场已保存：{path}");
+                }
                 if (!await RecoverAsync("孵化", error))
                     return StopRemaining();
                 if (hatchery is not null)

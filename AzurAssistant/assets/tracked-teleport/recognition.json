@@ -97,6 +97,25 @@
         "Height": 28
       },
       "Version": "2026.12.04"
+    },
+    "enter-home": {
+      "File": "enter-home.png",
+      "Search": {
+        "X": 854,
+        "Y": 503,
+        "Width": 212,
+        "Height": 64
+      },
+      "Threshold": 0.86,
+      "Sha256": "0444185EB0B4D420C0E44019BEEF46235C5F65E851D4D4FAE441F2CDC91CAEE2",
+      "Source": "游戏界面 · 公测",
+      "SourceCrop": {
+        "X": 881,
+        "Y": 523,
+        "Width": 150,
+        "Height": 28
+      },
+      "Version": "2026.12.06"
     }
   }
 }

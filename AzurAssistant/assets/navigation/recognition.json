@@ -916,6 +916,82 @@
         "Height": 32
       },
       "Version": "2026.11.28"
+    },
+    "map-filter-button": {
+      "File": "map-filter-button.png",
+      "Search": {
+        "X": 1798,
+        "Y": 486,
+        "Width": 103,
+        "Height": 280
+      },
+      "Threshold": 0.85,
+      "Sha256": "92096c9d959f0cfe011ee1407fb9a46c1430d8235df3dc4662ba9a9dc8b9fe7e",
+      "Source": "蓝色星原：旅谣 · 公测游戏界面",
+      "Crop": {
+        "X": 1834,
+        "Y": 598,
+        "Width": 35,
+        "Height": 33
+      },
+      "Version": "2026.12.07"
+    },
+    "map-filter-heading": {
+      "File": "map-filter-heading.png",
+      "Search": {
+        "X": 1450,
+        "Y": 42,
+        "Width": 100,
+        "Height": 55
+      },
+      "Threshold": 0.85,
+      "Sha256": "875d0416e58d58a0408c830b7e5f6ce882a342a1d61289929890f260dc6f1ae0",
+      "Source": "蓝色星原：旅谣 · 公测游戏界面",
+      "Crop": {
+        "X": 1464,
+        "Y": 54,
+        "Width": 64,
+        "Height": 30
+      },
+      "Version": "2026.12.07"
+    },
+    "map-filter-all-selected": {
+      "File": "map-filter-all-selected.png",
+      "Search": {
+        "X": 1833,
+        "Y": 108,
+        "Width": 48,
+        "Height": 41
+      },
+      "Threshold": 0.85,
+      "Sha256": "94752d25754731bbd17634422d5720999d8520a99689d449bc70fccb4c3f0f6f",
+      "Source": "蓝色星原：旅谣 · 公测游戏界面",
+      "Crop": {
+        "X": 1841,
+        "Y": 115,
+        "Width": 28,
+        "Height": 26
+      },
+      "Version": "2026.12.07"
+    },
+    "map-filter-all-unselected": {
+      "File": "map-filter-all-unselected.png",
+      "Search": {
+        "X": 1833,
+        "Y": 108,
+        "Width": 48,
+        "Height": 41
+      },
+      "Threshold": 0.85,
+      "Sha256": "59d62d93f236efa240e952d7d20a42b67cb2d04b44464e994bc162cd2a109b9f",
+      "Source": "蓝色星原：旅谣 · 公测游戏界面",
+      "Crop": {
+        "X": 1844,
+        "Y": 116,
+        "Width": 26,
+        "Height": 24
+      },
+      "Version": "2026.12.07"
     }
   }
 }

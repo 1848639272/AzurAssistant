@@ -49,13 +49,15 @@ public sealed record NavigationLayout(int SchemaVersion, string Version, string 
     }
 }
 
-public enum NavigationPage { Unknown, World, LocalMap, OtherMap, TeleportDetail, OverlapChoices, WorldMap, MainMenu }
+public enum NavigationPage { Unknown, World, LocalMap, OtherMap, TeleportDetail, OverlapChoices, WorldMap, MainMenu, MapFilter }
+public enum MapFilterSelection { Unknown, Selected, Cleared }
 public enum MovementMode { Unknown, Walk, Run }
 public sealed record NavigationStatus(MapPosition? Position, DateTimeOffset ObservedAt, string Detail, double? FacingDegrees = null);
 public sealed record NavigationObservation(FrameSnapshot Frame, NavigationPage Page, MapPosition? Position = null,
     MapImageMatch? Registration = null, ClientPoint? TeleportIcon = null, ClientPoint? TeleportButton = null,
     ClientPoint? OverlapChoice = null, string? SelectedName = null, double? FacingDegrees = null, string Diagnostic = "",
-    string? DisplayedMapId = null, ClientPoint? WorldMapButton = null, ClientPoint? WorldRegion = null, bool HasPendingPosition = false, bool IsAnchorRelative = false);
+    string? DisplayedMapId = null, ClientPoint? WorldMapButton = null, ClientPoint? WorldRegion = null, bool HasPendingPosition = false, bool IsAnchorRelative = false,
+    ClientPoint? FilterButton = null, MapFilterSelection FilterSelection = MapFilterSelection.Unknown);
 public interface INavigationRecognizer
 {
     NavigationLayout Layout { get; }
@@ -70,6 +72,11 @@ public interface INavigationRecognizer
         Task.FromResult(new NavigationObservation(frame, NavigationPage.Unknown, Diagnostic: "缺少地区地图角色定位读取器"));
     Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
     Task<NavigationObservation> ObserveWorldPageAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
+    Task<NavigationObservation> ObserveFlightHudAsync(FrameSnapshot frame, CancellationToken token) => ObserveWorldPageAsync(frame, token);
     Task<NavigationObservation> ObserveMinimapAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
     Task<MovementMode> ReadMovementModeAsync(FrameSnapshot frame, CancellationToken token) => Task.FromResult(MovementMode.Unknown);
+    /// <summary>Wait for the teleport landing; null keeps 60 s.</summary>
+    TimeSpan? TeleportArrivalTimeout => null;
+    /// <summary>Wait for the first known page when a teleport starts; null keeps 12 s.</summary>
+    TimeSpan? StartConfirmTimeout => null;
 }

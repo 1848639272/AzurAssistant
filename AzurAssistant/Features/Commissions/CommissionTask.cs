@@ -9,13 +9,20 @@ internal sealed record CommissionPreparation(CommissionFrame? Ready, int UnitCos
 public sealed class CommissionTask(CommissionKind kind, CommissionOptions options, ICommissionRecognizer recognizer,
     CommissionLayout layout, WeeklyProgressStore weekly, DailyUiTiming? timing = null, TimeSpan? battleTimeout = null,
     TimeSpan? loadingTimeout = null, CommissionActionTiming? actionTiming = null, bool keepMenuOpen = false,
-    CombatMenuRecovery? combat = null) : IGameTask
+    CombatMenuRecovery? combat = null, CloudGame.CloudTolerances? cloud = null) : IGameTask
 {
     public string Id => kind switch { CommissionKind.Daily => "daily-commissions", CommissionKind.Weekly => "weekly-echoes",
         CommissionKind.Story => "story-commissions", _ => "crisis-raids" };
     public string Name => kind switch { CommissionKind.Daily => "日常委托", CommissionKind.Weekly => "往厄残影",
         CommissionKind.Story => "主线委托", _ => "危机讨伐" };
     private CommissionActionTiming ActionTiming => actionTiming ?? CommissionActionTiming.Default;
+    /// <summary>Claims confirmed before a cloud disconnect interrupted this commission.</summary>
+    private int PriorClaims(string? type, TaskContext context)
+    {
+        var prior = cloud?.PriorCommissionClaims?.Invoke(kind, type) ?? 0;
+        if (prior > 0) context.Log($"[云模式] 断开前已确认领取 {prior} 份{(type is null ? "" : "（" + type + "）")}，继续计入领取上限");
+        return prior;
+    }
     private string TeamName => kind == CommissionKind.Story ? options.StoryTeamName : options.TeamName;
     private string SoloName => kind switch { CommissionKind.Weekly => options.WeeklyDungeon,
         CommissionKind.Story => options.StoryDungeon, _ => options.DailyDungeon };
@@ -57,8 +64,9 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             : await PrepareSoloAsync(s, context, token, updateWeeklyProgress: true);
         if (preparation.Ready is null) return new(true, preparation.SkipReason!);
         var cost = preparation.UnitCost;
+        var claims = PriorClaims(null, context);
+        if (cloud is not null && SoloClaimLimit is { } priorLimit && claims >= priorLimit) return new(true, $"{Name}断开前已领取 {claims} 份，达到上限，跳过");
         await s.ClickAsync(preparation.Ready, "start", "开始委托", token);
-        var claims = 0;
         int? lastRemainingStamina = null;
         int? lastWeeklyRemaining = null;
         for (var run = 0; run < 40; run++)
@@ -226,7 +234,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                 : options.CrisisNormalClaimLimitEnabled ? options.CrisisNormalClaimLimit : null;
             var resourceName = resource == RewardResource.BlueKey ? "蓝色异辉晶钥石" : "黄色晶钥石";
             var typeName = resource == RewardResource.BlueKey ? "惊喜副本" : "普通副本";
-            var typeClaims = 0;
+            var typeClaims = PriorClaims(typeName, context);
+            claims += typeClaims;
             int? expectedRemaining = null;
             for (var run = 0; run < 40; run++)
             {
@@ -237,6 +246,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                     throw new CommissionStepException("结算后晶钥石数量与预期不一致，停止后续领取");
                 if (available == 0) { context.Log($"{resourceName} 已用完，结束{typeName}"); break; }
                 var selected = await TrySelectCrisisTargetAsync(s, name, token);
+                // Cloud mode keeps the list the name was not found on, so a misread can be checked offline.
+                if (selected is null && cloud?.SaveDiagnosticFrame is { } save) await save(await context.Frames.ReadAfterAsync(TimeSpan.Zero, token), "crisis-list", context.Log);
                 if (selected is null)
                 { unavailable.Add(name); context.Log($"未找到指定副本「{name}」，停止该类查找，继续其他已配置副本"); break; }
                 var entry = await PrepareCrisisEntryAsync(s, selected, token);
@@ -633,7 +644,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         {
             var current = await s.WaitAsync("确认收尾页面及返回按钮", CanFinish, token,
                 read: afterWeeklyResult ? CommissionRead.WeeklyExit : CommissionRead.Details,
-                timeout: afterWeeklyResult && step == 0 ? loadingTimeout ?? TimeSpan.FromSeconds(90) : null);
+                // The cloud stream shows a long loading screen after every dungeon, not only 往厄残影.
+                timeout: step == 0 && (afterWeeklyResult || cloud?.LongDungeonExit == true) ? loadingTimeout ?? TimeSpan.FromSeconds(90) : null);
             if (current.Ui.Page == CommissionPage.World) return "已返回大世界";
             if (current.Ui.Page == CommissionPage.Menu && keepMenuOpen) return "已保留主菜单";
             if (current.Ui.Page == CommissionPage.Menu) await s.KeyAsync(current, GameKey.Escape, "关闭主菜单", token);

@@ -13,3 +13,6 @@
 /logs/
 *.user
 *.suo
+cloudgame-data/
+*.WebView2/
+/update-packages/

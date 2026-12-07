@@ -31,7 +31,7 @@ public partial class VersionNotesWindow : Window
         try
         {
             lines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "release-notes.txt"));
-            if (lines.Length < 2) throw new InvalidDataException();
+            if (lines.Length == 0) return;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
         {

@@ -20,7 +20,7 @@ public sealed record AssistantRelease : IComparable<AssistantRelease>
 {
     public int SchemaVersion { get; init; } = 1;
     public string Product { get; init; } = "AzurAssistant";
-    public string ProductVersion { get; init; } = "1.0.0";
+    public string ProductVersion { get; init; } = "1.0.1";
     public long BuildNumber { get; init; }
     public string ReleaseId { get; init; } = "development";
     public string Architecture { get; init; } = "win-x64";
@@ -29,7 +29,7 @@ public sealed record AssistantRelease : IComparable<AssistantRelease>
     public long InstallerSize { get; init; }
     private static (Version Core, int Stage, long Iteration, long Date) VersionKey(string value)
     {
-        var match = Regex.Match(value ?? "", @"\Av?(\d+\.\d+\.\d+)(?:[-_](alpha|beta|rc)(?:[.-]?(\d+))?(?:[_-](\d{8}))?)?\z",
+        var match = Regex.Match(value ?? "", @"\Av?(\d+\.\d+\.\d+)(?:[-_]?(alpha|beta|rc)(?:[.-]?(\d+))?(?:[_-](\d{8}))?)?\z",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (!match.Success || !Version.TryParse(match.Groups[1].Value, out var core)
             || !long.TryParse(match.Groups[3].Success ? match.Groups[3].Value : "0", out var iteration))

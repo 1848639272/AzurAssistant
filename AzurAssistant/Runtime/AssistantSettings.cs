@@ -32,6 +32,13 @@ public sealed class DailyRouteListConverter : JsonConverter<DailyRouteList>
         JsonSerializer.Serialize(writer, value.ToArray(), options);
 }
 
+public static class GameModes
+{
+    public const string Local = "Local";
+    public const string Cloud = "Cloud";
+    public static bool IsCloud(string? mode) => string.Equals(mode, Cloud, StringComparison.OrdinalIgnoreCase);
+}
+
 public record DailyTaskSettings
 {
     public bool LaunchGame { get; init; }
@@ -141,6 +148,35 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool RealtimeFastMode { get; init; }
     public bool AutoTeleport { get; init; }
     public bool HideUid { get; init; }
+
+    /// <summary>"Local" or "Cloud" (official web cloud game); applied on the next start.</summary>
+    public string GameMode { get; init; } = GameModes.Local;
+    /// <summary>A fixed 1920×1080 page viewport keeps the stream at the recognition reference size.</summary>
+    public bool CloudLock1080p { get; init; } = true;
+    public bool CloudGameMuted { get; init; }
+    public int CloudPanelWidth { get; init; } = 640;
+    public bool CloudSidebarCollapsed { get; init; }
+    public string CloudCollapseHotkey { get; init; } = "F8";
+    public string CloudFullscreenHotkey { get; init; } = "F11";
+    /// <summary>Turn the camera from raw mouse input instead of the browser's locked movement.</summary>
+    public bool CloudRawMouseFix { get; init; } = true;
+    /// <summary>1 (or 0 = unset) turns as fast as Edge.</summary>
+    public double CloudMouseSensitivity { get; init; }
+    /// <summary>启动游戏 refuses below this many free minutes without a pass card; 0 = no check.</summary>
+    public int CloudMinFreeMinutes { get; init; } = 30;
+    /// <summary>"auto" (page worker with fallback) or "main" (the page's main thread).</summary>
+    public string CloudCaptureMode { get; init; } = "auto";
+    /// <summary>Saves hard frames (UID blacked out) to logs\cloud for offline replay.</summary>
+    public bool CloudRealtimeSamples { get; init; } = true;
+    /// <summary>Registered only while a recording draft is open.</summary>
+    public string CloudRecordPointHotkey { get; init; } = "F7";
+    public bool CloudNavigationSamples { get; init; } = true;
+    public bool CloudNotifications { get; init; } = true;
+    /// <summary>The assistant plays the sound itself, so do-not-disturb does not mute it.</summary>
+    public bool CloudNotificationSound { get; init; } = true;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsCloudMode => GameModes.IsCloud(GameMode);
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasRealtimeSelection => HasRealtimeActions || HideUid;

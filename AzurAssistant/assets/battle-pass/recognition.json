@@ -1,7 +1,7 @@
 {
   "ReferenceWidth": 1920,
   "ReferenceHeight": 1080,
-  "AssetVersion": "2026.11.29",
+  "AssetVersion": "2026.12.06",
   "Templates": {
     "menu-entry": {
       "Version": "1.0.0",
@@ -305,6 +305,101 @@
         "Y": 826,
         "Width": 216,
         "Height": 64
+      }
+    },
+    "empty-locked": {
+      "Version": "2026.11.30",
+      "Sha256": "7C9CA55598F47F380C0948EF9C6AC497D2A77AA793358CC66A03430E672DBD8F",
+      "SourceCrop": {
+        "X": 1652,
+        "Y": 847,
+        "Width": 170,
+        "Height": 25
+      },
+      "Source": "云游戏画面 · 未购买豪华版的「解锁豪华版游记」按钮文字（只用来判断没有可领取，从不点击）",
+      "Threshold": 0.85,
+      "Search": {
+        "Width": 236,
+        "X": 1620,
+        "Height": 64,
+        "Y": 826
+      },
+      "File": "empty-locked.png"
+    },
+    "empty-locked-tasks": {
+      "Version": "2026.11.30",
+      "Sha256": "5FC26C49C4C36227E3146DC7938F91B2416A6809DEA96C3A6A8B0853929BAE45",
+      "SourceCrop": {
+        "X": 1647,
+        "Y": 847,
+        "Width": 172,
+        "Height": 25
+      },
+      "Source": "云游戏画面 · 任务栏上的「解锁豪华版游记」按钮文字（按钮半透明，背景与奖励栏不同；只用来判断没有可领取，从不点击；仅云模式使用）",
+      "Threshold": 0.85,
+      "Search": {
+        "Width": 236,
+        "X": 1615,
+        "Height": 64,
+        "Y": 826
+      },
+      "File": "empty-locked-tasks.png"
+    },
+    "empty-deluxe-label": {
+      "File": "empty-deluxe-label.png",
+      "Version": "2026.12.06",
+      "Source": "游戏界面 · 公测",
+      "Sha256": "8EC7CDDBEFA7C525D8E28A879E2C5AC0852BF1511E0259E9F8A7FD9224FA5DAF",
+      "Threshold": 0.89,
+      "Crop": {
+        "X": 1651,
+        "Y": 847,
+        "Width": 177,
+        "Height": 27
+      },
+      "Search": {
+        "X": 1618,
+        "Y": 829,
+        "Width": 241,
+        "Height": 66
+      }
+    },
+    "season-open": {
+      "File": "season-open.png",
+      "Version": "2026.12.06",
+      "Source": "游戏界面 · 通行证",
+      "Sha256": "A750C61CCE725D8F254D8F4BEF5552D2F6FE30AFEDE756930070F921B7918DC8",
+      "Threshold": 0.85,
+      "Crop": {
+        "X": 1524,
+        "Y": 837,
+        "Width": 144,
+        "Height": 26
+      },
+      "Search": {
+        "X": 1492,
+        "Y": 817,
+        "Width": 208,
+        "Height": 66
+      }
+    },
+    "season-rewards-heading": {
+      "File": "season-rewards-heading.png",
+      "Version": "2026.12.06",
+      "Source": "游戏界面 · 通行证",
+      "Sha256": "681672C128FC61A4A66B47F3A0A8083F87B47B97C91B3DA1C475FC80D633551B",
+      "Threshold": 0.85,
+      "Crop": {
+        "X": 1555,
+        "Y": 425,
+        "Width": 82,
+        "Height": 25
+      },
+      "Search": {
+        "X": 1523,
+        "Y": 405,
+        "Width": 146,
+        "Height": 65
       }
     }
   },

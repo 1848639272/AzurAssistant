@@ -22,14 +22,19 @@ public partial class MainWindow
     private CancellationTokenSource? _updateCancellation;
     private Task? _updateOperation;
     private bool _updateLaunched;
+    private bool _downloadsEnabled = true;
+    private Action<string> _notifyBackgroundUpdate = null!;
     private Func<string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult> _updateDialog = null!;
     private Func<string, bool> _startInstaller = null!;
 
     internal void AttachUpdates(AssistantUpdate updates, GitHubReleaseClient client, UpdatePackageStore packages,
         AssistantRelease installed, HttpClient http, string status,
         Func<string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult>? dialog = null,
-        Func<string, bool>? startInstaller = null, MirrorChyanReleaseClient? mirror = null)
+        Func<string, bool>? startInstaller = null, MirrorChyanReleaseClient? mirror = null,
+        bool downloadsEnabled = true, Action<string>? notifyBackgroundUpdate = null)
     {
+        _downloadsEnabled = downloadsEnabled;
+        _notifyBackgroundUpdate = notifyBackgroundUpdate ?? ShowTrayUpdate;
         _updates = updates;
         _releaseClient = client;
         _packages = packages;
@@ -39,11 +44,12 @@ public partial class MainWindow
             $"蔚蓝助手 · {title}", buttons, icon, buttons == MessageBoxButton.YesNo ? MessageBoxResult.No : MessageBoxResult.OK));
         _startInstaller = startInstaller ?? (path => AssistantInstaller.TryStart(path, AppContext.BaseDirectory,
             message => ViewModel.SetUpdateStatus(true, message)));
-        ViewModel.SetUpdateStatus(false, ViewModel.UseMirrorChyan ? $"Mirror酱 · 当前构建 {installed.BuildNumber}" : status);
+        ViewModel.SetUpdateStatus(false, !_downloadsEnabled ? "前瞻版检查公开版本，通过本地开发目录更新。" :
+            ViewModel.UseMirrorChyan ? $"Mirror酱 · 当前构建 {installed.BuildNumber}" : status);
         _loadingMirrorKey = true;
         try
         {
-            if (!string.IsNullOrEmpty(ViewModel.ProtectedMirrorKey))
+            if (_downloadsEnabled && !string.IsNullOrEmpty(ViewModel.ProtectedMirrorKey))
                 MirrorKeyBox.Password = Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(ViewModel.ProtectedMirrorKey),
                     null, DataProtectionScope.CurrentUser));
         }
@@ -62,7 +68,7 @@ public partial class MainWindow
 
     private void OnMirrorKeyChanged(object sender, RoutedEventArgs e)
     {
-        if (_loadingMirrorKey || _updates is null) return;
+        if (_loadingMirrorKey || _updates is null || !_downloadsEnabled) return;
         try
         {
             var key = MirrorKeyBox.Password.Trim();
@@ -91,7 +97,30 @@ public partial class MainWindow
         return true;
     }
 
-    private async void OnCheckUpdates(object sender, RoutedEventArgs e) => await CheckUpdatesAsync(automatic: false);
+    private async void OnCheckUpdates(object sender, RoutedEventArgs e)
+    {
+        if (_updateOperation is { IsCompleted: false } current) await current;
+        if (!_closing) await CheckUpdatesAsync(automatic: false);
+    }
+
+    private void DismissStartupUpdate(object sender, RoutedEventArgs e) => StartupUpdateNotice.Visibility = Visibility.Collapsed;
+
+    private void OpenUpdateSettings(object sender, RoutedEventArgs e) => OpenUpdateSettings();
+
+    private void OpenUpdateSettings()
+    {
+        if (_closing) return;
+        StartupUpdateNotice.Visibility = Visibility.Collapsed;
+        ViewModel.Navigate("settings");
+    }
+
+    private void AnnounceStartupUpdate(string message)
+    {
+        StartupUpdateText.Text = message;
+        StartupUpdateNotice.Visibility = Visibility.Visible;
+        if (!IsActive || WindowState == WindowState.Minimized || ViewModel.CanStopTask)
+            _notifyBackgroundUpdate(message);
+    }
     private void OnCancelUpdate(object sender, RoutedEventArgs e) => _updateCancellation?.Cancel();
     private async void OnInstallDownloadedUpdate(object sender, RoutedEventArgs e) =>
         await RunUpdateOperationAsync("正在校验待安装的更新包…", InstallPendingAsync);
@@ -102,31 +131,31 @@ public partial class MainWindow
         ViewModel.SetPendingVersion(package?.Release.ProductVersion);
     }
 
-    internal Task RestoreDownloadedUpdateAsync() => RunUpdateOperationAsync(ViewModel.UpdateStatus, async token =>
+    internal Task RestoreDownloadedUpdateAsync() => !_downloadsEnabled ? Task.CompletedTask : RunUpdateOperationAsync(ViewModel.UpdateStatus, async token =>
     {
         await _packages!.CleanupInstalledAsync(_installed!, token);
         SetPending(await _packages.ReadPendingAsync(token));
-        if (_pending is not null) ViewModel.SetUpdateStatus(true, $"v{_pending.Release.ProductVersion} 已下载，可随时安装。");
-    }, reportDialog: false);
+        if (_pending is not null) ViewModel.SetUpdateStatus(false, $"v{_pending.Release.ProductVersion} 已下载，可随时安装。");
+    }, reportDialog: false, background: true);
 
-    private Task RunUpdateOperationAsync(string status, Func<CancellationToken, Task> action, bool reportDialog = true)
+    private Task RunUpdateOperationAsync(string status, Func<CancellationToken, Task> action, bool reportDialog = true, bool background = false)
     {
-        if (_packages is null || !ViewModel.CanCheckUpdates || _closing) return Task.CompletedTask;
+        if (_packages is null || _updateCancellation is not null || !ViewModel.CanCheckUpdates || _closing) return Task.CompletedTask;
         return _updateOperation = RunAsync();
 
         async Task RunAsync()
         {
             using var cancellation = new CancellationTokenSource();
             _updateCancellation = cancellation;
-            ViewModel.SetUpdateStatus(true, status);
+            ViewModel.SetUpdateStatus(!background, status);
             try { await action(cancellation.Token); }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-            { ViewModel.SetUpdateStatus(true, "操作已取消。"); }
+            { ViewModel.SetUpdateStatus(!background, "操作已取消。"); }
             catch (Exception ex)
             {
                 var message = ex is HttpRequestException or OperationCanceledException
                     ? "连接更新源失败，请检查网络后重试。" : $"更新失败：{ex.Message}";
-                ViewModel.SetUpdateStatus(true, message);
+                ViewModel.SetUpdateStatus(!background, message);
                 if (!_closing && reportDialog) ShowUpdateMessage(message, warning: true);
             }
             finally
@@ -152,7 +181,22 @@ public partial class MainWindow
             var result = await _updates.CheckAsync(automatic, ViewModel.EffectiveAutoUpdate, token, mirror is null ? null : mirror.CheckAsync);
             token.ThrowIfCancellationRequested();
             if (automatic && !ViewModel.EffectiveAutoUpdate) return;
-            ViewModel.SetUpdateStatus(true, result.Message);
+            var message = result.Update is { } available
+                ? $"发现新版本 v{available.Release.ProductVersion}。" + (_downloadsEnabled ? "" : "前瞻版通过本地开发目录更新。")
+                : result.Message;
+            ViewModel.SetUpdateStatus(!automatic, message);
+            if (automatic)
+            {
+                if (!_closing && result.Status == UpdateCheckStatus.Available)
+                    AnnounceStartupUpdate(message);
+                return;
+            }
+            if (!_downloadsEnabled)
+            {
+                ShowUpdateMessage(message, warning: result.Status == UpdateCheckStatus.Failed);
+                return;
+            }
+            StartupUpdateNotice.Visibility = Visibility.Collapsed;
             if (result.Update is not { } update)
             {
                 if ((!automatic && result.Status != UpdateCheckStatus.Skipped) || result.Status == UpdateCheckStatus.Failed)
@@ -211,7 +255,7 @@ public partial class MainWindow
             ViewModel.SetUpdateStatus(true, $"v{update.Release.ProductVersion} 已下载，可随时安装。");
             if (ConfirmUpdate($"v{update.Release.ProductVersion} 安装包已下载并校验通过。是否立即安装？\n\n安装会停止当前任务。选择“否”可稍后在设置中点击“安装更新”。", "下载完成"))
                 await InstallPendingAsync(token);
-        });
+        }, reportDialog: !automatic, background: automatic);
     }
 
     private async Task InstallPendingAsync(CancellationToken token)

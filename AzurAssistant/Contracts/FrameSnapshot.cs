@@ -10,6 +10,13 @@ public sealed record FrameSnapshot(long Id, TimeSpan SystemTimestamp, DateTimeOf
     int Width, int Height, long ViewportVersion, nint WindowHandle, ReadOnlyMemory<byte> Pixels,
     int ClientLeft = 0, int ClientTop = 0, int ProcessId = 0, int NativeWidth = 0, int NativeHeight = 0)
 {
+    internal static readonly TimeSpan NavigationInputMaxAge = TimeSpan.FromMilliseconds(600);
+    internal bool IsFreshForNavigation(TimeSpan now)
+    {
+        var age = now - SystemTimestamp;
+        return age >= TimeSpan.Zero && age <= NavigationInputMaxAge;
+    }
+
     // Installed by the active frame feed. Only a decision that needs this area can request a wait.
     internal Func<System.Drawing.Rectangle, bool>? DeferRegion { get; init; }
     internal bool DeferIfObscured(int x, int y, int width, int height) =>

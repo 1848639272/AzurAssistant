@@ -4,11 +4,12 @@
 
 # 蔚蓝助手
 
-蓝色星原：旅谣自动化辅助 · 公测适配 v1.0.0
+蓝色星原：旅谣自动化辅助 · 公测适配 v1.0.1
 
 蔚蓝助手（AzurAssistant）是一款基于计算机视觉的《蓝色星原：旅谣》自动化辅助，通过图像识别、OCR 与模拟键鼠操作，处理日常领奖、副本挑战、剧情与采集交互，并提供地图定位和路线管理。
 
-**QQ 交流群：1129014322**
+**交流1群：1129014322（满）**<br>
+**交流2群：1136083581**
 
 ## 安装与使用
 
@@ -20,12 +21,25 @@
 
 ## 功能
 
+- **云游戏**可在侧栏选择官方云游戏并重启，在独立游戏窗口登录。浏览器登录状态保存在本机程序数据目录的 `cloudgame-data` 下。
+
 - **一条龙**支持登录领奖、邮件、商城、家园餐桌、孵化桩、添种和制作、日常周常、通行证、委托副本及自定义路线。副本使用游戏内的自动战斗功能。
 - **实时辅助**支持剧情跳过、自动传送、大世界战斗模板、采集、挖矿、砍树和隐藏 UID。默认按高性能模式观察；开启低配模式后按普通频率观察。普通采集按白名单拾取，可按名称搜索、逐项关闭或添加自定义物品。
-- **路线管理**内置「夏露露村测试」食材路线，已开启自动采集。录制或编辑时勾选「开启自动采集」，保存后路线名称右侧会显示手形标记。手动运行和一条龙都按路线设置在坐标点停稳后采集。手动调试可以勾选点位，一条龙执行完整路线。支持定位坐标、前往传送点、导出路线，以及多选 JSON 或整文件夹导入。步行起步，编辑时可以插入骑乘、飞行升降和普攻步骤，也可给路线单独选择战斗模板。
-- **设置**可调整快捷键、性能模式、悬浮日志、状态边框和托盘行为。运行时显示蓝色，暂停时显示红色，故障时短暂显示黄色。
+- **路线管理**内置「【内置】夏露露村-采集测试」和「【内置】新芽山谷-特殊奇波扫图测试」。单独运行前会显示路线说明，运行队列和一条龙按顺序直接执行。内置路线可以编辑并另存为新路线。录制或编辑时勾选「开启自动采集」，保存后路线名称右侧会显示手形标记。手动运行和一条龙都按路线设置在坐标点停稳后采集。手动调试可以勾选点位，一条龙执行完整路线。支持定位坐标、前往传送点、导出路线，以及多选 JSON 或整文件夹导入。步行起步，编辑时可以插入骑乘、飞行升降、普攻和切换队伍角色步骤，也可给路线单独选择战斗模板。保存时可填写路线说明，鼠标悬停即可查看。普通路线同名时可选「保存并覆盖」，换用新名称可选「保存新路线」。
+- **设置**可调整快捷键、性能模式、悬浮日志、状态边框和托盘行为。运行时显示蓝色，暂停时显示红色，故障时短暂显示黄色。 开启自动更新后，每日首次启动发现新版时会显示提醒；可稍后处理，一条龙继续执行。
 
 在「设置」检查更新后可查看下载进度，选择立即或稍后安装。设置页底部可查看「使用须知」和随安装包附带的「版本更新说明」。全新安装首次启动时会显示使用须知。
+
+### 用启动参数运行一条龙
+
+在助手已退出时，可从安装目录运行以下命令，也可将参数填入 Windows 任务计划程序。
+
+```powershell
+.\AzurAssistant.exe --run-daily
+.\AzurAssistant.exe --run-daily --task-group "采集路线" --exit-after-daily
+```
+
+第一条运行「默认任务组」。第二条运行你在一条龙页面保存的「采集路线」组，并在结束后退出助手。组名含空格时请保留引号。指定的组只用于本次运行。名称不存在时会记录错误并停止启动任务。
 
 <details>
 <summary>从源码构建和打包</summary>
@@ -45,10 +59,10 @@ dotnet build AzurAssistant.sln -c Release
 完整发布使用 PowerShell 7：
 
 ```powershell
-pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.0
+pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.1
 ```
 
-Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.0`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
+Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.1`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
 
 ### 更新源
 
@@ -76,7 +90,7 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 | `AzurAssistant/Features/Routes/RouteRecordingTask.cs` | 在录制会话中持续定位，处理记录点及前往传送点的请求 |
 | `AzurAssistant/UI/RouteTeleportWindow.xaml`、`RouteTeleportWindow.xaml.cs` | 显示录制用地图与节点选择框并接收确认 |
 | `AzurAssistant/assets/navigation/world-map-title-compact.png`、`adventure-title-wide.png` | 分别识别紧凑版世界地图标题和宽布局冒险地图标题 |
-| `AzurAssistant/assets/navigation/maps.json`、`recognition.json`、各节点 `*-title.png` | 地图坐标、目标和落点目录，以及选择传送前核对完整名称的模板 |
+| `AzurAssistant/assets/navigation/maps.json`、`recognition.json`、各节点 `*-title.png` | 地图坐标、目标和落点目录，以及选择传送前核对完整名称的模板；同目录的 `map-filter-*.png` 用于角色箭头受遮挡时识别筛选入口、面板和全选状态 |
 | `AzurAssistant/assets/navigation/village-landing-features.bin`、`valley-landing-features.bin`、`city-landing-features.bin` | 夏露露村、新芽山谷和弗利斯城邦落地附近的小地图地形特征，用于在当前画面中恢复定位 |
 | `AzurAssistant/Vision/TerrainDetailMatcher.cs`、`AzurAssistant/assets/navigation/*-terrain-detail.bin` | 小地图可用特征点不足时，从三张地图的局部明暗纹理中搜索位置，核对候选之间的差距与分布在不同方向的地形细节 |
 | `AzurAssistant/Game/Navigation/NavigationSession.LocalMap.cs`、`MapAssistedTravel.cs` | 停步后确认地区图上的角色位置，回到大世界核对位置与朝向，并逐段确认移动结果 |
@@ -118,7 +132,10 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 | `AzurAssistant/assets/realtime/world-chat-hud.png`、`dungeon-exit-hud.png`、`interact-key-bright.png` | 校验简化界面、副本场景及亮背景下的选中交互键 |
 | `AzurAssistant/assets/realtime/teleport-star-header.png`、`teleport-basic-header.png`、`teleport-ruin-header.png` | 识别星脉节点、简易节点与遗迹传送详情 |
 | `AzurAssistant/assets/realtime/weave-interaction-icon.png` | 识别选中行的织补交互图标 |
-| `AzurAssistant/assets/routes/夏露露村测试.json` | 夏露露村三段食材演示路线，共 62 个点位，含三次村节点传送。安装时更新同名路线文件 |
+| `AzurAssistant/assets/routes/【内置】夏露露村-采集测试-816f2d3b.json` | 夏露露村采集路线，共 62 步 |
+| `AzurAssistant/assets/routes/【内置】新芽山谷-特殊奇波扫图测试-c3509736.json` | 新芽山谷特殊奇波扫图路线，共 113 步 |
+| `AzurAssistant/Features/Routes/BuiltInRoutes.cs` | 内置路线标识、安装和旧文件名兼容 |
+| `AzurAssistant/UI/RouteRunWindow.xaml`、`RouteRunWindow.xaml.cs` | 单独运行内置路线时显示路线说明并确认 |
 | `AzurAssistant/assets/realtime/pickup-allowlist.json` | 游戏图鉴五类、特殊采集物及其交互名称 |
 | `AzurAssistant/Game/Interaction/EggPickupReward.cs` | 拾取神秘的蛋后确认获得页面，点击空白处并等待返回大世界 |
 | `AzurAssistant/Game/Interaction/PickupAllowlistCatalog.cs` | 加载分类，匹配交互行名称，处理新版收录的自定义条目 |
@@ -193,3 +210,5 @@ Copyright © 2026 o柴v柴o、jinitaimei-114514（各自贡献的部分）。
 - `AzurAssistant/Game/Combat/SlotRotation.cs` 根据连续观察安排换人、技能及普攻。
 - `AzurAssistant/Vision/CombatHud.cs` 读取槽位编号、技能状态及破韧提示。
 - `AzurAssistant/assets/combat-hud/recognition.json` 登记三个技能键帽（skill-key-q/e/r）与破韧盾徽、F 键帽（break-emblem、break-key）的裁剪、校验和及适用区域。
+
+自动传送通过 `assets/tracked-teleport/enter-home.png` 匹配进入家园的提示正文，再核对右侧确认按钮。

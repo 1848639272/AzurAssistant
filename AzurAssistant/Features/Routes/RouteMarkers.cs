@@ -21,18 +21,28 @@ internal sealed class RouteMarkerFound(NavigationObservation world, FrameSnapsho
 
 internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory) : IDisposable
 {
-    private sealed class Counter
+    internal sealed class Counter(TimeSpan clearDelay)
     {
         private int _confirmed, _candidate = -1;
-        public bool Observe(int current)
+        private TimeSpan _since, _last;
+        public bool Observe(int current, TimeSpan time)
         {
-            if (_candidate != current) { _candidate = current; return false; }
+            if (time <= _last && _candidate >= 0) return false;
+            var interrupted = time - _last >= TimeSpan.FromSeconds(2);
+            _last = time;
+            if (_candidate != current || interrupted)
+            {
+                _candidate = current;
+                _since = time;
+                return false;
+            }
+            if (current < _confirmed && time - _since < clearDelay) return false;
             var rose = current > _confirmed;
             _confirmed = current;
             return rose;
         }
     }
-    private readonly Counter _eggs = new(), _kibo = new();
+    private readonly Counter _eggs = new(TimeSpan.Zero), _kibo = new(TimeSpan.FromSeconds(10));
     private readonly WorldMarkerReader _reader = new(eggs, kibo);
     private TimeSpan _last;
     private Task<(int Eggs, int Kibo)>? _reading;
@@ -46,12 +56,12 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory) :
             _reading = null;
             if (_sample!.SameViewport(world.Frame) && world.Frame.SystemTimestamp - _sample.SystemTimestamp < TimeSpan.FromSeconds(2))
             {
-                var egg = _eggs.Observe(result.Eggs);
-                var special = _kibo.Observe(result.Kibo);
+                var egg = _eggs.Observe(result.Eggs, _sample.SystemTimestamp);
+                var special = _kibo.Observe(result.Kibo, _sample.SystemTimestamp);
                 if (egg || special) throw new RouteMarkerFound(world, _sample, egg, special);
             }
         }
-        if (world.Frame.SystemTimestamp - _last < TimeSpan.FromMilliseconds(220)) return;
+        if (world.Frame.SystemTimestamp - _last < TimeSpan.FromMilliseconds(450)) return;
         _last = world.Frame.SystemTimestamp;
         var frame = world.Frame;
         _sample = frame;

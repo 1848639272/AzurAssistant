@@ -76,9 +76,10 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool IsRouteLibraryPage => SelectedPage == "routes";
     public bool IsRouteEditorPage => SelectedPage == "route-editor";
     public bool IsRoutesPage => IsRouteLibraryPage || IsRouteEditorPage;
+    public bool IsCloudPage => SelectedPage == "cloud";
     public bool IsSettingsPage => SelectedPage == "settings";
-    private static bool IsAvailablePage(string page) => page is "home" or "daily" or "realtime" or "routes" or "route-editor" or "settings";
-    public string PageTitle => SelectedPage switch { "daily" => "一条龙", "realtime" => "实时辅助", "routes" => "路线管理", "route-editor" => "路线编辑", "settings" => "设置", _ => "控制台" };
+    private static bool IsAvailablePage(string page) => page is "home" or "daily" or "realtime" or "routes" or "route-editor" or "cloud" or "settings";
+    public string PageTitle => SelectedPage switch { "daily" => "一条龙", "realtime" => "实时辅助", "routes" => "路线运行", "route-editor" => "路线编辑", "cloud" => "云游戏", "settings" => "设置", _ => "控制台" };
     public bool CanConfigure => !IsBusy && !IsRestarting && !IsUpdateBusy;
     public bool IsUpdateBusy { get; private set; }
     public string UpdateStatus { get; private set; } = "GitHub 更新仓库尚未配置";

@@ -11,6 +11,8 @@ namespace AzurAssistant.UI;
 public sealed record SavedRoute(string Path, RouteDefinition Route)
 {
     public string Name => Route.Name;
+    public string? Description => Route.Description;
+    public bool IsBuiltIn => BuiltInRoutes.IsBuiltIn(Path);
     public bool MarksEggs => Route.MarkEggs == true;
     public bool MarksKibo => Route.MarkKibo == true;
     public bool Invalid => Route.ActionErrors().Count > 0;
@@ -19,7 +21,17 @@ public sealed record SavedRoute(string Path, RouteDefinition Route)
 public sealed class RoutePointDraft(RoutePoint point, string mapName, string? destinationName, int number) : INotifyPropertyChanged
 {
     public RoutePoint Point { get; } = point;
-    public bool EnabledForRun { get; set; } = true;
+    private bool _enabledForRun = true;
+    public bool EnabledForRun
+    {
+        get => _enabledForRun;
+        set
+        {
+            if (_enabledForRun == value) return;
+            _enabledForRun = value;
+            PropertyChanged?.Invoke(this, new(nameof(EnabledForRun)));
+        }
+    }
     public string Name { get; set; } = point.Name;
     public int Number { get; private set; } = number;
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -40,7 +52,7 @@ public sealed class RoutePointDraft(RoutePoint point, string mapName, string? de
     }
     public string Location => Point.Action is { } action ? Error ?? (action.Kind switch
     {
-        "attack" => "原地普攻一次",
+        "attack" => "原地普攻一次", "switch" => $"切换到队伍位置 {action.Slot}",
         "mount" => $"{(action.MountType == "flying" ? "飞行" : "路行")} · 栏位 {action.Slot}",
         "dismount" => "返回步行", "ascend" => $"上升 {action.Seconds:g} 秒", "descend" => $"下降 {action.Seconds:g} 秒", _ => "未知动作"
     }) : Point.TeleportId is not null
@@ -48,7 +60,7 @@ public sealed class RoutePointDraft(RoutePoint point, string mapName, string? de
         : $"{mapName} · X {Point.X:F1}   Y {Point.Y:F1}" + (Point.FacingDegrees is { } angle ? $"   {angle:F1}°" : "");
 }
 
-public sealed record DailyRouteRow(int Index, string Name, bool DefaultsToPickup, bool MarksEggs, bool MarksKibo, bool Invalid);
+public sealed record DailyRouteRow(int Index, string Name, bool DefaultsToPickup, bool MarksEggs, bool MarksKibo, bool Invalid, string? Description);
 
 public sealed partial class MainViewModel
 {
@@ -83,7 +95,7 @@ public sealed partial class MainViewModel
         var map = last?.Landing?.Map ?? last?.Map ?? _editing?.Route.Map;
         if (map is null && SelectedTeleportMap is { } selection) map = new(selection.Id, selection.Floor, selection.CoordinateVersion);
         if (map is null) { SetRouteMessage("请先记录一个位置或选择起始地图。"); return; }
-        var name = action.Kind switch { "attack" => "普攻", "mount" => "骑乘奇波", "dismount" => "结束骑乘", "ascend" => "飞行上升", _ => "飞行下降" };
+        var name = action.Kind switch { "attack" => "普攻", "switch" => $"切换角色 {action.Slot}", "mount" => "骑乘奇波", "dismount" => "结束骑乘", "ascend" => "飞行上升", _ => "飞行下降" };
         RecordedPoints.Add(MakeDraft(new(name, null, null, _editing?.Route.SchemaVersion == 1 ? null : map, Action: action), map, RecordedPoints.Count + 1));
         RefreshRouteState();
     }
@@ -97,6 +109,9 @@ public sealed partial class MainViewModel
         RefreshRouteState();
     }
     public bool IsEditingSavedRoute => _editing is not null;
+    public bool EditingBuiltIn => _editing?.IsBuiltIn == true;
+    public string DraftName => string.IsNullOrWhiteSpace(RouteName) ? "未命名路线" : RouteName;
+    public string? DraftDescription => _editing?.Description;
     public bool IsRouteDraftOpen => IsRecordingRoute || IsEditingSavedRoute;
     public bool CanCancelDraft => IsRouteDraftOpen && !_capturingPoint;
     public bool CanChangeDraft => IsRouteDraftOpen && !_capturingPoint && !IsPaused && (CanConfigure || automation?.IsRecording == true);
@@ -108,7 +123,7 @@ public sealed partial class MainViewModel
     public ObservableCollection<RoutePointDraft> RecordedPoints { get; } = [];
     public bool IsRecordingRoute { get; private set; }
     public string RouteMessage { get; private set; } = "选择路线运行，或开始录制。";
-    public string RouteName { get => _routeName; set { _routeName = value; Notify(); Notify(nameof(CanSaveRoute)); } }
+    public string RouteName { get => _routeName; set { _routeName = value; Notify(); Notify(nameof(DraftName)); } }
     public bool DraftPickup { get => _draftPickup; set { _draftPickup = value; Notify(); } }
     public SavedRoute? SelectedRoute
     {
@@ -116,9 +131,12 @@ public sealed partial class MainViewModel
         set
         {
             if (_selectedRoute == value) return;
+            foreach (var row in SelectedRoutePoints) row.PropertyChanged -= OnPointSelectionChanged;
             _selectedRoute = value;
             SelectedRoutePoints = value is null ? [] : Routes.ForSaving(value.Route).Points
                 .Select((point, i) => MakeDraft(point, value.Route.Map, i + 1)).ToArray();
+            foreach (var row in SelectedRoutePoints) row.PropertyChanged += OnPointSelectionChanged;
+            Notify(nameof(AllRoutePointsEnabled));
             if (value is not null)
                 foreach (var pair in value.Route.ActionErrors()) SelectedRoutePoints[pair.Key].SetError(pair.Value);
             Notify(); Notify(nameof(VisibleRoutePoints)); Notify(nameof(CanRemovePoint));
@@ -126,6 +144,35 @@ public sealed partial class MainViewModel
         }
     }
     public IReadOnlyList<RoutePointDraft> SelectedRoutePoints { get; private set; } = [];
+    private bool _updatingPointSelection;
+    public bool? AllRoutePointsEnabled
+    {
+        get
+        {
+            if (SelectedRoutePoints.Count == 0) return false;
+            var first = SelectedRoutePoints[0].EnabledForRun;
+            return SelectedRoutePoints.All(point => point.EnabledForRun == first) ? first : null;
+        }
+        set
+        {
+            if (value is not bool enabled || !CanRunRoute) return;
+            _updatingPointSelection = true;
+            try
+            {
+                foreach (var point in SelectedRoutePoints) point.EnabledForRun = enabled;
+            }
+            finally
+            {
+                _updatingPointSelection = false;
+                Notify(nameof(AllRoutePointsEnabled));
+            }
+        }
+    }
+    private void OnPointSelectionChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (!_updatingPointSelection && args.PropertyName == nameof(RoutePointDraft.EnabledForRun))
+            Notify(nameof(AllRoutePointsEnabled));
+    }
     public IEnumerable<RoutePointDraft> VisibleRoutePoints => IsRouteDraftOpen ? RecordedPoints : SelectedRoutePoints;
     private RoutePointDraft MakeDraft(RoutePoint point, RouteMap owner, int number) =>
         new(point, MapName((point.Map ?? owner).Id), point.Landing is { } l ? MapName(l.Map.Id) : null, number);
@@ -134,7 +181,7 @@ public sealed partial class MainViewModel
     public string RouteImportLabel => _importCancellation is null ? "路线导入" : "取消导入";
     public bool CanCaptureRoutePoint => CanChangeDraft;
     public bool CanRecordTeleport => CanCaptureRoutePoint && _editing?.Route.SchemaVersion != 1;
-    public bool CanSaveRoute => CanChangeDraft && RecordedPoints.Count > 0 && !string.IsNullOrWhiteSpace(RouteName);
+    public bool CanSaveRoute => CanChangeDraft && RecordedPoints.Count > 0;
     public bool CanRunRoute => CanBeginRoute && SelectedRoute is not null;
 
     public bool RetryDailyRoute { get => Settings.RetryDailyRoute; set => SaveSettings(Settings with { RetryDailyRoute = value }); }
@@ -143,12 +190,12 @@ public sealed partial class MainViewModel
     public bool CanClickDaily => CanStartDaily || (CanConfigure && EmptyDailyRouteQueue);
     public double DailyStartOpacity => CanStartDaily ? 1 : 0.55;
     public bool CustomRoutes { get => Settings.CustomRoutes; set => SaveSettings(Settings with { CustomRoutes = value }); }
-    public string DailyRouteHint => SavedRoutes.Count == 0 ? "先在路线管理录制或导入路线。" : Settings.DailyRoutes.Count == 0
+    public string DailyRouteHint => SavedRoutes.Count == 0 ? "先在路线运行录制或导入路线。" : Settings.DailyRoutes.Count == 0
         ? "选择已保存的路线后点击添加，可重复添加同一路线。" : "按列表顺序执行。名称后的手形表示该路线已开启自动采集。";
     public IReadOnlyList<DailyRouteRow> DailyRouteRows => Settings.DailyRoutes.Select((entry, i) =>
     {
-        var saved = SavedRoutes.FirstOrDefault(r => string.Equals(Path.GetFileName(r.Path), entry.File, StringComparison.OrdinalIgnoreCase));
-        return new DailyRouteRow(i, $"{i + 1}. {saved?.Name ?? entry.Name}", saved?.DefaultsToPickup == true, saved?.MarksEggs == true, saved?.MarksKibo == true, saved?.Invalid ?? true);
+        var saved = SavedRoutes.FirstOrDefault(r => string.Equals(Path.GetFileName(r.Path), BuiltInRoutes.ResolveLibraryFile(Routes.DirectoryPath, entry.File), StringComparison.OrdinalIgnoreCase));
+        return new DailyRouteRow(i, $"{i + 1}. {saved?.Name ?? entry.Name}", saved?.DefaultsToPickup == true, saved?.MarksEggs == true, saved?.MarksKibo == true, saved?.Invalid ?? true, saved?.Description);
     }).ToArray();
     public void AddDailyRoute()
     {
@@ -187,6 +234,14 @@ public sealed partial class MainViewModel
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException) { invalid++; Report("路线读取失败：" + Path.GetFileName(path) + "；" + ex.Message); }
         }
         SelectedRoute = SavedRoutes.FirstOrDefault(r => r.Path == previous?.Path) ?? SavedRoutes.FirstOrDefault();
+        for (var i = 0; i < RouteQueue.Count; i++)
+        {
+            var queued = RouteQueue[i];
+            var current = SavedRoutes.FirstOrDefault(r => string.Equals(r.Path, queued.Path, StringComparison.OrdinalIgnoreCase));
+            if (current is not null && (current.Description != queued.Description || current.Name != queued.Name ||
+                current.DefaultsToPickup != queued.DefaultsToPickup || current.MarksEggs != queued.MarksEggs ||
+                current.MarksKibo != queued.MarksKibo || current.Invalid != queued.Invalid)) RouteQueue[i] = current;
+        }
         Notify(nameof(DailyRouteHint)); Notify(nameof(DailyRouteRows));
         if (invalid > 0) SetRouteMessage($"有 {invalid} 个无效路线文件，已跳过并保留原文件，详见日志。");
     }
@@ -196,7 +251,7 @@ public sealed partial class MainViewModel
         if (automation?.StartRecording() != true) { SetRouteMessage("无法开始定位，请检查助手与游戏连接。"); return; }
         RecordedPoints.Clear(); RouteName = ""; DraftPickup = false; DraftEggs = false; DraftKibo = false; DraftCombatTemplateName = null; DraftCombat = false; Notify(nameof(DraftCombat)); Notify(nameof(DraftEggs)); Notify(nameof(DraftKibo));
         IsRecordingRoute = true; DraftChanged();
-        SetRouteMessage("移动角色到点位后点击“记录当前点”，再编辑该点名称；完成后命名并保存整条路线。"); RefreshRouteState();
+        SetRouteMessage("移动角色到点位后点击“添加当前点”，再编辑该点名称；完成后命名并保存整条路线。"); RefreshRouteState();
     }
     public void EditSelectedRoute()
     {
@@ -260,39 +315,39 @@ public sealed partial class MainViewModel
         for (var i = point.Number - 1; i < RecordedPoints.Count; i++) RecordedPoints[i].SetNumber(i + 1);
         RefreshRouteState();
     }
-    public void SaveRecordedRoute(Func<string, string, string?>? chooseName = null)
+    public void SaveRecordedRoute(Func<string, string?, (string Name, string? Description, bool Overwrite)?>? editDetails = null)
     {
         if (!CanSaveRoute) return;
         try
         {
             var original = _editing?.Route;
-            var legacy = original?.SchemaVersion == 1;
             var schema = original?.SchemaVersion ?? RouteDefinition.CurrentSchema;
             var points = RecordedPoints.Select(p => p.Point with { Name = p.Name.Trim() }).ToArray();
             var route = new RouteDefinition(schema, RouteName.Trim(), points[0].Map ?? original!.Map,
                 schema == 1 ? DraftPickup : schema == 4 ? DraftPickup ? true : original?.AutoPickup.HasValue == true ? false : null : null,
-                points, DraftEggs ? true : null, DraftKibo ? true : null, DraftCombat ? true : null, DraftCombatTemplateName);
+                points, DraftEggs ? true : null, DraftKibo ? true : null, DraftCombat ? true : null, DraftCombatTemplateName)
+                { Description = original?.Description };
             if (schema is 2 or 3 && DraftPickup)
             {
                 // These legacy schemas have no pickup flag. Convert only for an explicitly enabled feature.
                 route = Routes.ForSaving(route) with { SchemaVersion = RouteDefinition.CurrentSchema, AutoPickup = true };
             }
             string path;
-            bool NameExists(string n) => SavedRoutes.Any(item => item.Name.Equals(n, StringComparison.OrdinalIgnoreCase));
-            if (chooseName is not null && NameExists(route.Name))
+            var overwrite = _editing is not null && string.Equals(_editing.Name.Trim(), route.Name, StringComparison.OrdinalIgnoreCase);
+            if (editDetails is not null)
             {
-                var suffix = 2;
-                while (NameExists($"{route.Name}（{suffix}）")) suffix++;
-                var chosen = chooseName(route.Name, $"{route.Name}（{suffix}）")?.Trim();
-                if (string.IsNullOrEmpty(chosen)) return;
-                if (NameExists(chosen)) { SetRouteMessage("该名称已使用，请重新命名。"); return; }
-                route = route with { Name = chosen };
-                path = Routes.Save(route);
+                if (editDetails(route.Name, route.Description) is not { } chosen) return;
+                route = route with { Name = chosen.Name.Trim(), Description = chosen.Description };
+                overwrite = chosen.Overwrite;
             }
-            else if (_editing is { } bundled && !string.Equals(bundled.Name, route.Name, StringComparison.OrdinalIgnoreCase)
-                && File.Exists(Path.Combine(AppContext.BaseDirectory, "assets", "routes", Path.GetFileName(bundled.Path))))
-                path = Routes.Save(route);
-            else if (_editing is { } editing) { path = editing.Path; Routes.Update(path, editing.Route, route); }
+            if (overwrite)
+            {
+                if (EditingBuiltIn) { SetRouteMessage("内置路线只能另存为新路线。"); return; }
+                var matches = SavedRoutes.Where(r => string.Equals(r.Name.Trim(), route.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (matches.Length != 1) { SetRouteMessage("找不到唯一的同名路线，请检查名称。"); return; }
+                path = matches[0].Path;
+                Routes.Update(path, matches[0].Route, route);
+            }
             else path = Routes.Save(route);
             EndDraft();
             SelectWrittenRoute(path, "路线已保存，可导出分享或直接运行。");
@@ -319,7 +374,7 @@ public sealed partial class MainViewModel
     }
     private void DraftChanged()
     {
-        Notify(nameof(IsRecordingRoute)); Notify(nameof(IsEditingSavedRoute)); Notify(nameof(IsRouteDraftOpen)); Notify(nameof(VisibleRoutePoints)); RefreshRouteState();
+        Notify(nameof(DraftDescription)); Notify(nameof(IsRecordingRoute)); Notify(nameof(IsEditingSavedRoute)); Notify(nameof(IsRouteDraftOpen)); Notify(nameof(VisibleRoutePoints)); RefreshRouteState();
     }
     public bool CancelRouteImport()
     {
@@ -420,7 +475,7 @@ public sealed partial class MainViewModel
         var original = Settings;
         var fileName = Path.GetFileName(selected.Path);
         var remaining = new DailyRouteList(original.DailyRoutes.Where(entry =>
-            !string.Equals(entry.File, fileName, StringComparison.OrdinalIgnoreCase)));
+            !string.Equals(BuiltInRoutes.ResolveLibraryFile(Routes.DirectoryPath, entry.File), fileName, StringComparison.OrdinalIgnoreCase)));
         var hasReferences = remaining.Count != original.DailyRoutes.Count;
         if (hasReferences && !SaveSettings(original with { DailyRoutes = remaining, CustomRoutes = original.CustomRoutes && remaining.Count > 0 }))
         {
@@ -437,7 +492,7 @@ public sealed partial class MainViewModel
         LoadRoutes();
         SetRouteMessage($"已删除路线“{selected.Name}”。");
     }
-    public void RunSelectedRoute()
+    public void RunSelectedRoute(Func<SavedRoute, bool>? confirmBuiltIn = null)
     {
         if (!CanRunRoute || SelectedRoute is not { } selected) return;
         var points = SelectedRoutePoints.Where(row => row.EnabledForRun).Select(row => row.Point).ToArray();
@@ -446,6 +501,7 @@ public sealed partial class MainViewModel
         var run = full with { Map = points[0].Map ?? full.Map, Points = points };
         try { run.Validate(NavigationMaps); run.RequireRunnable(); }
         catch (InvalidDataException error) { SetRouteMessage(error.Message); return; }
+        if (selected.IsBuiltIn && (confirmBuiltIn?.Invoke(selected) != true || !CanRunRoute || SelectedRoute != selected)) return;
         if (automation?.StartRoute(run) == true) SetRouteMessage("正在运行“" + selected.Name + "”，可随时暂停或停止。");
         Refresh();
     }

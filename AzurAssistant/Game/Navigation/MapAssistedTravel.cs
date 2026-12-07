@@ -10,13 +10,16 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
     public async Task<(LocalMapAnchor Anchor, NavigationObservation? Tracking)> RecoverAsync(
         MapPosition origin, FrameSnapshot reference, double radius, MapPosition target, double maximumDistance,
         double? turnGain, CancellationToken token, int? referenceGeneration = null, bool requireMapStep = false,
-        Action<double>? verifiedDistance = null, CoordinateMover.ObstacleAttempts? obstacle = null)
+        Action<double>? verifiedDistance = null, CoordinateMover.ObstacleAttempts? obstacle = null, double? flightSpeed = null,
+        bool independentMapFix = false, LocalMapAnchor? confirmed = null)
     {
         if (!origin.SameMap(target))
             throw new NavigationException("最后可信坐标与目标不在同一张地图，已停止。");
         var initialGeneration = referenceGeneration ?? context.Execution.Generation;
-        var anchor = await session.RecoverLocalAnchorAsync(origin, reference, radius, initialGeneration, token);
-        if (anchor.Generation != initialGeneration) turnGain = null;
+        var anchor = confirmed is not null && confirmed.Generation == context.Execution.Generation
+            && NavigationSession.Fresh(confirmed.World.Frame, 600) && context.Execution.IsObservationCurrent(confirmed.World.Frame)
+            ? confirmed : await session.RecoverLocalAnchorAsync(origin, reference, radius, initialGeneration, token, independentMapFix);
+        if (anchor.Generation != initialGeneration) { turnGain = null; flightSpeed = null; }
         if (anchor.Position.DistanceTo(target) > maximumDistance)
             throw new NavigationException("重新定位的起点超出本次移动允许的距离。");
         var progressReference = anchor.Position.DistanceTo(target);
@@ -38,7 +41,8 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                 if (distance <= ArrivalTolerance) return (anchor, null);
                 // A fix which repeatedly disappears at the same place must not send the mover back into the same loop.
                 // Verify one bounded step with independent map readings before handing off to the minimap again.
-                if (!requireMapStep || step > 0)
+                var confirmedFlightHeading = session.Flying && anchor.HasConfirmedHeading;
+                if (!confirmedFlightHeading && (!requireMapStep || step > 0))
                 {
                     try { return (anchor, await session.LocateNearAnchorAsync(anchor, token)); }
                     catch (MinimapUnavailableException) { }
@@ -51,7 +55,9 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                     anchor = await session.RecoverLocalAnchorAsync(anchor.Position, anchor.World.Frame, CoordinateMover.JumpRadius, anchor.Generation, token);
                     continue;
                 }
-                var world = await session.WorldForInputAsync(anchor.World.Frame, token);
+                var world = confirmedFlightHeading && NavigationSession.Fresh(anchor.World.Frame, 350)
+                    && context.Execution.IsObservationCurrent(anchor.World.Frame) ? anchor.World
+                    : await session.WorldForInputAsync(anchor.World.Frame, token);
                 if (anchor.FacingDegrees is not { } facing || world.FacingDegrees is not { } hud
                     || Math.Abs(CameraSteering.Difference(hud, facing)) > 12)
                     throw new NavigationException("大图与大世界箭头未同时确认相同朝向，已停止移动。");
@@ -83,6 +89,7 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                 reachable = 6 + .16 * duration;
                 step++;
                 var jumped = !session.Flying && turn == 0 && stalled >= 2;
+                double heldSeconds = 0;
                 if (jumped)
                 {
                     var doubleJump = obstacle.NextIsDouble(anchor.Position, target);
@@ -95,11 +102,41 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                     context.Log($"地区地图复核前进受阻，在 ({anchor.Position.X:F1}, {anchor.Position.Y:F1}) 保持 W 进行{(doubleJump ? "二段跳" : "一段跳")}");
                     await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(180), token);
                 }
+                else if (session.Flying && turn == 0)
+                {
+                    var budget = FlightSegmentBudget(distance, flightSpeed);
+                    // The independent map check includes room for inertial drift after W is released.
+                    reachable = 90;
+                    var segment = await FlyStraightAsync(anchor, world, target, bearing, budget, token);
+                    heldSeconds = segment.HeldSeconds;
+                    if (segment.Tracking is { } tracking)
+                    {
+                        context.Log($"飞行直进中小地图已恢复，距目标 {tracking.Position!.DistanceTo(target):F1}px");
+                        return (anchor, tracking);
+                    }
+                    context.Log($"飞行直进后打开地区地图复核（W {heldSeconds:F2} 秒，预算 {budget.TotalSeconds:F2} 秒）");
+                }
                 else if (session.Flying)
                 {
-                    var lastFix = await CoordinateMover.FlyTurnStepAsync(context, session,
-                        world with { Position = anchor.Position }, target, bearing, error, token);
-                    if (lastFix is not null) world = lastFix;
+                    NavigationObservation? lastFix;
+                    try
+                    {
+                        lastFix = await CoordinateMover.FlyTurnStepAsync(context, session,
+                            world with { Position = anchor.Position }, target, bearing, error, token);
+                    }
+                    catch (MinimapUnavailableException)
+                    {
+                        anchor = await session.RecoverLocalAnchorAsync(anchor.Position, world.Frame, 90, anchor.Generation, token);
+                        turnGain = null;
+                        continue;
+                    }
+                    if (lastFix is not null)
+                    {
+                        if (!lastFix.IsAnchorRelative && NavigationSession.Fresh(lastFix.Frame)
+                            && context.Execution.IsObservationCurrent(lastFix.Frame))
+                            return (anchor, lastFix);
+                        world = lastFix;
+                    }
                     reachable = lastFix is null ? Math.Min(90, 8 + .12 * Math.Min(650, CoordinateMover.FlightTurnDuration(error))) : 45;
                 }
                 else await context.Input.HoldKeyAsync(world.Frame, GameKey.Forward, TimeSpan.FromMilliseconds(duration), token);
@@ -112,6 +149,11 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                     continue;
                 }
                 var remaining = next.Position.DistanceTo(target);
+                if (heldSeconds >= .2 && anchor.Position.DistanceTo(next.Position) >= 3)
+                {
+                    var measured = anchor.Position.DistanceTo(next.Position) / heldSeconds;
+                    if (measured is >= 4 and <= 180) flightSpeed = measured;
+                }
                 if (remaining <= ArrivalTolerance) return (next, null);
                 if (turn != 0)
                 {
@@ -184,6 +226,89 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                 turnGain = null;
             }
         }
+    }
+
+    internal static TimeSpan FlightSegmentBudget(double distance, double? measuredSpeed)
+    {
+        // Start with a short speed measurement if this mount has no recent travel samples.
+        var speed = measuredSpeed is >= 4 and <= 180 ? measuredSpeed.Value : 180;
+        var advance = Math.Clamp(distance - NavigationSession.FlightArrivalRadius * .75, 0, 56);
+        return TimeSpan.FromSeconds(Math.Min(measuredSpeed is >= 4 and <= 180 ? 2 : .30, advance / speed));
+    }
+
+    private async Task<(NavigationObservation? Tracking, double HeldSeconds)> FlyStraightAsync(
+        LocalMapAnchor anchor, NavigationObservation world, MapPosition target, double bearing,
+        TimeSpan budget, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var hold = await context.Input.BeginKeyHoldAsync(world.Frame, GameKey.Forward, limit.Token);
+        var started = context.Execution.Elapsed;
+        limit.CancelAfter(budget);
+        var previous = world.Frame;
+        Task<NavigationObservation>? probe = null;
+        NavigationObservation? tracking = null;
+        double heldSeconds;
+        try
+        {
+            while (true)
+            {
+                var hud = await session.WaitAsync(_ => true, "地图定位后的飞行直进", limit.Token,
+                    budget.TotalSeconds + .1, 0, requestFreshFrame: true, observe: session.FlightHudReader,
+                    capturedAfter: previous.SystemTimestamp);
+                if (context.Execution.Generation != anchor.Generation || !anchor.World.Frame.SameViewport(hud.Frame))
+                    throw new ObservationInvalidatedException();
+                if (hud.Page != NavigationPage.World || hud.FacingDegrees is { } facing
+                    && Math.Abs(CameraSteering.Difference(bearing, facing - 90)) > 14)
+                {
+                    tracking = null;
+                    break;
+                }
+                previous = hud.Frame;
+                await hold.RefreshAsync(hud.Frame, limit.Token);
+                if (probe is { IsCompleted: true })
+                {
+                    var sample = await probe;
+                    probe = null;
+                    if (sample.Position is { } p && !p.SameMap(target))
+                        throw new NavigationException("直进期间地图已变化，已松开 W。");
+                    if (sample.Page == NavigationPage.World && sample.Position is { } point && !sample.IsAnchorRelative
+                        && NavigationSession.Fresh(sample.Frame) && context.Execution.IsObservationCurrent(sample.Frame))
+                    {
+                        var displacement = point.DistanceTo(anchor.Position);
+                        var elapsed = (sample.Frame.SystemTimestamp - world.Frame.SystemTimestamp).TotalSeconds;
+                        if (displacement <= Math.Min(90, 8 + 180 * elapsed) && (displacement <= 8
+                            || Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(anchor.Position, point), bearing)) <= 30))
+                        {
+                            tracking = sample;
+                            if (point.DistanceTo(target) <= ArrivalTolerance) break;
+                        }
+                    }
+                }
+                // Terrain registration is optional during a bounded, independently map-confirmed flight.
+                // Only the foreground loop owns W. It keeps validating real HUD frames while registration runs.
+                if (probe is null)
+                {
+                    var frame = hud.Frame;
+                    probe = Task.Run(() => session.MinimapReader(frame, limit.Token), limit.Token);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !token.IsCancellationRequested) { }
+        catch (MovementFrameTimeoutException) { tracking = null; context.Log("飞行直进画面超时，已松开 W，重新核对地区地图"); }
+        finally
+        {
+            hold.Dispose();
+            heldSeconds = (context.Execution.Elapsed - started).TotalSeconds;
+            limit.Cancel();
+            if (probe is not null)
+            {
+                try { await probe; }
+                catch (OperationCanceledException) when (limit.IsCancellationRequested) { }
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        return (tracking is not null && NavigationSession.Fresh(tracking.Frame)
+            && context.Execution.IsObservationCurrent(tracking.Frame) ? tracking : null, heldSeconds);
     }
 
     internal static bool PassedWaypoint(MapPosition from, MapPosition to, MapPosition target)

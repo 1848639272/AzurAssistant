@@ -80,6 +80,7 @@ internal sealed class RouteCombat(TaskContext owner, CombatTemplate template, Fu
                     var fighting = world && await rotation.ObserveAsync(frame, owner, ct);
                     var clearWorld = world && !fighting && _signals.Value.Match(frame, "combat-combo") is null;
                     if (clear.Observe(frame.SystemTimestamp, clearWorld)) return;
+                    if (clearWorld) await rotation.SearchViewAsync(frame, owner, ct);
                 }
                 await owner.Execution.DelayAsync(TimeSpan.FromMilliseconds(70), ct);
             }
@@ -101,6 +102,6 @@ internal sealed class FieldClearConfirmation
         if (!clear) { Reset(); return false; }
         _first ??= stamp;
         _last = stamp;
-        return ++_count >= 3 && stamp - _first.Value >= TimeSpan.FromSeconds(2.5);
+        return ++_count >= 3 && stamp - _first.Value >= TimeSpan.FromSeconds(3);
     }
 }

@@ -67,9 +67,10 @@ public partial class MainWindow : Window
         var firstInstall = ShowFirstInstallNotice();
         if (_requestBorderAccessOnLoad) await RequestCaptureBorderPermissionAsync();
         if (_closing || _closedCleanly) return;
+        if (_updateLaunched || ViewModel.RestartRequested) return;
+        ViewModel.Initialize();
         await RestoreDownloadedUpdateAsync();
-        if (!firstInstall) await CheckUpdatesAsync(automatic: true);
-        if (!_closing && !_updateLaunched && !ViewModel.RestartRequested) ViewModel.Initialize();
+        if (!firstInstall && !_closing && !ViewModel.RestartRequested) await CheckUpdatesAsync(automatic: true);
     }
     private void OnAddTaskGroup(object sender, RoutedEventArgs e)
     {
@@ -213,7 +214,13 @@ public partial class MainWindow : Window
         if (!_closing) Activate();
     }
     private async void OnCancelRouteRecording(object sender, RoutedEventArgs e) => await ViewModel.CancelRouteRecordingAsync();
-    private void OnSaveRecordedRoute(object sender, RoutedEventArgs e) => ViewModel.SaveRecordedRoute((name, suggested) => Microsoft.VisualBasic.Interaction.InputBox($"已有“{name}”路线，请确认新路线名称。", "另存路线", suggested));
+    private void OnSaveRecordedRoute(object sender, RoutedEventArgs e) => ViewModel.SaveRecordedRoute((name, description) =>
+    {
+        var dialog = new RouteSaveWindow(name, description, ViewModel.SavedRoutes.Select(r => r.Name),
+            ViewModel.SavedRoutes.Where(r => r.IsBuiltIn).Select(r => r.Name), ViewModel.EditingBuiltIn) { Owner = this };
+        ThemePalette.Apply(dialog, ViewModel.EffectiveDarkMode);
+        return dialog.ShowDialog() == true ? (dialog.RouteName, dialog.Description, dialog.Overwrite) : null;
+    });
     private void OnOpenRouteDirectory(object sender, RoutedEventArgs e) => ViewModel.OpenRouteDirectory();
     private void OnEditRoute(object sender, RoutedEventArgs e) => ViewModel.EditSelectedRoute();
     private void OnAddQueue(object sender, RoutedEventArgs e) { if (ViewModel.SelectedRoute is { } item) ViewModel.RouteQueue.Add(item); }
@@ -221,6 +228,11 @@ public partial class MainWindow : Window
     private void OnRunQueue(object sender, RoutedEventArgs e) => ViewModel.RunQueue();
     private void OnMovePoint(object sender, RoutedEventArgs e)
     { if (sender is FrameworkElement { DataContext: RoutePointDraft point, Tag: string dir }) ViewModel.MovePoint(point, dir == "up" ? -1 : 1); }
+    private void OnAddRouteCharacter(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string text } && int.TryParse(text, out var slot) && slot is >= 1 and <= 3)
+            ViewModel.AddAction(new("switch", Slot: slot));
+    }
     private void OnAddRouteAttack(object sender, RoutedEventArgs e) => ViewModel.AddAction(new("attack"));
     private void OnRouteAction(object sender, RoutedEventArgs e)
     {
@@ -239,7 +251,8 @@ public partial class MainWindow : Window
     }
     private void OnActionMenu(object sender, RoutedEventArgs e)
     { if (sender is Button { ContextMenu: { } menu } button) { menu.PlacementTarget = button; menu.IsOpen = true; } }
-    private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute();
+    private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute(route =>
+        new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private void OnRemoveRoutePoint(object sender, RoutedEventArgs e)
     { if (sender is FrameworkElement { DataContext: RoutePointDraft point }) ViewModel.RemoveRecordedPoint(point); }
     private Task? _routeImportOperation;
@@ -545,4 +558,10 @@ public partial class MainWindow : Window
         // A stopped session may complete synchronously; never reenter Window.Close from its Closing event.
         _ = Dispatcher.BeginInvoke(Close);
     }
+}
+
+/// <summary>A mixed selection is completed on the next click or keyboard toggle.</summary>
+public sealed class SelectAllCheckBox : CheckBox
+{
+    protected override void OnToggle() => SetCurrentValue(IsCheckedProperty, IsChecked != true);
 }

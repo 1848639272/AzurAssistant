@@ -14,7 +14,9 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
     private static readonly Lazy<InteractionAssets> DefaultHud = new(() =>
         InteractionAssets.Load(Path.Combine(AppContext.BaseDirectory, "assets", "realtime")));
     private readonly SlotRotation? _slots = template.Version == 2 ? new() : null;
-    private TimeSpan _nextBreak;
+    private TimeSpan _nextBreak, _nextLook;
+    private readonly Lazy<TemplateCatalog> _signals = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "preview-actions")));
     private TimeSpan? _clearSince, _lastClear;
     private int _step, _generation = -1;
     private TimeSpan _next, _last = TimeSpan.MinValue;
@@ -26,16 +28,24 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
         var shield = CombatHud.BreakPrompt(frame);
         if (!shield && !EnemyHealthBars.Visible(frame))
         {
-            if (_slots is not null && resetAfterGap)
+            if (!resetAfterGap || _surface is null) return false;
+            var previous = _lastClear ?? _last;
+            if (_generation != context.Execution.Generation || !_surface.SameViewport(frame) ||
+                frame.SystemTimestamp <= previous || frame.SystemTimestamp - previous > TimeSpan.FromMilliseconds(800) ||
+                !context.Execution.IsObservationCurrent(frame) || !(worldHud?.Invoke(frame) ?? DefaultHud.Value.HasWorldHud(frame)))
             {
-                if (_lastClear is null || frame.SystemTimestamp - _lastClear > TimeSpan.FromMilliseconds(800))
-                    _clearSince = frame.SystemTimestamp;
-                _lastClear = frame.SystemTimestamp;
-                if (frame.SystemTimestamp - _clearSince >= TimeSpan.FromSeconds(2.5)) _surface = null;
+                _surface = null;
+                return false;
             }
-            return false;
+            _lastClear = frame.SystemTimestamp;
+            if (_signals.Value.Match(frame, "combat-combo") is not null) { _clearSince = null; return true; }
+            _clearSince ??= frame.SystemTimestamp;
+            if (frame.SystemTimestamp - _clearSince >= TimeSpan.FromSeconds(3)) { _surface = null; return false; }
+            await SearchViewAsync(frame, context, token);
+            return true;
         }
         _lastClear = _clearSince = null;
+        _nextLook = TimeSpan.Zero;
         if (_generation != context.Execution.Generation || _surface is null || !_surface.SameViewport(frame) ||
             (_slots is null && resetAfterGap && frame.SystemTimestamp - _last > TimeSpan.FromSeconds(2)))
         {
@@ -104,6 +114,13 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
         }
         _step = (_step + 1) % template.Steps.Length;
         return true;
+    }
+
+    internal async Task SearchViewAsync(FrameSnapshot frame, TaskContext context, CancellationToken token)
+    {
+        if (frame.SystemTimestamp < _nextLook) return;
+        await context.Input.MovePointerRelativeAsync(frame, 80, 0, token);
+        _nextLook = frame.SystemTimestamp + TimeSpan.FromMilliseconds(180);
     }
 
     private async Task BreakAsync(FrameSnapshot frame, TaskContext context, CancellationToken token)

@@ -16,7 +16,7 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         NavigationStability stability = NavigationStability.Target) =>
         session.ActAsync(source, accept, action, step, token, stability, teleportOnly: true, stableMilliseconds: 500);
 
-    public async Task RunAsync(string mapId, string teleportId, CancellationToken token)
+    public async Task RunAsync(string mapId, string teleportId, CancellationToken token, bool previouslyIssued = false, Action? issued = null)
     {
         var map = recognizer.Maps.Single(m => m.Id == mapId);
         var target = map.Teleports.Single(t => t.Id == teleportId);
@@ -25,7 +25,13 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         string? Displayed(NavigationObservation o) => o.DisplayedMapId ?? o.Position?.MapId
             ?? (recognizer.Maps.Count == 1 && o.Page != NavigationPage.WorldMap ? recognizer.Layout.MapId : null);
         var current = await WaitAsync(o => o.Page != NavigationPage.Unknown, "确认传送起点", token,
-            stability: NavigationStability.Target);
+            recognizer.StartConfirmTimeout?.TotalSeconds ?? 12, stability: NavigationStability.Target);
+        if (previouslyIssued && !(current.Page == NavigationPage.TeleportDetail &&
+            Displayed(current) == mapId && current.SelectedName == target.Name && current.TeleportButton is not null))
+        {
+            await ConfirmLandingAsync(target, destination, map, token);
+            return;
+        }
         if (current.Page == NavigationPage.MainMenu) current = await session.EnsureWorldAsync(token);
         for (var transition = 0; transition < 6; transition++)
         {
@@ -98,14 +104,21 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         context.Log("已确认" + target.Name + "，执行一次传送");
         await ActAsync(current, o => o.Page == NavigationPage.TeleportDetail && Displayed(o) == mapId && o.SelectedName == target.Name && o.TeleportButton is not null,
             (o, ct) => context.Input.ClickAsync(o.Frame, o.TeleportButton!.Value, ct), "传送", token);
+        issued?.Invoke();
         await context.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
+        await ConfirmLandingAsync(target, destination, map, token);
+    }
+
+    private async Task ConfirmLandingAsync(NavigationTeleport target, NavigationMap destination, NavigationMap map, CancellationToken token)
+    {
         var landing = target.LandingX is { } lx && target.LandingY is { } ly ? destination.Position(lx, ly)
             : target.ArrivalMapId == map.Id ? map.Position(target.X, target.Y) : null;
         recognizer.BeginLocalization(landing);
         try
         {
             var arrived = await WaitAsync(o => o.Page == NavigationPage.World && o.Position is { } p && destination.Contains(p)
-                && (landing is null || p.DistanceTo(landing) <= target.ArrivalRadius), "验证传送后地图与落点", token, 60, 700,
+                && (landing is null || p.DistanceTo(landing) <= target.ArrivalRadius), "验证传送后地图与落点", token,
+                recognizer.TeleportArrivalTimeout?.TotalSeconds ?? 60, 700,
                 NavigationStability.Stationary);
             context.Log($"传送到达 {destination.Name} ({arrived.Position!.X:F1}, {arrived.Position.Y:F1})");
         }

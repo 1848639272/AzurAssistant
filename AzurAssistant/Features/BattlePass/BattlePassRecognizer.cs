@@ -5,10 +5,11 @@ using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.BattlePass;
 
-public sealed class BattlePassRecognizer(IDailyUiRecognizer shared, TemplateCatalog templates) : IDailyUiRecognizer
+public sealed class BattlePassRecognizer(IDailyUiRecognizer shared, TemplateCatalog templates,
+    CloudGame.CloudTolerances? cloud = null) : IDailyUiRecognizer
 {
-    public static BattlePassRecognizer Load(IDailyUiRecognizer shared) => new(shared,
-        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "battle-pass")));
+    public static BattlePassRecognizer Load(IDailyUiRecognizer shared, CloudGame.CloudTolerances? cloud = null) => new(shared,
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "battle-pass")), cloud);
 
     public async Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
     {
@@ -40,12 +41,18 @@ public sealed class BattlePassRecognizer(IDailyUiRecognizer shared, TemplateCata
             Match("close");
             Match("tasks-label"); Match("rewards-label");
             var claim = Match("claim-all");
-            var empty = Match("empty-unlocked") || Match("empty-unlock-label", "empty-unlocked");
+            var empty = Match("empty-unlocked") || Match("empty-unlock-label", "empty-unlocked")
+                || rewards && Match("empty-deluxe-label", "empty-unlocked");
+            // The streamed 「解锁豪华版游记」 button misses the label template; it is translucent, so each tab needs its own.
+            if (!empty && cloud?.DeluxeLockedButton == true)
+                empty = Match("empty-locked", "empty-unlocked") || Match("empty-locked-tasks", "empty-unlocked");
             // A shifted, recognized purchase-status button is positive evidence of the no-claim layout.
             // Its position is observed only; this task never clicks purchase or level-buying controls.
             if (claim == empty) return Result(DailyPage.Unknown);
             return Result(tasks ? DailyPage.PassTasks : DailyPage.PassRewards);
         }
+        if (Match("season-open") && Match("season-rewards-heading"))
+            return Result(DailyPage.PassSeasonIntro);
         var ui = await shared.ObserveAsync(frame, token);
         if (ui.Page == DailyPage.Menu && Match("menu-entry"))
             return ui with { Targets = ui.Targets.Concat(targets.Where(p => p.Key == "menu-entry")).ToDictionary() };

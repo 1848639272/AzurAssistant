@@ -4,7 +4,8 @@ using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.HomeCenter;
 
-internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatalog templates, PpOcrReader ocr) : IDailyUiRecognizer
+internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatalog templates, PpOcrReader ocr,
+    CloudGame.CloudTolerances? cloud = null) : IDailyUiRecognizer
 {
     private static readonly string[] SlotStates = ["slot-ready", "slot-idle", "slot-occupied"];
     private readonly BuildingNumberReader buildings = new(templates, ocr);
@@ -66,9 +67,9 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
                 // An unreadable earlier card cannot be skipped in favour of spending on a later one.
                 break;
             }
-            if (templates.Match(frame, "egg-ready", cell) is not null)
+            if (Badge(frame, "egg-ready", cell))
             { targets[$"ready-egg-{index}"] = new(x, y); continue; }
-            if (templates.Match(frame, "egg-running", cell) is not null || templates.Match(frame, "egg-queued", cell) is not null) continue;
+            if (Badge(frame, "egg-running", cell) || Badge(frame, "egg-queued", cell)) continue;
             var point = new ClientPoint(x,y);
             candidates.Add((index, point, SelectedRim(frame, x, y)));
             // A running/queued badge is only painted by the owning pile; expose every candidate so a busy first card can be skipped.
@@ -78,8 +79,8 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
         if (targets.ContainsKey("cancel-egg"))
         {
             // "取消孵化" marks the selected egg as already incubating, possibly in another pile.
-            foreach (var candidate in candidates.Where(c => c.Selected))
-                targets[$"busy-egg-{candidate.Index}"] = candidate.Point;
+            var busy = candidates.Where(c => c.Selected).ToArray();
+            if (busy.Length == 1) targets[$"busy-egg-{busy[0].Index}"] = busy[0].Point;
             return;
         }
         if (targets.ContainsKey("finish")) return;
@@ -87,6 +88,11 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
         if (selected.Length != 1 || !targets.TryGetValue("start", out var start)) return;
         targets[$"start-egg-{selected[0].Index}"] = start;
     }
+
+    /// <summary>Streamed badges score just below the template threshold, far above eggs without one.</summary>
+    private bool Badge(FrameSnapshot frame, string id, PixelRegion cell) =>
+        templates.Match(frame, id, out var score, cell) is not null
+        || cloud?.HatcheryBadgeThreshold is { } threshold && score >= threshold;
 
     private static bool EmptyCell(FrameSnapshot frame, int x, int y)
     {
@@ -104,25 +110,32 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
         return max - min <= 18;
     }
 
-    // Two thin golden arcs outline the currently selected egg, independently of the colour of its shell.
+    // Bright golden-white outer glow rings the selected egg outside the unselected shell silhouette.
     private static bool SelectedRim(FrameSnapshot frame, int x, int y)
     {
         var pixels = frame.Pixels.Span;
         var sides = new int[2];
-        for (var dy = -31; dy <= 7; dy++)
+        for (var dy = -31; dy <= 12; dy++)
         {
-            var radius = Math.Sqrt(1 - Math.Pow(dy / 39d, 2));
+            var ry = dy < 0 ? 41d : 33d;
+            var radius = Math.Sqrt(1 - Math.Pow(dy / ry, 2));
             for (var side = 0; side < 2; side++)
             {
-                var edge = radius * (side == 0 ? -28 : 29);
-                for (var dx = (int)Math.Ceiling(edge - 3); dx < edge + 3; dx++)
+                var edge = radius * (side == 0 ? -29d : 30d);
+                for (var dx = (int)Math.Ceiling(edge - 2); dx < edge + 2; dx++)
                 {
                     var p = (y + dy) * frame.Stride + (x + dx) * 4;
-                    if (pixels[p+2] > 238 && pixels[p+1] > 216 && pixels[p] > 171 && pixels[p+2] - pixels[p] > 7)
+                    var b = pixels[p];
+                    var g = pixels[p + 1];
+                    var r = pixels[p + 2];
+                    if (r >= 235 && g >= 225 && b >= 180 && r >= b - 5)
+                    {
                         sides[side]++;
+                        break;
+                    }
                 }
             }
         }
-        return sides[0] >= 88 && sides[1] >= 28;
+        return sides[0] >= 18 && sides[1] >= 18;
     }
 }

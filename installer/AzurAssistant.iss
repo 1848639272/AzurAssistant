@@ -1,3 +1,6 @@
+﻿#ifndef ProductVersion
+  #error ProductVersion is required
+#endif
 #ifndef PayloadDir
   #error PayloadDir must point to a clean self-contained publish directory
 #endif
@@ -17,10 +20,10 @@
 [Setup]
 AppId={{41485CB6-B2A3-4A39-A2EB-D3B8A15C70B4}
 AppName=蔚蓝助手
-AppVersion=1.0.0
-AppVerName=蔚蓝助手 v1.0.0
+AppVersion={#ProductVersion}
+AppVerName=蔚蓝助手 v{#ProductVersion}
 AppPublisher=AzurAssistant
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion=1.0.1.0
 VersionInfoDescription=蔚蓝助手完整安装包
 DefaultDirName={autopf}\AzurAssistant
 DefaultGroupName=蔚蓝助手
@@ -56,7 +59,14 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Source: "{#VCRedist}"; DestName: "vc_redist.x64.exe"; Flags: dontcopy noencryption
 #include RuntimeCheckFiles
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Excludes: "\routes\*"; Flags: ignoreversion overwritereadonly recursesubdirs createallsubdirs
-Source: "{#PayloadDir}\assets\routes\*.json"; DestDir: "{app}\routes"; Flags: ignoreversion overwritereadonly uninsneveruninstall
+Source: "{#PayloadDir}\assets\routes\【内置】夏露露村-采集测试-816f2d3b.json"; DestDir: "{app}\routes"; Flags: ignoreversion overwritereadonly uninsneveruninstall
+Source: "{#PayloadDir}\assets\routes\【内置】新芽山谷-特殊奇波扫图测试-c3509736.json"; DestDir: "{app}\routes"; Flags: ignoreversion overwritereadonly uninsneveruninstall
+
+[InstallDelete]
+Type: files; Name: "{app}\assets\routes\夏露露村测试.json"
+Type: files; Name: "{app}\assets\routes\【内置】夏露露村采集测试-816f2d3b.json"
+Type: files; Name: "{app}\routes\夏露露村测试.json"; Check: IsPreviousBuiltIn('夏露露村测试.json', '6d06c9551d2cb05b693e838c190a03400aa5e434ef1c6488d2de2b0ccf67aa6e')
+Type: files; Name: "{app}\routes\【内置】夏露露村采集测试-816f2d3b.json"; Check: IsPreviousBuiltIn('【内置】夏露露村采集测试-816f2d3b.json', '51134b9e7a75e69b9c5ff4a8ac7fb113f5a3df13cc60c8fd8041f92f1dae189b')
 
 [Messages]
 ErrorRenamingTemp=无法在目标目录替换文件。请关闭仍在使用该目录的程序，确认目录允许修改后重试。安装日志位于 %%TEMP%% 的 Setup Log 文件中。%n
@@ -72,6 +82,7 @@ Filename: "{app}\{code:SelectedHost}"; Parameters: "--skip-startup-actions"; Des
 Type: files; Name: "{app}\first-launch-notice.pending"
 
 [Code]
+
 const
   SYNCHRONIZE = $00100000;
   WAIT_OBJECT_0 = 0;
@@ -88,6 +99,16 @@ type
     Process, Thread: THandle;
     Pid, Tid: LongWord;
   end;
+function IsPreviousBuiltIn(FileName, Digest: String): Boolean;
+var
+  Path: String;
+begin
+  Path := ExpandConstant('{app}\routes\') + FileName;
+  Result := False;
+  if FileExists(Path) then
+    Result := CompareText(GetSHA256OfFile(Path), Digest) = 0;
+end;
+
 function CreateProbeProcess(Application: String; CommandLine, ProcessAttributes, ThreadAttributes: THandle;
   InheritHandles: Boolean; Flags: LongWord; Environment: THandle; Directory: String;
   var Startup: TProbeStartup; var Info: TProbeProcess): Boolean;
@@ -223,7 +244,8 @@ begin
     WaitResult := WaitForSingleObject(Info.Process, 10000);
     if WaitResult = WAIT_OBJECT_0 then begin
       if not GetExitCodeProcess(Info.Process, Code) then Result := '无法读取检测结果。'
-      else if Code <> 0 then Result := Format('桌面运行时初始化失败（0x%.8x）。', [Code]);
+      else if Code <> 0 then Result := Format('桌面运行时初始化失败（0x%.8x）。', [Code]
+);
     end else begin
       TerminateProcess(Info.Process, 1);
       if WaitResult = 258 then Result := '等待桌面运行时启动超过 10 秒。'
@@ -373,6 +395,8 @@ begin
     LoadStringsFromFile(ExpandConstant('{app}\payload-files.txt'), OldFiles);
   end;
   if CurStep = ssPostInstall then begin
+    if not SaveStringToFile(ExpandConstant('{app}\enable-update-check.pending'), '1', False) then
+      Log('无法保存自动检查更新设置标记');
     if not WasInstalled then
       if not SaveStringToFile(ExpandConstant('{app}\first-launch-notice.pending'), '1', False) then
         Log('无法保存首次启动使用说明标记');
