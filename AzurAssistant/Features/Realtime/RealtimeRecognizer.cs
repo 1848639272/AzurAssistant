@@ -173,8 +173,18 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
             var point = summaryConfirm is not null ? summaryConfirm.Center with { X = summaryConfirm.Center.X + 90 } :
                 ButtonFromEdge(frame, "dialogue-summary-continue", "dialogue-summary-skip-edge", 878, -9, -112);
             if (point is not null) return new(RealtimePage.Dialogue, point, "剧情梗概", Action: DialogueAction.ConfirmSummary);
-            return new(RealtimePage.Unknown);
         }
+
+        var jpSummary = _assets.FindOptional(frame, "dialogue-jp-summary-title");
+        var jpSummaryConfirm = _assets.FindOptional(frame, "dialogue-jp-summary-confirm");
+        if (jpSummary is not null)
+        {
+            var point = jpSummaryConfirm?.Center ??
+                ButtonFromEdge(frame, "dialogue-jp-summary-continue", "dialogue-summary-skip-edge", 878, -9, -112);
+            if (point is not null) return new(RealtimePage.Dialogue, point, "剧情梗概", Action: DialogueAction.ConfirmSummary);
+        }
+        if (summary is not null || jpSummary is not null) return new(RealtimePage.Unknown);
+
         var question = _assets.Find(frame, "dialogue-prompt-question");
         var promptConfirm = _assets.Find(frame, "dialogue-prompt-confirm")
             ?? (question is not null && _assets.Version != "1.1" ? _assets.Find(frame, "dialogue-prompt-confirm-hover") : null);
@@ -185,7 +195,7 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
             return point is { } confirm ? ReadPrompt(frame, question.Center, confirm) : new(RealtimePage.Unknown);
         }
         // A confirmation control without its specific story evidence cannot authorize any input.
-        if (summaryConfirm is not null || promptConfirm is not null)
+        if (summaryConfirm is not null || jpSummaryConfirm is not null || promptConfirm is not null)
             return new(RealtimePage.Unknown);
 
         if (_assets.HasToolActivity && _assets.Find(frame, "narration-play-controls") is not null
@@ -195,7 +205,8 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
         var skip = _assets.HasLoginReminder ? _assets.Find(frame, "dialogue-skip-label") : null;
         if (_assets.HasLoginReminder)
         {
-            auto ??= _assets.Find(frame, "dialogue-auto-label");
+            auto ??= _assets.Find(frame, "dialogue-auto-label") ?? _assets.FindOptional(frame, "dialogue-jp-auto-label");
+            skip ??= _assets.FindOptional(frame, "dialogue-jp-skip-label");
         }
         if (auto is not null && skip is not null) return new(RealtimePage.Dialogue, skip.Center);
         // Partial dialogue evidence blocks world interaction on this frame.
@@ -245,7 +256,7 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
     private ClientPoint? ButtonFromEdge(FrameSnapshot frame, string otherId, string edgeId, int spacingX, int spacingY, int inset)
     {
         if (!_assets.HasDialogueEdges) return null;
-        var other = _assets.Find(frame, otherId)?.Center;
+        var other = _assets.FindOptional(frame, otherId)?.Center;
         var edge = _assets.Find(frame, edgeId, allowInvertedContrast: true)?.Center;
         if (other is not { } left || edge is not { } right || Math.Abs(right.X - left.X - spacingX) > 7
             || Math.Abs(right.Y - left.Y - spacingY) > 7) return null;

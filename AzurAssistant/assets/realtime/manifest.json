@@ -732,6 +732,106 @@
         "Width": 132,
         "Height": 60
       }
+    },
+    {
+      "File": "dialogue-jp-auto-label.png",
+      "Threshold": 0.85,
+      "Id": "dialogue-jp-auto-label",
+      "Source": "蓝色星原：旅谣 · 日服简中剧情控件（二值化）",
+      "Version": "2026.12.08",
+      "Sha256": "6EFE488AD8AF06C811B863311AAA5437284240AEE6F1E21D5CA5D9E2060C418D",
+      "Crop": {
+        "X": 1686,
+        "Y": 34,
+        "Width": 57,
+        "Height": 23
+      },
+      "Search": {
+        "X": 1668,
+        "Y": 25,
+        "Width": 100,
+        "Height": 40
+      }
+    },
+    {
+      "File": "dialogue-jp-skip-label.png",
+      "Threshold": 0.85,
+      "Id": "dialogue-jp-skip-label",
+      "Source": "蓝色星原：旅谣 · 日服简中剧情控件（二值化）",
+      "Version": "2026.12.08",
+      "Sha256": "3FB65106A69D189E1C6F9616E1BFDC01226F3D50E632A214A68796FD4A0CDA2A",
+      "Crop": {
+        "X": 1788,
+        "Y": 32,
+        "Width": 72,
+        "Height": 26
+      },
+      "Search": {
+        "X": 1765,
+        "Y": 20,
+        "Width": 119,
+        "Height": 54
+      }
+    },
+    {
+      "Id": "dialogue-jp-summary-title",
+      "File": "dialogue-jp-summary-title.png",
+      "Sha256": "D15B6D4F88887E01642DEC64C34129E0DAFDF35CB4246F089AF1784E93212467",
+      "Threshold": 0.85,
+      "Search": {
+        "X": 832,
+        "Y": 307,
+        "Width": 258,
+        "Height": 82
+      },
+      "Source": "蓝色星原：旅谣 · 日服简中剧情控件（二值化）",
+      "Crop": {
+        "X": 852,
+        "Y": 322,
+        "Width": 218,
+        "Height": 52
+      },
+      "Version": "2026.12.08"
+    },
+    {
+      "Id": "dialogue-jp-summary-confirm",
+      "File": "dialogue-jp-summary-confirm.png",
+      "Sha256": "C23E628CC110B32BA52F94DBEBFFDA34C5FC9F0890207E21418CCBD7DA7E6039",
+      "Threshold": 0.85,
+      "Search": {
+        "X": 1220,
+        "Y": 765,
+        "Width": 160,
+        "Height": 65
+      },
+      "Source": "蓝色星原：旅谣 · 日服简中剧情控件（二值化）",
+      "Crop": {
+        "X": 1236,
+        "Y": 780,
+        "Width": 126,
+        "Height": 36
+      },
+      "Version": "2026.12.08"
+    },
+    {
+      "File": "dialogue-jp-summary-continue.png",
+      "Threshold": 0.85,
+      "Id": "dialogue-jp-summary-continue",
+      "Source": "蓝色星原：旅谣 · 日服简中剧情控件（二值化）",
+      "Version": "2026.12.08",
+      "Sha256": "BB39F10E5CEE39377B54C248D47AE6B7282E05452172B0FAFBD8F907FA4E0EE1",
+      "Crop": {
+        "X": 560,
+        "Y": 780,
+        "Width": 124,
+        "Height": 32
+      },
+      "Search": {
+        "X": 548,
+        "Y": 767,
+        "Width": 150,
+        "Height": 57
+      }
     }
   ]
 }
