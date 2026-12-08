@@ -38,9 +38,7 @@ public sealed class KiboFarmScreenDriver(
     /// <summary>可续期长按的刷新间隔。</summary>
     public static readonly TimeSpan HoldRefreshInterval = TimeSpan.FromMilliseconds(300);
     /// <summary>滚轮之后等列表停稳。</summary>
-    public static readonly TimeSpan ScrollSettle = TimeSpan.FromMilliseconds(250);
-    /// <summary>每次尝试滚几格滚轮。</summary>
-    public const int ScrollNotchesPerAttempt = 4;
+    public static readonly TimeSpan ScrollSettle = TimeSpan.FromMilliseconds(1000);
     /// <summary>最多尝试几轮滚动。</summary>
     public const int ScrollAttempts = 6;
     /// <summary>上一帧认出的页面，用来判断「刚才在局内，不要按 ESC」。</summary>
@@ -399,25 +397,27 @@ public sealed class KiboFarmScreenDriver(
         _ => "既不是顶部也不是底部",
     };
 
-    /// <summary>滚动奇波列表：先把鼠标放到列表右侧空白处，再滚轮，滚轮才会作用在列表上。</summary>
-    private async Task ScrollGridAsync(bool down, CancellationToken token)
+    /// <summary>
+    /// 滚动奇波列表：在网格内两列之间的空隙起手拖动。
+    /// 实机口径——指针向上移动显示更靠后的奇波（11–30），向下移动显示更靠前的（1–20）；
+    /// 移动约四分之一个窗口高度，松手后等 1 秒再继续定位。
+    /// </summary>
+    private async Task ScrollGridAsync(bool toLaterCells, CancellationToken token)
     {
-        await ClickAsync(layout.GridMargin, token);
-        for (var notch = 0; notch < ScrollNotchesPerAttempt; notch++)
+        var anchor = layout.GridMargin;
+        var distance = layout.Grid.RowStep * 2;
+        var targetY = toLaterCells ? anchor.Y - distance : anchor.Y + distance;
+        var to = new ClientPoint(anchor.X, Math.Clamp(targetY, 10, KiboFarmLayout.ReferenceHeight - 10));
+        await ActAsync($"在奇波列表内拖动，显示{(toLaterCells ? "下方" : "上方")}奇波", async frame =>
         {
-            await ActAsync($"滚轮{(down ? "向下" : "向上")}",
-                async frame =>
-                {
-                    // 负数是滚轮向下（内容上移、看到更后面的奇波）。
-                    await context.Input.ScrollAsync(frame, down ? -1 : 1, token);
-                    await context.Execution.DelayAsync(ScrollSettle, token);
-                }, token);
-        }
+            await context.Input.DragAsync(frame, new ClientPoint(anchor.X, anchor.Y), to, token);
+            await context.Execution.DelayAsync(ScrollSettle, token);
+        }, token);
     }
 
     public async Task TapCellAsync(int cell, CancellationToken token)
     {
-        var down = true;
+        var toLater = true;
         for (var attempt = 1; attempt <= ScrollAttempts; attempt++)
         {
             var frame = await FrameAsync(token);
@@ -430,13 +430,13 @@ public sealed class KiboFarmScreenDriver(
                 return;
             }
             await DumpAsync($"grid-{state}-cell{cell}", frame);
-            if (attempt == 1) down = state != KiboGridState.Bottom;
-            else down = !down;
-            context.Log($"网格停在{Describe(state)}，看不到 {cell} 号栏位，向{(down ? "下" : "上")}滚动（{attempt}/{ScrollAttempts}）");
-            await ScrollGridAsync(down, token);
+            if (attempt == 1) toLater = state != KiboGridState.Bottom;
+            else toLater = !toLater;
+            context.Log($"网格停在{Describe(state)}，看不到 {cell} 号栏位，拖动显示{(toLater ? "下方" : "上方")}奇波（{attempt}/{ScrollAttempts}）");
+            await ScrollGridAsync(toLater, token);
         }
         throw new InputUnavailableException(
-            $"滚了 {ScrollAttempts} 次仍没把 {cell} 号栏位滚进可视区。请手动把奇波列表滚到合适位置后重试。");
+            $"拖了 {ScrollAttempts} 次仍没把 {cell} 号栏位滚进可视区。请手动把奇波列表滚到合适位置后重试。");
     }
 
     /// <summary>号位图标的粗指纹：把采样区降成 8×8 灰度并量化，够判断「有没有变」。</summary>
