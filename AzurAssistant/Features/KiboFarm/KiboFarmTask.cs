@@ -67,9 +67,6 @@ public sealed class KiboFarmTask : IGameTask
             {
                 token.ThrowIfCancellationRequested();
                 var assigned = 0;
-                // 替换窗口只需要打开一次，之后就一直在左侧点栏位上阵；
-                // 每选一只都回头点右侧号位会点错目标。
-                await OpenReplacePageAsync(token);
                 for (var slotNumber = 1; slotNumber <= KiboFarmPlan.GroupSize && index < slots.Count; slotNumber++)
                 {
                     // 同一号位可能连续遇到空格子；逐个栏位顺延，直到替换生效或区间用完。
@@ -120,12 +117,21 @@ public sealed class KiboFarmTask : IGameTask
         context.Log("已进入塑流圆影 I 关卡详情页");
     }
 
-    /// <summary>把指定栏位的奇波替换到号位；返回是否替换生效（空格子返回 false）。</summary>
+    /// <summary>
+    /// 把指定栏位的奇波替换到号位；返回是否替换生效（空格子返回 false）。
+    /// 顺序是：点右侧该号位的小奇波图标 → 左侧弹出替换窗口 → 确认页码 → 点左侧栏位上阵。
+    /// </summary>
     private async Task<bool> ReplaceAsync(int slotNumber, KiboFarmPlan.FarmSlot cell, CancellationToken token)
     {
-        // 页码只在换页时校验一次：每选一只都重新读页码，读偏一次就会去点翻页键，
-        // 而翻页会把整页格子挪走，后面的坐标就全错了。
-        if (_currentKiboPage != cell.Page) await EnsurePageAsync(cell.Page, token);
+        await _driver.TapReplaceSlotAsync(slotNumber, token);
+        if (!_replacePageOpen)
+        {
+            await _driver.WaitForPageAsync(KiboFarmPage.KiboReplace, token);
+            _replacePageOpen = true;
+            _currentKiboPage = 0;
+        }
+        // 每次点右侧号位后左侧列表都会重新显示，页码必须重新确认一次。
+        await EnsurePageAsync(cell.Page, token);
         var before = await _driver.SampleSlotIconAsync(slotNumber, token);
         await _driver.TapCellAsync(cell.Slot, token);
         var after = await _driver.SampleSlotIconAsync(slotNumber, token);
@@ -133,29 +139,24 @@ public sealed class KiboFarmTask : IGameTask
         return !string.Equals(before, after, StringComparison.Ordinal);
     }
 
-    /// <summary>每组开始前点一次右侧号位的小奇波图标，把替换窗口打开。</summary>
-    private async Task OpenReplacePageAsync(CancellationToken token)
-    {
-        if (_replacePageOpen) return;
-        await _driver.TapReplaceSlotAsync(1, token);
-        await _driver.WaitForPageAsync(KiboFarmPage.KiboReplace, token);
-        _replacePageOpen = true;
-        _currentKiboPage = 0;
-    }
-
     /// <summary>翻到目标面；连续翻页仍未到位则抛异常。</summary>
     private async Task EnsurePageAsync(int page, CancellationToken token)
     {
         for (var attempt = 0; attempt < MaxPageTurnAttempts; attempt++)
         {
-            var current = await _driver.ReadKiboPageNumberAsync(token)
-                ?? throw new NavigationException("读不到奇波小屋面号，请确认小屋名称未被修改。");
+            var current = await _driver.ReadKiboPageNumberAsync(token);
+            if (current is null)
+            {
+                // 读不到页码时不要盲翻：翻页会把整页格子挪走，比留在原页更糟。
+                throw new NavigationException("读不到奇波小屋面号，请确认小屋名称未被修改。");
+            }
             if (current == page)
             {
                 _currentKiboPage = page;
                 return;
             }
             await _driver.TurnKiboPageAsync(page > current, token);
+            _currentKiboPage = 0;
         }
         var final = await _driver.ReadKiboPageNumberAsync(token);
         if (final == page)
