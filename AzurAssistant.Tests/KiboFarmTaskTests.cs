@@ -30,22 +30,16 @@ public sealed class KiboFarmTaskTests
     }
 
     [Fact]
-    public async Task 进入关卡详情应走完整页面链路()
+    public async Task 进入关卡详情应交给驱动按当前页面推进()
     {
         var driver = new FakeKiboDriver();
 
         await NewTask(driver, (1, 1), (1, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
 
-        Assert.Equal(1, driver.Count("commission"));
-        Assert.Equal(1, driver.Count("wait:" + KiboFarmPage.Commission));
-        Assert.Equal(1, driver.Count("entry:" + KiboFarmPage.StarMeeting));
-        Assert.Equal(1, driver.Count("entry:" + KiboFarmPage.DuskShadow));
-        Assert.Equal(1, driver.Count("entry:" + KiboFarmPage.DuskShadowHome));
-        Assert.Equal(1, driver.Count("entry:" + KiboFarmPage.PlasticShadow));
-        Assert.Equal(1, driver.Count("swipe"));
-        Assert.Equal(1, driver.Count("entry:" + KiboFarmPage.LevelDetail));
-        // 进入时确认一次详情页，退出关卡后再确认一次。
-        Assert.Equal(2, driver.Count("wait:" + KiboFarmPage.LevelDetail));
+        // 状态机只要求「停在详情页」，怎么走到那儿由驱动按当前画面决定。
+        Assert.Equal(1, driver.Count("ensure:" + KiboFarmPage.LevelDetail));
+        // 退出关卡后再确认一次详情页。
+        Assert.Equal(1, driver.Count("wait:" + KiboFarmPage.LevelDetail));
     }
 
     [Fact]

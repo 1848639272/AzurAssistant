@@ -30,12 +30,13 @@ public sealed class KiboFarmScreenDriver(
     /// <summary>单个输入动作遇到「画面失效」时的重试次数。</summary>
     public const int InputAttempts = 4;
     /// <summary>退回大世界的等待上限。</summary>
-    public static readonly TimeSpan WorldTimeout = TimeSpan.FromSeconds(30);
-    /// <summary>退回大世界时最多按几次 ESC。</summary>
-    public const int MaxEscapeAttempts = 12;
+    public static readonly TimeSpan EnsureTimeout = TimeSpan.FromSeconds(90);
+    /// <summary>认不出画面时最多按几次 ESC（只用来收掉浮层，不用于回主菜单）。</summary>
+    public const int MaxRecoveryEscapes = 2;
 
     private TimeSpan _after = Now;
     private long _lastId;
+    private bool _sizeLogged;
 
     private static TimeSpan Now => Stopwatch.GetElapsedTime(0);
 
@@ -122,6 +123,13 @@ public sealed class KiboFarmScreenDriver(
             }
             _after = frame.SystemTimestamp;
             _lastId = frame.Id;
+            if (!_sizeLogged)
+            {
+                _sizeLogged = true;
+                // 画面被缩放到基准分辨率时，模板很可能对不上，这里留一条可查的记录。
+                context.Log($"画面 {frame.Width}×{frame.Height}，原生 {frame.ContentWidth}×{frame.ContentHeight}" +
+                            (frame.IsNormalized ? "（已缩放，识别可能不准）" : ""));
+            }
             return frame;
         }
     }
@@ -187,97 +195,124 @@ public sealed class KiboFarmScreenDriver(
     private Task PressAsync(GameKey key, CancellationToken token) =>
         ActAsync($"按键 {key}", frame => context.Input.PressKeyAsync(frame, key, token), token);
 
+    /// <summary>从大世界到关卡详情页的固定路径；顺序即前进方向。</summary>
+    private static readonly KiboFarmPage[] EntryPath =
+    [
+        KiboFarmPage.World, KiboFarmPage.Commission, KiboFarmPage.StarMeeting, KiboFarmPage.DuskShadow,
+        KiboFarmPage.DuskShadowHome, KiboFarmPage.PlasticShadow, KiboFarmPage.LevelDetail,
+    ];
+
+    /// <summary>把当前页往前推一步：点该页上对应的入口。</summary>
+    private async Task AdvanceAsync(KiboFarmPage page, CancellationToken token)
+    {
+        switch (page)
+        {
+            case KiboFarmPage.World:
+                await ClickAsync(layout.CommissionEntry, token);
+                break;
+            case KiboFarmPage.Commission:
+                await ClickAsync(layout.EntryPoint("starMeeting"), token);
+                break;
+            case KiboFarmPage.StarMeeting:
+                await ClickAsync(layout.EntryPoint("duskShadow"), token);
+                break;
+            case KiboFarmPage.DuskShadow:
+                // 日渡尘影默认落在汐变圆影，先点右上角返回回到副本总选。
+                await ClickAsync(layout.EntryPoint("duskShadowHome"), token);
+                break;
+            case KiboFarmPage.DuskShadowHome:
+                await ClickAsync(layout.EntryPoint("plasticShadow"), token);
+                break;
+            case KiboFarmPage.PlasticShadow:
+                // 列表默认停在 III 之后，先要把左侧的第一关拉出来。
+                await SwipeLevelListAsync(token);
+                await ClickAsync(layout.EntryPoint("levelDetail"), token);
+                break;
+            default:
+                throw new InputUnavailableException($"页面 {page} 没有登记的下一步。");
+        }
+    }
+
     /// <summary>
-    /// 不管当前停在哪一页，都先退回大世界：逐帧看有没有大世界，没有就按 ESC；
-    /// 若 ESC 打开的是暂停页，就先「编队调整 → 确认」退出关卡再继续。
+    /// 从「更靠后的页面」退回到路径上：局内先退出关卡；替换页本身就是详情页的下一层，
+    /// 目标为详情页时可以直接当作到达。
     /// </summary>
-    public async Task ReturnToWorldAsync(CancellationToken token)
+    private async Task StepBackAsync(KiboFarmPage page, KiboFarmPage target, CancellationToken token)
+    {
+        if (page == KiboFarmPage.KiboReplace && target == KiboFarmPage.LevelDetail) return;
+        if (page == KiboFarmPage.LevelInside)
+        {
+            context.Log("当前在关卡内，先退出关卡");
+            await ReturnFromLevelAsync(token);
+            return;
+        }
+        if (page == KiboFarmPage.KiboReplace)
+        {
+            // 替换页退回详情页：ESC 一次即可回到上层的关卡详情。
+            await PressAsync(GameKey.Escape, token);
+            await context.Execution.DelayAsync(ActionSettle, token);
+            return;
+        }
+        throw new InputUnavailableException($"无法从 {page} 退回到 {target}。");
+    }
+
+    public async Task EnsurePageAsync(KiboFarmPage target, CancellationToken token)
     {
         using var deadline = context.Execution.CreateDeadline(token);
-        deadline.CancelAfter(WorldTimeout);
-        var attempts = 0;
+        deadline.CancelAfter(EnsureTimeout);
+        var escapes = 0;
         try
         {
             while (true)
             {
                 var frame = await FrameAsync(deadline.Token);
                 var page = DetectPage(frame);
-                if (page == KiboFarmPage.World)
+                if (page == target)
                 {
-                    await DumpAsync("world", frame);
+                    await DumpAsync("at-" + target, frame);
                     return;
                 }
-                if (IsPaused(frame))
+                if (page is { } current)
                 {
-                    context.Log("当前停在暂停页，先退出关卡");
-                    await DumpAsync("recover-paused", frame);
-                    await ClickAsync(layout.ReturnFromLevel, deadline.Token);
-                    await WaitUntilAsync("等待编队调整确认框",
-                        current => templates.Match(current, layout.TemplateId("restartConfirm")) is not null,
-                        PageTimeout, deadline.Token);
-                    await ClickAsync(layout.ReturnConfirm, deadline.Token);
+                    var from = Array.IndexOf(EntryPath, current);
+                    var to = Array.IndexOf(EntryPath, target);
+                    if (from >= 0 && to > from)
+                    {
+                        context.Log($"当前在 {current}，前往 {target}");
+                        await DumpAsync("advance-from-" + current, frame);
+                        await AdvanceAsync(current, deadline.Token);
+                        await context.Execution.DelayAsync(ActionSettle, deadline.Token);
+                        continue;
+                    }
+                    await DumpAsync("step-back-from-" + current, frame);
+                    await StepBackAsync(current, target, deadline.Token);
+                    await context.Execution.DelayAsync(ActionSettle, deadline.Token);
                     continue;
                 }
-                if (templates.Match(frame, layout.TemplateId("restartConfirm")) is not null)
-                {
-                    await ClickAsync(layout.ReturnConfirm, deadline.Token);
-                    continue;
-                }
-                if (++attempts > MaxEscapeAttempts)
-                    throw new InputUnavailableException($"按了 {MaxEscapeAttempts} 次 ESC 仍未回到大世界（当前：{page?.ToString() ?? "未识别"}）。");
-                context.Log($"当前不是大世界（{page?.ToString() ?? "未识别"}），按 ESC 继续找");
+                // 认不出当前画面：多半是没登记的浮层，ESC 收掉再看，次数有限。
+                if (++escapes > MaxRecoveryEscapes)
+                    throw new InputUnavailableException(
+                        $"连续 {MaxRecoveryEscapes} 次 ESC 仍无法识别当前画面，请手动回到大世界后重试（画面已存到 logs）。");
+                await DumpAsync($"unknown-{escapes}", frame);
+                context.Log($"认不出当前画面，按 ESC 收掉浮层（{escapes}/{MaxRecoveryEscapes}）");
                 await PressAsync(GameKey.Escape, deadline.Token);
                 await context.Execution.DelayAsync(ActionSettle, deadline.Token);
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new InputUnavailableException($"{WorldTimeout.TotalSeconds:0} 秒内没能回到大世界，请手动退回大世界后再试。");
+            throw new InputUnavailableException(
+                $"{EnsureTimeout.TotalSeconds:0} 秒内没能到达{target}，画面已存到 logs。");
         }
-    }
-
-    public async Task TapCommissionEntryAsync(CancellationToken token)
-    {
-        await ReturnToWorldAsync(token);
-        await ClickAsync(layout.CommissionEntry, token);
-        await WaitForPageAsync(KiboFarmPage.Commission, token);
     }
 
     public async Task WaitForPageAsync(KiboFarmPage page, CancellationToken token)
     {
-        try
-        {
-            var frame = await WaitUntilAsync($"等待{page}", current => DetectPage(current) == page, PageTimeout, token);
-            await DumpAsync(page.ToString(), frame);
-        }
-        catch (InputUnavailableException)
-        {
-            // 流程中间可能弹出没识别到的浮层：按一次 ESC 收掉它，再用剩余时间重试。
-            var frame = await FrameAsync(token);
-            await DumpAsync("timeout-" + page, frame);
-            context.Log($"没等到{page}，按 ESC 收掉可能挡住的浮层后重试");
-            await PressAsync(GameKey.Escape, token);
-            await context.Execution.DelayAsync(ActionSettle, token);
-            var retry = await WaitUntilAsync($"重新等待{page}", current => DetectPage(current) == page, PageTimeout, token);
-            await DumpAsync(page + "-retry", retry);
-        }
+        var frame = await WaitUntilAsync($"等待{page}", current => DetectPage(current) == page, PageTimeout, token);
+        await DumpAsync(page.ToString(), frame);
     }
 
-    public async Task TapEntryAsync(KiboFarmPage page, CancellationToken token)
-    {
-        var key = page switch
-        {
-            KiboFarmPage.StarMeeting => "starMeeting",
-            KiboFarmPage.DuskShadow => "duskShadow",
-            KiboFarmPage.DuskShadowHome => "duskShadowHome",
-            KiboFarmPage.PlasticShadow => "plasticShadow",
-            KiboFarmPage.LevelDetail => "levelDetail",
-            _ => throw new InvalidOperationException($"没有为 {page} 登记入口坐标。"),
-        };
-        await ClickAsync(layout.EntryPoint(key), token);
-    }
-
-    public async Task SwipeLevelListAsync(CancellationToken token)
+    private async Task SwipeLevelListAsync(CancellationToken token)
     {
         // 「向左滑动」指把内容往左拉出，也就是要把屏幕左侧没显示出来的关卡拉出来，
         // 所以指针轨迹是从左往右。layout 里 SwipeFrom 在左、SwipeTo 在右。

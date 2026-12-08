@@ -29,17 +29,14 @@ public enum KiboFarmPage
 /// </summary>
 public interface IKiboFarmDriver
 {
-    /// <summary>在大世界点击右下角「委托」。</summary>
-    Task TapCommissionEntryAsync(CancellationToken token);
+    /// <summary>
+    /// 确保停在目标页面：当前页已是目标就直接返回，否则沿固定路径向前推进；
+    /// 只在遇到无法识别的浮层时才按 ESC（次数有限），绝不主动退回主菜单。
+    /// </summary>
+    Task EnsurePageAsync(KiboFarmPage page, CancellationToken token);
 
     /// <summary>等到指定页面出现；超时抛出异常。</summary>
     Task WaitForPageAsync(KiboFarmPage page, CancellationToken token);
-
-    /// <summary>点击进入目标页面的入口。</summary>
-    Task TapEntryAsync(KiboFarmPage page, CancellationToken token);
-
-    /// <summary>关卡列表向左滑动，让「塑流圆影 I」露出来。</summary>
-    Task SwipeLevelListAsync(CancellationToken token);
 
     /// <summary>读取「奇波小屋 N号」的面号；读不到返回 null。</summary>
     Task<int?> ReadKiboPageNumberAsync(CancellationToken token);

@@ -106,26 +106,12 @@ public sealed class KiboFarmTask : IGameTask
     }
 
     /// <summary>
-    /// 从大世界走到「塑流圆影 I 详情页」：
-    /// 委托 → 星协集会 → 日渡尘影 → 副本总选 → 塑流圆影列表 → 向左滑动 → 塑流圆影 I。
+    /// 走到「塑流圆影 I 详情页」。交给驱动按当前所在页面向前推进：
+    /// 已经在详情页（或更靠后的替换页）就直接继续，不会被退回主菜单。
     /// </summary>
     private async Task EnterLevelDetailAsync(TaskContext context, CancellationToken token)
     {
-        await _driver.TapCommissionEntryAsync(token);
-        await _driver.WaitForPageAsync(KiboFarmPage.Commission, token);
-        await _driver.TapEntryAsync(KiboFarmPage.StarMeeting, token);
-        await _driver.WaitForPageAsync(KiboFarmPage.StarMeeting, token);
-        await _driver.TapEntryAsync(KiboFarmPage.DuskShadow, token);
-        await _driver.WaitForPageAsync(KiboFarmPage.DuskShadow, token);
-        // 日渡尘影默认落在汐变圆影，要先返回副本总选页。
-        await _driver.TapEntryAsync(KiboFarmPage.DuskShadowHome, token);
-        await _driver.WaitForPageAsync(KiboFarmPage.DuskShadowHome, token);
-        await _driver.TapEntryAsync(KiboFarmPage.PlasticShadow, token);
-        await _driver.WaitForPageAsync(KiboFarmPage.PlasticShadow, token);
-        // 列表默认停在 III–VII，向左滑动才能露出塑流圆影 I。
-        await _driver.SwipeLevelListAsync(token);
-        await _driver.TapEntryAsync(KiboFarmPage.LevelDetail, token);
-        await _driver.WaitForPageAsync(KiboFarmPage.LevelDetail, token);
+        await _driver.EnsurePageAsync(KiboFarmPage.LevelDetail, token);
         context.Log("已进入塑流圆影 I 关卡详情页");
     }
 

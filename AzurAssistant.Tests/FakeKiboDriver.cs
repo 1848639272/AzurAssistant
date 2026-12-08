@@ -15,13 +15,9 @@ internal sealed class FakeKiboDriver : IKiboFarmDriver
     public int Count(string call) => Calls.Count(call.Equals);
     public int CountPrefix(string prefix) => Calls.Count(c => c.StartsWith(prefix, StringComparison.Ordinal));
 
-    public Task TapCommissionEntryAsync(CancellationToken token) { Calls.Add("commission"); return Task.CompletedTask; }
+    public Task EnsurePageAsync(KiboFarmPage page, CancellationToken token) { Calls.Add("ensure:" + page); return Task.CompletedTask; }
 
     public Task WaitForPageAsync(KiboFarmPage page, CancellationToken token) { Calls.Add("wait:" + page); return Task.CompletedTask; }
-
-    public Task TapEntryAsync(KiboFarmPage page, CancellationToken token) { Calls.Add("entry:" + page); return Task.CompletedTask; }
-
-    public Task SwipeLevelListAsync(CancellationToken token) { Calls.Add("swipe"); return Task.CompletedTask; }
 
     public Task<int?> ReadKiboPageNumberAsync(CancellationToken token)
     {
