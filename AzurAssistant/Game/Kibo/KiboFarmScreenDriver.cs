@@ -23,6 +23,8 @@ public sealed class KiboFarmScreenDriver(
     public static readonly TimeSpan ActionSettle = TimeSpan.FromMilliseconds(400);
     /// <summary>重开与进出关卡的关卡重载更慢，单独给一个上限。</summary>
     public static readonly TimeSpan LoadTimeout = TimeSpan.FromSeconds(40);
+    /// <summary>单个输入动作遇到「画面失效」时的重试次数。</summary>
+    public const int InputAttempts = 4;
 
     private TimeSpan _after = Now;
     private long _lastId;
@@ -59,7 +61,7 @@ public sealed class KiboFarmScreenDriver(
     internal bool IsPaused(FrameSnapshot frame) =>
         templates.Match(frame, layout.TemplateId("pause")) is not null;
 
-    /// <summary>取一帧比上次更新的画面。</summary>
+    /// <summary>取一帧比上次更新、且仍是当前观测的画面。</summary>
     private async Task<FrameSnapshot> FrameAsync(CancellationToken token)
     {
         while (true)
@@ -71,10 +73,41 @@ public sealed class KiboFarmScreenDriver(
                 await context.Execution.DelayAsync(PollInterval, token);
                 continue;
             }
+            if (!context.Execution.IsObservationCurrent(frame))
+            {
+                // 已经被更新的一帧取代，重新取一帧再判断。
+                await context.Execution.DelayAsync(PollInterval, token);
+                continue;
+            }
             _after = frame.SystemTimestamp;
             _lastId = frame.Id;
             return frame;
         }
+    }
+
+    /// <summary>
+    /// 在新鲜画面上执行一次输入。窗口位置变化、帧过期或暂停打断都会让输入层抛
+    /// <see cref="ObservationInvalidatedException"/>，按标准做法重新观察后重试。
+    /// </summary>
+    private async Task ActAsync(string step, Func<FrameSnapshot, Task> action, CancellationToken token)
+    {
+        for (var attempt = 1; attempt <= InputAttempts; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            var frame = await FrameAsync(token);
+            try
+            {
+                context.Log(step);
+                await action(frame);
+                return;
+            }
+            catch (ObservationInvalidatedException) when (attempt < InputAttempts && !token.IsCancellationRequested)
+            {
+                context.Log($"{step}：画面已失效，重新观察后重试（{attempt}/{InputAttempts}）");
+                await context.Execution.DelayAsync(PollInterval, token);
+            }
+        }
+        throw new InputUnavailableException($"{step}：连续 {InputAttempts} 次未能在有效画面上完成。");
     }
 
     /// <summary>一直轮询到 <paramref name="predicate"/> 为真；超时抛异常。</summary>
@@ -98,24 +131,20 @@ public sealed class KiboFarmScreenDriver(
         }
     }
 
-    /// <summary>在给定画面的当前状态上点击一个固定坐标。</summary>
+    /// <summary>在给定坐标点一下。</summary>
     private async Task ClickAsync(ClientPoint point, CancellationToken token)
     {
-        var frame = await FrameAsync(token);
-        await context.Input.PrepareForObservationAsync(token);
-        context.Log($"点击 ({point.X}, {point.Y})");
-        await context.Input.ClickAsync(frame, point, token);
-        await context.Execution.DelayAsync(ActionSettle, token);
+        await ActAsync($"点击 ({point.X}, {point.Y})", async frame =>
+        {
+            await context.Input.ClickAsync(frame, point, token);
+            await context.Execution.DelayAsync(ActionSettle, token);
+        }, token);
     }
 
     private Task ClickAsync(KiboFarmPoint point, CancellationToken token) => ClickAsync(new ClientPoint(point.X, point.Y), token);
 
-    private async Task PressAsync(GameKey key, CancellationToken token)
-    {
-        var frame = await FrameAsync(token);
-        context.Log($"按键 {key}");
-        await context.Input.PressKeyAsync(frame, key, token);
-    }
+    private Task PressAsync(GameKey key, CancellationToken token) =>
+        ActAsync($"按键 {key}", frame => context.Input.PressKeyAsync(frame, key, token), token);
 
     public async Task TapCommissionEntryAsync(CancellationToken token)
     {
@@ -142,18 +171,19 @@ public sealed class KiboFarmScreenDriver(
 
     public async Task SwipeLevelListAsync(CancellationToken token)
     {
-        var frame = await FrameAsync(token);
-        context.Log("向左滑动关卡列表");
-        try
+        await ActAsync("向左滑动关卡列表", async frame =>
         {
-            await context.Input.DragAsync(frame, new ClientPoint(layout.SwipeFrom.X, layout.SwipeFrom.Y),
-                new ClientPoint(layout.SwipeTo.X, layout.SwipeTo.Y), token);
-        }
-        catch (NotSupportedException ex)
-        {
-            throw new InputUnavailableException("当前输入后端不支持拖动，无法滑动关卡列表：" + ex.Message);
-        }
-        await context.Execution.DelayAsync(ActionSettle, token);
+            try
+            {
+                await context.Input.DragAsync(frame, new ClientPoint(layout.SwipeFrom.X, layout.SwipeFrom.Y),
+                    new ClientPoint(layout.SwipeTo.X, layout.SwipeTo.Y), token);
+            }
+            catch (NotSupportedException ex)
+            {
+                throw new InputUnavailableException("当前输入后端不支持拖动，无法滑动关卡列表：" + ex.Message);
+            }
+            await context.Execution.DelayAsync(ActionSettle, token);
+        }, token);
     }
 
     public async Task<int?> ReadKiboPageNumberAsync(CancellationToken token)
@@ -231,9 +261,7 @@ public sealed class KiboFarmScreenDriver(
     {
         var frame = await FrameAsync(token);
         if (!IsLevelIntroVisible(frame)) return;
-        context.Log("关闭局内开场横幅");
-        await context.Input.ClickAsync(frame, new ClientPoint(layout.IntroDismiss.X, layout.IntroDismiss.Y), token);
-        await context.Execution.DelayAsync(ActionSettle, token);
+        await ClickAsync(layout.IntroDismiss, token);
         await WaitUntilAsync("等待开场横幅消失", current => !IsLevelIntroVisible(current), PageTimeout, token);
     }
 
@@ -259,14 +287,9 @@ public sealed class KiboFarmScreenDriver(
     }
 
     public Task HoldForwardAsync(int milliseconds, CancellationToken token) =>
-        HoldAsync(GameKey.Forward, milliseconds, token);
-
-    private async Task HoldAsync(GameKey key, int milliseconds, CancellationToken token)
-    {
-        var frame = await FrameAsync(token);
-        context.Log($"按住 {key} {milliseconds} 毫秒");
-        await context.Input.HoldKeyAsync(frame, key, TimeSpan.FromMilliseconds(milliseconds), token);
-    }
+        ActAsync($"按住前进 {milliseconds} 毫秒",
+            frame => context.Input.HoldKeyAsync(frame, GameKey.Forward, TimeSpan.FromMilliseconds(milliseconds), token),
+            token);
 
     public Task PressSkillAsync(CancellationToken token) => PressAsync(GameKey.Q, token);
 

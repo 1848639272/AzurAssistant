@@ -524,17 +524,19 @@
           </DockPanel>
           <WrapPanel Margin="0,10,0,0" VerticalAlignment="Center">
            <TextBlock Text="起始" VerticalAlignment="Center" FontSize="12" Margin="0,0,6,0" />
-           <TextBox Style="{StaticResource CompactTextBox}" Width="46" TextAlignment="Center" Text="{Binding KiboStartPage, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="起始小屋号" />
+           <TextBox Style="{StaticResource CompactTextBox}" Width="58" MaxLength="2" TextAlignment="Center" Text="{Binding KiboStartPageText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="起始小屋号" />
            <TextBlock Text="号第" VerticalAlignment="Center" FontSize="12" Margin="6,0" />
-           <TextBox Style="{StaticResource CompactTextBox}" Width="46" TextAlignment="Center" Text="{Binding KiboStartSlot, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="起始栏位" />
-           <TextBlock Text="栏 → 结束" VerticalAlignment="Center" FontSize="12" Margin="10,0,6,0" />
-           <TextBox Style="{StaticResource CompactTextBox}" Width="46" TextAlignment="Center" Text="{Binding KiboEndPage, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="结束小屋号" />
+           <TextBox Style="{StaticResource CompactTextBox}" Width="58" MaxLength="2" TextAlignment="Center" Text="{Binding KiboStartSlotText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="起始栏位" />
+           <TextBlock Text="栏　→　结束" VerticalAlignment="Center" FontSize="12" Margin="10,0,6,0" />
+           <TextBox Style="{StaticResource CompactTextBox}" Width="58" MaxLength="2" TextAlignment="Center" Text="{Binding KiboEndPageText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="结束小屋号" />
            <TextBlock Text="号第" VerticalAlignment="Center" FontSize="12" Margin="6,0" />
-           <TextBox Style="{StaticResource CompactTextBox}" Width="46" TextAlignment="Center" Text="{Binding KiboEndSlot, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="结束栏位" />
-           <TextBlock Text="栏　每只" VerticalAlignment="Center" FontSize="12" Margin="10,0,6,0" />
-           <TextBox Style="{StaticResource CompactTextBox}" Width="46" TextAlignment="Center" Text="{Binding KiboRounds, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="每只刷取轮次" />
+           <TextBox Style="{StaticResource CompactTextBox}" Width="58" MaxLength="2" TextAlignment="Center" Text="{Binding KiboEndSlotText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="结束栏位" />
+           <TextBlock Text="栏　　每只" VerticalAlignment="Center" FontSize="12" Margin="10,0,6,0" />
+           <TextBox Style="{StaticResource CompactTextBox}" Width="58" MaxLength="2" TextAlignment="Center" Text="{Binding KiboRoundsText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="每只刷取轮次" />
            <TextBlock Text="轮" VerticalAlignment="Center" FontSize="12" Margin="6,0,0,0" />
           </WrapPanel>
+          <TextBlock Text="{Binding KiboInputError}" Foreground="#E5484D" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
+                     Visibility="{Binding HasKiboInputError, Converter={StaticResource BoolVisibility}}" />
          </StackPanel>
         </Border>
        </StackPanel>

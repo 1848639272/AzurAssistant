@@ -1,43 +1,114 @@
+using System.Globalization;
 using AzurAssistant.Features.KiboFarm;
+using AzurAssistant.Runtime;
 
 namespace AzurAssistant.UI;
 
-/// <summary>星临图志速刷的界面入口：起止面与栏位、每只轮次，以及启动与停止。</summary>
+/// <summary>
+/// 星临图志速刷的界面入口：起止小屋面与栏位、每只轮次，以及启动与停止。
+/// 输入框用字符串承载，只有整串都是数字且落在合法区间时才写回设置，
+/// 否则只提示不保存，并禁止启动。
+/// </summary>
 public sealed partial class MainViewModel
 {
-    public int KiboStartPage
+    private string _kiboInputError = "";
+    private string? _kiboStartPageText;
+    private string? _kiboStartSlotText;
+    private string? _kiboEndPageText;
+    private string? _kiboEndSlotText;
+    private string? _kiboRoundsText;
+
+    public string KiboStartPageText
     {
-        get => Settings.KiboStartPage;
-        set => SaveSettings(Settings with { KiboStartPage = value });
+        get => _kiboStartPageText ??= Settings.KiboStartPage.ToString(CultureInfo.InvariantCulture);
+        set => SetKiboNumber(ref _kiboStartPageText, nameof(KiboStartPageText), value, "起始小屋号",
+            1, KiboFarmPlan.MaxPage, current => Settings with { KiboStartPage = current });
     }
 
-    public int KiboStartSlot
+    public string KiboStartSlotText
     {
-        get => Settings.KiboStartSlot;
-        set => SaveSettings(Settings with { KiboStartSlot = value });
+        get => _kiboStartSlotText ??= Settings.KiboStartSlot.ToString(CultureInfo.InvariantCulture);
+        set => SetKiboNumber(ref _kiboStartSlotText, nameof(KiboStartSlotText), value, "起始栏位",
+            1, KiboFarmPlan.SlotsPerPage, current => Settings with { KiboStartSlot = current });
     }
 
-    public int KiboEndPage
+    public string KiboEndPageText
     {
-        get => Settings.KiboEndPage;
-        set => SaveSettings(Settings with { KiboEndPage = value });
+        get => _kiboEndPageText ??= Settings.KiboEndPage.ToString(CultureInfo.InvariantCulture);
+        set => SetKiboNumber(ref _kiboEndPageText, nameof(KiboEndPageText), value, "结束小屋号",
+            1, KiboFarmPlan.MaxPage, current => Settings with { KiboEndPage = current });
     }
 
-    public int KiboEndSlot
+    public string KiboEndSlotText
     {
-        get => Settings.KiboEndSlot;
-        set => SaveSettings(Settings with { KiboEndSlot = value });
+        get => _kiboEndSlotText ??= Settings.KiboEndSlot.ToString(CultureInfo.InvariantCulture);
+        set => SetKiboNumber(ref _kiboEndSlotText, nameof(KiboEndSlotText), value, "结束栏位",
+            1, KiboFarmPlan.SlotsPerPage, current => Settings with { KiboEndSlot = current });
     }
 
-    public int KiboRounds
+    public string KiboRoundsText
     {
-        get => Settings.KiboRounds;
-        set => SaveSettings(Settings with { KiboRounds = value });
+        get => _kiboRoundsText ??= Settings.KiboRounds.ToString(CultureInfo.InvariantCulture);
+        set => SetKiboNumber(ref _kiboRoundsText, nameof(KiboRoundsText), value, "每只轮次",
+            KiboFarmPlan.MinRounds, KiboFarmPlan.MaxRounds, current => Settings with { KiboRounds = current });
     }
+
+    /// <summary>输入框的即时校验结果；空字符串表示当前输入都合法。</summary>
+    public string KiboInputError
+    {
+        get => _kiboInputError;
+        private set
+        {
+            if (_kiboInputError == value) return;
+            _kiboInputError = value;
+            Notify(nameof(KiboInputError));
+            Notify(nameof(HasKiboInputError));
+            Notify(nameof(CanRunKiboFarm));
+        }
+    }
+
+    public bool HasKiboInputError => _kiboInputError.Length > 0;
 
     public string KiboMessage { get; private set; } = "从大世界开始：会自动走到塑流圆影 I 并逐组替换上阵。";
 
-    public bool CanRunKiboFarm => automation is not null && !automation.IsBusy;
+    // 是否已在运行交给 StartKiboFarm 自己拒绝并给出提示，避免按钮状态因缺少通知而卡在禁用。
+    public bool CanRunKiboFarm => automation is not null && !HasKiboInputError;
+
+    /// <summary>逐个输入框校验：非数字或越界都只更新提示，不写回设置。</summary>
+    private void SetKiboNumber(ref string? field, string propertyName, string? value, string label,
+        int minimum, int maximum, Func<int, AssistantSettings> apply)
+    {
+        var text = (value ?? "").Trim();
+        if (field == text) return;
+        field = text;
+        Notify(propertyName);
+        if (text.Length == 0)
+        {
+            KiboInputError = $"{label}不能为空。";
+            return;
+        }
+        if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+        {
+            KiboInputError = $"{label}只能填数字（{minimum}–{maximum}）。";
+            return;
+        }
+        if (number < minimum || number > maximum)
+        {
+            KiboInputError = $"{label}应在 {minimum}–{maximum} 之间。";
+            return;
+        }
+        KiboInputError = "";
+        SaveSettings(apply(number));
+    }
+
+    /// <summary>启动前的整体校验：不只是单格范围，还要区间与轮次整体成立。</summary>
+    private bool ValidateKiboInput()
+    {
+        if (KiboFarmPlan.Validate(Settings.KiboStartPage, Settings.KiboStartSlot,
+                Settings.KiboEndPage, Settings.KiboEndSlot, Settings.KiboRounds) is not { } error) return true;
+        KiboInputError = error;
+        return false;
+    }
 
     private void SetKiboMessage(string message)
     {
@@ -46,12 +117,12 @@ public sealed partial class MainViewModel
         Notify(nameof(CanRunKiboFarm));
     }
 
-    /// <summary>启动速刷；参数非法时把原因写回界面。</summary>
+    /// <summary>启动速刷；输入不合法时直接拦下并说明原因。</summary>
     public void RunKiboFarm()
     {
-        if (KiboFarmPlan.Validate(KiboStartPage, KiboStartSlot, KiboEndPage, KiboEndSlot, KiboRounds) is { } error)
+        if (!ValidateKiboInput())
         {
-            SetKiboMessage(error);
+            SetKiboMessage("输入不合法，请先修正。" + KiboInputError);
             return;
         }
         SetKiboMessage(automation?.StartKiboFarm() == true ? "正在运行星临图志速刷。" : "无法启动速刷，请先停止其它任务。");
