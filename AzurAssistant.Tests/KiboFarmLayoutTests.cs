@@ -26,6 +26,7 @@ public sealed class KiboFarmLayoutTests : IDisposable
       "SwipeFrom": { "X": 1100, "Y": 550 },
       "SwipeTo": { "X": 500, "Y": 550 },
       "CommissionEntry": { "X": 1680, "Y": 860 },
+      "GridMargin": { "X": 860, "Y": 520 },
       "IntroDismiss": { "X": 960, "Y": 540 },
       "SlotIconRegion": { "OffsetX": -24, "OffsetY": -30, "Width": 48, "Height": 60 },
       "PageTitleRegion": { "X": 430, "Y": 150, "Width": 260, "Height": 42 },

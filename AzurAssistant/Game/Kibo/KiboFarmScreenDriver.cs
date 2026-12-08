@@ -37,6 +37,12 @@ public sealed class KiboFarmScreenDriver(
     public static readonly TimeSpan UnknownGrace = TimeSpan.FromSeconds(3);
     /// <summary>可续期长按的刷新间隔。</summary>
     public static readonly TimeSpan HoldRefreshInterval = TimeSpan.FromMilliseconds(300);
+    /// <summary>滚轮之后等列表停稳。</summary>
+    public static readonly TimeSpan ScrollSettle = TimeSpan.FromMilliseconds(250);
+    /// <summary>每次尝试滚几格滚轮。</summary>
+    public const int ScrollNotchesPerAttempt = 4;
+    /// <summary>最多尝试几轮滚动。</summary>
+    public const int ScrollAttempts = 6;
     /// <summary>上一帧认出的页面，用来判断「刚才在局内，不要按 ESC」。</summary>
     private KiboFarmPage? _lastKnownPage;
 
@@ -393,21 +399,44 @@ public sealed class KiboFarmScreenDriver(
         _ => "既不是顶部也不是底部",
     };
 
+    /// <summary>滚动奇波列表：先把鼠标放到列表右侧空白处，再滚轮，滚轮才会作用在列表上。</summary>
+    private async Task ScrollGridAsync(bool down, CancellationToken token)
+    {
+        await ClickAsync(layout.GridMargin, token);
+        for (var notch = 0; notch < ScrollNotchesPerAttempt; notch++)
+        {
+            await ActAsync($"滚轮{(down ? "向下" : "向上")}",
+                async frame =>
+                {
+                    // 负数是滚轮向下（内容上移、看到更后面的奇波）。
+                    await context.Input.ScrollAsync(frame, down ? -1 : 1, token);
+                    await context.Execution.DelayAsync(ScrollSettle, token);
+                }, token);
+        }
+    }
+
     public async Task TapCellAsync(int cell, CancellationToken token)
     {
-        var frame = await FrameAsync(token);
-        var state = GridState(frame);
-        if (!KiboFarmGridReader.Covers(state, cell))
+        var down = true;
+        for (var attempt = 1; attempt <= ScrollAttempts; attempt++)
         {
-            await DumpAsync($"grid-state-{state}-cell{cell}", frame);
-            context.Log($"网格停在{Describe(state)}，看不到 {cell} 号栏位");
-            throw new InputUnavailableException(
-                $"当前奇波列表停在{Describe(state)}，点不到 {cell} 号栏位。" +
-                "请把列表滚到另一端后重试，或把起止栏位调整到该状态覆盖的范围内。");
+            var frame = await FrameAsync(token);
+            var state = GridState(frame);
+            if (KiboFarmGridReader.Covers(state, cell))
+            {
+                var (x, y) = KiboFarmGridReader.CellCenter(state, layout.Grid, cell);
+                context.Log($"网格{Describe(state)}，点 {cell} 号栏位 ({x}, {y})");
+                await ClickAsync(new ClientPoint(x, y), token);
+                return;
+            }
+            await DumpAsync($"grid-{state}-cell{cell}", frame);
+            if (attempt == 1) down = state != KiboGridState.Bottom;
+            else down = !down;
+            context.Log($"网格停在{Describe(state)}，看不到 {cell} 号栏位，向{(down ? "下" : "上")}滚动（{attempt}/{ScrollAttempts}）");
+            await ScrollGridAsync(down, token);
         }
-        var (x, y) = KiboFarmGridReader.CellCenter(state, layout.Grid, cell);
-        context.Log($"网格{Describe(state)}，点 {cell} 号栏位 ({x}, {y})");
-        await ClickAsync(new ClientPoint(x, y), token);
+        throw new InputUnavailableException(
+            $"滚了 {ScrollAttempts} 次仍没把 {cell} 号栏位滚进可视区。请手动把奇波列表滚到合适位置后重试。");
     }
 
     /// <summary>号位图标的粗指纹：把采样区降成 8×8 灰度并量化，够判断「有没有变」。</summary>
