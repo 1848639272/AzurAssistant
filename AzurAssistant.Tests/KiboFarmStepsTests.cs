@@ -28,11 +28,11 @@ public sealed class KiboFarmStepsTests
     }
 
     [Fact]
-    public void 开局应前进两秒且不再额外等待()
+    public void 开局应前进两点五秒且不再额外等待()
     {
         var first = KiboFarmSteps.Round()[0];
 
-        Assert.Equal(2000, first.HoldMilliseconds);
+        Assert.Equal(2500, first.HoldMilliseconds);
         Assert.Equal(0, first.WaitMilliseconds);
     }
 
@@ -46,20 +46,20 @@ public sealed class KiboFarmStepsTests
     }
 
     [Fact]
-    public void 每一步应带零点六五秒()
+    public void 每一步应带零点七秒冷却()
     {
         var round = KiboFarmSteps.Round();
 
-        // 实机基础 0.15 秒 + 0.5 秒界面切换冷却。
+        // 实机基础 0.2 秒 + 0.5 秒界面切换冷却。
         foreach (var step in round.Where(step => step.Kind != KiboFarmStepKind.HoldForward))
-            Assert.Equal(650, step.WaitMilliseconds);
+            Assert.Equal(700, step.WaitMilliseconds);
     }
 
     [Fact]
-    public void 一轮耗时应为5250毫秒()
+    public void 一轮耗时应为6000毫秒()
     {
-        // 2000 前进 + 5×650 稳定等待
-        Assert.Equal(5250, KiboFarmSteps.RoundMilliseconds());
+        // 2500 前进 + 5×700 稳定等待
+        Assert.Equal(6000, KiboFarmSteps.RoundMilliseconds());
     }
 
     [Fact]
