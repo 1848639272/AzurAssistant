@@ -13,7 +13,8 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     private readonly PpOcrReader _ocr;
     private readonly TemplateCatalog _templates;
     private readonly string[] _nodeTitles;
-    private readonly Dictionary<string, MapImageMatcher> _maps = [];
+    private readonly Dictionary<string, Lazy<MapImageMatcher>> _maps = [];
+    private readonly Lazy<HomeSceneReader> _home;
     private readonly Dictionary<string, MapImageMatcher> _landingTerrain = [];
     private readonly Dictionary<string, Lazy<TerrainDetailMatcher>> _detailTerrain = [];
     private string? _lastMiniMap;
@@ -41,19 +42,24 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     public IReadOnlyList<NavigationMap> Maps { get; }
 
     public NavigationRecognizer(IDailyUiRecognizer daily, PpOcrReader ocr, string? directory = null)
+        : this(daily, ocr, directory ?? NavigationLayout.DirectoryPath, null) { }
+
+    internal NavigationRecognizer(IDailyUiRecognizer daily, PpOcrReader ocr, string directory, string? onlyMap)
     {
-        directory ??= NavigationLayout.DirectoryPath;
         Layout = NavigationLayout.Load(directory);
         _daily = daily; _ocr = ocr;
         _templates = new(directory);
-        Maps = NavigationMapCatalog.Load(directory, availableOnly: true).Maps;
-        _nodeTitles = Maps.SelectMany(map => map.Teleports).Select(node => node.TitleTemplate).Distinct().ToArray();
+        var maps = NavigationMapCatalog.Load(directory, availableOnly: true).Maps;
+        Maps = onlyMap is null ? maps : maps.Where(map => map.Id == onlyMap).ToArray();
+        if (Maps.Count == 0) throw new InvalidDataException("缺少指定地图的定位索引。");
+        _home = new(() => new(ocr, _travelHud.Value));
+        _nodeTitles = Maps.SelectMany(map => map.Teleports).Where(node => !node.UsesHomePortal).Select(node => node.TitleTemplate).Distinct().ToArray();
         var initial = Maps.FirstOrDefault(m => m.Id == _targetMap && m.Teleports.Any(t => t.Id == _targetTeleport)) ?? Maps[0];
         _targetMap = initial.Id;
         _targetTeleport = initial.Teleports.FirstOrDefault()?.Id ?? "";
         foreach (var map in Maps)
         {
-            _maps.Add(map.Id, new(Path.Combine(directory, map.FeatureFile), map.Width, map.Height));
+            _maps.Add(map.Id, new(() => new(Path.Combine(directory, map.FeatureFile), map.Width, map.Height)));
             if (map.LandingFeatureFile is { } file) _landingTerrain.Add(map.Id, new(Path.Combine(directory, file), map.Width, map.Height));
             if (map.TerrainDetailFile is { } detail)
                 _detailTerrain.Add(map.Id, new(() => new TerrainDetailMatcher(Path.Combine(directory,detail),map.Width,map.Height)));
@@ -103,6 +109,26 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     public Task<NavigationObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.Marker);
     public Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.None);
     public Task<NavigationObservation> ObserveMapAnchorAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.GroundAnchor);
+
+    public async Task<NavigationObservation> ObserveHomePortalAsync(FrameSnapshot frame, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        _templates.ValidateFrame(frame);
+        if (_home.Value.FindPortalConfirmation(frame) is { } button)
+            return new(frame, NavigationPage.HomeConfirmation, TeleportButton: button);
+        if (_templates.Match(frame, "world-map-title") is not null || _templates.Match(frame, "world-map-title-compact") is not null)
+            return new(frame, NavigationPage.WorldMap);
+        if (HasAdventureTitle(_templates, frame, _nodeTitles)) return new(frame, NavigationPage.LocalMap);
+        if (await _home.Value.HasHudAsync(frame, token))
+            return new(frame, NavigationPage.World, IsInHome: true);
+        var state = await _daily.ObserveWithCompactWorldEscAsync(frame, token);
+        return new(frame, state.Page switch
+        {
+            DailyPage.World => NavigationPage.World,
+            DailyPage.Menu => NavigationPage.MainMenu,
+            _ => NavigationPage.Unknown
+        });
+    }
 
     private readonly Lazy<AzurAssistant.Game.Interaction.InteractionAssets> _travelHud = new(() => AzurAssistant.Game.Interaction.InteractionAssets.Load(Path.Combine(AppContext.BaseDirectory,"assets","realtime")));
     public bool HasTravelHud(FrameSnapshot frame) => _travelHud.Value.HasWorldHud(frame);
@@ -160,6 +186,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             _candidate = null;
             return new(frame, NavigationPage.Unknown, Diagnostic: "已显示地图");
         }
+        if (_home.Value.HasHud(frame)) return new(frame, NavigationPage.World, FacingDegrees: ReadFacing(frame), IsInHome: true);
         var daily = await _daily.ObserveWithCompactWorldEscAsync(frame, token);
         if (daily.Page != DailyPage.World) { _lastFixFrame = null; _candidate = null; }
         return new(frame, daily.Page == DailyPage.World ? NavigationPage.World : NavigationPage.Unknown,
@@ -185,11 +212,12 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             _lastFixFrame = null;
             _candidate = null;
             var target = Maps.Single(m => m.Id == _targetMap);
-            var region = _templates.Match(frame, target.WorldTemplate)?.Center;
+            var region = string.IsNullOrWhiteSpace(target.WorldTemplate) ? null : _templates.Match(frame, target.WorldTemplate)?.Center;
             var diagnostic = "";
             if (region is null)
             {
-                var visible = Maps.Where(m => m.Id != target.Id && _templates.Match(frame, m.WorldTemplate) is not null)
+                var visible = Maps.Where(m => m.Id != target.Id && !string.IsNullOrWhiteSpace(m.WorldTemplate)
+                        && _templates.Match(frame, m.WorldTemplate) is not null)
                     .Select(m => m.Name).ToArray();
                 diagnostic = visible.Length == 0 ? $"世界地图上未识别到{target.Name}入口"
                     : $"世界地图可见{string.Join("、", visible)}，未显示{target.Name}入口，请核对该地区是否已开放";
@@ -224,7 +252,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             var button = FindTeleportButton(_templates, frame);
             if (button is not null)
             {
-                var titles = map.Teleports.Where(t => _templates.Match(frame, t.TitleTemplate) is not null).ToArray();
+                var titles = map.Teleports.Where(t => !t.UsesHomePortal && _templates.Match(frame, t.TitleTemplate) is not null).ToArray();
                 return new(frame, NavigationPage.TeleportDetail, position, match, TeleportButton: button.Center,
                     SelectedName: titles.Length == 1 ? titles[0].Name : null, FacingDegrees: facing, Diagnostic: Describe(match), DisplayedMapId: map.Id);
             }
@@ -232,7 +260,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             if (choice.Point is not null)
                 return new(frame, NavigationPage.OverlapChoices, position, match, OverlapChoice: choice.Point,
                     SelectedName: choice.Name, FacingDegrees: facing, Diagnostic: Describe(match), DisplayedMapId: map.Id);
-            var expected = map.Teleports.SingleOrDefault(t => map.Id == _targetMap && t.Id == _targetTeleport);
+            var expected = map.Teleports.SingleOrDefault(t => !t.UsesHomePortal && map.Id == _targetMap && t.Id == _targetTeleport);
             ClientPoint? icon = null;
             var iconDiagnostic = "";
             if (expected is not null)
@@ -262,7 +290,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         var daily = playerRead == MapPlayerRead.GroundAnchor
             ? await _daily.ObserveWithCompactWorldEscAsync(frame, token)
             : await _daily.ObserveAsync(frame, token);
-        if (daily.Page != DailyPage.World)
+        if (daily.Page != DailyPage.World && !_home.Value.HasHud(frame))
         {
             _lastFixFrame = null;
             _candidate = null;
@@ -394,6 +422,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             previous = null;
             cached = null;
         }
+        var homeHud = mini && _maps.ContainsKey(HomeSceneReader.MapId) && _home.Value.HasHud(frame);
         var region = mini ? Layout.Minimap : new PixelRegion(80, 100, 1300, 825);
         using var query = MapImageMatcher.Extract(frame, region, mini ? 1 : .35, mini, token, marker, mini ? 0 : 75);
         var result = FindBest(query);
@@ -448,11 +477,12 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             Dictionary<string, Point2d>? coarseLocations = null)
         {
             var candidates = new List<(NavigationMap Map, MapImageMatch Match)>();
-            foreach (var map in Maps.OrderByDescending(m => m.Id == cached))
+            foreach (var map in Maps.OrderByDescending(m => m.Id == cached).ThenBy(m => m.Id == HomeSceneReader.MapId))
             {
+                if (homeHud && map.Id != HomeSceneReader.MapId) continue;
                 if (mini && _landingHint is { } destination && map.Id != destination.MapId) continue;
                 var near = mini && (_landingHint ?? previous) is { } p && p.MapId == map.Id ? new Point2d(p.X, p.Y) : (Point2d?)null;
-                var matcher = _maps[map.Id];
+                var matcher = _maps[map.Id].Value;
                 MapImageMatch? match;
                 if (seedFeatures is not null)
                 {
@@ -465,7 +495,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                     match = local ?? matcher.Match(features, mini ? 14 : 40, token);
                 }
                 if (match is null || Math.Abs(Math.Atan2(match.B, match.A)) > .035) continue;
-                if (mini ? !FieldMinimapScale(match.Scale) : match.Scale / map.LocalMapScale is < .9 or > 1.1) continue;
+                if (mini ? !FieldMinimapScale(match.Scale) : !map.AcceptsLocalMapScale(match.Scale)) continue;
                 if (seedFeatures is null && map.Id == cached) return (map, match);
                 candidates.Add((map, match));
             }
@@ -503,7 +533,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         if (_lastFixFrame is not { } last || last.Id >= frame.Id) return null;
         var map = Maps.Single(m => m.Id == previous.MapId);
         var near = new Point2d(previous.X, previous.Y);
-        var matcher = _maps[map.Id];
+        var matcher = _maps[map.Id].Value;
         var hit = matcher.Match(detail, 10, token, near, 250 * map.MovementScale, .76, .50)
             ?? matcher.Match(seed, 10, token, near, 250 * map.MovementScale, .76, .50);
         if (hit is null || !FieldMinimapScale(hit.Scale) || Math.Abs(hit.Scale / _lastScale - 1) >= .04
@@ -540,7 +570,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             if (match is { Coverage: >= .38 } && Consistent(match)) return match;
         }
         using var fine = MapImageMatcher.Extract(frame, wide, 2.25, true, token, detailedMinimap: true);
-        var terrain = _maps[map.Id].Match(fine, 14, token, near, 220);
+        var terrain = _maps[map.Id].Value.Match(fine, 14, token, near, 220);
         return terrain is not null && Consistent(terrain) ? terrain : null;
 
         bool Consistent(MapImageMatch hit) => hit.Scale is > 2.15 and < 2.39 && Math.Abs(Math.Atan2(hit.B, hit.A)) <= .035
@@ -685,10 +715,10 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             {
                 // Occluding HUD icons can outvote sparse terrain across the whole atlas. A coarse global
                 // transform only selects a patch. The normal local 14-inlier, 60% check still verifies it.
-                near = _maps[map.Id].ProposeNorthUpPatch(features, center, 2.273, token);
+                near = _maps[map.Id].Value.ProposeNorthUpPatch(features, center, 2.273, token);
             }
             if (near is null) continue;
-            var matcher = _maps[map.Id];
+            var matcher = _maps[map.Id].Value;
             // The visible disk spans ~203 atlas pixels from its centre. A patch extending just beyond it
             // avoids distant, repetitive contours competing with true nearest neighbours.
             const double radius = 220;
@@ -884,7 +914,9 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         foreach (var arrow in _arrows) arrow.Dispose();
         foreach (var mask in _arrowMasks) mask.Dispose();
         foreach (var fill in _arrowFills) fill.Dispose();
-        foreach (var map in _maps.Values.Concat(_landingTerrain.Values)) map.Dispose();
+        foreach (var map in _maps.Values)
+            if (map.IsValueCreated) map.Value.Dispose();
+        foreach (var map in _landingTerrain.Values) map.Dispose();
         foreach (var detail in _detailTerrain.Values)
             if (detail.IsValueCreated) detail.Value.Dispose();
     }

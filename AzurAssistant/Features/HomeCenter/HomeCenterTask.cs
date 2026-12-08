@@ -12,6 +12,8 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
 {
     public string Id => "home-center";
     public string Name => "家园中枢";
+    internal Func<TaskContext, HomeSeedShop>? CreateSeedShop { get; init; }
+    internal IReadOnlyList<HomeSeed> SeedsToBuy { get; init; } = [];
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
@@ -25,6 +27,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
         ObservedUi? buildings = null;
         var plan = production ?? new(false, false, false, false, new HashSet<string>());
         var diningOutcome = "餐桌未执行";
+        var seedIssues = new List<string>();
         void Sub(string? name) => context.SetSubLog(name);
         context.Log("本轮家园中枢使用："
             + $"餐桌={HomeSettingsLog.On(diningEnabled)}（只做波波饼={HomeSettingsLog.On(cakesOnly)}），"
@@ -134,7 +137,34 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             return buildings;
         }
 
-        TaskResult StopRemaining() => new(false, string.Join("；", incomplete));
+        TaskResult StopRemaining() => new(false, string.Join("；", seedIssues.Concat(incomplete)));
+
+        if (CreateSeedShop is not null)
+        {
+            Sub("自动买种");
+            if (SeedsToBuy.Count == 0)
+                context.Log("未勾选种子，跳过购买");
+            else
+            {
+                var seedShop = CreateSeedShop(context);
+                try
+                {
+                    var result = await seedShop.BuyAsync(SeedsToBuy, token);
+                    context.Log(result);
+                    collectionOutcomes.Add(result);
+                }
+                catch (UiStepException error)
+                {
+                    seedIssues.Add("自动买种：" + error.Message);
+                    context.Log("自动买种未完成：" + error.Message);
+                    if (logDirectory is not null && seedShop.FailureFrame is { } frame)
+                    {
+                        var path = DiagnosticScreenshotStore.TrySave(logDirectory, frame, "自动买种", "操作未确认", error.Message, out var saveError);
+                        context.Log(path is null ? $"买种现场保存失败：{saveError}" : $"买种现场已保存：{path}");
+                    }
+                }
+            }
+        }
 
         try
         {
@@ -144,83 +174,6 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
         catch (UiStepException error)
         {
             return new(false, error.Message);
-        }
-
-        if (!diningEnabled)
-        {
-            diningOutcome = "餐桌未开启";
-            context.Log("奇波餐桌未开启，跳过餐桌");
-        }
-        else try
-        {
-            Sub("餐桌");
-            DiningSatiety? previous = null;
-            DiningSatiety? baseline = null;
-            var diningGeneration = context.Execution.Generation;
-            async Task<bool> ReadBaseline(ObservedUi observed, CancellationToken cancellation)
-            {
-                if (diningGeneration != context.Execution.Generation)
-                { diningGeneration = context.Execution.Generation; previous = null; }
-                var value = await dining.ReadAsync(observed.Frame, cancellation);
-                if (!context.Execution.IsObservationCurrent(observed.Frame)) { previous = null; return false; }
-                diningDiagnostic = value is null ? "饱腹值未能读取" : $"最后饱腹值 {value.Current}/{value.Capacity}";
-                var stable = value is not null && value == previous;
-                previous = value;
-                if (stable) baseline = value;
-                return stable;
-            }
-            var table = await navigator.TransitionAsync(center, "home-dining", "打开奇波餐桌并确认饱腹值", token,
-                cakesOnly ? "dining-close" : "dining-add", accept: ReadBaseline, pages: [DailyPage.DiningTable]);
-            var before = baseline;
-            if (before is null)
-                context.Log("餐桌打开后饱腹值读不到");
-            else
-                context.Log($"餐桌打开时饱腹值 {before.Current}/{before.Capacity}");
-            diningOutcome = "餐桌饱腹值已满，无需补充";
-            if (before is not null && before.Current < before.Capacity && cakesOnly)
-            {
-                (table, diningOutcome) = await FeedCakesAsync(table, before, navigator, context, token);
-                context.Log(diningOutcome);
-            }
-            else if (before is not null && before.Current < before.Capacity)
-            {
-                pendingClaim = "餐桌补充";
-                previous = null;
-                DiningSatiety? confirmed = null;
-                async Task<bool> ConfirmResult(ObservedUi observed, CancellationToken cancellation)
-                {
-                    if (diningGeneration != context.Execution.Generation)
-                    { diningGeneration = context.Execution.Generation; previous = null; }
-                    var value = await dining.ReadAsync(observed.Frame, cancellation);
-                    if (!context.Execution.IsObservationCurrent(observed.Frame)) { previous = null; return false; }
-                    diningDiagnostic = value is null ? "饱腹值未能读取" : $"最后饱腹值 {value.Current}/{value.Capacity}";
-                    var stable = value is not null && value == previous && value.Capacity == before.Capacity && value.Current >= before.Current;
-                    previous = value;
-                    if (stable) confirmed = value;
-                    return stable;
-                }
-                context.Log($"餐桌添加前饱腹值 {before.Current}/{before.Capacity}");
-                table = await navigator.TransitionAsync(table, "dining-add", "餐桌一键添加并观察结果", token,
-                    "dining-close", allowRetry: false, accept: ConfirmResult, pages: [DailyPage.DiningTable]);
-                pendingClaim = "";
-                if (confirmed!.Current > before.Current)
-                {
-                    diningOutcome = "餐桌已补充";
-                    context.Log($"已确认餐桌饱腹值增加：{before.Current}/{before.Capacity} → {confirmed.Current}/{confirmed.Capacity}");
-                }
-                else
-                {
-                    diningOutcome = "餐桌已尝试添加，饱腹值未增加";
-                    context.Log($"{diningOutcome}（{confirmed.Current}/{confirmed.Capacity}）；不重复添加，关闭后继续建筑与牧场");
-                }
-            }
-            else if (before is not null) context.Log($"餐桌饱腹值已满 {before.Current}/{before.Capacity}，无需补充");
-            center = await navigator.TransitionAsync(table, "dining-close", "关闭奇波餐桌", token, "home-buildings", pages: [DailyPage.HomeCenter]);
-            diningDiagnostic = "";
-        }
-        catch (UiStepException error)
-        {
-            if (!await RecoverAsync("餐桌", error)) return StopRemaining();
         }
 
         try
@@ -320,20 +273,81 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                     const string outcome = "牧场篮子为空，无可收获产出";
                     context.Log(outcome + "；跳过收取，继续返回");
                     collectionOutcomes.Add(outcome);
-                    center = ranch;
                 }
-                else
-                {
-                    var afterRanch = await CollectAsync(ranch, "ranch-claim", "牧场");
-                    center = afterRanch.Ui.Page == DailyPage.HomeCenter ? afterRanch
-                        : await navigator.TransitionAsync(afterRanch, afterRanch.Ui.Has("ranch-close") ? "ranch-close" : "ranch-title",
-                            "返回家园中枢", token, pages: [DailyPage.HomeCenter]);
-                }
+                else ranch = await CollectAsync(ranch, "ranch-claim", "牧场");
+                center = ranch.Ui.Page == DailyPage.HomeCenter ? ranch
+                    : await navigator.TransitionAsync(ranch, ranch.Ui.Has("ranch-close") ? "ranch-close" : "ranch-title",
+                        "返回家园中枢", token, pages: [DailyPage.HomeCenter]);
             }
         }
         catch (UiStepException error)
         {
             if (!await RecoverAsync("牧场", error)) return StopRemaining();
+        }
+
+        if (!diningEnabled)
+        {
+            diningOutcome = "餐桌未开启";
+            context.Log("奇波餐桌未开启，跳过餐桌");
+        }
+        else try
+        {
+            Sub("餐桌");
+            center = await EnsureCenterAsync();
+            DiningSatiety? previous = null;
+            DiningSatiety? baseline = null;
+            var diningGeneration = context.Execution.Generation;
+            async Task<bool> ReadBaseline(ObservedUi observed, CancellationToken cancellation)
+            {
+                if (diningGeneration != context.Execution.Generation)
+                { diningGeneration = context.Execution.Generation; previous = null; }
+                var value = await dining.ReadAsync(observed.Frame, cancellation);
+                if (!context.Execution.IsObservationCurrent(observed.Frame)) { previous = null; return false; }
+                diningDiagnostic = value is null ? "饱腹值未能读取" : $"最后饱腹值 {value.Current}/{value.Capacity}";
+                var stable = value is not null && value == previous;
+                previous = value;
+                if (stable) baseline = value;
+                return stable;
+            }
+            var table = await navigator.TransitionAsync(center, "home-dining", "打开奇波餐桌并确认饱腹值", token,
+                cakesOnly ? "dining-close" : "dining-add", accept: ReadBaseline, pages: [DailyPage.DiningTable]);
+            var before = baseline;
+            if (before is null)
+                context.Log("餐桌打开后饱腹值读不到");
+            else
+                context.Log($"餐桌打开时饱腹值 {before.Current}/{before.Capacity}");
+            diningOutcome = "餐桌饱腹值已满，无需补充";
+            if (before is not null && before.Current < before.Capacity && cakesOnly)
+            {
+                (table, diningOutcome) = await FeedCakesAsync(table, before, navigator, context, token);
+                context.Log(diningOutcome);
+            }
+            else if (before is not null && before.Current < before.Capacity)
+            {
+                pendingClaim = "餐桌补充";
+                context.Log($"餐桌添加前饱腹值 {before.Current}/{before.Capacity}");
+                (table, var confirmed) = await AddDiningFoodAsync(table, before, "dining-add", "餐桌一键添加并观察结果",
+                    navigator, context, token, value => diningDiagnostic = value is null
+                        ? "饱腹值未能读取" : $"最后饱腹值 {value.Current}/{value.Capacity}");
+                pendingClaim = "";
+                if (confirmed.Current > before.Current)
+                {
+                    diningOutcome = "餐桌已补充";
+                    context.Log($"已确认餐桌饱腹值增加：{before.Current}/{before.Capacity} → {confirmed.Current}/{confirmed.Capacity}");
+                }
+                else
+                {
+                    diningOutcome = "餐桌已尝试添加，饱腹值未增加";
+                    context.Log($"{diningOutcome}（{confirmed.Current}/{confirmed.Capacity}）；不重复添加，关闭餐桌后收尾");
+                }
+            }
+            else if (before is not null) context.Log($"餐桌饱腹值已满 {before.Current}/{before.Capacity}，无需补充");
+            center = await navigator.TransitionAsync(table, "dining-close", "关闭奇波餐桌", token, "home-buildings", pages: [DailyPage.HomeCenter]);
+            diningDiagnostic = "";
+        }
+        catch (UiStepException error)
+        {
+            if (!await RecoverAsync("餐桌", error)) return StopRemaining();
         }
 
         Sub(null);
@@ -347,12 +361,15 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             context.Log("任务收尾未完成：" + error.Message + "；不因此停止整项家园中枢");
             endpoint = "收尾未完成：" + error.Message;
         }
-        var message = $"{diningOutcome}；{string.Join("；", collectionOutcomes)}；{endpoint}";
+        var message = string.Join("；", collectionOutcomes.Append(diningOutcome).Append(endpoint));
         var stayInHome = endpoint.Contains("建筑列表", StringComparison.Ordinal)
             || endpoint.Contains("收尾未完成", StringComparison.Ordinal)
             || endpoint.Contains("未能返回", StringComparison.Ordinal);
-        if (incomplete.Count > 0)
-            return new(false, $"未完成并已继续后续步骤：{string.Join("；", incomplete)}；{message}") { AllowPageRecovery = false };
+        if (incomplete.Count > 0 || seedIssues.Count > 0)
+            return new(false, $"未完成并已继续后续步骤：{string.Join("；", seedIssues.Concat(incomplete))}；{message}")
+            {
+                AllowPageRecovery = incomplete.Count == 0 && (endpoint is "已返回大世界" or "已保留主菜单")
+            };
         return stayInHome
             ? new(true, message) { AllowPageRecovery = false }
             : new(true, message);
@@ -383,26 +400,42 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 if (stationaryDrags >= 2) break;
                 continue;
             }
-            DiningSatiety? previous = null;
-            var generation = context.Execution.Generation;
-            async Task<bool> ConfirmFeeding(ObservedUi observed, CancellationToken ct)
+            (table, var confirmed) = await AddDiningFoodAsync(table, satiety, "dining-cake", "添加波波饼并观察结果",
+                navigator, context, token);
+            if (confirmed.Current == satiety.Current)
             {
-                if (generation != context.Execution.Generation) { previous = null; generation = context.Execution.Generation; }
-                var value = await dining.ReadAsync(observed.Frame, ct);
-                if (!context.Execution.IsObservationCurrent(observed.Frame)) { previous = null; return false; }
-                var confirmed = value is not null && value == previous && value.Capacity == satiety.Capacity && value.Current > satiety.Current;
-                previous = value;
-                return confirmed;
+                var outcome = $"餐桌已尝试添加波波饼，饱腹值未增加（{confirmed.Current}/{confirmed.Capacity}）";
+                return (table, added == 0 ? outcome : $"已添加波波饼 {added} 份；{outcome}");
             }
-            table = await navigator.TransitionAsync(table, "dining-cake", "添加波波饼并确认饱腹值增加", token,
-                "dining-close", allowRetry: false, accept: ConfirmFeeding, pages: [DailyPage.DiningTable]);
-            satiety = previous!;
+            satiety = confirmed;
             added++;
             stationaryDrags = 0;
         }
         return (table, added == 0
             ? $"已查至食材列表右端，未发现波波饼（饱腹值 {satiety.Current}/{satiety.Capacity}）"
             : $"已添加波波饼，饱腹值 {satiety.Current}/{satiety.Capacity}");
+    }
+
+    private async Task<(ObservedUi Table, DiningSatiety Satiety)> AddDiningFoodAsync(ObservedUi table, DiningSatiety before,
+        string target, string step, UiNavigator navigator, TaskContext context, CancellationToken token,
+        Action<DiningSatiety?>? report = null)
+    {
+        var generation = context.Execution.Generation;
+        DiningSatiety? previous = null;
+        async Task<bool> ConfirmResult(ObservedUi observed, CancellationToken ct)
+        {
+            if (generation != context.Execution.Generation) { previous = null; generation = context.Execution.Generation; }
+            var value = await dining.ReadAsync(observed.Frame, ct);
+            if (!context.Execution.IsObservationCurrent(observed.Frame)) { previous = null; return false; }
+            report?.Invoke(value);
+            var confirmed = value is not null && value == previous && value.Capacity == before.Capacity && value.Current >= before.Current;
+            previous = value;
+            return confirmed;
+        }
+
+        table = await navigator.TransitionAsync(table, target, step, token, "dining-close",
+            allowRetry: false, accept: ConfirmResult, pages: [DailyPage.DiningTable]);
+        return (table, previous!);
     }
 
     private async Task<ObservedUi> DragDiningSearchListAsync(ObservedUi table, ClientPoint from, ClientPoint to,

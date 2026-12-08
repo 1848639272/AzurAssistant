@@ -160,21 +160,26 @@ public sealed class NavigationPickup(TaskContext context, IPickupRecognizer reco
                 var other = rows.Alternatives.Where(index => !visited.Contains(index))
                     .OrderBy(index => Math.Abs(index - rows.Selected)).Cast<int?>().FirstOrDefault();
                 if (other is null) return toolUsed;
-                scrollRetries = scrollFrom == rows.Selected ? scrollRetries + 1 : 0;
-                if (scrollRetries >= 3) throw new NavigationException("滚轮操作后 F 选中行仍未切换，已停步。");
+                var nextScrollRetries = scrollFrom == rows.Selected ? scrollRetries + 1 : 0;
+                if (nextScrollRetries >= 3) throw new NavigationException("滚轮操作后 F 选中行仍未切换，已停步。");
                 // OCR may have taken time; verify the list again before scrolling.
                 var fresh = await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0), token);
                 if (fresh is null || fresh.Id <= frame.Id || !frame.SameViewport(fresh) || !context.Execution.IsObservationCurrent(frame)
-                    || !context.Execution.IsObservationCurrent(fresh) || !NavigationSession.Fresh(fresh)
+                    || !context.Execution.IsObservationCurrent(fresh) || !NavigationSession.Fresh(fresh, 1000)
                     || recognizer.ReadRows(fresh) is not { } proof || proof.Selected != rows.Selected
-                    || !proof.Alternatives.Contains(other.Value) || !NavigationSession.Fresh(fresh))
+                    || !proof.Alternatives.Contains(other.Value) || !NavigationSession.Fresh(fresh, 1000))
                 {
                     if (++unstableListFrames >= 4) throw new NavigationException("点位交互列表持续变化，未能确认滚轮目标。");
                     continue;
                 }
-                unstableListFrames = 0;
                 try { await context.Input.ScrollAsync(fresh, Math.Sign(rows.Selected - other.Value), token); }
-                catch (ObservationInvalidatedException) { continue; }
+                catch (ObservationInvalidatedException)
+                {
+                    if (++unstableListFrames >= 4) throw new NavigationException("滚轮操作前持续未取得可用画面，已停步。");
+                    continue;
+                }
+                unstableListFrames = 0;
+                scrollRetries = nextScrollRetries;
                 scrollFrom = rows.Selected;
             }
             else if (check.BlockReason != PickupBlockReason.Unrecognized || ++unreadable >= 3)

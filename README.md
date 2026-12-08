@@ -33,6 +33,14 @@
 
 展开一条龙中的「日常委托」可为当前任务组添加多项，分别指定副本、难度、队伍及领取上限。保存后按列表顺序运行。
 
+### 默认战斗方案
+
+实时辅助和路线战斗均可使用内置的三槽轮换，也可选择已有的自定义模板。内置方案确认当前槽位后按 1、2、3 循环，每个槽位站场约 10 秒，尝试就绪的 R、E、Q 并在空档普攻。两种方案均优先响应战斗中的破韧盾牌与 F 提示。
+
+### 家园传送
+
+自动传送通过 `assets/tracked-teleport/enter-home.png` 匹配进入家园的提示正文，再核对右侧确认按钮。
+
 ### 用启动参数运行一条龙
 
 在助手已退出时，可从安装目录运行以下命令，也可将参数填入 Windows 任务计划程序。
@@ -172,21 +180,35 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 
 从源码构建或安装时需保留识别模板、导航特征索引和 OCR 模型。助手用索引匹配当前游戏画面，得到地图坐标。
 
-</details>
-
 小游戏、日常委托的源码入口与模块说明见对应目录。[实时辅助小游戏](AzurAssistant/Features/Realtime/README.md) · [日常委托列表](AzurAssistant/Features/Commissions/README.md)
 
-## 社区贡献
-
-- **o柴v柴o** 负责蔚蓝助手的开发与维护。[GitHub 主页](https://github.com/1848639272)
-- **jinitaimei-114514** 贡献了游戏画面缩放与坐标映射，使助手能以统一尺寸识别画面，再将点击位置映射回游戏窗口。[原始贡献](https://github.com/1848639272/AzurAssistant/commit/a03e3fba6ab6165f0bb8767b2dbe6d9ffc8b145e)
-
-## 路线执行模块
+### 路线执行模块
 
 - `Features/Routes/RouteQueueTask.cs` 按顺序和循环次数运行选定路线。
 - `Features/Routes/RouteMount.cs` 执行骑乘、结束骑乘和飞行升降。
 - `Vision/WorldMarkerReader.cs` 识别并计数大世界中的特殊奇波和蛋标记。
 - `Features/Routes/RouteMarkers.cs` 在标记数量增加时请求记录地区地图。`assets/route-actions/` 提供骑乘界面与标记识别模板。
+
+### 导航、战斗与家园源码索引
+
+- `Features/Routes/RouteCombat.cs` 负责路线遇敌与战后恢复，`Game/Combat/FieldCombat.cs` 执行模板，`Vision/EnemyHealthBars.cs` 识别敌方血条，`assets/preview-actions/` 存放连击提示识别资源。
+- `Runtime/CombatTemplates.cs` 管理模板文件，`UI/CombatTemplateWindow.cs` 提供模板编辑器。
+- `Features/HomeCenter/HomeCraftCatalog.cs` 定义建筑与配方，`HomeCraftRecognizer.cs` 识别制作界面，`HomeCraftWorkflow.cs` 和 `HomeFarmWorkflow.cs` 分别执行制作与添种。`assets/home-craft/` 和 `assets/daily/home-farm.png` 提供识别资源。
+- `Runtime/HomePreferences.cs` 整理配方配置，`Runtime/HomeSettingsLog.cs` 汇总家园设置，`Runtime/DiagnosticScreenshotStore.cs` 保存诊断画面，`UI/HomeRecipeChoice.cs` 绑定建筑和配方选项。
+
+- `AzurAssistant/Game/Combat/SlotRotation.cs` 根据连续观察安排换人、技能及普攻。
+- `AzurAssistant/Vision/CombatHud.cs` 读取槽位编号、技能状态及破韧提示。
+- `AzurAssistant/assets/combat-hud/recognition.json` 登记三个技能键帽（skill-key-q/e/r）与破韧盾徽、F 键帽（break-emblem、break-key）的裁剪、校验和及适用区域。
+
+</details>
+
+## 社区贡献
+
+- **o柴v柴o** 负责蔚蓝助手的开发与维护。[GitHub 主页](https://github.com/1848639272)
+- **jinitaimei-114514** 贡献了游戏画面缩放与坐标映射，使助手能以统一尺寸识别画面，再将点击位置映射回游戏窗口。[原始贡献](https://github.com/1848639272/AzurAssistant/commit/a03e3fba6ab6165f0bb8767b2dbe6d9ffc8b145e)
+- **kiloveice** 修复了家园饱食度、委托体力消耗和孵化桩选蛋等识别与流程问题。[#9](https://github.com/1848639272/AzurAssistant/pull/9) · [#21](https://github.com/1848639272/AzurAssistant/pull/21) · [#29](https://github.com/1848639272/AzurAssistant/pull/29)
+- **CCND214** 为家园中枢增加了制作和补种功能，并改进了建筑识别。[#24](https://github.com/1848639272/AzurAssistant/pull/24)
+- **Rnbyil** 贡献了云游戏模式的初始实现，并修复了模型文件检出时的校验问题。[云游戏系列 PR](https://github.com/1848639272/AzurAssistant/pull/12) · [#11](https://github.com/1848639272/AzurAssistant/pull/11)
 
 ## 许可
 
@@ -199,21 +221,3 @@ Copyright © 2026 o柴v柴o、jinitaimei-114514（各自贡献的部分）。
 随程序分发的第三方组件与 OCR 模型沿用各自的许可和版权声明。安装包内的 .NET 运行时使用 MIT 许可，正文和该版本的第三方通知分别见 `DotNetRuntime-MIT.txt` 与 `DotNetRuntime-ThirdPartyNotices.txt`。[第三方许可与通知](AzurAssistant/licenses/)
 
 《蓝色星原：旅谣》的游戏画面、地图和标识归各自权利人所有。游戏截图裁剪、地图数据及派生的导航特征须按相应权利人的授权使用。
-
-### 导航、战斗与家园源码索引
-
-- `Features/Routes/RouteCombat.cs` 负责路线遇敌与战后恢复，`Game/Combat/FieldCombat.cs` 执行模板，`Vision/EnemyHealthBars.cs` 识别敌方血条，`assets/preview-actions/` 存放连击提示识别资源。
-- `Runtime/CombatTemplates.cs` 管理模板文件，`UI/CombatTemplateWindow.cs` 提供模板编辑器。
-- `Features/HomeCenter/HomeCraftCatalog.cs` 定义建筑与配方，`HomeCraftRecognizer.cs` 识别制作界面，`HomeCraftWorkflow.cs` 和 `HomeFarmWorkflow.cs` 分别执行制作与添种。`assets/home-craft/` 和 `assets/daily/home-farm.png` 提供识别资源。
-- `Runtime/HomePreferences.cs` 整理配方配置，`Runtime/HomeSettingsLog.cs` 汇总家园设置，`Runtime/DiagnosticScreenshotStore.cs` 保存诊断画面，`UI/HomeRecipeChoice.cs` 绑定建筑和配方选项。
-
-
-### 默认战斗方案
-
-实时辅助和路线战斗均可使用内置的三槽轮换，也可选择已有的自定义模板。内置方案确认当前槽位后按 1、2、3 循环，每个槽位站场约 10 秒，尝试就绪的 R、E、Q 并在空档普攻。两种方案均优先响应战斗中的破韧盾牌与 F 提示。
-
-- `AzurAssistant/Game/Combat/SlotRotation.cs` 根据连续观察安排换人、技能及普攻。
-- `AzurAssistant/Vision/CombatHud.cs` 读取槽位编号、技能状态及破韧提示。
-- `AzurAssistant/assets/combat-hud/recognition.json` 登记三个技能键帽（skill-key-q/e/r）与破韧盾徽、F 键帽（break-emblem、break-key）的裁剪、校验和及适用区域。
-
-自动传送通过 `assets/tracked-teleport/enter-home.png` 匹配进入家园的提示正文，再核对右侧确认按钮。

@@ -124,8 +124,10 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public string NavigationY { get => _navigationY; set { _navigationY = value; Notify(); Notify(nameof(CanMoveToCoordinate)); } }
     public bool CanMoveToCoordinate => CanStartNavigation && TryNavigationTarget(out _, out _);
     public IReadOnlyList<NavigationMap> NavigationMaps => automation?.NavigationMaps ?? [];
-    private NavigationMap? _teleportMap = automation?.NavigationMaps.FirstOrDefault();
-    private NavigationTeleport? _teleport = automation?.NavigationMaps.FirstOrDefault()?.Teleports.FirstOrDefault();
+    private NavigationMap? _teleportMap = DefaultTeleportMap(automation);
+    private NavigationTeleport? _teleport = DefaultTeleportMap(automation)?.Teleports.FirstOrDefault();
+    private static NavigationMap? DefaultTeleportMap(AutomationController? controller) =>
+        controller?.NavigationMaps.FirstOrDefault(map => map.Id == "200000") ?? controller?.NavigationMaps.FirstOrDefault();
     public NavigationMap? SelectedTeleportMap
     {
         get => _teleportMap;

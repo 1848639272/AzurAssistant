@@ -45,7 +45,7 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
     private readonly PickupRecognizer _pickup;
     private readonly Lazy<TemplateCatalog> _map = new(() => new(NavigationLayout.DirectoryPath));
     private readonly Lazy<string[]> _nodeTitles = new(() => NavigationMapCatalog.Load(verifyFiles: false).Maps
-        .SelectMany(map => map.Teleports).Select(node => node.TitleTemplate).Distinct().ToArray());
+        .SelectMany(map => map.Teleports).Where(node => !node.UsesHomePortal).Select(node => node.TitleTemplate).Distinct().ToArray());
     private string? _lastNodeTitle;
     private PixelRegion? _titleRegion;
     private byte[]? _previousTitlePixels;

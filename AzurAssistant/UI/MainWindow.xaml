@@ -108,10 +108,13 @@
   </DataTemplate>
   <DataTemplate x:Key="HomeCenterSettingsTemplate">
    <StackPanel Margin="0,14,0,2">
-    <CheckBox Content="奇波餐桌" IsChecked="{Binding HomeDining}" Style="{StaticResource FeatureOption}" />
-    <StackPanel Visibility="{Binding HomeDining, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
-     <CheckBox Content="只使用波波饼" IsChecked="{Binding HomeCakesOnly}" Style="{StaticResource FeatureOption}" />
-    </StackPanel>
+    <CheckBox Content="自动买种" IsChecked="{Binding HomeBuySeeds}" Style="{StaticResource FeatureOption}" />
+    <ItemsControl ItemsSource="{Binding HomeSeedChoices}" Visibility="{Binding HomeBuySeeds, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
+     <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+     <ItemsControl.ItemTemplate><DataTemplate>
+      <CheckBox Content="{Binding Name}" IsChecked="{Binding Selected}" Style="{StaticResource FeatureOption}" MinWidth="122" Margin="0,0,10,8" />
+     </DataTemplate></ItemsControl.ItemTemplate>
+    </ItemsControl>
     <CheckBox Content="孵化桩" IsChecked="{Binding HomeHatchery}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
     <StackPanel Visibility="{Binding HomeHatchery, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
      <CheckBox Content="收取" IsChecked="{Binding HomeCollectHatched}" Style="{StaticResource FeatureOption}" />
@@ -127,6 +130,10 @@
     <ItemsControl ItemsSource="{Binding HomeGoodsBuildings}" ItemTemplate="{StaticResource HomeBuildingRecipesTemplate}"
                   Visibility="{Binding HomeCraftGoods, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0" />
     <CheckBox Content="添加种子" IsChecked="{Binding HomeAddSeeds}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
+    <CheckBox Content="奇波餐桌" IsChecked="{Binding HomeDining}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
+    <StackPanel Visibility="{Binding HomeDining, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
+     <CheckBox Content="只使用波波饼" IsChecked="{Binding HomeCakesOnly}" Style="{StaticResource FeatureOption}" />
+    </StackPanel>
     <TextBlock Text="配方上限可输入 0 至 99999，默认 1000。持有量达到或超过上限时跳过该配方；上限为 0 时本轮不制作。空值、小数或越界不会保存，失焦后回退为上次已保存的值。关闭上级开关只隐藏下级，已保存的开关和上限仍保留。"
                Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,12,0,0" />
    </StackPanel>
@@ -321,7 +328,7 @@
     <StackPanel Grid.Row="3" Margin="5,0,0,0">
      <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,0,0,16" />
      <TextBlock Text="AZUR ASSISTANT" Foreground="{DynamicResource Subtle}" FontSize="10" FontWeight="SemiBold" />
-     <TextBlock Text="v1.0.1" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
+     <TextBlock Text="v1.0.2" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
     </StackPanel>
    </Grid>
   </Border>

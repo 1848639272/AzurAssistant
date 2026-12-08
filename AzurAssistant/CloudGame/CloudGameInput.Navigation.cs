@@ -3,7 +3,7 @@ using AzurAssistant.Contracts;
 
 namespace AzurAssistant.CloudGame;
 
-/// <summary>Short steps and relative camera turns with the local backend's rules (Platform/WindowsGameInput.cs). Cloud
+/// <summary>Short steps and relative camera turns for cloud routes. Cloud
 /// additions: the page releases a held key itself if the assistant stalls, and after a step or a turn outside a W hold
 /// the call waits the measured input-to-picture latency so upstream's fixed waits start once the effect is visible.</summary>
 internal sealed partial class CloudGameInput
@@ -16,8 +16,8 @@ internal sealed partial class CloudGameInput
     public async Task HoldKeyAsync(FrameSnapshot frame, GameKey key, TimeSpan duration, CancellationToken token)
     {
         if (key is not (GameKey.Forward or GameKey.Left or GameKey.Backward or GameKey.Right)
-            || duration < TimeSpan.FromMilliseconds(40) || duration > TimeSpan.FromMilliseconds(400))
-            throw new ArgumentOutOfRangeException(nameof(duration), "短步只允许 WASD，时长 40–400ms。");
+            || duration < TimeSpan.FromMilliseconds(40) || duration > TimeSpan.FromSeconds(1))
+            throw new ArgumentOutOfRangeException(nameof(duration), "云游戏短步只允许 WASD，时长 40–1000ms。");
         RequireNoHeldInput();
         RequireDrivenByAssistant("短步移动");
         token.ThrowIfCancellationRequested();
@@ -31,19 +31,28 @@ internal sealed partial class CloudGameInput
             _heldKeys.Add(key);
         }
         host.NavigationKeyHeld = true;
-        var watch = Stopwatch.StartNew();
         try
         {
             await host.ArmKeyWatchdogAsync(mapped, duration + StepWatchdogSlack);
-            await host.KeyAsync("keyDown", mapped);
+            Task press;
+            lock (_gate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!_heldKeys.Contains(key)) throw new ObservationInvalidatedException();
+                press = host.KeyAsync("keyDown", mapped);
+            }
+            await press;
             host.NoteInput();
+            var watch = Stopwatch.StartNew();
             while (watch.Elapsed < duration)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(Math.Clamp((duration - watch.Elapsed).TotalMilliseconds, 1, 25)), token);
+                if (host.NetworkGuardActive && host.NetworkPaused) throw new ObservationInvalidatedException();
+                lock (_gate) if (!_heldKeys.Contains(key)) throw new ObservationInvalidatedException();
                 ValidateHeld(frame);
             }
         }
-        catch (InputUnavailableException ex)
+        catch (InputUnavailableException ex) when (ex is not ObservationInvalidatedException)
         {
             // A network pause (or 「网络重连中」) in a guarded run is like the user's pause: observe again and go on.
             if (host.NetworkGuardActive && (host.NetworkPaused || host.Status.Stage == CloudPageStage.Reconnecting))
@@ -76,6 +85,7 @@ internal sealed partial class CloudGameInput
         lock (_gate)
         {
             if (_leftHeld) throw new InvalidOperationException("鼠标按住时不能转向。");
+            if (_continuous is { Key: not GameKey.Forward }) throw new InvalidOperationException("请先结束骑乘或升降操作。");
             holding = _continuous is not null;
         }
         var result = await host.AssistMoveAsync(horizontal, vertical);

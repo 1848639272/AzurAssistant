@@ -107,6 +107,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     { throw new RouteCombatException("路线战斗交接未能确认角色位置或骑乘状态：" + ex.Message); }
                 }
                 catch (Exception ex) when (index < route.Points.Count && !singleInputStarted && !token.IsCancellationRequested
+                    && ex is not HomeTurnRecoveryException
                     && ex is NavigationException or InputUnavailableException or InterruptedDragException or OperationCanceledException)
                 {
                     context.Input.ReleaseAll();

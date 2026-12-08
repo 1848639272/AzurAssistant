@@ -302,6 +302,9 @@ internal sealed class CloudNavigationDiagnostics(CloudGameHost host, Func<bool> 
             return o;
         }
 
+        public Task<NavigationObservation> ObserveHomePortalAsync(FrameSnapshot frame, CancellationToken token) =>
+            inner.ObserveHomePortalAsync(frame, token);
+
         public async Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token)
         {
             var o = await inner.ObserveTeleportAsync(frame, token);

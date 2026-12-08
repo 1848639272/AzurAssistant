@@ -58,6 +58,8 @@ public record DailyTaskSettings
     public bool HomeCollectHatched { get; init; }
     public bool HomeStartHatching { get; init; }
     public bool HomeAddSeeds { get; init; } = false;
+    public bool HomeBuySeeds { get; init; }
+    public string[] HomeSeedsToBuy { get; init; } = [];
     public bool HomeCraftMaterials { get; init; } = false;
     public bool HomeCraftFood { get; init; } = false;
     public bool HomeCraftGoods { get; init; } = false;
@@ -96,6 +98,8 @@ public record DailyTaskSettings
         HomeCollectHatched = HomeCollectHatched,
         HomeStartHatching = HomeStartHatching,
         HomeAddSeeds = HomeAddSeeds,
+        HomeBuySeeds = HomeBuySeeds,
+        HomeSeedsToBuy = [.. HomeSeedsToBuy ?? []],
         HomeCraftMaterials = HomeCraftMaterials,
         HomeCraftFood = HomeCraftFood,
         HomeCraftGoods = HomeCraftGoods,

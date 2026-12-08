@@ -6,14 +6,18 @@ namespace AzurAssistant.Game.Navigation;
 
 public sealed record NavigationTeleport(string Id, string Name, double X, double Y, string TitleTemplate,
     string IconTemplate, string ArrivalMapId, double ArrivalRadius, double? LandingX = null, double? LandingY = null,
-    string? OverlapTemplate = null);
+    string? OverlapTemplate = null, bool UsesHomePortal = false);
 
 public sealed record NavigationMap(string Id, string Name, int Floor, string CoordinateVersion, int Width, int Height,
     string FeatureFile, string FeatureSha256, double LocalMapScale,
     double MovementScale, string WorldTemplate, IReadOnlyList<NavigationTeleport> Teleports,
     string? LandingFeatureFile = null, string? LandingFeatureSha256 = null,
-    string? TerrainDetailFile = null, string? TerrainDetailSha256 = null)
+    string? TerrainDetailFile = null, string? TerrainDetailSha256 = null,
+    double? MinimumLocalMapScale = null, double? MaximumLocalMapScale = null)
 {
+    internal bool AcceptsLocalMapScale(double scale) => scale >= (MinimumLocalMapScale ?? LocalMapScale * .9)
+        && scale <= (MaximumLocalMapScale ?? LocalMapScale * 1.1);
+
     public MapPosition Position(double x, double y)
     {
         if (!double.IsFinite(x) || !double.IsFinite(y) || x < 0 || y < 0 || x >= Width || y >= Height)
@@ -42,12 +46,15 @@ public sealed record NavigationMapCatalog(int SchemaVersion, string Version, IRe
             if (string.IsNullOrWhiteSpace(map.Id) || string.IsNullOrWhiteSpace(map.Name) || string.IsNullOrWhiteSpace(map.CoordinateVersion)
                 || map.Floor != 0 || map.Width is < 256 or > 16384 || map.Height is < 256 or > 16384
                 || !double.IsFinite(map.LocalMapScale) || map.LocalMapScale is < .1 or > 10
+                || (map.MinimumLocalMapScale is null) != (map.MaximumLocalMapScale is null)
+                || map.MinimumLocalMapScale is double min && (!double.IsFinite(min) || min < .1 || min > map.LocalMapScale)
+                || map.MaximumLocalMapScale is double max && (!double.IsFinite(max) || max > 10 || max < map.LocalMapScale)
                 || !double.IsFinite(map.MovementScale) || map.MovementScale is < .1 or > 10
                 || map.Teleports is not { Count: > 0 } || map.Teleports.Select(t => t.Id).Distinct().Count() != map.Teleports.Count)
                 throw new InvalidDataException("地图参数无效：" + map.Id);
             var files = new List<(string, string)> { (map.FeatureFile, map.FeatureSha256) };
             if ((map.LandingFeatureFile is null) != (map.LandingFeatureSha256 is null)
-                || catalog.SchemaVersion == 2 && map.LandingFeatureFile is null)
+                || catalog.SchemaVersion == 2 && map.LandingFeatureFile is null && map.Id != HomeSceneReader.MapId)
                 throw new InvalidDataException("落点地形索引定义不完整：" + map.Id);
             if (map.LandingFeatureFile is { } landingFeatures) files.Add((landingFeatures, map.LandingFeatureSha256!));
             if ((map.TerrainDetailFile is null) != (map.TerrainDetailSha256 is null))
@@ -72,7 +79,9 @@ public sealed record NavigationMapCatalog(int SchemaVersion, string Version, IRe
                 var arrival = catalog.Maps.SingleOrDefault(m => m.Id == teleport.ArrivalMapId);
                 if (arrival is null && !availableOnly) throw new InvalidDataException("传送落点地图不存在。");
                 if (string.IsNullOrWhiteSpace(teleport.Id) || string.IsNullOrWhiteSpace(teleport.Name)
-                    || string.IsNullOrWhiteSpace(teleport.TitleTemplate) || string.IsNullOrWhiteSpace(teleport.IconTemplate)
+                    || (teleport.UsesHomePortal
+                        ? map.Id != HomeSceneReader.MapId || teleport.ArrivalMapId != map.Id || map.Teleports.Count != 1
+                        : string.IsNullOrWhiteSpace(teleport.TitleTemplate) || string.IsNullOrWhiteSpace(teleport.IconTemplate))
                     || !double.IsFinite(teleport.ArrivalRadius) || teleport.ArrivalRadius is <= 0 or > 1000
                     || (teleport.LandingX is null) != (teleport.LandingY is null)) throw new InvalidDataException("传送点参数无效。");
                 if (teleport.LandingX is { } x && teleport.LandingY is { } y) arrival?.Position(x, y);

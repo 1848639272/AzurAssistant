@@ -22,7 +22,7 @@ internal sealed partial class CloudSelfTest(CloudGameHost host, Action<string> l
     private int _blurCount;
     private int _layerBlurs;
 
-    public async Task<string> RunAsync(CancellationToken token)
+    public async Task<string> RunAsync(CancellationToken token, bool routeInputOnly = false)
     {
         var results = new List<string>();
         void Event(JsonElement e)
@@ -46,30 +46,42 @@ internal sealed partial class CloudSelfTest(CloudGameHost host, Action<string> l
             Log($"自检页已加载：视口 {status.InnerWidth:0}×{status.InnerHeight:0}，像素比 {status.DevicePixelRatio:0.##}，" +
                 $"游戏元素 {host.Viewport!.Width}×{host.Viewport.Height}，网页区域 {host.Viewport.CssWidth:0.#}×{host.Viewport.CssHeight:0.#}");
             var source = new CloudFrameSource(host);
-            results.Add(await AlignmentAsync(source, token));
-            results.Add(await CaptureRateAsync(source, token));
-            var input = new CloudGameInput(host);
-            results.Add(await ClickAsync(source, input, token));
-            results.Add(await KeysAsync(source, input, token));
-            results.Add(await KeyHoldAsync(source, input, token));
-            results.Add(await MovementAsync(token));
-            results.Add(await WheelAsync(source, input, token));
-            results.Add(_blurCount == 0 && host.Status.PageFocused ? "焦点仿真 PASS" : $"焦点仿真 FAIL（失焦 {_blurCount} 次，页面焦点={host.Status.PageFocused}）");
-            if (layout is not null)
+            if (routeInputOnly)
             {
-                results.Add(layout.IsShieldBlocking() ? "任务遮罩 PASS（自检期间已盖住画面）" : "任务遮罩 FAIL（自检期间没有出现）");
-                results.Add(await ScaleGuardAsync(source, input, token));
-                results.Add(await LayoutClicksAsync(source, input, token));
+                var routeInput = new CloudGameInput(host);
+                results.Add(await KeyHoldAsync(source, routeInput, token));
+                results.AddRange(await RouteActionsAsync(source, routeInput, token));
+                results.Add(await WheelAsync(source, routeInput, token));
+                results.Add(await StepAsync(source, routeInput, token));
             }
-            results.AddRange(await CoexistAsync(source, input, token));
-            results.AddRange(await NavigationAsync(source, input, token));
-            results.Add(await DragAsync(source, input, token));
-            results.Add(await StreamSwitchAsync(token));
-            results.Add(await CoveredAsync(source, token));
-            // Network pause, re-entry, simulation and notification (CloudSelfTest.Network.cs).
-            results.AddRange(await NetworkAsync(token));
-            results.AddRange(await PageScenesAsync(token));
-            results.Add(await DisconnectDetectionAsync(token));
+            else
+            {
+                results.Add(await AlignmentAsync(source, token));
+                results.Add(await CaptureRateAsync(source, token));
+                var input = new CloudGameInput(host);
+                results.Add(await ClickAsync(source, input, token));
+                results.Add(await KeysAsync(source, input, token));
+                results.Add(await KeyHoldAsync(source, input, token));
+                results.AddRange(await RouteActionsAsync(source, input, token));
+                results.Add(await MovementAsync(token));
+                results.Add(await WheelAsync(source, input, token));
+                results.Add(_blurCount == 0 && host.Status.PageFocused ? "焦点仿真 PASS" : $"焦点仿真 FAIL（失焦 {_blurCount} 次，页面焦点={host.Status.PageFocused}）");
+                if (layout is not null)
+                {
+                    results.Add(layout.IsShieldBlocking() ? "任务遮罩 PASS（自检期间已盖住画面）" : "任务遮罩 FAIL（自检期间没有出现）");
+                    results.Add(await ScaleGuardAsync(source, input, token));
+                    results.Add(await LayoutClicksAsync(source, input, token));
+                }
+                results.AddRange(await CoexistAsync(source, input, token));
+                results.AddRange(await NavigationAsync(source, input, token));
+                results.Add(await DragAsync(source, input, token));
+                results.Add(await StreamSwitchAsync(token));
+                results.Add(await CoveredAsync(source, token));
+                // Network pause, re-entry, simulation and notification (CloudSelfTest.Network.cs).
+                results.AddRange(await NetworkAsync(token));
+                results.AddRange(await PageScenesAsync(token));
+                results.Add(await DisconnectDetectionAsync(token));
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { results.Add("自检已取消"); }
         catch (Exception ex) { results.Add($"自检中断：{ex.Message}"); }

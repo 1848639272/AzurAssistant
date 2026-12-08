@@ -1,0 +1,10 @@
+# 家园买种
+
+- `HomeCenterTask.cs` 在家园工作前执行已启用的买种步骤。
+- `HomeSeedShop.cs` 定义可采购种类和小铺交互，包含近处定位、批量订单和购买结果确认。
+- `HomeShopTravel.cs` 在家园内调用通用大小地图定位和步行控制，沿家园道路接近栗栗花小铺。到附近后回到小铺的招牌与选中行确认。
+- `Game/Navigation/HomeSceneReader.cs` 识别家园 HUD 和进入家园的确认弹窗。家园传送入口与家园场景确认由导航共用。
+- `Game/Navigation/HomeRoadNetwork.cs` 和 `assets/navigation/home-roads.json` 定义固定主路、喷泉绕行和桥梁。`home-walkability.bin` 用于排除连接道路时穿过水面及迷雾。
+- `assets/navigation/home-features.bin` 和 `home-terrain-detail.bin` 是家园 `701001` 的定位索引，来源为蓝色星原：旅谣公测资源 `3217420`，坐标单位为 8192 底图像素。文件校验及「家园」传送边界见 `assets/navigation/maps.json`。
+- `assets/home-seeds/recognition.json` 登记小铺、家园提示和局部小地图模板及校验值。
+- `UI/MainViewModel.HomeSeeds.cs` 编辑当前任务组的买种总开关和种子列表。

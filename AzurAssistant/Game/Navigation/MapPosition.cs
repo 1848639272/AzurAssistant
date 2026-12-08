@@ -49,7 +49,7 @@ public sealed record NavigationLayout(int SchemaVersion, string Version, string 
     }
 }
 
-public enum NavigationPage { Unknown, World, LocalMap, OtherMap, TeleportDetail, OverlapChoices, WorldMap, MainMenu, MapFilter }
+public enum NavigationPage { Unknown, World, LocalMap, OtherMap, TeleportDetail, OverlapChoices, WorldMap, MainMenu, MapFilter, HomeConfirmation }
 public enum MapFilterSelection { Unknown, Selected, Cleared }
 public enum MovementMode { Unknown, Walk, Run }
 public sealed record NavigationStatus(MapPosition? Position, DateTimeOffset ObservedAt, string Detail, double? FacingDegrees = null);
@@ -57,7 +57,7 @@ public sealed record NavigationObservation(FrameSnapshot Frame, NavigationPage P
     MapImageMatch? Registration = null, ClientPoint? TeleportIcon = null, ClientPoint? TeleportButton = null,
     ClientPoint? OverlapChoice = null, string? SelectedName = null, double? FacingDegrees = null, string Diagnostic = "",
     string? DisplayedMapId = null, ClientPoint? WorldMapButton = null, ClientPoint? WorldRegion = null, bool HasPendingPosition = false, bool IsAnchorRelative = false,
-    ClientPoint? FilterButton = null, MapFilterSelection FilterSelection = MapFilterSelection.Unknown);
+    ClientPoint? FilterButton = null, MapFilterSelection FilterSelection = MapFilterSelection.Unknown, bool IsInHome = false);
 public interface INavigationRecognizer
 {
     NavigationLayout Layout { get; }
@@ -68,6 +68,7 @@ public interface INavigationRecognizer
     void BeginLocalization(MapPosition? landingHint = null) { }
     void FinishLanding() { }
     Task<NavigationObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token);
+    Task<NavigationObservation> ObserveHomePortalAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
     Task<NavigationObservation> ObserveMapAnchorAsync(FrameSnapshot frame, CancellationToken token) =>
         Task.FromResult(new NavigationObservation(frame, NavigationPage.Unknown, Diagnostic: "缺少地区地图角色定位读取器"));
     Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);

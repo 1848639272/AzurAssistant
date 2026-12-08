@@ -11,7 +11,8 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
 {
     internal const double GroundArrivalRadius = 5;
     internal const double FlightArrivalRadius = 15;
-    internal double ArrivalRadius => Flying ? FlightArrivalRadius : GroundArrivalRadius;
+    internal double WalkingArrivalRadius { get; init; } = GroundArrivalRadius;
+    internal double ArrivalRadius => Flying ? FlightArrivalRadius : Mounted ? GroundArrivalRadius : WalkingArrivalRadius;
     internal bool Mounted { get; private set; }
     internal bool Flying { get; private set; }
     internal Task<NavigationObservation> WorldPageReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveWorldPageAsync(frame, token);
@@ -19,6 +20,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     internal Task<NavigationObservation> MinimapReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveMinimapAsync(frame, token);
     internal void SetMount(bool mounted, bool flying = false) { Mounted = mounted; Flying = mounted && flying; }
     internal Action<NavigationObservation>? ObserveRouteWorld { get; set; }
+    internal Action<FrameSnapshot>? ObserveFrame { get; init; }
     private TimeSpan _after = Now;
     private long _lastId;
     private FrameSnapshot? _identity;
@@ -62,6 +64,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 { previous = null; await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
                 if (!AcceptFrame(frame))
                 { previous = null; await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
+                ObserveFrame?.Invoke(frame);
                 var observation = observe is not null ? await observe(frame, deadline.Token)
                     : minimapOnly ? await recognizer.ObserveMinimapAsync(frame, deadline.Token)
                     : teleportOnly ? await recognizer.ObserveTeleportAsync(frame, deadline.Token)

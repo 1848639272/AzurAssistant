@@ -41,6 +41,8 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
         var actionName = "";
         var entering = false;
         var waitingUpdate = false;
+        var updateClicks = 0;
+        var updateViewport = (Frame: (FrameSnapshot?)null, Generation: 0);
         var restartConfirmed = false;
         var observations = 0;
         var initialHits = 0;
@@ -148,19 +150,34 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                             await ReconnectAsync(frame);
                             continue;
                         }
-                        if (waitingUpdate) continue;
                         if (observed.Page == JourneyPage.UpdatePrompt)
                         {
+                            if (waitingUpdate) continue;
                             if (observed.ConfirmPoint is not { } confirmPoint) continue;
-                            await ClickAsync(confirmPoint, "确认游戏资源更新");
+                            if (updateClicks > 0)
+                            {
+                                if (context.Execution.Elapsed - actionAt < pace.RetryDelay) continue;
+                                if (updateClicks >= 2 || updateViewport.Frame is not { } original
+                                    || !original.SameViewport(frame) || updateViewport.Generation != context.Execution.Generation
+                                    || actionSource is null || !SameObservation(actionSource, observed))
+                                    return new(false, "资源更新弹窗仍存在，未确认开始更新。") { AllowPageRecovery = false };
+                                context.Log("资源更新弹窗仍在，重新确认一次");
+                            }
+                            await ClickAsync(confirmPoint, "确认游戏资源更新", retry: updateClicks > 0);
+                            updateClicks++;
+                            updateViewport = (frame, context.Execution.Generation);
                             canRetry = false;
+                            var confirmationBudget = pace.ActionSettle + pace.StableDuration + pace.RetryDelay + TimeSpan.FromSeconds(1);
+                            deadline.CancelAfter(confirmationBudget < updateBudget ? confirmationBudget : updateBudget);
+                            continue;
                         }
+                        if (waitingUpdate) continue;
                         waitingUpdate = true;
                         deadline.CancelAfter(updateBudget);
                         context.Log($"等待资源更新完成，最长 {updateBudget.TotalMinutes:0.#} 分钟");
                         continue;
                     }
-                    if (waitingUpdate && observed.Page != JourneyPage.Start) continue;
+                    if ((waitingUpdate || updateClicks > 0 && !entering) && observed.Page != JourneyPage.Start) continue;
                     if (!entering)
                     {
                         entering = true;
@@ -306,7 +323,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                     }
                 }
                 catch (ObservationInvalidatedException) { previous = null; canRetry = false; }
-                catch (InvalidOperationException) when (waitingUpdate && !restartConfirmed && viewport is not null
+                catch (InvalidOperationException) when ((waitingUpdate || updateClicks > 0 && !entering) && !restartConfirmed && viewport is not null
                     && reconnect is not null && windowClosed?.Invoke(viewport) == true)
                 {
                     context.Log("资源更新期间原游戏窗口已关闭，等待新游戏窗口");
@@ -319,6 +336,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
             context.Log($"进入游戏识别诊断：新帧 {observations}，初始页命中 {initialHits}，适龄标识最高分 {bestInitialScore?.ToString("F3") ?? "无"}，最后页面 {lastPage}");
             var reason = waitingUpdate && restartConfirmed ? "重启后未确认新的游戏窗口和开始旅程页面"
                 : waitingUpdate ? "资源更新后未确认开始旅程页面"
+                : updateClicks > 0 && !entering ? "已点击资源更新，未确认开始更新"
                 : batch is not null && cardVerifiedAt is null ? "批量登录奖励未确认全部勾选或展示结束后返回稳定大世界"
                 : selectedCard is not null && cardVerifiedAt is null ? "登录奖励未确认同一卡片勾选"
                 : selectedCard is not null && !giftDismissed ? "已确认卡片勾选，未等到登录奖励展示，已保留当前面板"
@@ -327,7 +345,8 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                 : !entering ? "未稳定识别到初始页、登录奖励或游戏界面，未发送点击"
                 : "未确认进入游戏，任务已停止";
             var budget = waitingUpdate ? (restartConfirmed ? RestartTimeout : updateBudget) : entering ? entryBudget : recognitionBudget;
-            return new(false, $"{budget.TotalSeconds:0.#} 秒等待超时；{reason}") { AllowPageRecovery = false };
+            return new(false, updateClicks > 0 && !entering && !waitingUpdate ? reason : $"{budget.TotalSeconds:0.#} 秒等待超时；{reason}")
+                { AllowPageRecovery = false };
         }
     }
 

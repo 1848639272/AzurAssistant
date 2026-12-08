@@ -101,9 +101,9 @@ internal sealed partial class CloudSelfTest
             else if (!(held is >= 80 and <= 260)) failures.Add($"按住 {held:0} ms（应约 120）");
             try { await input.HoldKeyAsync(await source.ReadAsync(token), GameKey.Interact, TimeSpan.FromMilliseconds(120), token); failures.Add("F 也能短步"); }
             catch (ArgumentOutOfRangeException) { }
-            try { await input.HoldKeyAsync(await source.ReadAsync(token), GameKey.Forward, TimeSpan.FromMilliseconds(500), token); failures.Add("500 ms 短步没被拒绝"); }
+            try { await input.HoldKeyAsync(await source.ReadAsync(token), GameKey.Forward, TimeSpan.FromMilliseconds(1001), token); failures.Add("超过 1000 ms 的短步没被拒绝"); }
             catch (ArgumentOutOfRangeException) { }
-            return failures.Count == 0 ? $"短步 PASS（W 按住 {held:0} ms，网页时间；非 WASD 和超过 400 ms 被拒绝）" : $"短步 FAIL（{string.Join("，", failures)}）";
+            return failures.Count == 0 ? $"短步 PASS（W 按住 {held:0} ms，网页时间；非 WASD 和超过 1000 ms 被拒绝）" : $"短步 FAIL（{string.Join("，", failures)}）";
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { input.ReleaseAll(); return $"短步 FAIL（{ex.Message}）"; }
     }

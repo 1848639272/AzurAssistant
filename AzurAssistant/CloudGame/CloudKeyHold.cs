@@ -2,14 +2,12 @@ using AzurAssistant.Contracts;
 
 namespace AzurAssistant.CloudGame;
 
-/// <summary>Continuous W hold and the forward jump inside the browser, with the local backend's rules: only W, one
-/// key-down, renewed by fresh frames of the same viewport, released when no new frame arrives within 800 ms, and no other
-/// input while held except a camera turn. The page also releases W by itself if the assistant's UI thread stalls, and W
-/// is released while the page shows 「网络重连中」.</summary>
+/// <summary>Continuous route holds for forward movement, mount selection and flying altitude. Fresh frames renew the hold.
+/// The browser releases stranded keys if the assistant stops renewing them.</summary>
 internal sealed partial class CloudGameInput
 {
     private static readonly TimeSpan HoldWatchdog = TimeSpan.FromMilliseconds(800);
-    /// <summary>The page releases W by itself this long after the last renewal (the assistant's own watchdog is 800 ms).</summary>
+    /// <summary>The page releases the key this long after the last renewal.</summary>
     private static readonly TimeSpan PageHoldWatchdog = TimeSpan.FromMilliseconds(1200);
     /// <summary>Double jump as in upstream's WindowsGameInput: each Space tap is held 25 ms, key-downs 50 ms apart.</summary>
     private static readonly TimeSpan JumpPress = TimeSpan.FromMilliseconds(25);
@@ -19,13 +17,16 @@ internal sealed partial class CloudGameInput
 
     public async Task<IContinuousKeyHold> BeginKeyHoldAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
     {
-        if (key != GameKey.Forward) throw new ArgumentOutOfRangeException(nameof(key), "持续移动当前只允许W。");
+        if (key is not (GameKey.Forward or GameKey.Mount or GameKey.Jump or GameKey.MovementMode))
+            throw new ArgumentOutOfRangeException(nameof(key));
         token.ThrowIfCancellationRequested();
+        RequireDrivenByAssistant("路线长按");
         RequireNoHeldInput();
         ValidateHoldFrame(frame);
         await host.EnableKeyboardAsync();
         token.ThrowIfCancellationRequested();
-        var hold = new CloudKeyHold(this, frame, token);
+        var mapped = CloudKeyMap.For(key);
+        var hold = new CloudKeyHold(this, frame, key, token);
         lock (_gate)
         {
             if (_leftHeld || _heldKeys.Count > 0 || _continuous is not null) throw new InvalidOperationException("开始长按前必须释放原有输入。");
@@ -35,8 +36,15 @@ internal sealed partial class CloudGameInput
         host.NavigationKeyHeld = true;
         try
         {
-            await host.ArmKeyWatchdogAsync(CloudKeyMap.For(key), PageHoldWatchdog);
-            await host.KeyAsync("keyDown", CloudKeyMap.For(key));
+            await host.ArmKeyWatchdogAsync(mapped, PageHoldWatchdog);
+            Task press;
+            lock (_gate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (_continuous != hold) throw new ObservationInvalidatedException();
+                press = host.KeyAsync("keyDown", mapped);
+            }
+            await press;
             host.NoteInput();
         }
         catch { ReleaseAll(); throw; }
@@ -49,21 +57,22 @@ internal sealed partial class CloudGameInput
         Map(frame, new ClientPoint(0, 0), FrameSnapshot.NavigationInputMaxAge);
     }
 
-    private sealed class CloudKeyHold(CloudGameInput owner, FrameSnapshot frame, CancellationToken token) : IContinuousKeyHold
+    private sealed class CloudKeyHold(CloudGameInput owner, FrameSnapshot frame, GameKey key, CancellationToken token) : IContinuousKeyHold
     {
         private FrameSnapshot _frame = frame;
         private volatile bool _stopped;
         private Exception? _fault;
+        public GameKey Key => key;
 
         public void Start() => _ = Task.Run(WatchAsync);
         public void Stop() => _stopped = true;
         private bool Current { get { lock (owner._gate) return !_stopped && owner._continuous == this; } }
 
-        /// <summary>A double jump as the local backend does it; each tap re-checks that the hold and the observation are
-        /// still current.</summary>
-        public async Task JumpAsync(FrameSnapshot observation, CancellationToken cancellation)
+        public async Task JumpAsync(FrameSnapshot observation, CancellationToken cancellation, bool doubleJump = false)
         {
+            if (Key != GameKey.Forward) throw new InvalidOperationException("需要保持向前移动才能跳跃。");
             var firstDown = await TapJumpAsync(observation, cancellation);
+            if (!doubleJump) return;
             while (System.Diagnostics.Stopwatch.GetElapsedTime(firstDown) < JumpInterval)
             {
                 var remaining = JumpInterval - System.Diagnostics.Stopwatch.GetElapsedTime(firstDown);
@@ -79,17 +88,22 @@ internal sealed partial class CloudGameInput
             if (!Current || !_frame.SameViewport(observation)) throw new ObservationInvalidatedException();
             owner.ValidateHoldFrame(observation);
             var space = CloudKeyMap.For(GameKey.Jump);
-            lock (owner._gate)
-            {
-                if (_stopped || owner._continuous != this || owner._heldKeys.Contains(GameKey.Jump))
-                    throw new InvalidOperationException("云游戏拒绝向前跳跃：长按已结束或空格仍未松开。");
-                owner._heldKeys.Add(GameKey.Jump);
-            }
+            var registered = false;
             long pressedAt;
             // No keyboard re-focus here: the input layer was focused when W went down and must keep W held.
             try
             {
-                await owner.Host.KeyAsync("keyDown", space);
+                Task press;
+                lock (owner._gate)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    token.ThrowIfCancellationRequested();
+                    if (_stopped || owner._continuous != this || owner._heldKeys.Contains(GameKey.Jump))
+                        throw new InvalidOperationException("云游戏拒绝向前跳跃：长按已结束或空格仍未松开。");
+                    registered = owner._heldKeys.Add(GameKey.Jump);
+                    press = owner.Host.KeyAsync("keyDown", space);
+                }
+                await press;
                 pressedAt = System.Diagnostics.Stopwatch.GetTimestamp();
                 owner.Host.NoteInput();
                 await Task.Delay(JumpPress, cancellation);
@@ -97,7 +111,7 @@ internal sealed partial class CloudGameInput
             finally
             {
                 bool release;
-                lock (owner._gate) release = owner._continuous == this && owner._heldKeys.Remove(GameKey.Jump);
+                lock (owner._gate) release = registered && owner._continuous == this && owner._heldKeys.Remove(GameKey.Jump);
                 // After ReleaseAll the key-up was already posted together with W.
                 if (release) await owner.Host.KeyAsync("keyUp", space);
             }
@@ -121,7 +135,7 @@ internal sealed partial class CloudGameInput
                 _frame = observation;
                 _renewals++;
                 // Renew the page's own watchdog too (fire and forget; a stalled UI thread is exactly what it guards).
-                _ = owner.Host.ArmKeyWatchdogAsync(CloudKeyMap.For(GameKey.Forward), PageHoldWatchdog);
+                _ = owner.Host.ArmKeyWatchdogAsync(CloudKeyMap.For(Key), PageHoldWatchdog);
                 return Task.CompletedTask;
             }
             catch { if (Current) owner.ReleaseAll(); throw; }
@@ -137,8 +151,10 @@ internal sealed partial class CloudGameInput
                 {
                     token.ThrowIfCancellationRequested();
                     if (owner.Host.FatalReason is { } fatal) throw new InputUnavailableException("云游戏已中断：" + fatal);
-                    if (owner.Host.Status.Stage == CloudPageStage.Reconnecting) throw new InputUnavailableException("云游戏网络重连中，已自动松开W。");
-                    if (_frame.ViewportVersion != owner.Host.ViewportVersion) throw new InputUnavailableException("云游戏画面区域已变化，已自动松开W。");
+                    if (owner.Host.Status.Stage == CloudPageStage.Reconnecting) throw new InputUnavailableException("云游戏网络重连中，已自动松开按键。");
+                    if (owner.Host.NetworkGuardActive && owner.Host.NetworkPaused) throw new ObservationInvalidatedException();
+                    if (owner.Host.IsHostMinimized || _frame.ViewportVersion != owner.Host.ViewportVersion)
+                        throw new InputUnavailableException("云游戏画面区域已失效，已自动松开按键。");
                     if (Now - _frame.SystemTimestamp > HoldWatchdog) throw new MovementFrameTimeoutException();
                 }
                 catch (Exception error)
@@ -160,7 +176,7 @@ internal sealed partial class CloudGameInput
         {
             if (!Current) return;
             owner.ReleaseAll();
-            owner.Host.Log($"松开 W：按住 {System.Diagnostics.Stopwatch.GetElapsedTime(_started).TotalMilliseconds:0} 毫秒，续期 {_renewals} 次");
+            owner.Host.Log($"松开 {CloudKeyMap.For(Key).Code}：按住 {System.Diagnostics.Stopwatch.GetElapsedTime(_started).TotalMilliseconds:0} 毫秒，续期 {_renewals} 次");
         }
     }
 }

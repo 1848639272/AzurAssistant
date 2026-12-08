@@ -9,7 +9,7 @@ internal static class HomeSettingsLog
         return "家园开关："
             + $"餐桌={On(settings.HomeDining)}（只做波波饼={On(settings.HomeCakesOnly)}），"
             + $"孵化={On(settings.HomeHatchery)}（收取={On(settings.HomeCollectHatched)}，开始={On(settings.HomeStartHatching)}），"
-            + $"添种={On(settings.HomeAddSeeds)}，"
+            + $"添种={On(settings.HomeAddSeeds)}，买种={On(settings.HomeBuySeeds)}，"
             + $"制作材料={On(settings.HomeCraftMaterials)}，制作食物={On(settings.HomeCraftFood)}，制作商品={On(settings.HomeCraftGoods)}，"
             + $"家园中枢总开关={On(settings.HomeCenter)}，"
             + $"禁用建筑={disabledBuildings}，未勾选配方={disabledRecipes}";

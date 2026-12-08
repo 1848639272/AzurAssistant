@@ -1,4 +1,5 @@
 using AzurAssistant.Contracts;
+using AzurAssistant.Game.Ui;
 using AzurAssistant.Vision;
 
 namespace AzurAssistant.Game.Navigation;
@@ -20,6 +21,12 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
     {
         var map = recognizer.Maps.Single(m => m.Id == mapId);
         var target = map.Teleports.Single(t => t.Id == teleportId);
+        if (target.UsesHomePortal)
+        {
+            await EnterHomeAsync(token, previouslyIssued, issued);
+            recognizer.BeginLocalization();
+            return;
+        }
         var destination = recognizer.Maps.Single(m => m.Id == target.ArrivalMapId);
         recognizer.SelectTeleport(mapId, teleportId);
         string? Displayed(NavigationObservation o) => o.DisplayedMapId ?? o.Position?.MapId
@@ -107,6 +114,50 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         issued?.Invoke();
         await context.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
         await ConfirmLandingAsync(target, destination, map, token);
+    }
+
+    private async Task EnterHomeAsync(CancellationToken token, bool previouslyIssued, Action? issued)
+    {
+        var timing = DailyUiTiming.Default;
+        bool Outside(NavigationObservation o) => o.Page == NavigationPage.World && !o.IsInHome;
+        bool Inside(NavigationObservation o) => o.Page == NavigationPage.World && o.IsInHome;
+        bool Prompt(NavigationObservation o) => o.Page == NavigationPage.HomeConfirmation && o.TeleportButton is not null;
+        Task<NavigationObservation> Read(Func<NavigationObservation, bool> accept, string step, double seconds = 12) =>
+            session.WaitAsync(accept, step, token, seconds, timing.StableDuration.TotalMilliseconds,
+                observationOnly: true, observe: recognizer.ObserveHomePortalAsync);
+        Task SendKey(NavigationObservation source, Func<NavigationObservation, bool> accept, GameKey key, string step) =>
+            session.ActAsync(source, accept, (o, ct) => context.Input.PressKeyAsync(o.Frame, key, ct), step, token,
+                NavigationStability.Page, observeForInput: recognizer.ObserveHomePortalAsync);
+
+        if (!previouslyIssued)
+        {
+            var current = await Read(o => o.Page != NavigationPage.Unknown, "确认家园传送起点");
+            for (var i = 0; i < 3 && current.Page is NavigationPage.MainMenu or NavigationPage.LocalMap or NavigationPage.WorldMap; i++)
+            {
+                var previous = current.Page;
+                await SendKey(current, o => o.Page == previous, GameKey.Escape, "返回游戏场景");
+                await context.Execution.DelayAsync(timing.ActionSettle, token);
+                current = await Read(o => o.Page != NavigationPage.Unknown && o.Page != previous, "确认游戏场景已恢复");
+            }
+            if (Inside(current))
+            {
+                context.Log("角色已在家园");
+                return;
+            }
+            if (Outside(current))
+            {
+                await SendKey(current, Outside, GameKey.HomePortal, "按 H 进入家园");
+                await context.Execution.DelayAsync(timing.ActionSettle, token);
+                current = await Read(Prompt, "确认进入家园弹窗");
+            }
+            if (!Prompt(current)) throw new NavigationException("未确认进入家园提示，停止家园传送。");
+            await session.ActAsync(current, Prompt, (o, ct) => context.Input.ClickAsync(o.Frame, o.TeleportButton!.Value, ct),
+                "确认进入家园", token, observeForInput: recognizer.ObserveHomePortalAsync);
+            issued?.Invoke();
+            await context.Execution.DelayAsync(timing.ActionSettle, token);
+        }
+        await Read(Inside, "确认已进入家园", recognizer.TeleportArrivalTimeout?.TotalSeconds ?? 60);
+        context.Log("已传送到家园");
     }
 
     private async Task ConfirmLandingAsync(NavigationTeleport target, NavigationMap destination, NavigationMap map, CancellationToken token)

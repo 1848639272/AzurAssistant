@@ -51,6 +51,21 @@ internal sealed partial class CloudSelfTest
         }
         try { await input.ScrollAsync(await source.ReadAsync(token), 2, token); failures.Add("一次 2 格没被拒绝"); }
         catch (ArgumentOutOfRangeException) { }
+        var sample = await source.ReadAsync(token);
+        Drain();
+        try
+        {
+            await input.ScrollAsync(sample with { SystemTimestamp = Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(750) }, 1, token);
+            if (await NextEventAsync("wheel", TimeSpan.FromSeconds(2), token) is null) failures.Add("750ms 画面未发送滚轮");
+            await input.ScrollAsync(sample with { SystemTimestamp = Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(1010) }, 1, token);
+            failures.Add("超过 1000ms 的画面未被拒绝");
+        }
+        catch (ObservationInvalidatedException error) when (error.ExpiredBeforeInput)
+        {
+            if (await NextEventAsync("wheel", TimeSpan.FromMilliseconds(150), token) is not null) failures.Add("超龄帧仍发送滚轮");
+            await input.ScrollAsync(await source.ReadAsync(token), 1, token);
+            if (await NextEventAsync("wheel", TimeSpan.FromSeconds(2), token) is null) failures.Add("重取新帧后未发送滚轮");
+        }
         var basis = $"deltaY [{string.Join(",", deltas)}]";
         return failures.Count == 0 ? $"滚轮 PASS（+1 格向上、-1 格向下，{basis}）" : $"滚轮 FAIL（{string.Join("，", failures.Distinct())}；{basis}）";
     }
@@ -111,7 +126,7 @@ internal sealed partial class CloudSelfTest
                 await Task.Delay(100, token);
                 await hold.RefreshAsync(await source.ReadAsync(token), token);
             }
-            await hold.JumpAsync(await source.ReadAsync(token), token);
+            await hold.JumpAsync(await source.ReadAsync(token), token, doubleJump: true);
             try { await input.ClickAsync(await source.ReadAsync(token), new ClientPoint(960, 540), token); failures.Add("长按期间仍能点击"); }
             catch (InvalidOperationException) { }
             var events = await CollectAsync(TimeSpan.FromMilliseconds(1600));
@@ -139,7 +154,7 @@ internal sealed partial class CloudSelfTest
             var third = await input.BeginKeyHoldAsync(mapFrame, GameKey.Forward, token);
             held = true;
             await Task.Delay(80, token);
-            await third.JumpAsync(mapFrame, token);
+            await third.JumpAsync(mapFrame, token, doubleJump: true);
             await Task.Delay(180, token);
             third.Dispose();
             held = false;
@@ -154,6 +169,140 @@ internal sealed partial class CloudSelfTest
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return $"长按与跳跃 FAIL（{ex.Message}）"; }
         finally { if (held) input.ReleaseAll(); }
+    }
+
+    private async Task<IReadOnlyList<string>> RouteActionsAsync(CloudFrameSource source, CloudGameInput input, CancellationToken token)
+    {
+        var results = new List<string>();
+        await CheckAsync("短步时长", async () =>
+        {
+            foreach (var ms in new[] { 400, 401, 500, 1000 })
+            {
+                var frame = await source.ReadAsync(token);
+                Drain();
+                await input.HoldKeyAsync(frame, GameKey.Forward, TimeSpan.FromMilliseconds(ms), token);
+                var downAt = await KeyEventAsync("keydown", GameKey.Forward);
+                var upAt = await KeyEventAsync("keyup", GameKey.Forward);
+                if (upAt - downAt < ms - 50)
+                    throw new InvalidOperationException($"请求按住 {ms} ms，实际 {upAt - downAt:0} ms");
+            }
+            try
+            {
+                await input.HoldKeyAsync(await source.ReadAsync(token), GameKey.Forward, TimeSpan.FromMilliseconds(1001), token);
+                throw new InvalidOperationException("超过 1000ms 的短步未被拒绝");
+            }
+            catch (ArgumentOutOfRangeException) { }
+            using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(token);
+            Drain();
+            var step = input.HoldKeyAsync(await source.ReadAsync(token), GameKey.Forward, TimeSpan.FromSeconds(1), cancelled.Token);
+            await KeyEventAsync("keydown", GameKey.Forward);
+            cancelled.Cancel();
+            await ConfirmCancelledAsync(step);
+            await KeyEventAsync("keyup", GameKey.Forward);
+        });
+        await CheckAsync("单跳", async () =>
+        {
+            Drain();
+            var frame = await source.ReadAsync(token);
+            using (var hold = await input.BeginKeyHoldAsync(frame, GameKey.Forward, token))
+            {
+                await KeyEventAsync("keydown", GameKey.Forward);
+                await hold.JumpAsync(await source.ReadAsync(token), token);
+                await KeyEventAsync("keydown", GameKey.Jump);
+                await KeyEventAsync("keyup", GameKey.Jump);
+                if (await NextEventAsync("keydown", TimeSpan.FromMilliseconds(90), token) is not null)
+                    throw new InvalidOperationException("单跳又发了一次空格");
+            }
+            await KeyEventAsync("keyup", GameKey.Forward);
+        });
+        foreach (var (name, key) in new[] { ("骑乘选位", GameKey.Mount), ("飞行上升", GameKey.Jump), ("飞行下降", GameKey.MovementMode) })
+        {
+            await CheckAsync(name, async () =>
+            {
+                Drain();
+                using (var hold = await input.BeginKeyHoldAsync(await source.ReadAsync(token), key, token))
+                {
+                    await KeyEventAsync("keydown", key);
+                    var until = Stopwatch.GetTimestamp();
+                    var frame = await source.ReadAsync(token);
+                    do
+                    {
+                        await Task.Delay(90, token);
+                        frame = await source.ReadAsync(token);
+                        await hold.RefreshAsync(frame, token);
+                    } while (Stopwatch.GetElapsedTime(until) < TimeSpan.FromMilliseconds(key == GameKey.Mount ? 2000 : 900));
+                    if (key == GameKey.Mount)
+                    {
+                        await input.ClickAsync(frame, new ClientPoint(960, 290), token);
+                        await MouseEventAsync("down");
+                        await MouseEventAsync("up");
+                    }
+                }
+                await KeyEventAsync("keyup", key);
+
+                using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(token);
+                Drain();
+                using var interrupted = await input.BeginKeyHoldAsync(await source.ReadAsync(token), key, cancelled.Token);
+                await KeyEventAsync("keydown", key);
+                if (key == GameKey.Mount)
+                {
+                    var click = input.ClickAsync(await source.ReadAsync(token), new ClientPoint(960, 290), cancelled.Token);
+                    await MouseEventAsync("down");
+                    cancelled.Cancel();
+                    await ConfirmCancelledAsync(click);
+                    await MouseEventAsync("up");
+                }
+                else cancelled.Cancel();
+                await KeyEventAsync("keyup", key);
+            });
+        }
+        await CheckAsync("普攻左键", async () =>
+        {
+            Drain();
+            await input.HoldCurrentMouseAsync(await source.ReadAsync(token), TimeSpan.FromMilliseconds(60), token);
+            await MouseEventAsync("down");
+            await MouseEventAsync("up");
+
+            using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(token);
+            Drain();
+            var attack = input.HoldCurrentMouseAsync(await source.ReadAsync(token), TimeSpan.FromMilliseconds(600), cancelled.Token);
+            await MouseEventAsync("down");
+            cancelled.Cancel();
+            await ConfirmCancelledAsync(attack);
+            await MouseEventAsync("up");
+        });
+        return results;
+
+        async Task CheckAsync(string name, Func<Task> check)
+        {
+            try { await check(); results.Add(name + " PASS"); }
+            catch (Exception error) when (error is not OperationCanceledException)
+            { results.Add(name + $" FAIL（{error.Message}）"); }
+            finally { input.ReleaseAll(); }
+        }
+
+        async Task<double> KeyEventAsync(string kind, GameKey key)
+        {
+            var code = CloudKeyMap.For(key).Code;
+            if (await NextEventAsync(kind, TimeSpan.FromSeconds(2), token) is not { } actual
+                || actual.GetProperty("code").GetString() != code)
+                throw new InvalidOperationException($"未收到 {code} {kind}");
+            return actual.GetProperty("t").GetDouble();
+        }
+
+        async Task MouseEventAsync(string kind)
+        {
+            if (await NextEventAsync(kind, TimeSpan.FromSeconds(2), token) is not { } actual
+                || actual.GetProperty("button").GetInt32() != 0)
+                throw new InvalidOperationException($"未收到左键 {kind}");
+        }
+
+        static async Task ConfirmCancelledAsync(Task action)
+        {
+            try { await action; }
+            catch (OperationCanceledException) { return; }
+            throw new InvalidOperationException("取消后动作仍报告完成");
+        }
     }
 
     /// <summary>Upstream's double jump in the page's key log; CDP adds a few milliseconds of jitter, hence the wide limits.</summary>

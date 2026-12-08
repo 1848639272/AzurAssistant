@@ -227,9 +227,18 @@ public sealed class FeatureCatalog : IDisposable
         var needBuildings = settings.HomeHatchery && (settings.HomeCollectHatched || settings.HomeStartHatching) || production.AnyCraft;
         IDailyUiRecognizer recognizer = needBuildings ? _hatchery.Value : _daily.Value;
         if (production.Any) recognizer = new HomeCraftRecognizer(recognizer, _dailyTemplates.Value, _homeCraftTemplates.Value);
+        var seeds = settings.HomeBuySeeds
+            ? HomeSeed.Choices.Where(seed => (settings.HomeSeedsToBuy ?? []).Contains(seed.Id, StringComparer.Ordinal)).ToArray()
+            : [];
         return new HomeCenterTask(recognizer, _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly,
             settings.HomeCollectHatched, settings.HomeStartHatching, combat, production, _ocr,
-            settings.HomeDining, settings.HomeHatchery, _logDirectory);
+            settings.HomeDining, settings.HomeHatchery, _logDirectory)
+        {
+            SeedsToBuy = seeds,
+            CreateSeedShop = settings.HomeBuySeeds
+                ? context => new HomeSeedShop(context, _daily.Value, _realtimeAssets.Value, _ocr, timing,
+                    (frame, canInteract, token) => HomeShopTravel.MoveAsync(context, _daily.Value, _ocr, frame, canInteract, token)) : null
+        };
     }
 
     private static bool WindowClosed(FrameSnapshot frame) => !GameWindow.Exists(frame.WindowHandle, frame.ProcessId);

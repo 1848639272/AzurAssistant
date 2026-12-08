@@ -1,7 +1,40 @@
 {
   "SchemaVersion": 2,
-  "Version": "3.2.0",
+  "Version": "3.3.0",
   "Maps": [
+    {
+      "Id": "701001",
+      "Name": "家园",
+      "Floor": 0,
+      "CoordinateVersion": "home-pixel-v1",
+      "Width": 8192,
+      "Height": 8192,
+      "FeatureFile": "home-features.bin",
+      "FeatureSha256": "3ae4299d73beef4d08fceed8d00636a23554ff9345c982b2e510b1d1135c08d8",
+      "LocalMapScale": 2.13335,
+      "MinimumLocalMapScale": 0.9,
+      "MaximumLocalMapScale": 4.5,
+      "MovementScale": 1.0,
+      "WorldTemplate": "",
+      "Source": "蓝色星原：旅谣 · 家园地图 701001",
+      "SourcePackage": "3217420",
+      "Teleports": [
+        {
+          "Id": "home-portal",
+          "Name": "家园",
+          "X": 4096,
+          "Y": 3314,
+          "TitleTemplate": "",
+          "IconTemplate": "",
+          "ArrivalMapId": "701001",
+          "ArrivalRadius": 45,
+          "UsesHomePortal": true,
+          "Source": "蓝色星原：旅谣 · 家园入口"
+        }
+      ],
+      "TerrainDetailFile": "home-terrain-detail.bin",
+      "TerrainDetailSha256": "2a4a59b4ec89198d964cfbabb59615d94775af0eae03ee22e31444e286189d3f"
+    },
     {
       "Id": "200000",
       "Name": "夏露露村",

@@ -86,6 +86,28 @@ public sealed partial class NavigationSession
         double maximumDistance, CancellationToken token, Action<FrameSnapshot>? onMapShown = null)
         => ReadLocalAnchorAsync(origin, referenceFrame, maximumDistance, false, token, onMapShown: onMapShown);
 
+    internal async Task<LocalMapAnchor> LocateOnLocalMapAsync(string mapId, FrameSnapshot referenceFrame, CancellationToken token,
+        bool requireHeading = false)
+    {
+        const int recoveryLimit = 3;
+        var reobserve = requireHeading || !context.Execution.IsObservationCurrent(referenceFrame);
+        for (var recoveries = 0; ; recoveries++)
+        {
+            await context.Execution.WaitAsync(token);
+            try
+            {
+                return await ReadLocalAnchorAsync(null, referenceFrame, 0, reobserve, token, expectedMapId: mapId,
+                    requireHeading: requireHeading);
+            }
+            catch (ObservationInvalidatedException) when (recoveries < recoveryLimit)
+            {
+                context.Input.ReleaseAll();
+                reobserve = true;
+                context.Log($"地区地图定位中断，重新确认当前页面后继续（{recoveries + 1}/{recoveryLimit}）");
+            }
+        }
+    }
+
     internal async Task<LocalMapAnchor> RecoverLocalAnchorAsync(MapPosition origin, FrameSnapshot referenceFrame,
         double maximumDistance, int referenceGeneration, CancellationToken token, bool independentMapFix = false)
     {
@@ -110,7 +132,8 @@ public sealed partial class NavigationSession
     }
 
     private async Task<LocalMapAnchor> ReadLocalAnchorAsync(MapPosition? origin, FrameSnapshot referenceFrame,
-        double maximumDistance, bool resumed, CancellationToken token, string? expectedMapId = null, Action<FrameSnapshot>? onMapShown = null)
+        double maximumDistance, bool resumed, CancellationToken token, string? expectedMapId = null,
+        Action<FrameSnapshot>? onMapShown = null, bool requireHeading = false)
     {
         var generation = context.Execution.Generation;
         token.ThrowIfCancellationRequested();
@@ -170,6 +193,7 @@ public sealed partial class NavigationSession
                 stableHeading = facing;
             return true;
         }
+        bool AnchorReady(NavigationObservation o) => Player(o) && (!requireHeading || stableHeading is not null);
         Task Press(NavigationObservation o, GameKey key, CancellationToken actionToken)
         {
             CheckMapEpoch(referenceFrame, generation, o.Frame);
@@ -283,7 +307,7 @@ public sealed partial class NavigationSession
                     NavigationStability.Page, observeForInput: recognizer.ObserveWorldPageAsync);
             }
             context.Log("已松开移动键，等待地区地图地形与角色箭头同时稳定");
-            var anchor = await WaitAsync(Player, "确认同图地形与唯一角色箭头", ct, 7, 450,
+            var anchor = await WaitAsync(AnchorReady, "确认同图地形与唯一角色箭头", ct, 7, requireHeading ? 0 : 450,
                 NavigationStability.MapPlayer, observationOnly: true, observe: recognizer.ObserveMapAnchorAsync,
                 acceptImmediately: o => ConfirmedAcrossGap(o) || Obscured(o));
             if (anchor.Position is null)
@@ -294,7 +318,7 @@ public sealed partial class NavigationSession
                 stableHeading = null;
                 lastArrow = null;
                 gapAfterArrow = false;
-                anchor = await WaitAsync(Player, "筛选后确认同图地形与唯一角色箭头", ct, 7, 450,
+                anchor = await WaitAsync(AnchorReady, "筛选后确认同图地形与唯一角色箭头", ct, 7, requireHeading ? 0 : 450,
                     NavigationStability.MapPlayer, observationOnly: true, observe: recognizer.ObserveMapAnchorAsync,
                     acceptImmediately: ConfirmedAcrossGap);
             }

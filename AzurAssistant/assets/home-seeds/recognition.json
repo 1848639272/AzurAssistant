@@ -1,0 +1,501 @@
+{
+  "SchemaVersion": 1,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "shop-title": {
+      "File": "shop-title.png",
+      "Search": {
+        "X": 329,
+        "Y": 148,
+        "Width": 230,
+        "Height": 70
+      },
+      "Sha256": "46F002DB0E52A96F7212B60F84E239615EC9AE4C00A8D20829D80A348D1864A1",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 346,
+        "Y": 158,
+        "Width": 204,
+        "Height": 48
+      }
+    },
+    "shop-close": {
+      "File": "shop-close.png",
+      "Search": {
+        "X": 1836,
+        "Y": 18,
+        "Width": 70,
+        "Height": 61
+      },
+      "Sha256": "E18570C33DAAA04B65051319AAE9272FD7C9200160CD139BC30FD408CBEC0D26",
+      "Threshold": 0.83,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 1848,
+        "Y": 25,
+        "Width": 42,
+        "Height": 40
+      }
+    },
+    "batch-off": {
+      "File": "batch-off.png",
+      "Search": {
+        "X": 697,
+        "Y": 976,
+        "Width": 99,
+        "Height": 44
+      },
+      "Sha256": "5DF16A3D640ADF51CA4415033BC7CBF9BAE7E5569A290F52878FFDF9E7A23DB2",
+      "Threshold": 0.89,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 706,
+        "Y": 982,
+        "Width": 82,
+        "Height": 30
+      }
+    },
+    "batch-on": {
+      "File": "batch-on.png",
+      "Search": {
+        "X": 612,
+        "Y": 978,
+        "Width": 105,
+        "Height": 48
+      },
+      "Sha256": "97627226A0EE0C1CD0CA9AC57E3405D07F7CF4DCE81A325ABD83293CAB1FAA2D",
+      "Threshold": 0.89,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 625,
+        "Y": 985,
+        "Width": 83,
+        "Height": 32
+      }
+    },
+    "quantity-max": {
+      "File": "quantity-max.png",
+      "Search": {
+        "X": 1704,
+        "Y": 888,
+        "Width": 54,
+        "Height": 58
+      },
+      "Sha256": "EBF4903D89BDDC38F76EDBD72B69A8F211B36A7AC4B28463BE34C78F7CBB7DEF",
+      "Threshold": 0.81,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 1714,
+        "Y": 901,
+        "Width": 30,
+        "Height": 29
+      }
+    },
+    "buy": {
+      "File": "buy.png",
+      "Search": {
+        "X": 1573,
+        "Y": 981,
+        "Width": 240,
+        "Height": 51
+      },
+      "Sha256": "D3A271CEAAD17F13DD444F346E3B53FFC0AFF86661723B9972D0F08E512F74FD",
+      "Threshold": 0.87,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 1613,
+        "Y": 988,
+        "Width": 151,
+        "Height": 37
+      }
+    },
+    "reward-title": {
+      "File": "reward-title.png",
+      "Search": {
+        "X": 895,
+        "Y": 311,
+        "Width": 130,
+        "Height": 77
+      },
+      "Sha256": "5E0CE6FED23AB497104C808C9EAB7095B16E34B4634894C4B795FA643B8BCA48",
+      "Threshold": 0.9,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 924,
+        "Y": 331,
+        "Width": 69,
+        "Height": 34
+      }
+    },
+    "reward-dismiss": {
+      "File": "reward-dismiss.png",
+      "Search": {
+        "X": 845,
+        "Y": 780,
+        "Width": 230,
+        "Height": 65
+      },
+      "Sha256": "06392BB3788F2197F3047908DAC6AC3DBF1D5BFCB28FF17827B953DBDEEC2AA3",
+      "Threshold": 0.84,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 871,
+        "Y": 795,
+        "Width": 178,
+        "Height": 31
+      }
+    },
+    "home-hud": {
+      "File": "home-hud.png",
+      "Search": {
+        "X": 1718,
+        "Y": 774,
+        "Width": 145,
+        "Height": 62
+      },
+      "Sha256": "86FAE35A1FC4835F5F2CCBDAF0E2C2ED0BBE8E47619CEBEFF275E6F65C2EEA80",
+      "Threshold": 0.87,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 1748,
+        "Y": 790,
+        "Width": 83,
+        "Height": 25
+      }
+    },
+    "shop-prompt": {
+      "File": "shop-prompt.png",
+      "Search": {
+        "X": 1187,
+        "Y": 511,
+        "Width": 330,
+        "Height": 200
+      },
+      "Sha256": "3D819FFACD270779FB72D48056D6A8AB6E6188D1EB223755F8EF04592C657830",
+      "Threshold": 0.87,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 1206,
+        "Y": 557,
+        "Width": 85,
+        "Height": 24
+      }
+    },
+    "minimap-west": {
+      "File": "minimap-west.png",
+      "Search": {
+        "X": 62,
+        "Y": 43,
+        "Width": 82,
+        "Height": 76
+      },
+      "Sha256": "D641F93FF3871F635FAE5EF91B070418C7A2E0C11E34B491A18649BF15D4D541",
+      "Threshold": 0.78,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 81,
+        "Y": 65,
+        "Width": 34,
+        "Height": 33
+      }
+    },
+    "minimap-east": {
+      "File": "minimap-east.png",
+      "Search": {
+        "X": 133,
+        "Y": 58,
+        "Width": 82,
+        "Height": 86
+      },
+      "Sha256": "01F4E06CE37ED30D894E7418302C9BD90DD3F1E739DA4C5DB966397CBA860F52",
+      "Threshold": 0.78,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 162,
+        "Y": 80,
+        "Width": 31,
+        "Height": 30
+      }
+    },
+    "daily-limit": {
+      "File": "daily-limit.png",
+      "Search": {
+        "X": 104,
+        "Y": 338,
+        "Width": 690,
+        "Height": 600
+      },
+      "Sha256": "E6027DF75FCDEC2A3B5D863F1458AF671329B6B624C9F1CD53EFC70EBCF54FCC",
+      "Threshold": 0.81,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 306,
+        "Y": 399,
+        "Width": 84,
+        "Height": 19
+      }
+    },
+    "gold-wheat": {
+      "File": "gold-wheat.png",
+      "Search": {
+        "X": 99,
+        "Y": 253,
+        "Width": 699,
+        "Height": 716
+      },
+      "Sha256": "55344FB59075050457688C820E8F5C08DC4AB96CBB4343440ED2F761C02F5A7D",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 304,
+        "Y": 269,
+        "Width": 71,
+        "Height": 24
+      }
+    },
+    "crescent-potato": {
+      "File": "crescent-potato.png",
+      "Search": {
+        "X": 99,
+        "Y": 253,
+        "Width": 699,
+        "Height": 716
+      },
+      "Sha256": "9464BA5D723CC7D1D0AEBD8AA35B08DD9B6A54B82194F82485029C5C0D71E20B",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 478,
+        "Y": 269,
+        "Width": 87,
+        "Height": 24
+      }
+    },
+    "corn": {
+      "File": "corn.png",
+      "Search": {
+        "X": 99,
+        "Y": 253,
+        "Width": 699,
+        "Height": 716
+      },
+      "Sha256": "68484FC61821324E282105D7807441C8D5E5179E5C1D8594734F17D9A64AD4E7",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 654,
+        "Y": 269,
+        "Width": 101,
+        "Height": 24
+      }
+    },
+    "red-carrot": {
+      "File": "red-carrot.png",
+      "Search": {
+        "X": 99,
+        "Y": 253,
+        "Width": 699,
+        "Height": 716
+      },
+      "Sha256": "838D0162EF72E25DA0B6A79F6F18953EB8B4FA203FC82A4787E9F5F68D636936",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 111,
+        "Y": 503,
+        "Width": 103,
+        "Height": 25
+      }
+    },
+    "tomato": {
+      "File": "tomato.png",
+      "Search": {
+        "X": 99,
+        "Y": 253,
+        "Width": 699,
+        "Height": 716
+      },
+      "Sha256": "8169F6F2800AA5981C09596458B608DA970F84205705A0DDE05D120E90369B46",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 302,
+        "Y": 503,
+        "Width": 72,
+        "Height": 25
+      }
+    },
+    "cabbage": {
+      "File": "cabbage.png",
+      "Search": {
+        "X": 99,
+        "Y": 253,
+        "Width": 699,
+        "Height": 716
+      },
+      "Sha256": "33B641D71EFA511E972C43D5BA716F30964C8CA9F19936508E6F52DEF5CC2EF2",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 467,
+        "Y": 503,
+        "Width": 109,
+        "Height": 25
+      }
+    },
+    "wolf-pepper": {
+      "File": "wolf-pepper.png",
+      "Search": {
+        "X": 99,
+        "Y": 253,
+        "Width": 699,
+        "Height": 716
+      },
+      "Sha256": "B8A607F1480720B4CC64E6A6ECA0428DC860D75C2444B56F9DC0E17FB3B047EA",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 666,
+        "Y": 503,
+        "Width": 71,
+        "Height": 25
+      }
+    },
+    "melon": {
+      "File": "melon.png",
+      "Search": {
+        "X": 99,
+        "Y": 253,
+        "Width": 699,
+        "Height": 716
+      },
+      "Sha256": "67B5B6B040C1470DDCF8A7C074BAB028462AE4162924F996F051D1D0D7240906",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 121,
+        "Y": 738,
+        "Width": 89,
+        "Height": 24
+      }
+    },
+    "pumpkin": {
+      "File": "pumpkin.png",
+      "Search": {
+        "X": 99,
+        "Y": 253,
+        "Width": 699,
+        "Height": 716
+      },
+      "Sha256": "29CE992077E5C2B787A5D85C703998635BB03077414DD399AB524E9D34EF5E05",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 289,
+        "Y": 738,
+        "Width": 113,
+        "Height": 24
+      }
+    },
+    "paipai": {
+      "File": "paipai.png",
+      "Search": {
+        "X": 99,
+        "Y": 253,
+        "Width": 699,
+        "Height": 716
+      },
+      "Sha256": "09FC3261767999B616C2E4D1D7785D965B53D2EABDADBC3BE33665973854F1FB",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 482,
+        "Y": 738,
+        "Width": 71,
+        "Height": 24
+      }
+    },
+    "moon-flax": {
+      "File": "moon-flax.png",
+      "Search": {
+        "X": 99,
+        "Y": 253,
+        "Width": 699,
+        "Height": 716
+      },
+      "Sha256": "0FE7EDF95668BD4FEAF3BF0DE87D55494ADE2E889EE7E8BBD84074065FED5059",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 665,
+        "Y": 738,
+        "Width": 71,
+        "Height": 24
+      }
+    },
+    "cloud-cotton": {
+      "File": "cloud-cotton.png",
+      "Search": {
+        "X": 99,
+        "Y": 253,
+        "Width": 699,
+        "Height": 716
+      },
+      "Sha256": "DBA1E238D07FCF7EEF888889BE0ED704C056BE6E19308E9128B603812837F8B5",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 125,
+        "Y": 540,
+        "Width": 70,
+        "Height": 23
+      }
+    },
+    "shop-close-hover": {
+      "File": "shop-close-hover.png",
+      "Search": {
+        "Width": 71,
+        "Height": 65,
+        "Y": 18,
+        "X": 1835
+      },
+      "Sha256": "851734A55BF1FBFAE3FEDE662B58AE493144847577F5F6A43A091B756F754D9D",
+      "Threshold": 0.83,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.0.0",
+      "SourceCrop": {
+        "X": 1839,
+        "Y": 21,
+        "Width": 53,
+        "Height": 48
+      }
+    }
+  }
+}
