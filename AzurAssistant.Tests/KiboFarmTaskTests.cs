@@ -1,0 +1,184 @@
+using AzurAssistant.Contracts;
+using AzurAssistant.Features.KiboFarm;
+
+namespace AzurAssistant.Tests;
+
+/// <summary>
+/// <see cref="KiboFarmTask"/> 的状态机校验：用 <see cref="FakeKiboDriver"/> 记录调用，
+/// 检查页面顺序、替换顺序、局内循环次数、空格子顺延、跨面翻页与失败提示。
+/// </summary>
+public sealed class KiboFarmTaskTests
+{
+    private static readonly Func<int, CancellationToken, Task> NoDelay = static (_, _) => Task.CompletedTask;
+
+    // 状态机不使用 Frames/Input，只通过 driver 出画面与输入。
+    private static readonly TaskContext Context = new(null!, null!, static _ => { });
+
+    private static KiboFarmTask NewTask(
+        FakeKiboDriver driver, (int Page, int Slot) from, (int Page, int Slot) to, int rounds,
+        Action<int, int>? onBatchDone = null) =>
+        new(driver, from.Page, from.Slot, to.Page, to.Slot, rounds, onBatchDone, NoDelay);
+
+    [Fact]
+    public async Task 正常一组应成功()
+    {
+        var driver = new FakeKiboDriver();
+
+        var result = await NewTask(driver, (1, 1), (1, 3), rounds: 3).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+    }
+
+    [Fact]
+    public async Task 进入关卡应依次经过四个页面()
+    {
+        var driver = new FakeKiboDriver();
+
+        await NewTask(driver, (1, 1), (1, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.Equal(1, driver.Count("commission"));
+        Assert.Equal(1, driver.Count("wait:" + KiboFarmPage.Commission));
+        Assert.Equal(1, driver.Count("wait:" + KiboFarmPage.StarMeeting));
+        Assert.Equal(1, driver.Count("wait:" + KiboFarmPage.DuskShadow));
+        Assert.Equal(1, driver.Count("wait:" + KiboFarmPage.LevelList));
+        // 进入前确认一次小屋页，从关卡退回后再确认一次。
+        Assert.Equal(2, driver.Count("wait:" + KiboFarmPage.KiboHouse));
+    }
+
+    [Fact]
+    public async Task 三个栏位应按123依次替换()
+    {
+        var driver = new FakeKiboDriver();
+
+        await NewTask(driver, (1, 1), (1, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+
+        foreach (var slot in new[] { 1, 2, 3 })
+        {
+            Assert.Equal(1, driver.Count("select:" + slot));
+            Assert.Equal(1, driver.Count("cell:" + slot));
+        }
+    }
+
+    [Fact]
+    public async Task 开始挑战与退回关卡各一次()
+    {
+        var driver = new FakeKiboDriver();
+
+        await NewTask(driver, (1, 1), (1, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+
+        // 一组只进出关卡一次，轮次在关卡内循环。
+        Assert.Equal(1, driver.Count("start"));
+        Assert.Equal(1, driver.Count("return"));
+    }
+
+    [Fact]
+    public async Task 三轮应放九次奇波技()
+    {
+        var driver = new FakeKiboDriver();
+
+        await NewTask(driver, (1, 1), (1, 3), rounds: 3).ExecuteAsync(Context, CancellationToken.None);
+
+        // 每个号位每轮一次，3 个号位 × 3 轮。
+        Assert.Equal(9, driver.Count("skill"));
+    }
+
+    [Fact]
+    public async Task 每轮应换2号位与3号位各一次()
+    {
+        var driver = new FakeKiboDriver();
+
+        await NewTask(driver, (1, 1), (1, 3), rounds: 3).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.Equal(3, driver.Count("team:2"));
+        Assert.Equal(3, driver.Count("team:3"));
+    }
+
+    [Fact]
+    public async Task 每轮应ESC并重开各一次()
+    {
+        var driver = new FakeKiboDriver();
+
+        await NewTask(driver, (1, 1), (1, 3), rounds: 3).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.Equal(3, driver.Count("esc"));
+        Assert.Equal(3, driver.Count("restart"));
+    }
+
+    [Fact]
+    public async Task 每轮前进时长应固定()
+    {
+        var driver = new FakeKiboDriver();
+
+        await NewTask(driver, (1, 1), (1, 3), rounds: 3).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.Equal(3, driver.CountPrefix("forward:"));
+        Assert.Equal(3, driver.Count("forward:" + KiboFarmSteps.ForwardHoldMilliseconds));
+    }
+
+    [Fact]
+    public async Task 空格子应顺延到下一个栏位()
+    {
+        var driver = new FakeKiboDriver();
+        driver.EmptyCells.Add(2);
+
+        var result = await NewTask(driver, (1, 1), (1, 3), rounds: 2).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        // 2 号格空了，多试一个栏位才凑齐一组，但只需进一次关卡。
+        Assert.Equal(1, driver.Count("start"));
+        Assert.True(driver.CountPrefix("cell:") >= 3);
+    }
+
+    [Fact]
+    public async Task 栏位全空应直接结束()
+    {
+        var driver = new FakeKiboDriver();
+        for (var slot = 1; slot <= KiboFarmPlan.SlotsPerPage; slot++) driver.EmptyCells.Add(slot);
+
+        var result = await NewTask(driver, (1, 1), (1, 30), rounds: 3).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(0, driver.Count("start"));
+        Assert.Contains("0 组", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task 跨面应自动翻页()
+    {
+        var driver = new FakeKiboDriver();
+
+        var result = await NewTask(driver, (1, 30), (2, 2), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        Assert.True(driver.Count("turn:+") >= 1, "应向后翻页");
+        Assert.Equal(1, driver.Count("cell:30"));
+        Assert.Equal(1, driver.Count("cell:1"));
+        Assert.Equal(1, driver.Count("cell:2"));
+    }
+
+    [Fact]
+    public async Task 读不到面号应失败()
+    {
+        var driver = new FakeKiboDriver { PageNumberReadable = false };
+
+        var result = await NewTask(driver, (1, 1), (1, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Contains("读不到奇波小屋面号", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task 进度回调应报告下一组起点()
+    {
+        var driver = new FakeKiboDriver();
+        var progress = new List<(int Page, int Slot)>();
+
+        await NewTask(driver, (1, 1), (1, 4), rounds: 1, onBatchDone: (page, slot) => progress.Add((page, slot)))
+            .ExecuteAsync(Context, CancellationToken.None);
+
+        // 1-4 只有一组（1,2,3），下一组起点是 4。
+        var next = Assert.Single(progress);
+        Assert.Equal(1, next.Page);
+        Assert.Equal(4, next.Slot);
+    }
+}
