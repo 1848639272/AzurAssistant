@@ -11,7 +11,7 @@
   "StartChallenge": { "X": 1490, "Y": 909 },
   "Restart": { "X": 999, "Y": 734 },
   "ReturnFromLevel": { "X": 720, "Y": 734 },
-  "ReturnConfirm": { "X": 938, "Y": 501 },
+  "ReturnConfirm": { "X": 1238, "Y": 658 },
   "SwipeFrom": { "X": 500, "Y": 550 },
   "SwipeTo": { "X": 1100, "Y": 550 },
   "CommissionEntry": { "X": 1686, "Y": 862 },
