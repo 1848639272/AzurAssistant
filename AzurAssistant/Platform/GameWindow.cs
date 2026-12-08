@@ -3,10 +3,11 @@ using AzurAssistant.Contracts;
 
 namespace AzurAssistant.Platform;
 
-public sealed class GameWindow(nint handle, int processId)
+public sealed class GameWindow(nint handle, int processId, bool isJapaneseClient = false)
 {
     public nint Handle { get; } = handle;
     public int ProcessId { get; } = processId;
+    internal bool IsJapaneseClient { get; } = isJapaneseClient;
 
     internal static bool Exists(nint handle, int processId)
     {
@@ -27,18 +28,20 @@ public sealed class GameWindow(nint handle, int processId)
 
     private static GameWindow? FindIfPresent(string[] processNames)
     {
-        var ids = new HashSet<int>();
-        foreach (var process in processNames.SelectMany(Process.GetProcessesByName))
+        var ids = new Dictionary<int, bool>();
+        foreach (var name in processNames)
+        foreach (var process in Process.GetProcessesByName(name))
         {
-            using (process) ids.Add(process.Id);
+            using (process)
+                ids[process.Id] = string.Equals(name, "AzurPromiliaJP", StringComparison.OrdinalIgnoreCase);
         }
         var candidates = new List<GameWindow>();
         NativeMethods.EnumWindows((hwnd, _) =>
         {
             NativeMethods.GetWindowThreadProcessId(hwnd, out var pid);
-            if (ids.Contains((int)pid) && NativeMethods.IsWindowVisible(hwnd)
+            if (ids.TryGetValue((int)pid, out var japanese) && NativeMethods.IsWindowVisible(hwnd)
                 && NativeMethods.GetClientRect(hwnd, out var rect) && rect.Right > 0 && rect.Bottom > 0)
-                candidates.Add(new GameWindow(hwnd, (int)pid));
+                candidates.Add(new GameWindow(hwnd, (int)pid, japanese));
             return true;
         }, 0);
         if (candidates.Count > 1) throw new InvalidOperationException("检测到多个游戏窗口，请保留一个游戏窗口后重新连接。");

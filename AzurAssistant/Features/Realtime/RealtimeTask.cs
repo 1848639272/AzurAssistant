@@ -22,7 +22,8 @@ public sealed record RealtimeTiming(TimeSpan PollInterval, TimeSpan DialogueCool
 }
 
 public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialogue, bool autoPickup,
-    RealtimeTiming? timing = null, bool autoMining = false, bool autoLogging = false, bool autoTeleport = false, CombatTemplate? combatTemplate = null) : IGameTask
+    RealtimeTiming? timing = null, bool autoMining = false, bool autoLogging = false, bool autoTeleport = false,
+    CombatTemplate? combatTemplate = null, IReadOnlyList<IRealtimeMiniGame>? miniGames = null) : IGameTask
 {
     public string Id => "realtime-assist";
     public string Name => "实时辅助";
@@ -30,7 +31,9 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
         var combat = combatTemplate is null ? null : new FieldCombat(combatTemplate);
-        if (!skipDialogue && !autoPickup && !autoMining && !autoLogging && !autoTeleport && combat is null) return new(false, "请至少选择一项实时辅助功能");
+        using var miniGameHub = new RealtimeMiniGameHub(miniGames ?? []);
+        if (!skipDialogue && !autoPickup && !autoMining && !autoLogging && !autoTeleport && combat is null && !miniGameHub.HasGames)
+            return new(false, "请至少选择一项实时辅助功能");
         var delays = timing ?? RealtimeTiming.Default;
         if (delays.PollInterval <= TimeSpan.Zero || delays.DialogueCooldown <= TimeSpan.Zero
             || delays.PickupCooldown <= TimeSpan.Zero || delays.ResultTimeout <= TimeSpan.Zero
@@ -62,13 +65,13 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            var wantsRetry = pending is "teleport" || pending?.StartsWith("dialogue:", StringComparison.Ordinal) == true;
+            var wantsRetry = miniGameHub.WantsExpeditedFrames || pending is "teleport" || pending?.StartsWith("dialogue:", StringComparison.Ordinal) == true;
             var frame = wantsRetry ? await context.Frames.ReadForInputCheckAsync(after, token)
                 : await context.Frames.ReadAfterAsync(after, token);
             if (frame is null) { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
             await context.Execution.WaitAsync(token);
             if (generation != context.Execution.Generation)
-            { generation = context.Execution.Generation; trackedConfirmUntil = TimeSpan.MinValue; ResetObservation(); }
+            { generation = context.Execution.Generation; trackedConfirmUntil = TimeSpan.MinValue; ResetObservation(); miniGameHub.Invalidate(); }
             if (frame.SystemTimestamp <= after || (previousFrame is not null && frame.Id <= previousFrame.Id) || !Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
             { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
             after = frame.SystemTimestamp;
@@ -80,6 +83,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                     || previousFrame.ClientTop != frame.ClientTop || previousFrame.Width != frame.Width || previousFrame.Height != frame.Height)
                 {
                     ResetObservation();
+                    miniGameHub.Invalidate();
                     trackedConfirmUntil = TimeSpan.MinValue;
                     if (!viewportNotice) context.Log("游戏窗口位置或尺寸变化，等待新画面稳定后继续");
                     viewportNotice = true;
@@ -89,6 +93,12 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 }
             }
             previousFrame = frame;
+            if (await miniGameHub.HandlePriorityAsync(frame, context, token))
+            {
+                ResetObservation();
+                if (!miniGameHub.WantsExpeditedFrames) await context.Execution.DelayAsync(delays.PollInterval, token);
+                continue;
+            }
             var confirmation = autoTeleport && context.Execution.Elapsed < trackedConfirmUntil ? recognizer.TrackedTeleportConfirmation(frame) : null;
             var observation = confirmation ?? await recognizer.ObserveAsync(frame, token, autoTeleport,
                 readDialogueText: skipDialogue && delays.RequiredObservations > 1, readPickup: autoPickup || autoMining || autoLogging);
@@ -105,6 +115,15 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             }
             if (!Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
             { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
+
+            if (observation.Page is RealtimePage.World or RealtimePage.Dialogue or RealtimePage.Map)
+                miniGameHub.NotifyExternalPage();
+            else if (observation.Page == RealtimePage.Unknown && await miniGameHub.HandleIdleLowPriorityAsync(frame, context, token))
+            {
+                ResetObservation();
+                if (!miniGameHub.WantsExpeditedFrames) await context.Execution.DelayAsync(delays.PollInterval, token);
+                continue;
+            }
 
             // A fading top-right control can overlap the world HUD. It cannot count as a stable skip frame.
             if (observation is { Page: RealtimePage.Dialogue, Action: DialogueAction.SkipArrow }

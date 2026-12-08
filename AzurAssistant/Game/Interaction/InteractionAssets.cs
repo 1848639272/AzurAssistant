@@ -50,7 +50,8 @@ internal sealed class InteractionAssets
         var templateCount = assets.Version switch { "1.1" => 11, "1.2" => 14, "1.3" => 18, "1.4" => 19,
             "1.5" or "1.6" or "1.7" => 26, "1.8" => 31, "1.9" => 36, _ => -1 };
         if (assets.SchemaVersion != 2 || assets.Width != 1920 || assets.Height != 1080
-            || assets.Templates.Length != templateCount || assets.RowHeight < 32 || assets.RowHeight > 50
+            || assets.Templates.Count(template => !IsJapaneseDialogueVariant(template.Id)) != templateCount
+            || assets.RowHeight < 32 || assets.RowHeight > 50
             || assets.MaxRowDistance is < 1 or > 10 || assets.MaxVisibleRows is < 1 or > 6
             || assets.RowSpacing < assets.RowHeight || assets.NameOffsetX < 20 || assets.NameWidth < 20)
             throw new InvalidOperationException("实时辅助素材清单版本或参数无效。");
@@ -157,6 +158,13 @@ internal sealed class InteractionAssets
     public bool HasTeleportHeader(FrameSnapshot frame) => HasAdditionalHud &&
         (Find(frame, "teleport-star-header") is not null || Find(frame, "teleport-basic-header") is not null
             || Find(frame, "teleport-ruin-header") is not null);
+
+    private static bool IsJapaneseDialogueVariant(string id) => id is
+        "dialogue-jp-auto-label" or "dialogue-jp-skip-label" or "dialogue-jp-summary-title"
+        or "dialogue-jp-summary-confirm" or "dialogue-jp-summary-continue";
+
+    public TemplateMatch? FindOptional(FrameSnapshot frame, string id) =>
+        _templates.ContainsKey(id) ? Find(frame, id) : null;
 
     public TemplateMatch? Find(FrameSnapshot frame, string id, PixelRegion? region = null, bool allowInvertedContrast = false)
     {

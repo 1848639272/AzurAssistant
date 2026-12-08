@@ -124,7 +124,8 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
                 if (SystemNow - timestamp > TimeSpan.FromSeconds(1)) { stale++; continue; }
                 if (_geometry != before) { _viewportVersion++; _geometry = before; }
                 return new FrameSnapshot(++_sequence, timestamp, DateTimeOffset.Now - (SystemNow - timestamp), before.Width, before.Height,
-                    _viewportVersion, _window.Handle, pixels, before.X, before.Y, _window.ProcessId);
+                    _viewportVersion, _window.Handle, pixels, before.X, before.Y, _window.ProcessId)
+                    { IsJapaneseClient = _window.IsJapaneseClient };
             }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

@@ -10,6 +10,8 @@ public sealed record FrameSnapshot(long Id, TimeSpan SystemTimestamp, DateTimeOf
     int Width, int Height, long ViewportVersion, nint WindowHandle, ReadOnlyMemory<byte> Pixels,
     int ClientLeft = 0, int ClientTop = 0, int ProcessId = 0, int NativeWidth = 0, int NativeHeight = 0)
 {
+    internal bool IsJapaneseClient { get; init; }
+
     internal static readonly TimeSpan NavigationInputMaxAge = TimeSpan.FromMilliseconds(600);
     internal bool IsFreshForNavigation(TimeSpan now)
     {

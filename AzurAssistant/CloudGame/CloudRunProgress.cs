@@ -87,7 +87,7 @@ internal sealed class CloudRunProgress
                 if (kind == CommissionKind.Crisis && CrisisClaims.Match(text) is { Success: true } c)
                     _claims[(kind, c.Groups["type"].Value)] = int.Parse(c.Groups["n"].Value);
                 else if (kind != CommissionKind.Crisis && SoloClaims.Match(text) is { Success: true } s)
-                    _claims[(kind, null)] = int.Parse(s.Groups["n"].Value);
+                    _claims[(kind, kind == CommissionKind.Daily && task != "日常委托" ? task : null)] = int.Parse(s.Groups["n"].Value);
             }
         }
     }
@@ -128,6 +128,7 @@ internal sealed class CloudRunProgress
     public static CommissionKind? CommissionKindOf(string taskName) => taskName switch
     {
         "日常委托" => CommissionKind.Daily, "往厄残影" => CommissionKind.Weekly, "主线委托" => CommissionKind.Story, "危机讨伐" => CommissionKind.Crisis,
+        _ when taskName.StartsWith("日常委托 ", StringComparison.Ordinal) => CommissionKind.Daily,
         _ => null
     };
 

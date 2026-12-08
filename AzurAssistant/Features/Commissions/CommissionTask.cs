@@ -9,27 +9,30 @@ internal sealed record CommissionPreparation(CommissionFrame? Ready, int UnitCos
 public sealed class CommissionTask(CommissionKind kind, CommissionOptions options, ICommissionRecognizer recognizer,
     CommissionLayout layout, WeeklyProgressStore weekly, DailyUiTiming? timing = null, TimeSpan? battleTimeout = null,
     TimeSpan? loadingTimeout = null, CommissionActionTiming? actionTiming = null, bool keepMenuOpen = false,
-    CombatMenuRecovery? combat = null, CloudGame.CloudTolerances? cloud = null) : IGameTask
+    CombatMenuRecovery? combat = null, CloudGame.CloudTolerances? cloud = null,
+    DailyCommissionEntry? dailyEntry = null, int dailyIndex = 0) : IGameTask
 {
-    public string Id => kind switch { CommissionKind.Daily => "daily-commissions", CommissionKind.Weekly => "weekly-echoes",
+    public string Id => kind switch { CommissionKind.Daily => dailyEntry is null ? "daily-commissions" : $"daily-commissions/{dailyEntry.Id}", CommissionKind.Weekly => "weekly-echoes",
         CommissionKind.Story => "story-commissions", _ => "crisis-raids" };
-    public string Name => kind switch { CommissionKind.Daily => "日常委托", CommissionKind.Weekly => "往厄残影",
+    public string Name => kind switch { CommissionKind.Daily => dailyEntry?.TaskName(dailyIndex) ?? "日常委托", CommissionKind.Weekly => "往厄残影",
         CommissionKind.Story => "主线委托", _ => "危机讨伐" };
     private CommissionActionTiming ActionTiming => actionTiming ?? CommissionActionTiming.Default;
     /// <summary>Claims confirmed before a cloud disconnect interrupted this commission.</summary>
     private int PriorClaims(string? type, TaskContext context)
     {
-        var prior = cloud?.PriorCommissionClaims?.Invoke(kind, type) ?? 0;
+        var prior = cloud?.PriorCommissionClaims?.Invoke(kind, kind == CommissionKind.Daily && dailyEntry is not null ? Name : type) ?? 0;
         if (prior > 0) context.Log($"[云模式] 断开前已确认领取 {prior} 份{(type is null ? "" : "（" + type + "）")}，继续计入领取上限");
         return prior;
     }
-    private string TeamName => kind == CommissionKind.Story ? options.StoryTeamName : options.TeamName;
+    private string TeamName => kind == CommissionKind.Story ? options.StoryTeamName : dailyEntry?.TeamName ?? options.TeamName;
     private string SoloName => kind switch { CommissionKind.Weekly => options.WeeklyDungeon,
-        CommissionKind.Story => options.StoryDungeon, _ => options.DailyDungeon };
+        CommissionKind.Story => options.StoryDungeon, _ => dailyEntry?.Dungeon ?? options.DailyDungeon };
+    private int SoloDifficulty => kind == CommissionKind.Weekly ? options.WeeklyDifficulty : dailyEntry?.Difficulty ?? options.DailyDifficulty;
     private int? SoloClaimLimit => kind switch
     {
         CommissionKind.Story when options.StoryClaimLimitEnabled => options.StoryClaimLimit,
-        CommissionKind.Daily when options.DailyClaimLimitEnabled => options.DailyClaimLimit,
+        CommissionKind.Daily when dailyEntry is { ClaimLimitEnabled: true } => dailyEntry.ClaimLimit,
+        CommissionKind.Daily when dailyEntry is null && options.DailyClaimLimitEnabled => options.DailyClaimLimit,
         CommissionKind.Weekly when options.WeeklyClaimLimitEnabled => options.WeeklyClaimLimit,
         _ => null
     };
@@ -139,8 +142,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
     {
         var isWeekly = kind == CommissionKind.Weekly;
         var page = isWeekly ? CommissionPage.Weekly : CommissionPage.Daily;
-        var name = isWeekly ? options.WeeklyDungeon : options.DailyDungeon;
-        var tier = isWeekly ? options.WeeklyDifficulty : options.DailyDifficulty;
+        var name = SoloName;
+        var tier = SoloDifficulty;
         await OpenCatalogAsync(s, page, token);
         if (!isWeekly)
         {
@@ -636,10 +639,11 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         bool CanFinish(CommissionObservation ui) => ui.Page switch
         {
             CommissionPage.World or CommissionPage.Menu => true,
-            CommissionPage.Weekly or CommissionPage.Hub => ui.Has("back"),
-            CommissionPage.Crisis or CommissionPage.Daily or CommissionPage.Story => !afterWeeklyResult && ui.Has("back"),
+            CommissionPage.Weekly or CommissionPage.Hub => kind == CommissionKind.Daily || ui.Has("back"),
+            CommissionPage.Crisis or CommissionPage.Daily or CommissionPage.Story => !afterWeeklyResult && (kind == CommissionKind.Daily || ui.Has("back")),
             _ => false
         };
+        var escaped = new HashSet<CommissionPage>();
         for (var step = 0; step < 5; step++)
         {
             var current = await s.WaitAsync("确认收尾页面及返回按钮", CanFinish, token,
@@ -649,7 +653,9 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             if (current.Ui.Page == CommissionPage.World) return "已返回大世界";
             if (current.Ui.Page == CommissionPage.Menu && keepMenuOpen) return "已保留主菜单";
             if (current.Ui.Page == CommissionPage.Menu) await s.KeyAsync(current, GameKey.Escape, "关闭主菜单", token);
-            else await s.ClickAsync(current, "back", "返回上一页", token);
+            else if (current.Ui.Has("back")) await s.ClickAsync(current, "back", "返回上一页", token);
+            else if (kind == CommissionKind.Daily && escaped.Add(current.Ui.Page)) await s.KeyAsync(current, GameKey.Escape, "尝试返回上一页", token);
+            else throw new CommissionStepException("收尾页面仍未变化，未确认返回");
         }
         throw new CommissionStepException("未能在已知路径中确认任务收尾页面");
     }

@@ -42,6 +42,20 @@ public static class Bootstrapper
             : settings.Error + "；" + HomeSettingsLog.Describe(settings.Current));
         var dataDirectory = Path.GetDirectoryName(settingsPath ?? Path.Combine(DataRoot(), "settings.json"))!;
         var commissionSettings = new CommissionSettingsStore(Path.Combine(dataDirectory, "commissions.json"));
+        if (settings.Error is null && commissionSettings.Error is null)
+        {
+            try
+            {
+                var current = settings.Current;
+                var migrated = CommissionOptions.MigrateDailyTaskGroups(current, commissionSettings.Current);
+                if (!ReferenceEquals(current, migrated) && !settings.Save(migrated))
+                    log.Write(settings.Error ?? "多日常委托配置未能保存", LogLevel.Warning);
+            }
+            catch (Exception error) when (error is JsonException or InvalidDataException)
+            {
+                log.Write("日常委托配置未能迁移：" + error.Message, LogLevel.Warning);
+            }
+        }
         var weekly = new WeeklyProgressStore(Path.Combine(dataDirectory, "weekly-progress.json"));
         var routesDirectory = Path.Combine(AppContext.BaseDirectory, "routes");
         try { Features.Routes.BuiltInRoutes.Install(Path.Combine(AppContext.BaseDirectory, "assets", "routes"), routesDirectory); }
@@ -85,7 +99,11 @@ public static class Bootstrapper
         };
         var automation = new AutomationController(preview, runner, settings, log,
             // Cloud mode wraps runs in a supervisor that pauses on network trouble and re-enters after a disconnect.
-            cloudDaily is null ? createDaily : snapshot => cloudDaily.SuperviseDaily(snapshot, createDaily,
+            cloudDaily is null ? createDaily : snapshot => cloudDaily.SuperviseDaily(
+                snapshot.DailyCommissions && commissionSettings.Error is null
+                    ? snapshot with { GroupCommission = JsonSerializer.SerializeToElement(
+                        CommissionOptions.ForGroup(snapshot.GroupCommission, commissionSettings.Current, snapshot.DailyCommissions)) }
+                    : snapshot, createDaily,
                 route => features.WithExtraRewards(features.CreateRoute(route, _ => { }, () => snapshot.PickupAllowlist, snapshot.CombatTemplateName), snapshot, daily: true)),
             snapshot =>
             {

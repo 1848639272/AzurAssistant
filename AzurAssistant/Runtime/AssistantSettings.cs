@@ -141,6 +141,11 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool AutoSkipDialogue { get; init; }
     public bool AutoPickup { get; init; }
     public PickupPreferences PickupAllowlist { get; init; } = PickupPreferences.AllEnabled;
+    public bool MinigamesEnabled { get; init; } = true;
+    public bool AutoLadder { get; init; }
+    public bool AutoLinkGame { get; init; }
+    public bool AutoLockpick { get; init; }
+    public bool AutoRhythm { get; init; }
     public bool AutoCombat { get; init; }
     public string CombatTemplateName { get; init; } = CombatTemplates.BuiltInName;
     public bool AutoMining { get; init; }
@@ -181,5 +186,6 @@ public sealed record AssistantSettings : DailyTaskSettings
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasRealtimeSelection => HasRealtimeActions || HideUid;
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool HasRealtimeActions => AutoCombat || AutoSkipDialogue || AutoPickup || AutoMining || AutoLogging || AutoTeleport;
+    public bool HasRealtimeActions => AutoCombat || (!IsCloudMode && MinigamesEnabled && (AutoRhythm || AutoLadder || AutoLinkGame || AutoLockpick))
+        || AutoSkipDialogue || AutoPickup || AutoMining || AutoLogging || AutoTeleport;
 }

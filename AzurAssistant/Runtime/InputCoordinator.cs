@@ -72,6 +72,18 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
                 : ClickWhenReadyAsync(frame, () => backend.ClickAsync(frame, point, token), token);
         public Task HoldCurrentMouseAsync(FrameSnapshot frame, TimeSpan duration, CancellationToken token)
             => ActAsync(frame, () => backend.HoldCurrentMouseAsync(frame, duration, token), token);
+        public bool TryReadPointerState(out DesktopPointerState state)
+        {
+            if (_disposed) { state = default; return false; }
+            return backend.TryReadPointerState(out state);
+        }
+        public async Task<DesktopPointerState?> HumanClickAsync(FrameSnapshot frame, ClientPoint point, HumanClickOptions? options, CancellationToken token)
+        {
+            if (frame.DeferIfObscured(point.X, point.Y, 1, 1)) throw new ObservationInvalidatedException();
+            DesktopPointerState? result = null;
+            await ActAsync(frame, async () => result = await backend.HumanClickAsync(frame, point, options, token), token);
+            return result;
+        }
         public Task ClickCurrentAsync(FrameSnapshot frame, CancellationToken token)
             => ClickWhenReadyAsync(frame, () => backend.ClickCurrentAsync(frame, token), token);
 
@@ -108,10 +120,10 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
                     if (!await _focus.ReobserveIfChangedAsync(frame, token, error.InnerException is ForegroundLostException)) throw;
                 }
             }, token);
-        public Task PressRhythmChordAsync(FrameSnapshot frame,CancellationToken token)
-            => ActAsync(frame,()=>backend.PressRhythmChordAsync(frame,token),token);
         public Task PressKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
             => ActAsync(frame, () => backend.PressKeyAsync(frame, key, token), token);
+        public Task PressKeysAsync(FrameSnapshot frame, IReadOnlyList<GameKey> keys, CancellationToken token)
+            => ActAsync(frame, () => backend.PressKeysAsync(frame, keys, token), token);
         public Task HoldKeyAsync(FrameSnapshot frame, GameKey key, TimeSpan duration, CancellationToken token)
             => ActAsync(frame, () => backend.HoldKeyAsync(frame, key, duration, token), token);
         public Task ScrollAsync(FrameSnapshot frame, int notches, CancellationToken token)
@@ -124,6 +136,37 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             IContinuousKeyHold? hold = null;
             await ActAsync(frame, async () => hold = await backend.BeginKeyHoldAsync(frame, key, token), token);
             return new ContinuousLease(this, hold!, generation);
+        }
+        public async Task<IRhythmHold> BeginRhythmHoldAsync(FrameSnapshot frame, IReadOnlyList<GameKey> keys, CancellationToken token)
+        {
+            var generation = _execution.Generation;
+            IRhythmHold? hold = null;
+            await ActAsync(frame, async () => hold = await backend.BeginRhythmHoldAsync(frame, keys, token), token);
+            return new RhythmLease(this, hold!, generation);
+        }
+        private sealed class RhythmLease(Lease owner, IRhythmHold backendHold, int generation) : IRhythmHold
+        {
+            private bool _disposed;
+            public Task RefreshAsync(FrameSnapshot frame, CancellationToken token)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                return owner.ActAsync(frame, () => backendHold.RefreshAsync(frame, token), token,
+                    newInteraction: false, holdGeneration: generation);
+            }
+            public async Task ReleaseAsync(FrameSnapshot frame, CancellationToken token)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                try
+                {
+                    await owner.ActAsync(frame, () => backendHold.ReleaseAsync(frame, token), token, holdGeneration: generation);
+                }
+                catch
+                {
+                    backendHold.Dispose();
+                    throw;
+                }
+            }
+            public void Dispose() { if (_disposed) return; _disposed = true; backendHold.Dispose(); }
         }
         private sealed class ContinuousLease(Lease owner, IContinuousKeyHold backendHold, int generation) : IContinuousKeyHold
         {
@@ -158,7 +201,7 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             if (_focus is not null && await _focus.ReobserveIfChangedAsync(frame, token)) throw new ObservationInvalidatedException();
             if (!_execution.IsObservationCurrent(frame)) throw new ObservationInvalidatedException();
             try { await action(); _focus?.InputCompleted(); }
-            catch (InputUnavailableException error) when (_focus is not null)
+            catch (InputUnavailableException error) when (_focus is not null && error is not UserContentionException)
             {
                 if (await _focus.ReobserveIfChangedAsync(frame, token, error is ForegroundLostException)) throw new ObservationInvalidatedException();
                 throw;

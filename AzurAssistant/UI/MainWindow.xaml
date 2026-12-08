@@ -135,22 +135,37 @@
 <StackPanel Margin="0,16,0,2">
               <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,14" />
           <TextBlock Text="日常委托" FontWeight="SemiBold" Margin="0,0,0,6" />
-          <TextBlock Text="委托类型" FontSize="11" Margin="0,0,0,5" />
-          <ComboBox x:Name="DailyCategoryBox" ItemsSource="{Binding DailyCategoryChoices}" SelectedItem="{Binding DailyCategory}" Padding="8,6" Margin="0,0,0,12" AutomationProperties.Name="日常委托类型" />
-          <Grid Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="120" /></Grid.ColumnDefinitions>
-           <StackPanel Margin="0,0,12,0"><TextBlock Text="副本" FontSize="11" Margin="0,0,0,5" />
-            <ComboBox x:Name="DailyDungeonBox" ItemsSource="{Binding DailyDungeonChoices}" SelectedItem="{Binding DailyDungeon}" Padding="8,6" AutomationProperties.Name="日常委托副本" />
-           </StackPanel>
-           <StackPanel Grid.Column="1"><TextBlock x:Name="DailyDifficultyLabel" Text="难度" FontSize="11" Margin="0,0,0,5" />
-            <ComboBox x:Name="DailyDifficultyBox" ItemsSource="{Binding DailyDifficulties}" SelectedItem="{Binding DailyDifficulty}" ItemTemplate="{StaticResource DifficultyTemplate}" Padding="8,6" AutomationProperties.Name="日常委托难度" />
-           </StackPanel>
-          </Grid>
-          <TextBlock Text="指定队伍名称（留空保持当前队伍）" Margin="0,12,0,6" FontSize="11" />
-          <TextBox x:Name="DailyCommissionTeamBox" Text="{Binding CommissionTeam, UpdateSourceTrigger=PropertyChanged}" MaxLength="80" Padding="8,6" AutomationProperties.Name="委托队伍名称" />
-          <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-           <CheckBox x:Name="DailyClaimLimitOption" Content="限制领取次数" Style="{StaticResource FeatureOption}" IsChecked="{Binding DailyClaimLimitEnabled}" VerticalAlignment="Center" Margin="0,0,12,0" />
-           <TextBox x:Name="DailyClaimLimitBox" Style="{StaticResource CompactTextBox}" Width="90" Text="{Binding DailyClaimLimitText, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding DailyClaimLimitEnabled}" MaxLength="3" AutomationProperties.Name="日常委托最多领取次数" />
-          </StackPanel>
+          <ItemsControl ItemsSource="{Binding DailyEntryRows}">
+           <ItemsControl.ItemTemplate>
+            <DataTemplate>
+             <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,8">
+              <StackPanel>
+               <DockPanel LastChildFill="False" Margin="0,0,0,10">
+                <CheckBox Content="启用" Style="{StaticResource FeatureOption}" IsChecked="{Binding Enabled}" VerticalAlignment="Center" />
+                <Button DockPanel.Dock="Right" Content="移除" Click="OnRemoveDailyCommission" Padding="9,4" />
+                <Button DockPanel.Dock="Right" Content="下移" Click="OnMoveDailyCommission" Tag="down" Padding="9,4" Margin="0,0,6,0" />
+                <Button DockPanel.Dock="Right" Content="上移" Click="OnMoveDailyCommission" Tag="up" Padding="9,4" Margin="0,0,6,0" />
+               </DockPanel>
+               <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="90" /></Grid.ColumnDefinitions>
+                <ComboBox ItemsSource="{Binding Categories}" SelectedItem="{Binding Category}" Margin="0,0,8,0" AutomationProperties.Name="委托类型" />
+                <ComboBox Grid.Column="1" ItemsSource="{Binding Dungeons}" SelectedItem="{Binding Dungeon}" Margin="0,0,8,0" AutomationProperties.Name="日常委托副本" />
+                <ComboBox Grid.Column="2" ItemsSource="{Binding Difficulties}" SelectedItem="{Binding Difficulty}"
+                          ItemTemplate="{StaticResource DifficultyTemplate}" AutomationProperties.Name="日常委托难度" />
+               </Grid>
+               <TextBlock Text="指定队伍名称（留空保持当前队伍）" Margin="0,10,0,5" FontSize="11" />
+               <TextBox Text="{Binding Team, UpdateSourceTrigger=PropertyChanged}" MaxLength="80" Padding="8,6" AutomationProperties.Name="委托队伍名称" />
+               <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <CheckBox Content="限制领取次数" IsChecked="{Binding LimitEnabled}" Style="{StaticResource FeatureOption}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                <TextBox Style="{StaticResource CompactTextBox}" Width="90" Text="{Binding LimitText, UpdateSourceTrigger=PropertyChanged}"
+                         IsEnabled="{Binding LimitEnabled}" MaxLength="3" AutomationProperties.Name="日常委托最多领取次数" />
+               </StackPanel>
+              </StackPanel>
+             </Border>
+            </DataTemplate>
+           </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Button Content="添加委托" Click="OnAddDailyCommission" HorizontalAlignment="Left" Padding="12,6" />
           <TextBlock Text="按领取份数计算，例如 5 次为 3 倍 + 2 倍；未勾选按剩余体力计算" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,5,0,0" />
           <TextBlock Text="{Binding CommissionNote}" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0" />
           <TextBlock Text="{Binding CommissionError}" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,5,0,0" />
@@ -451,6 +466,16 @@
          <Button HorizontalAlignment="Right" x:Name="RealtimePageStartButton" Content="运行实时辅助" Click="OnStartRealtime"
           IsEnabled="{Binding CanStartRealtime}" Style="{StaticResource PrimaryAction}" />
         </Grid>
+        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel><DockPanel><ToggleButton DockPanel.Dock="Right" x:Name="GamesToggle" Style="{StaticResource TaskSettingsToggleStyle}" ToolTip="展开或收起小游戏选项"/>
+          <CheckBox IsChecked="{Binding MinigamesEnabled}" IsEnabled="{Binding MinigamesAvailable}" Style="{StaticResource FeatureOption}"><StackPanel><TextBlock Text="小游戏" FontWeight="SemiBold"/><TextBlock Text="选择要辅助的小游戏，目前支持本地游戏" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0"/></StackPanel></CheckBox></DockPanel>
+          <WrapPanel Margin="32,10,0,0" IsEnabled="{Binding MinigamesAvailable}" Visibility="{Binding IsChecked, ElementName=GamesToggle, Converter={StaticResource BoolVisibility}}">
+           <CheckBox Content="祖赞卡之梯" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoLadder}" Margin="0,0,16,0"/>
+           <CheckBox Content="花灵演奏" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoRhythm}" Margin="0,0,16,0"/>
+           <CheckBox Content="连连看" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoLinkGame}" Margin="0,0,16,0"/>
+           <CheckBox Content="宝箱开锁" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoLockpick}"/>
+          </WrapPanel>
+         </StackPanel></Border>
         <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
          <StackPanel><DockPanel><ToggleButton DockPanel.Dock="Right" x:Name="CombatToggle" Style="{StaticResource TaskSettingsToggleStyle}" ToolTip="展开或收起自动战斗选项"/>
           <CheckBox IsChecked="{Binding AutoCombat}" Style="{StaticResource FeatureOption}"><StackPanel><TextBlock Text="自动战斗" FontWeight="SemiBold"/><TextBlock Text="选择与管理战斗方案" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0"/></StackPanel></CheckBox></DockPanel>

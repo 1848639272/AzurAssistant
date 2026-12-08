@@ -15,6 +15,10 @@ using AzurAssistant.Runtime;
 using AzurAssistant.Vision;
 using AzurAssistant.Game.Navigation;
 using AzurAssistant.Features.NavigationTest;
+using AzurAssistant.Features.Jenga;
+using AzurAssistant.Features.LinkGame;
+using AzurAssistant.Features.Lockpick;
+using AzurAssistant.Features.Rhythm;
 using AzurAssistant.Features.Routes;
 using AzurAssistant.Game.Interaction;
 using AzurAssistant.Platform;
@@ -42,6 +46,10 @@ public sealed class FeatureCatalog : IDisposable
     private readonly Lazy<BattlePassRecognizer> _battlePass;
     private readonly Lazy<CommissionRecognizer> _commissions;
     private readonly Lazy<NavigationRecognizer> _navigation;
+    private readonly Lazy<TemplateCatalog> _rhythmTemplates = new(() => new(Path.Combine(AppContext.BaseDirectory, "assets", "rhythm")));
+    private readonly Lazy<TemplateCatalog> _linkGameTemplates = new(() => new(Path.Combine(AppContext.BaseDirectory, "assets", "linkgame")));
+    private readonly Lazy<TemplateCatalog> _lockpickTemplates = new(() => new(Path.Combine(AppContext.BaseDirectory, "assets", "lockpick")));
+    private readonly Lazy<TemplateCatalog> _jengaTemplates = new(() => new(Path.Combine(AppContext.BaseDirectory, "assets", "jenga")));
     private readonly Lazy<CommissionLayout> _commissionLayout = new(() => CommissionLayout.Load());
     private readonly CommissionSettingsStore _commissionSettings;
     private readonly WeeklyProgressStore _weekly;
@@ -111,11 +119,15 @@ public sealed class FeatureCatalog : IDisposable
             new CombatRestrictionReader(_ocr), _daily.Value, timing, () => Navigation));
         if ((settings.DailyCommissions || settings.WeeklyEchoes || settings.CrisisRaids || settings.StoryCommissions) && settings.GroupCommission is null && _commissionSettings.Error is { } error)
             throw new InvalidOperationException(error);
-        var commissionOptions = CommissionOptions.ForGroup(settings.GroupCommission, _commissionSettings.Current);
+        var commissionOptions = CommissionOptions.ForGroup(settings.GroupCommission, _commissionSettings.Current, settings.DailyCommissions);
         if (settings.EnterGame) tasks.Add(new StartJourneyTask(_journey.Value,
             recognitionTimeout: response.Scale(StartJourneyTask.InitialPageTimeout), entryTimeout: response.Scale(_cloud?.EnterGameTimeout ?? TimeSpan.FromSeconds(60)),
             timing: timing, updateTimeout: StartJourneyTask.UpdateTimeout, reconnect: _reconnect?.Invoke(settings), windowClosed: WindowClosed));
-        var menuTasks = DailyFeatureOrder.Resolve(settings.DailyTaskOrder).Where(c => c.Selected(settings)).ToArray();
+        var menuTasks = DailyFeatureOrder.Resolve(settings.DailyTaskOrder).Where(c => c.Selected(settings))
+            .SelectMany(c => c.Id == "daily-commissions"
+                ? commissionOptions.DailyEntries.Select((entry, index) => (Id: c.Id, Entry: (DailyCommissionEntry?)entry, Index: index))
+                    .Where(slot => slot.Entry!.Enabled)
+                : [(Id: c.Id, Entry: (DailyCommissionEntry?)null, Index: 0)]).ToArray();
         var scheduled = new IGameTask[menuTasks.Length];
         var keepMenuOpen = false;
         // Plan backwards so a skipped commission does not request a menu handoff. Execute in the selected order.
@@ -128,7 +140,7 @@ public sealed class FeatureCatalog : IDisposable
                 "home-center" => CreateHomeCenter(settings, timing, keepMenuOpen, combat.Value),
                 "claim-activity" => new ActivityClaimsTask(_activity.Value, timing, keepMenuOpen, combat.Value),
                 "claim-battle-pass" => new BattlePassTask(_battlePass.Value, timing, keepMenuOpen, combat.Value),
-                "daily-commissions" => CreateCommission(CommissionKind.Daily, keepMenuOpen),
+                "daily-commissions" => CreateCommission(CommissionKind.Daily, keepMenuOpen, menuTasks[i].Entry, menuTasks[i].Index),
                 "weekly-echoes" => CreateCommission(CommissionKind.Weekly, keepMenuOpen),
                 "crisis-raids" => CreateCommission(CommissionKind.Crisis, keepMenuOpen),
                 "story-commissions" => CreateCommission(CommissionKind.Story, keepMenuOpen),
@@ -167,12 +179,14 @@ public sealed class FeatureCatalog : IDisposable
             exit is null ? null : exit.ExecuteAsync, afterTaskName: exit?.Name,
             requireInitialGameFrame: settings.LaunchGame && tasks.Count == 0);
 
-        CommissionTask CreateCommission(CommissionKind kind, bool keepMenuOpen) => new(kind, commissionOptions, _commissions.Value,
+        CommissionTask CreateCommission(CommissionKind kind, bool keepMenuOpen, DailyCommissionEntry? dailyEntry = null,
+            int dailyIndex = 0) => new(kind, commissionOptions, _commissions.Value,
             _commissionLayout.Value, _weekly, timing, battleTimeout: response.Scale(TimeSpan.FromMinutes(10)),
             loadingTimeout: response.Scale(TimeSpan.FromSeconds(90)),
             actionTiming: new(response.Scale(CommissionActionTiming.Default.AutoBattleDelay),
                 response.Scale(CommissionActionTiming.Default.ResultDelay), response.Scale(CommissionActionTiming.Default.MvpDelay))
-                { AutoBattlePollInterval = response.Scale(CommissionActionTiming.Default.AutoBattlePollInterval) }, keepMenuOpen: keepMenuOpen, combat: combat.Value, cloud: _cloud);
+                { AutoBattlePollInterval = response.Scale(CommissionActionTiming.Default.AutoBattlePollInterval) }, keepMenuOpen: keepMenuOpen,
+            combat: combat.Value, cloud: _cloud, dailyEntry: dailyEntry, dailyIndex: dailyIndex);
     }
 
     public IGameTask CreateRealtime(AssistantSettings settings)
@@ -189,9 +203,19 @@ public sealed class FeatureCatalog : IDisposable
         IRealtimeRecognizer recognizer = new RealtimeRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist));
         // The cloud recognition record observes results without changing them.
         if (_cloud?.WrapRealtimeRecognizer is { } wrap) recognizer = wrap(recognizer, _ocr, _realtimeAssets.Value);
+        var miniGames = new List<IRealtimeMiniGame>();
+        if (_cloud is null && !settings.IsCloudMode && settings.MinigamesEnabled)
+        {
+            if (settings.AutoRhythm) miniGames.Add(new RhythmCoordinator(new RhythmRecognizer(), new RhythmPageGate(_rhythmTemplates.Value),
+                new RhythmSession(RhythmTiming.Default)));
+            if (settings.AutoLinkGame) miniGames.Add(new LinkGameCoordinator(new LinkGamePageGate(_linkGameTemplates.Value), new LinkGameBoardRecognizer()));
+            if (settings.AutoLockpick) miniGames.Add(new LockpickCoordinator(new LockpickPageGate(_lockpickTemplates.Value), new LockpickRecognizer()));
+            if (settings.AutoLadder) miniGames.Add(new JengaCoordinator(new JengaPageGate(_jengaTemplates.Value),
+                new JengaVisionTracker(), new JengaMotionPredictor()));
+        }
         return new RealtimeTask(recognizer, settings.AutoSkipDialogue, settings.AutoPickup, timing,
             autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport,
-            combatTemplate: settings.AutoCombat ? CombatTemplates.Load(settings.CombatTemplateName) : null);
+            combatTemplate: settings.AutoCombat ? CombatTemplates.Load(settings.CombatTemplateName) : null, miniGames: miniGames);
     }
 
     private HomeCenterTask CreateHomeCenter(AssistantSettings settings, DailyUiTiming timing, bool keepMenuOpen, CombatMenuRecovery combat)

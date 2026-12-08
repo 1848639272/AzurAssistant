@@ -17,6 +17,7 @@ public sealed class ElevationRequiredException() : InvalidOperationException("�
 public sealed class InterruptedDragException(string message, Exception inner) : InvalidOperationException(message, inner);
 internal sealed class ForegroundLostException() : InputUnavailableException("游戏暂时不在前台，需要重新观察。");
 public class InputUnavailableException(string message) : InvalidOperationException(message);
+public sealed class UserContentionException(string message) : InputUnavailableException(message);
 internal sealed class MovementFrameTimeoutException() : InputUnavailableException("持续移动未收到新定位，已自动松开W。");
 /// <summary>Resuming invalidated an observation before any input was sent; callers must observe again.</summary>
 public sealed class ObservationInvalidatedException(bool expiredBeforeInput = false)
@@ -80,6 +81,12 @@ public interface IFrameFeed
 }
 
 public readonly record struct ClientPoint(int X, int Y);
+public readonly record struct DesktopPointerState(int X, int Y, bool LeftButtonDown, bool RightButtonDown, bool EscapeDown, uint? LastInputTick);
+public sealed record HumanClickOptions(int DriftTolerancePixels = 14, int MinMoveMilliseconds = 110, int MaxMoveMilliseconds = 300,
+    int MinHoldMilliseconds = 45, int MaxHoldMilliseconds = 90)
+{
+    public static HumanClickOptions Default { get; } = new();
+}
 public enum GameKey { Escape = 0x1B, Interact = 0x46, AutoBattle = 0x70, Slot1 = 0x31, Slot2 = 0x32, Slot3 = 0x33, Q = 0x51, E = 0x45, R = 0x52,
     Map = 0x4D, Forward = 0x57, Left = 0x41, Backward = 0x53, Right = 0x44, Mount = 0x54, MovementMode = 0x11, Jump = 0x20 }
 
@@ -89,6 +96,14 @@ public interface IContinuousKeyHold : IDisposable
     Task RefreshAsync(FrameSnapshot observation, CancellationToken token);
     /// <summary>Taps Space once during the forward hold, or twice 50 ms apart for a confirmed retry.</summary>
     Task JumpAsync(FrameSnapshot observation, CancellationToken token, bool doubleJump = false) => throw new NotSupportedException("当前输入不支持向前跳跃。");
+}
+
+/// <summary>One simultaneous A/D hold for a rhythm note; release is explicit and disposal is always safe.
+/// Several holds may overlap: keys already down are shared and only released by the last owner.</summary>
+public interface IRhythmHold : IDisposable
+{
+    Task RefreshAsync(FrameSnapshot observation, CancellationToken token);
+    Task ReleaseAsync(FrameSnapshot observation, CancellationToken token);
 }
 
 /// <summary>Foreground ownership and client geometry of the explicitly selected input window.</summary>
@@ -110,6 +125,14 @@ public interface IGameInput
         => throw new NotSupportedException("当前输入后端不支持指定窗口的置前确认。");
     Task PrepareForObservationAsync(CancellationToken token) => ActivateAsync(token);
     Task ClickAsync(FrameSnapshot observation, ClientPoint point, CancellationToken token);
+    /// <summary>Reads the live desktop pointer coordinates and physical mouse/escape button state for user contention checks.</summary>
+    bool TryReadPointerState(out DesktopPointerState state) { state = default; return false; }
+    /// <summary>Moves smoothly along a human-like curve to the target point and clicks, aborting immediately on user contention.</summary>
+    async Task<DesktopPointerState?> HumanClickAsync(FrameSnapshot observation, ClientPoint point, HumanClickOptions? options, CancellationToken token)
+    {
+        await ClickAsync(observation, point, token);
+        return TryReadPointerState(out var state) ? state : null;
+    }
     /// <summary>A bounded left-button drag, cancelled and released when the foreground or viewport changes.</summary>
     Task DragAsync(FrameSnapshot observation, ClientPoint from, ClientPoint to, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持拖动。");
@@ -118,9 +141,10 @@ public interface IGameInput
         => throw new NotSupportedException("当前输入后端不支持原位点击。");
     Task HoldCurrentMouseAsync(FrameSnapshot frame, TimeSpan duration, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持原位按住鼠标。");
-    Task PressRhythmChordAsync(FrameSnapshot frame,CancellationToken token) => throw new NotSupportedException("不支持双音符。");
     Task PressKeyAsync(FrameSnapshot observation, GameKey key, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持键盘。");
+    Task PressKeysAsync(FrameSnapshot observation, IReadOnlyList<GameKey> keys, CancellationToken token)
+        => throw new NotSupportedException("当前输入后端不支持组合按键。");
     /// <summary>Holds one movement key for at most 500ms, revalidating foreground/geometry and releasing on every exit.</summary>
     Task HoldKeyAsync(FrameSnapshot observation, GameKey key, TimeSpan duration, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持短步移动。");
@@ -131,5 +155,7 @@ public interface IGameInput
         => throw new NotSupportedException("当前输入后端不支持相对转向。");
     Task<IContinuousKeyHold> BeginKeyHoldAsync(FrameSnapshot observation, GameKey key, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持可续期长按。");
+    Task<IRhythmHold> BeginRhythmHoldAsync(FrameSnapshot observation, IReadOnlyList<GameKey> keys, CancellationToken token)
+        => throw new NotSupportedException("当前输入后端不支持音游长按。");
     void ReleaseAll();
 }

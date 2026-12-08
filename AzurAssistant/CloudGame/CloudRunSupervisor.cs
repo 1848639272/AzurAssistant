@@ -375,6 +375,17 @@ internal sealed class CloudRunSupervisor : IGameTask
     {
         var finished = Progress.Finished;
         var settings = DailyFeatureOrder.Choices.Aggregate(_settings, (s, c) => finished.Contains(c.Name) ? c.SetSelected(s, false) : s);
+        if (settings.DailyCommissions && settings.GroupCommission is { } commission)
+        {
+            var options = Features.Commissions.CommissionOptions.ForGroup(commission, new());
+            var entries = options.DailyEntries.Select((entry, index) => finished.Contains(entry.TaskName(index))
+                ? entry with { Enabled = false } : entry).ToArray();
+            settings = settings with
+            {
+                DailyCommissions = entries.Any(entry => entry.Enabled),
+                GroupCommission = System.Text.Json.JsonSerializer.SerializeToElement(options with { DailyEntries = entries })
+            };
+        }
         // Custom routes: the ones that finished are not run again.
         var routes = _settings.DailyRoutes.Select(choice => (Choice: choice, Definition: _owner.ReadDailyRoute(choice))).ToList();
         string Key(RouteDefinition? d, DailyRouteChoice c) => CloudRunProgress.RoutePrefix + (d?.Name ?? c.Name);

@@ -95,6 +95,16 @@ public partial class MainWindow : Window
         if (ViewModel.CanStartDaily) ViewModel.StartDaily();
     }
     private void OnSaveCommissions(object sender, RoutedEventArgs e) => ViewModel.SaveCommissionSettings();
+    private void OnAddDailyCommission(object sender, RoutedEventArgs e) => ViewModel.AddDailyEntry();
+    private void OnRemoveDailyCommission(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is MainViewModel.DailyCommissionRow row) ViewModel.RemoveDailyEntry(row);
+    }
+    private void OnMoveDailyCommission(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: MainViewModel.DailyCommissionRow row } button)
+            ViewModel.MoveDailyEntry(row, string.Equals(button.Tag as string, "up", StringComparison.Ordinal) ? -1 : 1);
+    }
     private void OnResetWeekly(object sender, RoutedEventArgs e) => ViewModel.ResetWeeklyProgress();
     private void RefreshCombatList()
     {

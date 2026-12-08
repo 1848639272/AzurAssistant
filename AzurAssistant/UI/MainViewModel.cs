@@ -181,7 +181,8 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     private static readonly IReadOnlyDictionary<string, IReadOnlyList<int>> DailyTiers =
         Features.Commissions.CommissionOptions.DailyChoices.ToDictionary(d => d.Name,
             d => (IReadOnlyList<int>)Array.AsReadOnly(Enumerable.Range(d.MinDifficulty, d.MaxDifficulty - d.MinDifficulty + 1).ToArray()));
-    private CommissionOptions CommissionOptions => _commissionDraft ?? Features.Commissions.CommissionOptions.ForGroup(Settings.GroupCommission, automation?.CommissionSettings?.Current ?? new());
+    private CommissionOptions CommissionOptions => _commissionDraft ?? Features.Commissions.CommissionOptions.ForGroup(
+        Settings.GroupCommission, automation?.CommissionSettings?.Current ?? new(), Settings.DailyCommissions);
     public IReadOnlyList<string> DailyCategoryChoices => DailyCategories;
     public string DailyCategory
     {
@@ -367,6 +368,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         var next = (target?.Tasks ?? new DailyTaskSettings { EnterGame = false, HomeDining = false, HomeHatchery = false, GroupCommission = System.Text.Json.JsonSerializer.SerializeToElement(new CommissionOptions()) }).ApplyTo(current) with { ActiveTaskGroup = name, InactiveTaskGroups = groups.ToArray() };
         if (!SaveSettings(next)) return "任务组未能保存。";
         _commissionDraft = null;
+        _dailyEntryRows = null;
         _dailyCategory = null;
         _claimLimitDrafts.Clear();
         Notify(string.Empty);
@@ -380,7 +382,6 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             var options = CommissionOptions with
             {
                 CrisisSpecial = (CrisisSpecial ?? "").Trim(),
-                DailyClaimLimit = ParseClaimLimit(DailyClaimLimitEnabled, DailyClaimLimitText, CommissionOptions.DailyClaimLimit, "日常委托"),
                 WeeklyClaimLimit = ParseClaimLimit(WeeklyClaimLimitEnabled, WeeklyClaimLimitText, CommissionOptions.WeeklyClaimLimit, "往厄残影"),
                 StoryClaimLimit = ParseClaimLimit(StoryClaimLimitEnabled, StoryClaimLimitText, CommissionOptions.StoryClaimLimit, "主线委托"),
                 CrisisSpecialClaimLimit = ParseClaimLimit(CrisisSpecialEnabled && CrisisSpecialClaimLimitEnabled, CrisisSpecialClaimLimitText, CommissionOptions.CrisisSpecialClaimLimit, "危机惊喜副本"),
@@ -408,6 +409,8 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         .Concat(OrderedDailyTasks.Select(c => (c.IsSelected, c.Name))).Append((CustomRoutes, "自定义路线")).Append((ExitGame, "关闭游戏")).ToArray());
     public string RealtimeSelectionText => RealtimeNames(Settings);
     private static string RealtimeNames(AssistantSettings s) => SelectionText([(s.AutoSkipDialogue, "自动跳过对话"), (s.AutoPickup, "自动拾取采集物"),
+        (!s.IsCloudMode && s.MinigamesEnabled && s.AutoLadder,"祖赞卡之梯"), (!s.IsCloudMode && s.MinigamesEnabled && s.AutoRhythm,"花灵演奏"),
+        (!s.IsCloudMode && s.MinigamesEnabled && s.AutoLinkGame,"连连看"), (!s.IsCloudMode && s.MinigamesEnabled && s.AutoLockpick,"宝箱开锁"),
         (s.AutoCombat,"自动战斗"), (s.AutoMining, "自动挖矿"), (s.AutoLogging, "自动砍树"), (s.AutoTeleport, "自动点击传送"), (s.HideUid, "隐藏 UID")]);
     public bool ShowGameStatusBorder { get => Settings.ShowGameStatusBorder; set => SaveSettings(Settings with { ShowGameStatusBorder = value }); }
     public bool ShowGameStatusLog { get => Settings.ShowGameStatusLog; set => SaveSettings(Settings with { ShowGameStatusLog = value }); }
@@ -622,6 +625,12 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool AutoPickup { get => Settings.AutoPickup; set => SaveSettings(Settings with { AutoPickup = value }); }
     internal PickupPreferences PickupAllowlist => Settings.PickupAllowlist;
     internal bool SavePickupAllowlist(PickupPreferences value) => SaveSettings(Settings with { PickupAllowlist = value });
+    public bool MinigamesEnabled { get => Settings.MinigamesEnabled; set => SaveSettings(Settings with { MinigamesEnabled = value }); }
+    public bool AutoLinkGame { get => Settings.AutoLinkGame; set => SaveSettings(Settings with { AutoLinkGame = value }); }
+    public bool AutoLockpick { get => Settings.AutoLockpick; set => SaveSettings(Settings with { AutoLockpick = value }); }
+    public bool MinigamesAvailable => !Settings.IsCloudMode;
+    public bool AutoLadder { get => Settings.AutoLadder; set => SaveSettings(Settings with { AutoLadder = value }); }
+    public bool AutoRhythm { get => Settings.AutoRhythm; set => SaveSettings(Settings with { AutoRhythm = value }); }
     public bool AutoCombat { get => Settings.AutoCombat; set => SaveSettings(Settings with { AutoCombat = value }); }
     public string CombatTemplateName { get => CombatTemplates.ResolveName(Settings.CombatTemplateName); set => SaveSettings(Settings with { CombatTemplateName = value }); }
     public bool AutoMining { get => Settings.AutoMining; set => SaveSettings(Settings with { AutoMining = value }); }
