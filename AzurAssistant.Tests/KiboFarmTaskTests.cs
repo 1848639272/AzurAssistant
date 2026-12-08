@@ -54,17 +54,17 @@ public sealed class KiboFarmTaskTests
     }
 
     [Fact]
-    public async Task 三个栏位应按123依次替换()
+    public async Task 只点一次右侧号位其余都在左侧上阵()
     {
         var driver = new FakeKiboDriver();
 
         await NewTask(driver, (1, 1), (1, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
 
-        foreach (var slot in new[] { 1, 2, 3 })
-        {
-            Assert.Equal(1, driver.Count("cell:" + slot));
-            Assert.True(driver.Count("select:" + slot) >= 1, $"应点过 {slot} 号位的小奇波图标");
-        }
+        // 每组只在开头点一次右侧小奇波图标打开替换窗口，之后连续点左侧栏位上阵。
+        Assert.Equal(1, driver.Count("select:1"));
+        Assert.Equal(0, driver.Count("select:2"));
+        Assert.Equal(0, driver.Count("select:3"));
+        foreach (var cell in new[] { 1, 2, 3 }) Assert.Equal(1, driver.Count("cell:" + cell));
     }
 
     [Fact]

@@ -67,6 +67,9 @@ public sealed class KiboFarmTask : IGameTask
             {
                 token.ThrowIfCancellationRequested();
                 var assigned = 0;
+                // 替换窗口只需要打开一次，之后就一直在左侧点栏位上阵；
+                // 每选一只都回头点右侧号位会点错目标。
+                await OpenReplacePageAsync(token);
                 for (var slotNumber = 1; slotNumber <= KiboFarmPlan.GroupSize && index < slots.Count; slotNumber++)
                 {
                     // 同一号位可能连续遇到空格子；逐个栏位顺延，直到替换生效或区间用完。
@@ -120,23 +123,21 @@ public sealed class KiboFarmTask : IGameTask
     /// <summary>把指定栏位的奇波替换到号位；返回是否替换生效（空格子返回 false）。</summary>
     private async Task<bool> ReplaceAsync(int slotNumber, KiboFarmPlan.FarmSlot cell, CancellationToken token)
     {
-        await OpenReplacePageAsync(slotNumber, token);
         // 页码只在换页时校验一次：每选一只都重新读页码，读偏一次就会去点翻页键，
         // 而翻页会把整页格子挪走，后面的坐标就全错了。
         if (_currentKiboPage != cell.Page) await EnsurePageAsync(cell.Page, token);
         var before = await _driver.SampleSlotIconAsync(slotNumber, token);
-        await _driver.TapReplaceSlotAsync(slotNumber, token);
         await _driver.TapCellAsync(cell.Slot, token);
         var after = await _driver.SampleSlotIconAsync(slotNumber, token);
         // 号位图标没有变化就说明该栏位是空格子，判据只看图标前后差异。
         return !string.Equals(before, after, StringComparison.Ordinal);
     }
 
-    /// <summary>首次替换要先点号位的小奇波图标把替换页打开。</summary>
-    private async Task OpenReplacePageAsync(int slotNumber, CancellationToken token)
+    /// <summary>每组开始前点一次右侧号位的小奇波图标，把替换窗口打开。</summary>
+    private async Task OpenReplacePageAsync(CancellationToken token)
     {
         if (_replacePageOpen) return;
-        await _driver.TapReplaceSlotAsync(slotNumber, token);
+        await _driver.TapReplaceSlotAsync(1, token);
         await _driver.WaitForPageAsync(KiboFarmPage.KiboReplace, token);
         _replacePageOpen = true;
         _currentKiboPage = 0;

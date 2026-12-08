@@ -11,6 +11,7 @@ internal sealed class FakeKiboDriver : IKiboFarmDriver
     public int CurrentPage { get; set; } = 1;
     public bool PageNumberReadable { get; set; } = true;
     private int _selected;
+    private int _assigned;
 
     public int Count(string call) => Calls.Count(call.Equals);
     public int CountPrefix(string prefix) => Calls.Count(c => c.StartsWith(prefix, StringComparison.Ordinal));
@@ -42,8 +43,11 @@ internal sealed class FakeKiboDriver : IKiboFarmDriver
     public Task TapCellAsync(int cell, CancellationToken token)
     {
         Calls.Add("cell:" + cell);
-        // 非空格子会让号位图标发生变化；空格子点了没有反应。
-        if (!EmptyCells.Contains(cell)) Icons[_selected] = "icon-" + cell;
+        // 点左侧栏位上阵：空格子点了没有反应，非空格子按 1→2→3 顺序填进下一个号位。
+        if (EmptyCells.Contains(cell)) return Task.CompletedTask;
+        var target = _assigned % 3 + 1;
+        _assigned++;
+        Icons[target] = "icon-" + cell;
         return Task.CompletedTask;
     }
 
