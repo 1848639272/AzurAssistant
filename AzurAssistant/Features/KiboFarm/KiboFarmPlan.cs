@@ -14,6 +14,8 @@ public static class KiboFarmPlan
     public const int SlotsPerPage = Columns * Rows;
     /// <summary>一组最多 3 只奇波，分别上阵到 1、2、3 号位。</summary>
     public const int GroupSize = 3;
+    /// <summary>格子行距（实机实测 145–146）。</summary>
+    public const int RowStepY = 146;
     public const int MaxPage = 99;
     public const int MinRounds = 1;
     public const int MaxRounds = 50;

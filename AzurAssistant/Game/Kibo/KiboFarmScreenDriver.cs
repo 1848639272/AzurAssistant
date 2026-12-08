@@ -378,12 +378,35 @@ public sealed class KiboFarmScreenDriver(
     public Task TapReplaceSlotAsync(int slot, CancellationToken token) =>
         ClickAsync(layout.SlotCenter(slot), token);
 
-    public Task TapCellAsync(int cell, CancellationToken token) =>
-        ClickAsync(new ClientPoint(
-            KiboFarmPlan.CellCenter(cell, layout.Grid.FirstCellX, layout.Grid.FirstCellY,
-                layout.Grid.ColumnStep, layout.Grid.RowStep).X,
-            KiboFarmPlan.CellCenter(cell, layout.Grid.FirstCellX, layout.Grid.FirstCellY,
-                layout.Grid.ColumnStep, layout.Grid.RowStep).Y), token);
+    /// <summary>网格名字条的搜索带（比格子区域略宽一点，避开右侧角色面板）。</summary>
+    private KiboFarmRegion GridBand => new(Math.Max(0, layout.Grid.FirstCellX - 120), 140, 900, 900);
+
+    /// <summary>读当前网格的滚动状态。</summary>
+    internal KiboGridState GridState(FrameSnapshot frame) => KiboFarmGridReader.DetectState(frame, GridBand);
+
+    private static string Describe(KiboGridState state) => state switch
+    {
+        KiboGridState.Top => "顶部（可点 1–20）",
+        KiboGridState.Bottom => "底部（可点 6–30）",
+        _ => "既不是顶部也不是底部",
+    };
+
+    public async Task TapCellAsync(int cell, CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        var state = GridState(frame);
+        if (!KiboFarmGridReader.Covers(state, cell))
+        {
+            await DumpAsync($"grid-state-{state}-cell{cell}", frame);
+            context.Log($"网格停在{Describe(state)}，看不到 {cell} 号栏位");
+            throw new InputUnavailableException(
+                $"当前奇波列表停在{Describe(state)}，点不到 {cell} 号栏位。" +
+                "请把列表滚到另一端后重试，或把起止栏位调整到该状态覆盖的范围内。");
+        }
+        var (x, y) = KiboFarmGridReader.CellCenter(state, layout.Grid, cell);
+        context.Log($"网格{Describe(state)}，点 {cell} 号栏位 ({x}, {y})");
+        await ClickAsync(new ClientPoint(x, y), token);
+    }
 
     /// <summary>号位图标的粗指纹：把采样区降成 8×8 灰度并量化，够判断「有没有变」。</summary>
     public async Task<string> SampleSlotIconAsync(int slot, CancellationToken token)
