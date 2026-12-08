@@ -33,6 +33,10 @@ public sealed class KiboFarmScreenDriver(
     public static readonly TimeSpan EnsureTimeout = TimeSpan.FromSeconds(90);
     /// <summary>认不出画面时最多按几次 ESC（只用来收掉浮层，不用于回主菜单）。</summary>
     public const int MaxRecoveryEscapes = 2;
+    /// <summary>认不出画面时的宽限时间（loading 与转场用）。</summary>
+    public static readonly TimeSpan UnknownGrace = TimeSpan.FromSeconds(3);
+    /// <summary>上一帧认出的页面，用来判断「刚才在局内，不要按 ESC」。</summary>
+    private KiboFarmPage? _lastKnownPage;
 
     private TimeSpan _after = Now;
     private long _lastId;
@@ -269,11 +273,13 @@ public sealed class KiboFarmScreenDriver(
                 var page = DetectPage(frame);
                 if (page == target)
                 {
+                    _lastKnownPage = target;
                     await DumpAsync("at-" + target, frame);
                     return;
                 }
                 if (page is { } current)
                 {
+                    _lastKnownPage = current;
                     var from = Array.IndexOf(EntryPath, current);
                     var to = Array.IndexOf(EntryPath, target);
                     if (from >= 0 && to > from)
@@ -289,12 +295,29 @@ public sealed class KiboFarmScreenDriver(
                     await context.Execution.DelayAsync(ActionSettle, deadline.Token);
                     continue;
                 }
-                // 认不出当前画面：多半是没登记的浮层，ESC 收掉再看，次数有限。
+
+                // 认不出画面：可能是 loading 或转场。局内尤其常见，此时绝不能按 ESC
+                // （ESC 会打开暂停页打断关卡），先给一段宽限时间再看。
+                if (_lastKnownPage == KiboFarmPage.LevelInside)
+                {
+                    context.Log("画面未识别，但刚才在局内，先等待而不按 ESC");
+                    await context.Execution.DelayAsync(UnknownGrace, deadline.Token);
+                    continue;
+                }
+                await DumpAsync($"unknown-grace-{escapes}", frame);
+                context.Log($"{UnknownGrace.TotalSeconds:0} 秒内未识别到画面，宽限后再判断");
+                await context.Execution.DelayAsync(UnknownGrace, deadline.Token);
+                var again = await FrameAsync(deadline.Token);
+                if (DetectPage(again) is { } recovered)
+                {
+                    _lastKnownPage = recovered;
+                    continue;
+                }
                 if (++escapes > MaxRecoveryEscapes)
                     throw new InputUnavailableException(
                         $"连续 {MaxRecoveryEscapes} 次 ESC 仍无法识别当前画面，请手动回到大世界后重试（画面已存到 logs）。");
-                await DumpAsync($"unknown-{escapes}", frame);
-                context.Log($"认不出当前画面，按 ESC 收掉浮层（{escapes}/{MaxRecoveryEscapes}）");
+                await DumpAsync($"unknown-{escapes}", again);
+                context.Log($"仍然认不出画面，按 ESC 收掉浮层（{escapes}/{MaxRecoveryEscapes}）");
                 await PressAsync(GameKey.Escape, deadline.Token);
                 await context.Execution.DelayAsync(ActionSettle, deadline.Token);
             }
@@ -337,13 +360,16 @@ public sealed class KiboFarmScreenDriver(
         var region = layout.PageTitleRegion;
         var texts = await ocr.ReadAsync(frame, token,
             new PixelRegion(region.X, region.Y, region.Width, region.Height), scale: 2);
-        foreach (var text in texts)
-        {
-            if (KiboFarmPlan.ParsePageName(text.Text) is { } page) return page;
-        }
-        // 有些渲染会把「奇波小屋」和「N号」拆成两段，拼起来再试一次。
         var joined = string.Concat(texts.Select(text => text.Text));
-        return KiboFarmPlan.ParsePageName(joined);
+        var parsed = KiboFarmPlan.ParsePageName(joined);
+        // 页码读错会导致乱点翻页键，所以把原始文本一并记进日志。
+        context.Log($"小屋标题识别：[{joined}] → {parsed?.ToString() ?? "读不到"}");
+        if (parsed is not null) return parsed;
+        // 有些渲染会把「奇波小屋」和「N号」拆成两段，逐段再试一次。
+        foreach (var text in texts)
+            if (KiboFarmPlan.ParsePageName(text.Text) is { } page) return page;
+        await DumpAsync("page-title-unreadable", frame);
+        return null;
     }
 
     public async Task TurnKiboPageAsync(bool next, CancellationToken token) =>

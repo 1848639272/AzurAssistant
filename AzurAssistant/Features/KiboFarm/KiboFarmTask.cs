@@ -21,6 +21,8 @@ public sealed class KiboFarmTask : IGameTask
     private readonly Func<int, CancellationToken, Task> _delay;
     private IKiboFarmDriver _driver = null!;
     private bool _replacePageOpen;
+    /// <summary>当前确认过的小屋面号；0 表示未知，需要重新读一次。</summary>
+    private int _currentKiboPage;
 
     public KiboFarmTask(Func<TaskContext, IKiboFarmDriver> createDriver,
         int startPage, int startSlot, int endPage, int endSlot, int rounds,
@@ -119,7 +121,9 @@ public sealed class KiboFarmTask : IGameTask
     private async Task<bool> ReplaceAsync(int slotNumber, KiboFarmPlan.FarmSlot cell, CancellationToken token)
     {
         await OpenReplacePageAsync(slotNumber, token);
-        await EnsurePageAsync(cell.Page, token);
+        // 页码只在换页时校验一次：每选一只都重新读页码，读偏一次就会去点翻页键，
+        // 而翻页会把整页格子挪走，后面的坐标就全错了。
+        if (_currentKiboPage != cell.Page) await EnsurePageAsync(cell.Page, token);
         var before = await _driver.SampleSlotIconAsync(slotNumber, token);
         await _driver.TapReplaceSlotAsync(slotNumber, token);
         await _driver.TapCellAsync(cell.Slot, token);
@@ -135,6 +139,7 @@ public sealed class KiboFarmTask : IGameTask
         await _driver.TapReplaceSlotAsync(slotNumber, token);
         await _driver.WaitForPageAsync(KiboFarmPage.KiboReplace, token);
         _replacePageOpen = true;
+        _currentKiboPage = 0;
     }
 
     /// <summary>翻到目标面；连续翻页仍未到位则抛异常。</summary>
@@ -144,11 +149,19 @@ public sealed class KiboFarmTask : IGameTask
         {
             var current = await _driver.ReadKiboPageNumberAsync(token)
                 ?? throw new NavigationException("读不到奇波小屋面号，请确认小屋名称未被修改。");
-            if (current == page) return;
+            if (current == page)
+            {
+                _currentKiboPage = page;
+                return;
+            }
             await _driver.TurnKiboPageAsync(page > current, token);
         }
         var final = await _driver.ReadKiboPageNumberAsync(token);
-        if (final == page) return;
+        if (final == page)
+        {
+            _currentKiboPage = page;
+            return;
+        }
         throw new NavigationException($"连续翻页 {MaxPageTurnAttempts} 次仍未到小屋 {page} 号（当前 {final?.ToString() ?? "读不到"}）。");
     }
 

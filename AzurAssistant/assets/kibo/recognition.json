@@ -5,10 +5,10 @@
   "Templates": {
     "commission-entry": {
       "File": "commission-entry.png",
-      "Search": { "X": 1400, "Y": 700, "Width": 500, "Height": 360 },
+      "Search": { "X": 1580, "Y": 800, "Width": 220, "Height": 110 },
       "Threshold": 0.85,
-      "Sha256": "88C17819E17C1D4B234A2EF091B1612AC276E5F5B96582919EEFA2731F5F1DA6",
-      "SourceCrop": { "X": 1580, "Y": 826, "Width": 150, "Height": 54 },
+      "Sha256": "46A54E2B6A63B3D2745116A850FC39C132FBAF1CA8A4BF2CC5CA41042871A68F",
+      "SourceCrop": { "X": 1626, "Y": 828, "Width": 138, "Height": 52 },
       "Source": "大世界右下角委托按钮",
       "Version": "1.0.0"
     },
@@ -23,11 +23,11 @@
     },
     "dusk-shadow-card": {
       "File": "dusk-shadow-card.png",
-      "Search": { "X": 1300, "Y": 380, "Width": 560, "Height": 500 },
+      "Search": { "X": 1500, "Y": 470, "Width": 300, "Height": 130 },
       "Threshold": 0.82,
-      "Sha256": "16339D77EA167B99D44858A98ABA2848DAA6C853CB5C2C565CC370D362AD9C27",
-      "SourceCrop": { "X": 1450, "Y": 470, "Width": 280, "Height": 330 },
-      "Source": "星协集会里的日渡尘影卡片",
+      "Sha256": "9F696010E6C214CB93E682E8592487B111D4910236AC3347383BB0BB728665E4",
+      "SourceCrop": { "X": 1540, "Y": 508, "Width": 220, "Height": 50 },
+      "Source": "星协集会里日渡尘影卡片的标题",
       "Version": "1.0.0"
     },
     "shifting-title": {
@@ -41,11 +41,11 @@
     },
     "plastic-select": {
       "File": "plastic-select.png",
-      "Search": { "X": 80, "Y": 420, "Width": 620, "Height": 420 },
+      "Search": { "X": 300, "Y": 690, "Width": 240, "Height": 110 },
       "Threshold": 0.82,
-      "Sha256": "A98A2653E2674DA590E8C541CF0ED0B61293B94AE262B3F23FAF53278FA8D4DD",
-      "SourceCrop": { "X": 130, "Y": 470, "Width": 500, "Height": 340 },
-      "Source": "日渡尘影总选页的塑流圆影入口",
+      "Sha256": "05B38682CEB46CD6540303668E86B0320D7F4B39BBEC1CACD345AC39C0A2E69F",
+      "SourceCrop": { "X": 348, "Y": 722, "Width": 140, "Height": 40 },
+      "Source": "日渡尘影总选页塑流圆影卡片标签",
       "Version": "1.0.0"
     },
     "plastic-title": {
