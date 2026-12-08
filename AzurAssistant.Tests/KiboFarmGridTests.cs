@@ -84,6 +84,22 @@ public sealed class KiboFarmGridTests
     }
 
     [Fact]
+    public void 关闭显示名字时行位置应不变()
+    {
+        if (!ShotsAvailable) return;
+        var layout = Assets.Value.Layout;
+
+        // 关掉「显示名字」后格子下方变成属性图标 + Lv.xx 的彩色条，但行位置与开名字时一致。
+        var state = KiboFarmGridReader.DetectState(Frame("09c-kibo-replace-noname"), Band(layout));
+
+        Assert.Equal(KiboGridState.Top, state);
+        Assert.True(KiboFarmGridReader.Covers(state, 1));
+        Assert.True(KiboFarmGridReader.Covers(state, 20));
+        var first = KiboFarmGridReader.CellCenter(state, layout.Grid, 1);
+        Assert.InRange(first.Y, 315, 345);
+    }
+
+    [Fact]
     public void 两种状态都不像时应判为未知()
     {
         // 用整屏纯色画面，没有名字条，必然是未知状态，从而触发「请手动滚动」的提示。
