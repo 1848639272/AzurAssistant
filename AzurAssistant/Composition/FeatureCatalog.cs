@@ -36,6 +36,8 @@ public sealed class FeatureCatalog : IDisposable
         InteractionAssets.Load(Path.Combine(AppContext.BaseDirectory, "assets", "realtime")));
     private readonly Func<PickupPreferences>? _pickupPreferences;
     private readonly Lazy<DiningSatietyReader> _dining;
+    private readonly Lazy<TemplateCatalog> _hatcheryTemplates;
+    private readonly Lazy<BuildingNumberReader> _buildingReader;
     private readonly Lazy<HatcheryRecognizer> _hatchery;
     private readonly Lazy<TemplateCatalog> _homeCraftTemplates;
     private readonly Lazy<ActivityRecognizer> _activity;
@@ -72,7 +74,9 @@ public sealed class FeatureCatalog : IDisposable
         _pickupPreferences = pickupPreferences;
         _navigation = new(() => new NavigationRecognizer(_daily.Value, _ocr));
         _dining = new(() => new DiningSatietyReader(_ocr));
-        _hatchery = new(() => new HatcheryRecognizer(_daily.Value, new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "hatchery")), _ocr, _cloud));
+        _hatcheryTemplates = new(() => new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "hatchery")));
+        _buildingReader = new(() => new BuildingNumberReader(_hatcheryTemplates.Value, _ocr));
+        _hatchery = new(() => new HatcheryRecognizer(_daily.Value, _hatcheryTemplates.Value, _ocr, _cloud, _buildingReader.Value));
         _homeCraftTemplates = new(() => new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "home-craft")));
         _activity = new(() => new ActivityRecognizer(_daily.Value, _ocr));
         _battlePass = new(() => BattlePassRecognizer.Load(_daily.Value, _cloud));
@@ -202,10 +206,10 @@ public sealed class FeatureCatalog : IDisposable
             settings.HomeRecipeLimits);
         var needBuildings = settings.HomeHatchery && (settings.HomeCollectHatched || settings.HomeStartHatching) || production.AnyCraft;
         IDailyUiRecognizer recognizer = needBuildings ? _hatchery.Value : _daily.Value;
-        if (production.Any) recognizer = new HomeCraftRecognizer(recognizer, _dailyTemplates.Value, _homeCraftTemplates.Value);
+        if (needBuildings || production.Any) recognizer = new HomeCraftRecognizer(recognizer, _dailyTemplates.Value, _homeCraftTemplates.Value);
         return new HomeCenterTask(recognizer, _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly,
             settings.HomeCollectHatched, settings.HomeStartHatching, combat, production, _ocr,
-            settings.HomeDining, settings.HomeHatchery, _logDirectory);
+            settings.HomeDining, settings.HomeHatchery, _logDirectory, needBuildings ? _buildingReader.Value : null);
     }
 
     private static bool WindowClosed(FrameSnapshot frame) => !GameWindow.Exists(frame.WindowHandle, frame.ProcessId);
