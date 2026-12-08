@@ -1,0 +1,29 @@
+{
+  "SchemaVersion": 1,
+  "Grid": {
+    "FirstCellX": 0,
+    "FirstCellY": 0,
+    "ColumnStep": 0,
+    "RowStep": 0
+  },
+  "SlotCenters": [
+    { "X": 0, "Y": 0 },
+    { "X": 0, "Y": 0 },
+    { "X": 0, "Y": 0 }
+  ],
+  "PreviousPageArrow": { "X": 0, "Y": 0 },
+  "NextPageArrow": { "X": 0, "Y": 0 },
+  "StartChallenge": { "X": 0, "Y": 0 },
+  "Restart": { "X": 0, "Y": 0 },
+  "ReturnFromLevel": { "X": 0, "Y": 0 },
+  "SlotIconRegion": { "OffsetX": -24, "OffsetY": -30, "Width": 48, "Height": 60 },
+  "PageTitleRegion": { "X": 0, "Y": 0, "Width": 0, "Height": 0 },
+  "Templates": {
+    "commission": "kibo-commission-title",
+    "starMeeting": "kibo-star-meeting",
+    "duskShadow": "kibo-dusk-shadow",
+    "levelEntry": "kibo-level-entry",
+    "kiboHouse": "kibo-house-title",
+    "levelInside": "kibo-level-inside"
+  }
+}
