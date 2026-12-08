@@ -221,16 +221,16 @@ public sealed class KiboFarmTaskTests
     }
 
     [Fact]
-    public async Task 需要翻页次数超过上限应失败()
+    public async Task 需要连翻多页时应能到达()
     {
-        // 小屋停在 1 号，区间要求 5 号，单次要翻 4 页，超过 3 次上限。
+        // 小屋停在 1 号，区间从 6 号开始：要连翻 5 页，不能因为翻页次数多就放弃。
         var driver = new FakeKiboDriver { CurrentPage = 1 };
 
-        var result = await NewTask(driver, (5, 1), (5, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+        var result = await NewTask(driver, (6, 1), (6, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
 
-        Assert.False(result.Success);
-        Assert.Contains($"连续翻页 {KiboFarmTask.MaxPageTurnAttempts} 次仍未到小屋 5 号", result.Message, StringComparison.Ordinal);
-        Assert.Equal(0, driver.Count("start"));
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(5, driver.Count("turn:+"));
+        Assert.Equal(1, driver.Count("start"));
     }
 
     [Fact]
