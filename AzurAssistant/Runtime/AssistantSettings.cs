@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AzurAssistant.Features.KiboFarm;
 
 namespace AzurAssistant.Runtime;
 
@@ -157,6 +158,17 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool RealtimeFastMode { get; init; }
     public bool AutoTeleport { get; init; }
     public bool HideUid { get; init; }
+
+    /// <summary>星临图志奇波主动技速刷；区间精确到每个小屋的栏位，便于用户自行指定断点。</summary>
+    public bool KiboFarmEnabled { get; init; }
+    public int KiboStartPage { get; init; } = 1;
+    public int KiboStartSlot { get; init; } = 1;
+    public int KiboEndPage { get; init; } = 1;
+    public int KiboEndSlot { get; init; } = KiboFarmPlan.SlotsPerPage;
+    public int KiboRounds { get; init; } = 3;
+    /// <summary>断点面号；0 表示没有断点。栏位同样以断点组的起始栏位记录。</summary>
+    public int KiboResumePage { get; init; }
+    public int KiboResumeSlot { get; init; }
 
     /// <summary>"Local" or "Cloud" (official web cloud game); applied on the next start.</summary>
     public string GameMode { get; init; } = GameModes.Local;
