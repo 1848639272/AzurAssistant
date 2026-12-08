@@ -46,9 +46,17 @@ internal sealed class FakeKiboDriver : IKiboFarmDriver
     public Task TapCellAsync(int cell, CancellationToken token)
     {
         Calls.Add("cell:" + cell);
-        // 点左侧栏位上阵：空格子点了没有反应，非空格子替换当前选中的号位。
-        if (!EmptyCells.Contains(cell)) Icons[_selected] = "icon-" + cell;
+        if (EmptyCells.Contains(cell)) return Task.CompletedTask;
+        // 点到的正是该号位已有的同一只时，游戏会把它下阵（图标变空）。
+        var icon = "icon-" + cell;
+        Icons[_selected] = Icons[_selected] == icon ? "none" : icon;
         return Task.CompletedTask;
+    }
+
+    public Task<bool> IsSlotEmptyAsync(int slot, CancellationToken token)
+    {
+        Calls.Add("empty:" + slot);
+        return Task.FromResult(Icons[slot] is "none" or "");
     }
 
     public Task<string> SampleSlotIconAsync(int slot, CancellationToken token)

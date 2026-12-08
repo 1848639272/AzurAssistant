@@ -54,6 +54,21 @@ public sealed class KiboFarmTaskTests
     }
 
     [Fact]
+    public async Task 点到已上阵的同一只时应补回来而不是留在下阵状态()
+    {
+        var driver = new FakeKiboDriver();
+        // 模拟断点续跑：1 号位已经上阵的是 1 号栏位那只。
+        driver.Icons[1] = "icon-1";
+
+        var result = await NewTask(driver, (1, 1), (1, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        // 第一只被点成下阵后补点一次，最终 1 号位仍应上阵。
+        Assert.Equal(2, driver.Count("cell:1"));
+        Assert.Equal("icon-1", driver.Icons[1]);
+    }
+
+    [Fact]
     public async Task 每个号位都应先点右侧再点左侧上阵()
     {
         var driver = new FakeKiboDriver();

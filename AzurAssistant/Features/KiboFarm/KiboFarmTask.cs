@@ -145,8 +145,20 @@ public sealed class KiboFarmTask : IGameTask
         var before = await _driver.SampleSlotIconAsync(slotNumber, token);
         await _driver.TapCellAsync(cell.Slot, token);
         var after = await _driver.SampleSlotIconAsync(slotNumber, token);
-        // 号位图标没有变化就说明该栏位是空格子，判据只看图标前后差异。
-        return !string.Equals(before, after, StringComparison.Ordinal);
+        if (string.Equals(before, after, StringComparison.Ordinal))
+        {
+            // 图标完全没变：该栏位是空格子，顺延到下一个。
+            return false;
+        }
+        if (await _driver.IsSlotEmptyAsync(slotNumber, token))
+        {
+            // 点下去之后号位变空了：说明点的正是该号位已有的同一只，这会被判为「下阵」。
+            // 再点一次把它补回上阵状态。
+            _context?.Log($"{slotNumber} 号位点的是已上阵的同一只，被下阵了，再点一次补回来");
+            await _driver.TapCellAsync(cell.Slot, token);
+            return !await _driver.IsSlotEmptyAsync(slotNumber, token);
+        }
+        return true;
     }
 
     /// <summary>

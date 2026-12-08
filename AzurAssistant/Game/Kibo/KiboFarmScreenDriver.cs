@@ -35,6 +35,11 @@ public sealed class KiboFarmScreenDriver(
     public const int MaxRecoveryEscapes = 2;
     /// <summary>认不出画面时的宽限时间（loading 与转场用）。</summary>
     public static readonly TimeSpan UnknownGrace = TimeSpan.FromSeconds(3);
+    /// <summary>号位图标亮度标准差低于此值即认为该号位是空的。</summary>
+    public const double EmptySlotDeviation = 14;
+
+    /// <summary>宽限期内重新确认画面的间隔。</summary>
+    public static readonly TimeSpan UnknownPollInterval = TimeSpan.FromMilliseconds(500);
     /// <summary>可续期长按的刷新间隔。</summary>
     public static readonly TimeSpan HoldRefreshInterval = TimeSpan.FromMilliseconds(300);
     /// <summary>滚轮之后等列表停稳。</summary>
@@ -111,6 +116,46 @@ public sealed class KiboFarmScreenDriver(
         foreach (var c in step)
             builder.Append(char.IsLetterOrDigit(c) ? c : '_');
         return builder.ToString();
+    }
+
+    /// <summary>在给定的时间窗内每 <see cref="UnknownPollInterval"/> 查一次，认出页面就返回，否则返回 null。</summary>
+    private async Task<KiboFarmPage?> WaitForAnyPageAsync(TimeSpan window, CancellationToken token)
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < window)
+        {
+            await context.Execution.DelayAsync(UnknownPollInterval, token);
+            var frame = await FrameAsync(token);
+            if (DetectPage(frame) is { } page) return page;
+        }
+        return null;
+    }
+
+    /// <summary>号位图标采样区几乎没结构时，认为该号位是空的（没有奇波）。</summary>
+    internal static bool RegionLooksEmpty(FrameSnapshot frame, KiboFarmRegion region)
+    {
+        long sum = 0, sumSquares = 0;
+        var count = 0;
+        var pixels = frame.Pixels.Span;
+        for (var y = 0; y < region.Height; y++)
+            for (var x = 0; x < region.Width; x++)
+            {
+                var index = ((region.Y + y) * frame.Width + region.X + x) * 4;
+                var luminance = (pixels[index] * 114 + pixels[index + 1] * 587 + pixels[index + 2] * 299) / 1000;
+                sum += luminance;
+                sumSquares += luminance * luminance;
+                count++;
+            }
+        if (count == 0) return true;
+        var mean = (double)sum / count;
+        var variance = (double)sumSquares / count - mean * mean;
+        return Math.Sqrt(Math.Max(0, variance)) < EmptySlotDeviation;
+    }
+
+    public async Task<bool> IsSlotEmptyAsync(int slot, CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        return RegionLooksEmpty(frame, layout.IconRegion(slot));
     }
 
     /// <summary>取一帧比上次更新、且仍是当前观测的画面。</summary>
@@ -303,7 +348,8 @@ public sealed class KiboFarmScreenDriver(
                 }
 
                 // 认不出画面：可能是 loading 或转场。局内尤其常见，此时绝不能按 ESC
-                // （ESC 会打开暂停页打断关卡），先给一段宽限时间再看。
+                // （ESC 会打开暂停页打断关卡）。宽限期内每 0.5 秒重新确认一次，
+                // 一认出画面立刻继续，不要傻等满 3 秒。
                 if (_lastKnownPage == KiboFarmPage.LevelInside)
                 {
                     context.Log("画面未识别，但刚才在局内，先等待而不按 ESC");
@@ -311,10 +357,8 @@ public sealed class KiboFarmScreenDriver(
                     continue;
                 }
                 await DumpAsync($"unknown-grace-{escapes}", frame);
-                context.Log($"{UnknownGrace.TotalSeconds:0} 秒内未识别到画面，宽限后再判断");
-                await context.Execution.DelayAsync(UnknownGrace, deadline.Token);
-                var again = await FrameAsync(deadline.Token);
-                if (DetectPage(again) is { } recovered)
+                context.Log($"画面未识别，{UnknownGrace.TotalSeconds:0} 秒内每 {UnknownPollInterval.TotalMilliseconds:0} 毫秒复查");
+                if (await WaitForAnyPageAsync(UnknownGrace, deadline.Token) is { } recovered)
                 {
                     _lastKnownPage = recovered;
                     continue;
@@ -322,7 +366,7 @@ public sealed class KiboFarmScreenDriver(
                 if (++escapes > MaxRecoveryEscapes)
                     throw new InputUnavailableException(
                         $"连续 {MaxRecoveryEscapes} 次 ESC 仍无法识别当前画面，请手动回到大世界后重试（画面已存到 logs）。");
-                await DumpAsync($"unknown-{escapes}", again);
+                await DumpAsync($"unknown-{escapes}", await FrameAsync(deadline.Token));
                 context.Log($"仍然认不出画面，按 ESC 收掉浮层（{escapes}/{MaxRecoveryEscapes}）");
                 await PressAsync(GameKey.Escape, deadline.Token);
                 await context.Execution.DelayAsync(ActionSettle, deadline.Token);

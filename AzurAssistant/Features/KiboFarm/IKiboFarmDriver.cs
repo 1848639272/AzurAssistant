@@ -53,6 +53,9 @@ public interface IKiboFarmDriver
     /// <summary>采样号位奇波图标的指纹，用于判断替换是否生效。</summary>
     Task<string> SampleSlotIconAsync(int slot, CancellationToken token);
 
+    /// <summary>号位是否已经空了（没有奇波）。用于识别「再点同一只 = 下阵」的情况。</summary>
+    Task<bool> IsSlotEmptyAsync(int slot, CancellationToken token);
+
     /// <summary>点击「开始挑战」并等待进入局内。</summary>
     Task TapStartChallengeAsync(CancellationToken token);
 
