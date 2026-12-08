@@ -181,4 +181,84 @@ public sealed class KiboFarmTaskTests
         Assert.Equal(1, next.Page);
         Assert.Equal(4, next.Slot);
     }
+
+    [Fact]
+    public async Task 参数非法应直接返回且不碰画面()
+    {
+        var driver = new FakeKiboDriver();
+        var task = new KiboFarmTask(driver, 1, 1, 1, 3, rounds: 0, null, NoDelay);
+        Assert.NotNull(task.ValidationError);
+
+        var result = await task.ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Empty(driver.Calls);
+    }
+
+    [Fact]
+    public async Task 目标面在当前面之前应向前翻页()
+    {
+        // 小屋停在 3 号，区间从 1 号开始，需要往回翻两次。
+        var driver = new FakeKiboDriver { CurrentPage = 3 };
+
+        var result = await NewTask(driver, (1, 1), (1, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(2, driver.Count("turn:-"));
+        Assert.Equal(0, driver.Count("turn:+"));
+    }
+
+    [Fact]
+    public async Task 需要翻页次数超过上限应失败()
+    {
+        // 小屋停在 1 号，区间要求 5 号，单次要翻 4 页，超过 3 次上限。
+        var driver = new FakeKiboDriver { CurrentPage = 1 };
+
+        var result = await NewTask(driver, (5, 1), (5, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Contains($"连续翻页 {KiboFarmTask.MaxPageTurnAttempts} 次仍未到小屋 5 号", result.Message, StringComparison.Ordinal);
+        Assert.Equal(0, driver.Count("start"));
+    }
+
+    [Fact]
+    public async Task 取消应立即停止且不进关卡()
+    {
+        var driver = new FakeKiboDriver();
+        using var source = new CancellationTokenSource();
+        await source.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            NewTask(driver, (1, 1), (1, 30), rounds: 1).ExecuteAsync(Context, source.Token));
+
+        Assert.Equal(0, driver.Count("start"));
+    }
+
+    [Fact]
+    public async Task 每三个栏位应进出关卡一次()
+    {
+        var driver = new FakeKiboDriver();
+
+        var result = await NewTask(driver, (1, 1), (1, 6), rounds: 2).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(2, driver.Count("start"));
+        Assert.Equal(2, driver.Count("return"));
+        Assert.Equal(6, driver.CountPrefix("cell:"));
+        // 2 组 × 2 轮 × 3 个号位各一次技能。
+        Assert.Equal(12, driver.Count("skill"));
+    }
+
+    [Fact]
+    public async Task 末组不足三只也应进关卡()
+    {
+        var driver = new FakeKiboDriver();
+
+        var result = await NewTask(driver, (1, 1), (1, 4), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        // 第一组 1/2/3，第二组只剩 4，仍要单独进一次关卡。
+        Assert.Equal(2, driver.Count("start"));
+        Assert.Equal(4, driver.CountPrefix("cell:"));
+    }
 }
