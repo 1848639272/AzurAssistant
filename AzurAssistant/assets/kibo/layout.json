@@ -2,9 +2,9 @@
   "SchemaVersion": 2,
   "Grid": { "FirstCellX": 147, "FirstCellY": 330, "ColumnStep": 145, "RowStep": 146 },
   "SlotCenters": [
-    { "X": 1281, "Y": 562 },
-    { "X": 1463, "Y": 562 },
-    { "X": 1645, "Y": 562 }
+    { "X": 1275, "Y": 550 },
+    { "X": 1444, "Y": 550 },
+    { "X": 1640, "Y": 550 }
   ],
   "PreviousPageArrow": { "X": 331, "Y": 222 },
   "NextPageArrow": { "X": 554, "Y": 223 },
@@ -12,8 +12,8 @@
   "Restart": { "X": 999, "Y": 734 },
   "ReturnFromLevel": { "X": 720, "Y": 734 },
   "ReturnConfirm": { "X": 938, "Y": 501 },
-  "SwipeFrom": { "X": 1100, "Y": 550 },
-  "SwipeTo": { "X": 500, "Y": 550 },
+  "SwipeFrom": { "X": 500, "Y": 550 },
+  "SwipeTo": { "X": 1100, "Y": 550 },
   "CommissionEntry": { "X": 1686, "Y": 862 },
   "IntroDismiss": { "X": 960, "Y": 540 },
   "SlotIconRegion": { "OffsetX": -32, "OffsetY": -32, "Width": 64, "Height": 64 },
