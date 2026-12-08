@@ -54,6 +54,22 @@ public sealed class KiboFarmTaskTests
     }
 
     [Fact]
+    public async Task 空栏位应被跳过并顺延()
+    {
+        var driver = new FakeKiboDriver();
+        driver.EmptyCells.Add(1);
+
+        var result = await NewTask(driver, (1, 1), (1, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        // 1 号栏位空着：先试 1（跳过），顺延到 2、3 各上一只，仍然只进一次关卡。
+        Assert.Equal(1, driver.Count("cell:1"));
+        Assert.Equal(1, driver.Count("cell:2"));
+        Assert.Equal(1, driver.Count("cell:3"));
+        Assert.Equal(1, driver.Count("start"));
+    }
+
+    [Fact]
     public async Task 点到已上阵的同一只时应补回来而不是留在下阵状态()
     {
         var driver = new FakeKiboDriver();

@@ -84,6 +84,24 @@ public sealed class KiboFarmGridTests
     }
 
     [Fact]
+    public void 空栏位应被识别为空而不是奇波()
+    {
+        if (!ShotsAvailable) return;
+        var layout = Assets.Value.Layout;
+        var frame = Frame("09e-empty-cell");
+
+        // 该图里第 11、12 号栏位是空栏位（浅灰占位方块），第 1 号是有奇波的。
+        static KiboFarmRegion Box(int x, int y, int radius) => new(x - radius, y - radius, radius * 2, radius * 2);
+        var empty11 = KiboFarmGridReader.CellCenter(KiboGridState.Top, layout.Grid, 11);
+        var empty12 = KiboFarmGridReader.CellCenter(KiboGridState.Top, layout.Grid, 12);
+        var filled1 = KiboFarmGridReader.CellCenter(KiboGridState.Top, layout.Grid, 1);
+
+        Assert.True(KiboFarmScreenDriver.RegionLooksEmpty(frame, Box(empty11.X, empty11.Y, 40)));
+        Assert.True(KiboFarmScreenDriver.RegionLooksEmpty(frame, Box(empty12.X, empty12.Y, 40)));
+        Assert.False(KiboFarmScreenDriver.RegionLooksEmpty(frame, Box(filled1.X, filled1.Y, 40)));
+    }
+
+    [Fact]
     public void 关闭显示名字时行位置应不变()
     {
         if (!ShotsAvailable) return;

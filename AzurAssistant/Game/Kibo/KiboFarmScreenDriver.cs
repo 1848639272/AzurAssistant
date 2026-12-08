@@ -35,8 +35,8 @@ public sealed class KiboFarmScreenDriver(
     public const int MaxRecoveryEscapes = 2;
     /// <summary>认不出画面时的宽限时间（loading 与转场用）。</summary>
     public static readonly TimeSpan UnknownGrace = TimeSpan.FromSeconds(3);
-    /// <summary>号位图标亮度标准差低于此值即认为该号位是空的。</summary>
-    public const double EmptySlotDeviation = 14;
+    /// <summary>区域亮度标准差低于此值即认为是空的（空奇波栏位实测 2–3，有奇波 20 以上）。</summary>
+    public const double EmptyRegionDeviation = 8;
 
     /// <summary>宽限期内重新确认画面的间隔。</summary>
     public static readonly TimeSpan UnknownPollInterval = TimeSpan.FromMilliseconds(500);
@@ -46,6 +46,8 @@ public sealed class KiboFarmScreenDriver(
     public static readonly TimeSpan ScrollSettle = TimeSpan.FromMilliseconds(1000);
     /// <summary>最多尝试几轮滚动。</summary>
     public const int ScrollAttempts = 6;
+    /// <summary>判断栏位是否为空时采样的半径（跟实测的空栏位方块差不多大）。</summary>
+    public const int CellSampleRadius = 40;
     /// <summary>上一帧认出的页面，用来判断「刚才在局内，不要按 ESC」。</summary>
     private KiboFarmPage? _lastKnownPage;
 
@@ -149,7 +151,7 @@ public sealed class KiboFarmScreenDriver(
         if (count == 0) return true;
         var mean = (double)sum / count;
         var variance = (double)sumSquares / count - mean * mean;
-        return Math.Sqrt(Math.Max(0, variance)) < EmptySlotDeviation;
+        return Math.Sqrt(Math.Max(0, variance)) < EmptyRegionDeviation;
     }
 
     public async Task<bool> IsSlotEmptyAsync(int slot, CancellationToken token)
@@ -459,7 +461,7 @@ public sealed class KiboFarmScreenDriver(
         }, token);
     }
 
-    public async Task TapCellAsync(int cell, CancellationToken token)
+    public async Task<bool> TapCellAsync(int cell, CancellationToken token)
     {
         var toLater = true;
         for (var attempt = 1; attempt <= ScrollAttempts; attempt++)
@@ -469,9 +471,20 @@ public sealed class KiboFarmScreenDriver(
             if (KiboFarmGridReader.Covers(state, cell))
             {
                 var (x, y) = KiboFarmGridReader.CellCenter(state, layout.Grid, cell);
+                // 空栏位是浅灰占位方块（亮度标准差 2 左右），先认出来直接跳过，省一次点击。
+                var region = new KiboFarmRegion(x - CellSampleRadius, y - CellSampleRadius,
+                    CellSampleRadius * 2, CellSampleRadius * 2);
+                if (region.X >= 0 && region.Y >= 0
+                    && region.X + region.Width <= frame.Width && region.Y + region.Height <= frame.Height
+                    && RegionLooksEmpty(frame, region))
+                {
+                    context.Log($"{cell} 号栏位是空栏位，跳过");
+                    await DumpAsync($"empty-cell-{cell}", frame);
+                    return false;
+                }
                 context.Log($"网格{Describe(state)}，点 {cell} 号栏位 ({x}, {y})");
                 await ClickAsync(new ClientPoint(x, y), token);
-                return;
+                return true;
             }
             await DumpAsync($"grid-{state}-cell{cell}", frame);
             if (attempt == 1) toLater = state != KiboGridState.Bottom;
@@ -521,10 +534,34 @@ public sealed class KiboFarmScreenDriver(
     public async Task TapStartChallengeAsync(CancellationToken token)
     {
         await ClickAsync(layout.StartChallenge, token);
-        await WaitUntilAsync("等待进入局内",
-            frame => IsLevelIntroVisible(frame) || DetectPage(frame) == KiboFarmPage.LevelInside,
-            LoadTimeout, token);
+        // 号位上阵的奇波不满时会弹「当前编队未满，是否开始挑战？」，点确认继续，避免卡住。
+        using var deadline = context.Execution.CreateDeadline(token);
+        deadline.CancelAfter(LoadTimeout);
+        try
+        {
+            while (true)
+            {
+                var frame = await FrameAsync(deadline.Token);
+                if (IsLevelIntroVisible(frame) || DetectPage(frame) == KiboFarmPage.LevelInside) return;
+                if (IsTeamIncomplete(frame))
+                {
+                    await DumpAsync("team-incomplete", frame);
+                    context.Log("编队未满，点确认继续开始挑战");
+                    await ClickAsync(layout.TeamIncompleteConfirm, deadline.Token);
+                    continue;
+                }
+                await context.Execution.DelayAsync(PollInterval, deadline.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new InputUnavailableException($"点了开始挑战后 {LoadTimeout.TotalSeconds:0} 秒内没有进入局内。");
+        }
     }
+
+    /// <summary>是否弹出了「当前编队未满」的确认框。</summary>
+    internal bool IsTeamIncomplete(FrameSnapshot frame) =>
+        templates.Match(frame, layout.TemplateId("teamIncomplete")) is not null;
 
     public async Task DismissLevelIntroAsync(CancellationToken token)
     {

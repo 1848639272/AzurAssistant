@@ -23,6 +23,7 @@ public sealed class KiboFarmLayoutTests : IDisposable
       "Restart": { "X": 960, "Y": 760 },
       "ReturnFromLevel": { "X": 960, "Y": 820 },
       "ReturnConfirm": { "X": 960, "Y": 500 },
+      "TeamIncompleteConfirm": { "X": 1255, "Y": 646 },
       "SwipeFrom": { "X": 1100, "Y": 550 },
       "SwipeTo": { "X": 500, "Y": 550 },
       "CommissionEntry": { "X": 1680, "Y": 860 },
@@ -50,6 +51,7 @@ public sealed class KiboFarmLayoutTests : IDisposable
         "levelIntro": "inlevel-intro",
         "pause": "pause-title",
         "restartConfirm": "restart-confirm",
+        "teamIncomplete": "team-incomplete",
         "kiboPageTitle": "kibo-page-title"
       }
     }

@@ -143,7 +143,8 @@ public sealed class KiboFarmTask : IGameTask
         // 每次点右侧号位后左侧列表都会重新显示，页码必须重新确认一次。
         await EnsurePageAsync(cell.Page, token);
         var before = await _driver.SampleSlotIconAsync(slotNumber, token);
-        await _driver.TapCellAsync(cell.Slot, token);
+        // 空栏位由驱动直接跳过，不用点也不用判。
+        if (!await _driver.TapCellAsync(cell.Slot, token)) return false;
         var after = await _driver.SampleSlotIconAsync(slotNumber, token);
         if (string.Equals(before, after, StringComparison.Ordinal))
         {

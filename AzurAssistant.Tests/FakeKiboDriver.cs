@@ -43,14 +43,14 @@ internal sealed class FakeKiboDriver : IKiboFarmDriver
         return Task.CompletedTask;
     }
 
-    public Task TapCellAsync(int cell, CancellationToken token)
+    public Task<bool> TapCellAsync(int cell, CancellationToken token)
     {
         Calls.Add("cell:" + cell);
-        if (EmptyCells.Contains(cell)) return Task.CompletedTask;
+        if (EmptyCells.Contains(cell)) return Task.FromResult(false);
         // 点到的正是该号位已有的同一只时，游戏会把它下阵（图标变空）。
         var icon = "icon-" + cell;
         Icons[_selected] = Icons[_selected] == icon ? "none" : icon;
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
 
     public Task<bool> IsSlotEmptyAsync(int slot, CancellationToken token)

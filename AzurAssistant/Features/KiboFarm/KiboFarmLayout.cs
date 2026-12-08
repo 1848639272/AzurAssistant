@@ -31,6 +31,7 @@ public sealed record KiboFarmLayout(
     KiboFarmPoint Restart,
     KiboFarmPoint ReturnFromLevel,
     KiboFarmPoint ReturnConfirm,
+    KiboFarmPoint TeamIncompleteConfirm,
     KiboFarmPoint SwipeFrom,
     KiboFarmPoint SwipeTo,
     KiboFarmPoint CommissionEntry,
@@ -49,7 +50,7 @@ public sealed record KiboFarmLayout(
     /// <summary>页面对应的素材 id；键名供任务代码引用。</summary>
     public static readonly string[] RequiredTemplateKeys =    [
         "world", "commission", "starMeeting", "duskShadow", "duskShadowHome", "plasticShadow",
-        "levelDetail", "kiboReplace", "levelInside", "levelIntro", "pause", "restartConfirm", "kiboPageTitle",
+        "levelDetail", "kiboReplace", "levelInside", "levelIntro", "pause", "restartConfirm", "teamIncomplete", "kiboPageTitle",
     ];
 
     /// <summary>点击进入下一页所需的入口坐标键。</summary>
@@ -111,7 +112,7 @@ public sealed record KiboFarmLayout(
         foreach (var (point, name) in new[]
         {
             (PreviousPageArrow, "上一面箭头"), (NextPageArrow, "下一面箭头"), (StartChallenge, "开始挑战"),
-            (Restart, "重新挑战本间"), (ReturnFromLevel, "编队调整"), (ReturnConfirm, "确认"),
+            (Restart, "重新挑战本间"), (ReturnFromLevel, "编队调整"), (ReturnConfirm, "确认"), (TeamIncompleteConfirm, "编队未满确认"),
             (SwipeFrom, "滑动起点"), (SwipeTo, "滑动终点"), (CommissionEntry, "委托入口"),
             (IntroDismiss, "开场横幅关闭点"), (GridMargin, "奇波列表空白点"),
         })

@@ -47,8 +47,8 @@ public interface IKiboFarmDriver
     /// <summary>点击角色头像右下角的小奇波图标，选中该号位作为替换目标。</summary>
     Task TapReplaceSlotAsync(int slot, CancellationToken token);
 
-    /// <summary>点击左侧奇波栏位。</summary>
-    Task TapCellAsync(int cell, CancellationToken token);
+    /// <summary>点击左侧奇波栏位；空栏位会被直接跳过并返回 false。</summary>
+    Task<bool> TapCellAsync(int cell, CancellationToken token);
 
     /// <summary>采样号位奇波图标的指纹，用于判断替换是否生效。</summary>
     Task<string> SampleSlotIconAsync(int slot, CancellationToken token);

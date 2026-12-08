@@ -128,6 +128,15 @@
       "SourceCrop": { "X": 540, "Y": 408, "Width": 165, "Height": 42 },
       "Source": "编队调整确认弹窗标题",
       "Version": "1.0.0"
+    },
+    "team-incomplete": {
+      "File": "team-incomplete.png",
+      "Search": { "X": 780, "Y": 500, "Width": 360, "Height": 90 },
+      "Threshold": 0.85,
+      "Sha256": "FEFE9B0ED6354922A11E018905FC042857D37C5A62E3D8AFCF75804CED67CA9B",
+      "SourceCrop": { "X": 818, "Y": 522, "Width": 280, "Height": 32 },
+      "Source": "编队未满的二次确认弹窗文字",
+      "Version": "1.0.0"
     }
   }
 }
