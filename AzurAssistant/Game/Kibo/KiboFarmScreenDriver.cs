@@ -35,6 +35,8 @@ public sealed class KiboFarmScreenDriver(
     public const int MaxRecoveryEscapes = 2;
     /// <summary>认不出画面时的宽限时间（loading 与转场用）。</summary>
     public static readonly TimeSpan UnknownGrace = TimeSpan.FromSeconds(3);
+    /// <summary>可续期长按的刷新间隔。</summary>
+    public static readonly TimeSpan HoldRefreshInterval = TimeSpan.FromMilliseconds(300);
     /// <summary>上一帧认出的页面，用来判断「刚才在局内，不要按 ESC」。</summary>
     private KiboFarmPage? _lastKnownPage;
 
@@ -456,7 +458,16 @@ public sealed class KiboFarmScreenDriver(
         var frame = await FrameAsync(token);
         if (!IsLevelIntroVisible(frame)) return;
         await ClickAsync(layout.IntroDismiss, token);
-        await WaitUntilAsync("等待开场横幅消失", current => !IsLevelIntroVisible(current), PageTimeout, token);
+        // 横幅消失只做尽力等待：它只是装饰，超时不能把整条流程卡死。
+        try
+        {
+            await WaitUntilAsync("等待开场横幅消失", current => !IsLevelIntroVisible(current),
+                UnknownGrace, token);
+        }
+        catch (InputUnavailableException)
+        {
+            context.Log("开场横幅仍未消失，继续执行后续步骤");
+        }
     }
 
     public async Task TapRestartAsync(CancellationToken token)
@@ -480,10 +491,62 @@ public sealed class KiboFarmScreenDriver(
         await ClickAsync(layout.ReturnConfirm, token);
     }
 
-    public Task HoldForwardAsync(int milliseconds, CancellationToken token) =>
-        ActAsync($"按住前进 {milliseconds} 毫秒",
-            frame => context.Input.HoldKeyAsync(frame, GameKey.Forward, TimeSpan.FromMilliseconds(milliseconds), token),
-            token);
+    /// <summary>
+    /// 按住前进指定时长。<see cref="IGameInput.HoldKeyAsync"/> 单次上限 500ms，超过会直接抛参数异常，
+    /// 所以长按必须用可续期长按，每 <see cref="HoldRefreshInterval"/> 刷新一次。
+    /// </summary>
+    public async Task HoldForwardAsync(int milliseconds, CancellationToken token)
+    {
+        var total = TimeSpan.FromMilliseconds(Math.Clamp(milliseconds, 100, 10_000));
+        context.Log($"按住前进 {total.TotalMilliseconds:0} 毫秒");
+        var remaining = total;
+        for (var attempt = 1; attempt <= InputAttempts && remaining > TimeSpan.Zero; attempt++)
+        {
+            var clock = Stopwatch.StartNew();
+            IContinuousKeyHold? hold = null;
+            try
+            {
+                var frame = await FrameAsync(token);
+                hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Forward, token);
+                while (clock.Elapsed < remaining)
+                {
+                    var wait = remaining - clock.Elapsed;
+                    await context.Execution.DelayAsync(wait < HoldRefreshInterval ? wait : HoldRefreshInterval, token);
+                    var fresh = await FrameAsync(token);
+                    await hold.RefreshAsync(fresh, token);
+                }
+                return;
+            }
+            catch (NotSupportedException)
+            {
+                // 云模式等后端不支持可续期长按，退化成 500ms 以内的短步。
+                await HoldInStepsAsync(remaining, token);
+                return;
+            }
+            catch (ObservationInvalidatedException) when (attempt < InputAttempts && !token.IsCancellationRequested)
+            {
+                var spent = clock.Elapsed < remaining ? clock.Elapsed : remaining;
+                remaining -= spent;
+                context.Log($"前进被打断，剩 {remaining.TotalMilliseconds:0} 毫秒，重试（{attempt}/{InputAttempts}）");
+                await context.Execution.DelayAsync(PollInterval, token);
+            }
+            finally
+            {
+                hold?.Dispose();
+            }
+        }
+    }
+
+    private async Task HoldInStepsAsync(TimeSpan total, CancellationToken token)
+    {
+        var stepSize = TimeSpan.FromMilliseconds(400);
+        for (var left = total; left > TimeSpan.Zero; left -= stepSize)
+        {
+            var step = left < stepSize ? left : stepSize;
+            var frame = await FrameAsync(token);
+            await context.Input.HoldKeyAsync(frame, GameKey.Forward, step, token);
+        }
+    }
 
     public Task PressSkillAsync(CancellationToken token) => PressAsync(GameKey.Q, token);
 
