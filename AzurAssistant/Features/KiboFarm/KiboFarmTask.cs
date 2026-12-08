@@ -24,12 +24,16 @@ public sealed class KiboFarmTask : IGameTask
     private IKiboFarmDriver _driver = null!;
     private TaskContext? _context;
     private bool _replacePageOpen;
+    /// <summary>本次运行是否只允许向右翻页（小屋名称读不出来时的降级模式）。</summary>
+    private bool _rightOnly;
+    private readonly int _pageCount;
     /// <summary>当前确认过的小屋面号；0 表示未知，需要重新读一次。</summary>
     private int _currentKiboPage;
 
     public KiboFarmTask(Func<TaskContext, IKiboFarmDriver> createDriver,
         int startPage, int startSlot, int endPage, int endSlot, int rounds,
-        Action<int, int>? onBatchDone = null, Func<int, CancellationToken, Task>? delay = null)
+        Action<int, int>? onBatchDone = null, Func<int, CancellationToken, Task>? delay = null,
+        int pageCount = 20)
     {
         _createDriver = createDriver ?? throw new ArgumentNullException(nameof(createDriver));
         _startPage = startPage;
@@ -39,13 +43,15 @@ public sealed class KiboFarmTask : IGameTask
         _rounds = rounds;
         _onBatchDone = onBatchDone;
         _delay = delay ?? (static (ms, ct) => Task.Delay(ms, ct));
+        _pageCount = Math.Max(1, pageCount);
     }
 
     /// <summary>离线校验用：直接给一个固定驱动。</summary>
     public KiboFarmTask(IKiboFarmDriver driver,
         int startPage, int startSlot, int endPage, int endSlot, int rounds,
-        Action<int, int>? onBatchDone = null, Func<int, CancellationToken, Task>? delay = null)
-        : this(_ => driver, startPage, startSlot, endPage, endSlot, rounds, onBatchDone, delay) { }
+        Action<int, int>? onBatchDone = null, Func<int, CancellationToken, Task>? delay = null,
+        int pageCount = 20)
+        : this(_ => driver, startPage, startSlot, endPage, endSlot, rounds, onBatchDone, delay, pageCount) { }
 
     public string Id => "kibo-farm";
     public string Name => "星临图志速刷";
@@ -144,8 +150,9 @@ public sealed class KiboFarmTask : IGameTask
     }
 
     /// <summary>
-    /// 翻到目标面。点开替换窗口后列表可能回到第 1 页，所以一次要翻的页数可能很多；
-    /// 按差值一次翻到位，再重新读页码确认，最多确认 <see cref="MaxPageVerifyAttempts"/> 轮。
+    /// 翻到目标面。列表会停在「当前上阵那只奇波」所在的页，事先不知道要翻几页；
+    /// 按最短路径翻（可以绕过最后一页回到第 1 页），翻完再读一次页码确认。
+    /// 读不到「奇波小屋N号」时强制向右翻，并在本次运行中只允许向右翻，避免整条流程瘫痪。
     /// </summary>
     private async Task EnsurePageAsync(int page, CancellationToken token)
     {
@@ -154,21 +161,32 @@ public sealed class KiboFarmTask : IGameTask
             var read = await _driver.ReadKiboPageNumberAsync(token);
             if (read is not { } current)
             {
-                // 读不到页码时不要盲翻：翻页会把整页格子挪走，比留在原页更糟。
-                throw new NavigationException("读不到奇波小屋面号，请确认小屋名称未被修改。");
+                if (!_rightOnly)
+                {
+                    _rightOnly = true;
+                    _context?.Log("读不到「奇波小屋N号」，本次运行改为只向右翻页");
+                }
+                else
+                {
+                    _context?.Log("仍读不到小屋名称，继续向右翻一页");
+                }
+                _currentKiboPage = 0;
+                await _driver.TurnKiboPageAsync(true, token);
+                continue;
             }
             if (current == page)
             {
                 _currentKiboPage = page;
                 return;
             }
-            var delta = page - current;
-            if (Math.Abs(delta) > KiboFarmPlan.MaxPage)
-                throw new NavigationException($"目标小屋 {page} 号与当前 {current} 号相差 {Math.Abs(delta)} 页，超出允许范围。");
-            _context?.Log($"小屋 {current} 号 → {page} 号，连续翻 {Math.Abs(delta)} 页");
+            var right = (page - current + _pageCount) % _pageCount;
+            var left = (current - page + _pageCount) % _pageCount;
+            var forward = _rightOnly || right <= left;
+            var steps = forward ? right : left;
+            _context?.Log($"小屋 {current} 号 → {page} 号：向{(forward ? "右" : "左")}连续翻 {steps} 页" +
+                          (_rightOnly ? "（本次运行只允许向右）" : ""));
             _currentKiboPage = 0;
-            for (var turn = 0; turn < Math.Abs(delta); turn++)
-                await _driver.TurnKiboPageAsync(delta > 0, token);
+            for (var turn = 0; turn < steps; turn++) await _driver.TurnKiboPageAsync(forward, token);
         }
         var final = await _driver.ReadKiboPageNumberAsync(token);
         if (final == page)
@@ -176,7 +194,14 @@ public sealed class KiboFarmTask : IGameTask
             _currentKiboPage = page;
             return;
         }
-        throw new NavigationException($"连续翻页 {MaxPageTurnAttempts} 次仍未到小屋 {page} 号（当前 {final?.ToString() ?? "读不到"}）。");
+        if (final is null)
+        {
+            // 名称读不出来时按「只向右」继续跑，比整条流程停下更有用；点错会在替换判据里被发现。
+            _context?.Log("始终读不到小屋名称，按当前页继续执行");
+            _currentKiboPage = page;
+            return;
+        }
+        throw new NavigationException($"翻页后仍未到小屋 {page} 号（当前 {final}）。");
     }
 
     /// <summary>

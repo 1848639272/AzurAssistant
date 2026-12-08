@@ -9,6 +9,8 @@ internal sealed class FakeKiboDriver : IKiboFarmDriver
     public HashSet<int> EmptyCells { get; } = [];
     public Dictionary<int, string> Icons { get; } = new() { [1] = "none", [2] = "none", [3] = "none" };
     public int CurrentPage { get; set; } = 1;
+    /// <summary>小屋总页数，翻到最后一页后会回到第 1 页。</summary>
+    public int PageCount { get; set; } = 20;
     public bool PageNumberReadable { get; set; } = true;
     private int _selected;
 
@@ -28,7 +30,9 @@ internal sealed class FakeKiboDriver : IKiboFarmDriver
     public Task TurnKiboPageAsync(bool next, CancellationToken token)
     {
         Calls.Add("turn:" + (next ? "+" : "-"));
-        CurrentPage += next ? 1 : -1;
+        // 最后一页再往右会回到第 1 页，测试里按环绕处理。
+        var delta = next ? 1 : -1;
+        CurrentPage = ((CurrentPage - 1 + delta) % PageCount + PageCount) % PageCount + 1;
         return Task.CompletedTask;
     }
 

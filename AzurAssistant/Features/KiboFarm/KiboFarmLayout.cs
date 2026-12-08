@@ -46,8 +46,7 @@ public sealed record KiboFarmLayout(
     public const int ReferenceHeight = 1080;
 
     /// <summary>页面对应的素材 id；键名供任务代码引用。</summary>
-    public static readonly string[] RequiredTemplateKeys =
-    [
+    public static readonly string[] RequiredTemplateKeys =    [
         "world", "commission", "starMeeting", "duskShadow", "duskShadowHome", "plasticShadow",
         "levelDetail", "kiboReplace", "levelInside", "levelIntro", "pause", "restartConfirm", "kiboPageTitle",
     ];
@@ -55,6 +54,9 @@ public sealed record KiboFarmLayout(
     /// <summary>点击进入下一页所需的入口坐标键。</summary>
     public static readonly string[] RequiredEntryKeys =
         ["starMeeting", "duskShadow", "duskShadowHome", "plasticShadow", "levelDetail"];
+
+    /// <summary>小屋总页数；翻到最后一页后会从第 1 页继续，用于计算最短翻页路径。</summary>
+    public int PageCount { get; init; } = 20;
 
     /// <summary>号位中心（角色头像右下角的小奇波图标）；<paramref name="slot"/> 从 1 开始。</summary>
     public KiboFarmPoint SlotCenter(int slot) => slot is >= 1 and <= 3
@@ -101,6 +103,7 @@ public sealed record KiboFarmLayout(
     public string? Validate()
     {
         if (SchemaVersion != CurrentSchema) return $"不支持的布局版本 {SchemaVersion}，当前为 {CurrentSchema}。";
+        if (PageCount is < 1 or > KiboFarmPlan.MaxPage) return $"小屋总页数应在 1 至 {KiboFarmPlan.MaxPage}。";
         if (Grid is null) return "缺少格子网格。";
         if (Grid.ColumnStep <= 0 || Grid.RowStep <= 0) return "格子行列间距必须为正数。";
         if (SlotCenters is not { Length: KiboFarmPlan.GroupSize }) return "号位中心必须正好提供 3 个。";

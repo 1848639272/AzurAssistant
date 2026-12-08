@@ -277,6 +277,6 @@ public sealed class FeatureCatalog : IDisposable
         return new KiboFarmTask(
             context => new KiboFarmScreenDriver(context, templates, layout, _ocr),
             settings.KiboStartPage, settings.KiboStartSlot, settings.KiboEndPage, settings.KiboEndSlot,
-            settings.KiboRounds, onBatchDone);
+            settings.KiboRounds, onBatchDone, pageCount: layout.PageCount);
     }
 }

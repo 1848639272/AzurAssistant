@@ -169,14 +169,42 @@ public sealed class KiboFarmTaskTests
     }
 
     [Fact]
-    public async Task 读不到面号应失败()
+    public async Task 读不到面号时改为只向右翻并继续执行()
     {
         var driver = new FakeKiboDriver { PageNumberReadable = false };
 
         var result = await NewTask(driver, (1, 1), (1, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
 
-        Assert.False(result.Success);
-        Assert.Contains("读不到奇波小屋面号", result.Message, StringComparison.Ordinal);
+        // 名称读不出来时不再直接失败：强制向右翻，且本次运行只向右翻。
+        Assert.True(driver.Count("turn:+") >= 3, $"应向右翻页，实际 {driver.Count("turn:+")}");
+        Assert.Equal(0, driver.Count("turn:-"));
+        Assert.True(result.Success, result.Message);
+    }
+
+    [Fact]
+    public async Task 翻页应走最短路径并支持环绕()
+    {
+        // 当前 19 号，要去 2 号：直接往左要 17 页，绕过末页往右只要 3 页。
+        var driver = new FakeKiboDriver { CurrentPage = 19, PageCount = 20 };
+
+        var result = await NewTask(driver, (2, 1), (2, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(3, driver.Count("turn:+"));
+        Assert.Equal(0, driver.Count("turn:-"));
+    }
+
+    [Fact]
+    public async Task 就近时也可以向左翻页()
+    {
+        // 当前 9 号，要去 2 号：向右 13 页，向左 7 页，应选向左。
+        var driver = new FakeKiboDriver { CurrentPage = 9, PageCount = 20 };
+
+        var result = await NewTask(driver, (2, 1), (2, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(7, driver.Count("turn:-"));
+        Assert.Equal(0, driver.Count("turn:+"));
     }
 
     [Fact]
