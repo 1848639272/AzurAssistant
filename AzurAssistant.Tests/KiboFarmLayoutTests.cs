@@ -29,6 +29,13 @@ public sealed class KiboFarmLayoutTests : IDisposable
       "IntroDismiss": { "X": 960, "Y": 540 },
       "SlotIconRegion": { "OffsetX": -24, "OffsetY": -30, "Width": 48, "Height": 60 },
       "PageTitleRegion": { "X": 430, "Y": 150, "Width": 260, "Height": 42 },
+      "EntryPoints": {
+        "starMeeting": { "X": 1110, "Y": 1035 },
+        "duskShadow": { "X": 1587, "Y": 637 },
+        "duskShadowHome": { "X": 1867, "Y": 50 },
+        "plasticShadow": { "X": 380, "Y": 638 },
+        "levelDetail": { "X": 417, "Y": 551 }
+      },
       "Templates": {
         "world": "commission-entry",
         "commission": "star-meeting-tab",

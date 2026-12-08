@@ -18,6 +18,13 @@
   "IntroDismiss": { "X": 960, "Y": 540 },
   "SlotIconRegion": { "OffsetX": -32, "OffsetY": -32, "Width": 64, "Height": 64 },
   "PageTitleRegion": { "X": 372, "Y": 190, "Width": 145, "Height": 40 },
+  "EntryPoints": {
+    "starMeeting": { "X": 1110, "Y": 1035 },
+    "duskShadow": { "X": 1587, "Y": 637 },
+    "duskShadowHome": { "X": 1867, "Y": 50 },
+    "plasticShadow": { "X": 380, "Y": 638 },
+    "levelDetail": { "X": 417, "Y": 551 }
+  },
   "Templates": {
     "world": "commission-entry",
     "commission": "star-meeting-tab",

@@ -1,0 +1,286 @@
+using System.Diagnostics;
+using AzurAssistant.Contracts;
+using AzurAssistant.Features.KiboFarm;
+using AzurAssistant.Vision;
+
+namespace AzurAssistant.Game.Kibo;
+
+/// <summary>
+/// <see cref="IKiboFarmDriver"/> 的实机实现：模板匹配认页面、文字识别读小屋页码、
+/// 固定坐标点击与按键。所有等待都在 <see cref="TaskContext.Execution"/> 上跑，暂停与取消都能生效。
+/// </summary>
+public sealed class KiboFarmScreenDriver(
+    TaskContext context,
+    TemplateCatalog templates,
+    KiboFarmLayout layout,
+    PpOcrReader ocr) : IKiboFarmDriver
+{
+    /// <summary>单个页面等待上限。</summary>
+    public static readonly TimeSpan PageTimeout = TimeSpan.FromSeconds(12);
+    /// <summary>轮询间隔。</summary>
+    public static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
+    /// <summary>点击之后的稳定等待。</summary>
+    public static readonly TimeSpan ActionSettle = TimeSpan.FromMilliseconds(400);
+    /// <summary>重开与进出关卡的关卡重载更慢，单独给一个上限。</summary>
+    public static readonly TimeSpan LoadTimeout = TimeSpan.FromSeconds(40);
+
+    private TimeSpan _after = Now;
+    private long _lastId;
+
+    private static TimeSpan Now => Stopwatch.GetElapsedTime(0);
+
+    /// <summary>页面 → 素材键；顺序即识别优先级。</summary>
+    private static readonly (KiboFarmPage Page, string Key)[] PageKeys =
+    [
+        (KiboFarmPage.LevelInside, "levelInside"),
+        (KiboFarmPage.KiboReplace, "kiboReplace"),
+        (KiboFarmPage.LevelDetail, "levelDetail"),
+        (KiboFarmPage.PlasticShadow, "plasticShadow"),
+        (KiboFarmPage.DuskShadowHome, "duskShadowHome"),
+        (KiboFarmPage.DuskShadow, "duskShadow"),
+        (KiboFarmPage.StarMeeting, "starMeeting"),
+        (KiboFarmPage.Commission, "commission"),
+        (KiboFarmPage.World, "world"),
+    ];
+
+    /// <summary>界面当前停在哪一页；都不匹配返回 null。</summary>
+    internal KiboFarmPage? DetectPage(FrameSnapshot frame)
+    {
+        foreach (var (page, key) in PageKeys)
+            if (templates.Match(frame, layout.TemplateId(key)) is not null) return page;
+        return null;
+    }
+
+    /// <summary>开场横幅是否还在（局内刚进入时会有）。</summary>
+    internal bool IsLevelIntroVisible(FrameSnapshot frame) =>
+        templates.Match(frame, layout.TemplateId("levelIntro")) is not null;
+
+    /// <summary>暂停页是否已打开。</summary>
+    internal bool IsPaused(FrameSnapshot frame) =>
+        templates.Match(frame, layout.TemplateId("pause")) is not null;
+
+    /// <summary>取一帧比上次更新的画面。</summary>
+    private async Task<FrameSnapshot> FrameAsync(CancellationToken token)
+    {
+        while (true)
+        {
+            var frame = await context.Frames.ReadAfterAsync(_after, token);
+            await context.Execution.WaitAsync(token);
+            if (frame.SystemTimestamp <= _after || frame.Id <= _lastId)
+            {
+                await context.Execution.DelayAsync(PollInterval, token);
+                continue;
+            }
+            _after = frame.SystemTimestamp;
+            _lastId = frame.Id;
+            return frame;
+        }
+    }
+
+    /// <summary>一直轮询到 <paramref name="predicate"/> 为真；超时抛异常。</summary>
+    private async Task<FrameSnapshot> WaitUntilAsync(string step, Func<FrameSnapshot, bool> predicate,
+        TimeSpan timeout, CancellationToken token)
+    {
+        using var deadline = context.Execution.CreateDeadline(token);
+        deadline.CancelAfter(timeout);
+        try
+        {
+            while (true)
+            {
+                var frame = await FrameAsync(deadline.Token);
+                if (predicate(frame)) return frame;
+                await context.Execution.DelayAsync(PollInterval, deadline.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new InputUnavailableException($"{step}：等待 {timeout.TotalSeconds:0} 秒仍未出现。");
+        }
+    }
+
+    /// <summary>在给定画面的当前状态上点击一个固定坐标。</summary>
+    private async Task ClickAsync(ClientPoint point, CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        await context.Input.PrepareForObservationAsync(token);
+        context.Log($"点击 ({point.X}, {point.Y})");
+        await context.Input.ClickAsync(frame, point, token);
+        await context.Execution.DelayAsync(ActionSettle, token);
+    }
+
+    private Task ClickAsync(KiboFarmPoint point, CancellationToken token) => ClickAsync(new ClientPoint(point.X, point.Y), token);
+
+    private async Task PressAsync(GameKey key, CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        context.Log($"按键 {key}");
+        await context.Input.PressKeyAsync(frame, key, token);
+    }
+
+    public async Task TapCommissionEntryAsync(CancellationToken token)
+    {
+        await ClickAsync(layout.CommissionEntry, token);
+        await WaitForPageAsync(KiboFarmPage.Commission, token);
+    }
+
+    public async Task WaitForPageAsync(KiboFarmPage page, CancellationToken token) =>
+        await WaitUntilAsync($"等待{page}", frame => DetectPage(frame) == page, PageTimeout, token);
+
+    public async Task TapEntryAsync(KiboFarmPage page, CancellationToken token)
+    {
+        var key = page switch
+        {
+            KiboFarmPage.StarMeeting => "starMeeting",
+            KiboFarmPage.DuskShadow => "duskShadow",
+            KiboFarmPage.DuskShadowHome => "duskShadowHome",
+            KiboFarmPage.PlasticShadow => "plasticShadow",
+            KiboFarmPage.LevelDetail => "levelDetail",
+            _ => throw new InvalidOperationException($"没有为 {page} 登记入口坐标。"),
+        };
+        await ClickAsync(layout.EntryPoint(key), token);
+    }
+
+    public async Task SwipeLevelListAsync(CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        context.Log("向左滑动关卡列表");
+        try
+        {
+            await context.Input.DragAsync(frame, new ClientPoint(layout.SwipeFrom.X, layout.SwipeFrom.Y),
+                new ClientPoint(layout.SwipeTo.X, layout.SwipeTo.Y), token);
+        }
+        catch (NotSupportedException ex)
+        {
+            throw new InputUnavailableException("当前输入后端不支持拖动，无法滑动关卡列表：" + ex.Message);
+        }
+        await context.Execution.DelayAsync(ActionSettle, token);
+    }
+
+    public async Task<int?> ReadKiboPageNumberAsync(CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        var region = layout.PageTitleRegion;
+        var texts = await ocr.ReadAsync(frame, token,
+            new PixelRegion(region.X, region.Y, region.Width, region.Height), scale: 2);
+        foreach (var text in texts)
+        {
+            if (KiboFarmPlan.ParsePageName(text.Text) is { } page) return page;
+        }
+        // 有些渲染会把「奇波小屋」和「N号」拆成两段，拼起来再试一次。
+        var joined = string.Concat(texts.Select(text => text.Text));
+        return KiboFarmPlan.ParsePageName(joined);
+    }
+
+    public async Task TurnKiboPageAsync(bool next, CancellationToken token) =>
+        await ClickAsync(next ? layout.NextPageArrow : layout.PreviousPageArrow, token);
+
+    public Task TapReplaceSlotAsync(int slot, CancellationToken token) =>
+        ClickAsync(layout.SlotCenter(slot), token);
+
+    public Task TapCellAsync(int cell, CancellationToken token) =>
+        ClickAsync(new ClientPoint(
+            KiboFarmPlan.CellCenter(cell, layout.Grid.FirstCellX, layout.Grid.FirstCellY,
+                layout.Grid.ColumnStep, layout.Grid.RowStep).X,
+            KiboFarmPlan.CellCenter(cell, layout.Grid.FirstCellX, layout.Grid.FirstCellY,
+                layout.Grid.ColumnStep, layout.Grid.RowStep).Y), token);
+
+    /// <summary>号位图标的粗指纹：把采样区降成 8×8 灰度并量化，够判断「有没有变」。</summary>
+    public async Task<string> SampleSlotIconAsync(int slot, CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        return Fingerprint(frame, layout.IconRegion(slot));
+    }
+
+    internal static string Fingerprint(FrameSnapshot frame, KiboFarmRegion region)
+    {
+        const int cells = 8;
+        var sums = new long[cells * cells];
+        var counts = new int[cells * cells];
+        var pixels = frame.Pixels.Span;
+        for (var y = 0; y < region.Height; y++)
+        {
+            var targetY = (int)((long)y * cells / region.Height);
+            for (var x = 0; x < region.Width; x++)
+            {
+                var index = ((region.Y + y) * frame.Width + region.X + x) * 4;
+                var luminance = (pixels[index] * 114 + pixels[index + 1] * 587 + pixels[index + 2] * 299) / 1000;
+                var cell = targetY * cells + (int)((long)x * cells / region.Width);
+                sums[cell] += luminance;
+                counts[cell]++;
+            }
+        }
+        var builder = new System.Text.StringBuilder(cells * cells);
+        for (var cell = 0; cell < sums.Length; cell++)
+        {
+            var average = counts[cell] == 0 ? 0 : sums[cell] / counts[cell];
+            // 每格量化到 16 级，抗噪又足够区分不同奇波图标。
+            builder.Append((char)('a' + Math.Clamp(average / 16, 0, 15)));
+        }
+        return builder.ToString();
+    }
+
+    public async Task TapStartChallengeAsync(CancellationToken token)
+    {
+        await ClickAsync(layout.StartChallenge, token);
+        await WaitUntilAsync("等待进入局内",
+            frame => IsLevelIntroVisible(frame) || DetectPage(frame) == KiboFarmPage.LevelInside,
+            LoadTimeout, token);
+    }
+
+    public async Task DismissLevelIntroAsync(CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        if (!IsLevelIntroVisible(frame)) return;
+        context.Log("关闭局内开场横幅");
+        await context.Input.ClickAsync(frame, new ClientPoint(layout.IntroDismiss.X, layout.IntroDismiss.Y), token);
+        await context.Execution.DelayAsync(ActionSettle, token);
+        await WaitUntilAsync("等待开场横幅消失", current => !IsLevelIntroVisible(current), PageTimeout, token);
+    }
+
+    public async Task TapRestartAsync(CancellationToken token)
+    {
+        await ClickAsync(layout.Restart, token);
+        // 重新挑战本间没有二次确认，直接回到局内开场横幅。
+        await WaitUntilAsync("等待重开进入局内",
+            frame => IsLevelIntroVisible(frame) || DetectPage(frame) == KiboFarmPage.LevelInside,
+            LoadTimeout, token);
+    }
+
+    public async Task ReturnFromLevelAsync(CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        if (!IsPaused(frame)) await PressAsync(GameKey.Escape, token);
+        await WaitUntilAsync("等待暂停页", current => IsPaused(current), PageTimeout, token);
+        await ClickAsync(layout.ReturnFromLevel, token);
+        // 编队调整会弹确认框（标题「编队调整」），确认后回到关卡详情页。
+        await WaitUntilAsync("等待编队调整确认框",
+            current => templates.Match(current, layout.TemplateId("restartConfirm")) is not null, PageTimeout, token);
+        await ClickAsync(layout.ReturnConfirm, token);
+    }
+
+    public Task HoldForwardAsync(int milliseconds, CancellationToken token) =>
+        HoldAsync(GameKey.Forward, milliseconds, token);
+
+    private async Task HoldAsync(GameKey key, int milliseconds, CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        context.Log($"按住 {key} {milliseconds} 毫秒");
+        await context.Input.HoldKeyAsync(frame, key, TimeSpan.FromMilliseconds(milliseconds), token);
+    }
+
+    public Task PressSkillAsync(CancellationToken token) => PressAsync(GameKey.Q, token);
+
+    public Task PressTeamSlotAsync(int slot, CancellationToken token) => slot switch
+    {
+        1 => PressAsync(GameKey.Slot1, token),
+        2 => PressAsync(GameKey.Slot2, token),
+        3 => PressAsync(GameKey.Slot3, token),
+        _ => throw new ArgumentOutOfRangeException(nameof(slot), "号位应为 1 至 3。"),
+    };
+
+    public async Task PressEscapeAsync(CancellationToken token)
+    {
+        await PressAsync(GameKey.Escape, token);
+        await WaitUntilAsync("等待暂停页", frame => IsPaused(frame), PageTimeout, token);
+    }
+}

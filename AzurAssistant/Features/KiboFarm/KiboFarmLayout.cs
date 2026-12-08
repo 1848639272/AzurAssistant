@@ -37,6 +37,7 @@ public sealed record KiboFarmLayout(
     KiboFarmPoint IntroDismiss,
     KiboFarmOffsetRegion SlotIconRegion,
     KiboFarmRegion PageTitleRegion,
+    Dictionary<string, KiboFarmPoint> EntryPoints,
     Dictionary<string, string> Templates)
 {
     public const int CurrentSchema = 2;
@@ -50,6 +51,10 @@ public sealed record KiboFarmLayout(
         "world", "commission", "starMeeting", "duskShadow", "duskShadowHome", "plasticShadow",
         "levelDetail", "kiboReplace", "levelInside", "levelIntro", "pause", "restartConfirm", "kiboPageTitle",
     ];
+
+    /// <summary>点击进入下一页所需的入口坐标键。</summary>
+    public static readonly string[] RequiredEntryKeys =
+        ["starMeeting", "duskShadow", "duskShadowHome", "plasticShadow", "levelDetail"];
 
     /// <summary>号位中心（角色头像右下角的小奇波图标）；<paramref name="slot"/> 从 1 开始。</summary>
     public KiboFarmPoint SlotCenter(int slot) => slot is >= 1 and <= 3
@@ -73,6 +78,11 @@ public sealed record KiboFarmLayout(
     public string TemplateId(string key) => Templates.TryGetValue(key, out var id) && id.Length > 0
         ? id
         : throw new InvalidDataException($"速刷布局配置缺少素材键 {key}。");
+
+    /// <summary>取某个入口的点击坐标。</summary>
+    public KiboFarmPoint EntryPoint(string key) => EntryPoints.TryGetValue(key, out var point) && point is not null
+        ? point
+        : throw new InvalidDataException($"速刷布局配置缺少入口坐标 {key}。");
 
     public static KiboFarmLayout Load(string directory)
     {
@@ -130,6 +140,13 @@ public sealed record KiboFarmLayout(
             if (!Templates.TryGetValue(key, out var id) || string.IsNullOrWhiteSpace(id))
                 return $"素材清单缺少 {key} 对应的条目。";
         if (Templates.Values.Any(id => string.IsNullOrWhiteSpace(id))) return "素材清单存在空条目。";
+        if (EntryPoints is null) return "缺少入口坐标。";
+        foreach (var key in RequiredEntryKeys)
+        {
+            if (!EntryPoints.TryGetValue(key, out var point) || point is null)
+                return $"入口坐标缺少 {key}。";
+            if (Outside(point.X, point.Y)) return $"入口 {key} 坐标超出 1920×1080：({point.X}, {point.Y})。";
+        }
         return null;
     }
 
