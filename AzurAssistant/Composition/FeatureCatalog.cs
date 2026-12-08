@@ -20,6 +20,8 @@ using AzurAssistant.Features.LinkGame;
 using AzurAssistant.Features.Lockpick;
 using AzurAssistant.Features.Rhythm;
 using AzurAssistant.Features.Routes;
+using AzurAssistant.Features.KiboFarm;
+using AzurAssistant.Game.Kibo;
 using AzurAssistant.Game.Interaction;
 using AzurAssistant.Platform;
 
@@ -259,4 +261,22 @@ public sealed class FeatureCatalog : IDisposable
             route.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, route.AutoPickup == true, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
             combat: route.AutoCombat == true ? CombatTemplates.Load(route.CombatTemplateName ?? combatTemplateName ?? CombatTemplates.Default.Name) : null);
     public RouteRecordingTask CreateRouteRecording(Action<NavigationStatus> report) => new(Navigation, report);
+
+    private readonly Lazy<KiboFarmLayout> _kiboLayout = new(() =>
+        KiboFarmLayout.Load(Path.Combine(AppContext.BaseDirectory, "assets", "kibo")));
+    private readonly Lazy<TemplateCatalog> _kiboTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "kibo")));
+
+    /// <summary>星临图志速刷：按设置里的起止面与栏位，一组一组做上阵替换与局内循环。</summary>
+    public IGameTask CreateKiboFarm(AssistantSettings settings, Action<int, int>? onBatchDone = null)
+    {
+        var layout = _kiboLayout.Value;
+        var templates = _kiboTemplates.Value;
+        if (layout.MissingTemplates(templates) is { Count: > 0 } missing)
+            throw new InvalidDataException($"速刷素材缺失：{string.Join("、", missing)}。");
+        return new KiboFarmTask(
+            context => new KiboFarmScreenDriver(context, templates, layout, _ocr),
+            settings.KiboStartPage, settings.KiboStartSlot, settings.KiboEndPage, settings.KiboEndSlot,
+            settings.KiboRounds, onBatchDone);
+    }
 }

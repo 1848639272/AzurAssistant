@@ -116,6 +116,7 @@ public static class Bootstrapper
             createNavigation: cloudDaily is null ? features.CreateNavigation : (request, report) => cloudDaily.SuperviseNavigation(features.CreateNavigation(request, report), createDaily),
             createRoute: cloudDaily is null ? createRoute : (route, report) => cloudDaily.SuperviseRoute(route, r => createRoute(r, report), createDaily),
             createRouteRecording: cloudDaily is null ? features.CreateRouteRecording : report => cloudDaily.CreateRouteRecording(() => features.CreateRouteRecording(report)),
+            createKiboFarm: snapshot => features.CreateKiboFarm(snapshot),
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>
             {

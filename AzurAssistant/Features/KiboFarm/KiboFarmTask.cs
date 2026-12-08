@@ -6,33 +6,56 @@ namespace AzurAssistant.Features.KiboFarm;
 /// <summary>
 /// 星临图志奇波主动技速刷：从「奇波小屋 a 号 x1 栏位」跑到「小屋 b 号 x2 栏位」，
 /// 每 3 个栏位一组替换上场，进入「塑流圆影 I」完成设定轮次后退出关卡，再换下一组。
+/// 驱动在 <see cref="ExecuteAsync"/> 里按 <see cref="TaskContext"/> 现建，便于离线用假驱动校验。
 /// </summary>
-public sealed class KiboFarmTask(
-    IKiboFarmDriver driver,
-    int startPage,
-    int startSlot,
-    int endPage,
-    int endSlot,
-    int rounds,
-    Action<int, int>? onBatchDone = null,
-    Func<int, CancellationToken, Task>? delay = null) : IGameTask
+public sealed class KiboFarmTask : IGameTask
 {
     public const int MaxPageTurnAttempts = 3;
-    private readonly Func<int, CancellationToken, Task> _delay = delay ?? (static (ms, ct) => Task.Delay(ms, ct));
+    private readonly Func<TaskContext, IKiboFarmDriver> _createDriver;
+    private readonly int _startPage;
+    private readonly int _startSlot;
+    private readonly int _endPage;
+    private readonly int _endSlot;
+    private readonly int _rounds;
+    private readonly Action<int, int>? _onBatchDone;
+    private readonly Func<int, CancellationToken, Task> _delay;
+    private IKiboFarmDriver _driver = null!;
     private bool _replacePageOpen;
+
+    public KiboFarmTask(Func<TaskContext, IKiboFarmDriver> createDriver,
+        int startPage, int startSlot, int endPage, int endSlot, int rounds,
+        Action<int, int>? onBatchDone = null, Func<int, CancellationToken, Task>? delay = null)
+    {
+        _createDriver = createDriver ?? throw new ArgumentNullException(nameof(createDriver));
+        _startPage = startPage;
+        _startSlot = startSlot;
+        _endPage = endPage;
+        _endSlot = endSlot;
+        _rounds = rounds;
+        _onBatchDone = onBatchDone;
+        _delay = delay ?? (static (ms, ct) => Task.Delay(ms, ct));
+    }
+
+    /// <summary>离线校验用：直接给一个固定驱动。</summary>
+    public KiboFarmTask(IKiboFarmDriver driver,
+        int startPage, int startSlot, int endPage, int endSlot, int rounds,
+        Action<int, int>? onBatchDone = null, Func<int, CancellationToken, Task>? delay = null)
+        : this(_ => driver, startPage, startSlot, endPage, endSlot, rounds, onBatchDone, delay) { }
 
     public string Id => "kibo-farm";
     public string Name => "星临图志速刷";
 
     /// <summary>参数不合法时的提示；null 表示可以启动。</summary>
-    public string? ValidationError => KiboFarmPlan.Validate(startPage, startSlot, endPage, endSlot, rounds);
+    public string? ValidationError => KiboFarmPlan.Validate(_startPage, _startSlot, _endPage, _endSlot, _rounds);
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
         if (ValidationError is { } error) return new(false, error);
-        var slots = KiboFarmPlan.Range(startPage, startSlot, endPage, endSlot);
-        context.Log($"星临图志速刷：小屋 {startPage} 号第 {startSlot} 栏位 → 小屋 {endPage} 号第 {endSlot} 栏位；" +
-                    $"共 {slots.Count} 个栏位，每组 {rounds} 轮");
+        _driver = _createDriver(context);
+        _replacePageOpen = false;
+        var slots = KiboFarmPlan.Range(_startPage, _startSlot, _endPage, _endSlot);
+        context.Log($"星临图志速刷：小屋 {_startPage} 号第 {_startSlot} 栏位 → 小屋 {_endPage} 号第 {_endSlot} 栏位；" +
+                    $"共 {slots.Count} 个栏位，每组 {_rounds} 轮");
         try
         {
             await EnterLevelDetailAsync(context, token);
@@ -58,17 +81,17 @@ public sealed class KiboFarmTask(
                     context.Log("剩余栏位都是空格子，速刷结束");
                     break;
                 }
-                await driver.TapStartChallengeAsync(token);
-                await driver.DismissLevelIntroAsync(token);
+                await _driver.TapStartChallengeAsync(token);
+                await _driver.DismissLevelIntroAsync(token);
                 await PlayRoundsAsync(context, token);
-                await driver.ReturnFromLevelAsync(token);
-                await driver.WaitForPageAsync(KiboFarmPage.LevelDetail, token);
+                await _driver.ReturnFromLevelAsync(token);
+                await _driver.WaitForPageAsync(KiboFarmPage.LevelDetail, token);
                 // 退出关卡后回到详情页，替换页已关闭，下一组要重新打开。
                 _replacePageOpen = false;
                 batch++;
                 if (index < slots.Count)
                 {
-                    onBatchDone?.Invoke(slots[index].Page, slots[index].Slot);
+                    _onBatchDone?.Invoke(slots[index].Page, slots[index].Slot);
                     context.Log($"已完成第 {batch} 组；下一组从 {slots[index].Page} 号第 {slots[index].Slot} 栏位继续");
                 }
                 else
@@ -76,7 +99,7 @@ public sealed class KiboFarmTask(
                     context.Log($"已完成第 {batch} 组；指定区间已刷完");
                 }
             }
-            return new(true, $"星临图志速刷完成：共 {batch} 组、每组 {rounds} 轮");
+            return new(true, $"星临图志速刷完成：共 {batch} 组、每组 {_rounds} 轮");
         }
         catch (NavigationException ex) { return new(false, ex.Message); }
         catch (InputUnavailableException ex) { return new(false, ex.Message); }
@@ -88,22 +111,21 @@ public sealed class KiboFarmTask(
     /// </summary>
     private async Task EnterLevelDetailAsync(TaskContext context, CancellationToken token)
     {
-        await driver.TapCommissionEntryAsync(token);
-        await driver.WaitForPageAsync(KiboFarmPage.Commission, token);
-        await driver.TapEntryAsync(KiboFarmPage.StarMeeting, token);
-        await driver.WaitForPageAsync(KiboFarmPage.StarMeeting, token);
-        await driver.TapEntryAsync(KiboFarmPage.DuskShadow, token);
-        await driver.WaitForPageAsync(KiboFarmPage.DuskShadow, token);
+        await _driver.TapCommissionEntryAsync(token);
+        await _driver.WaitForPageAsync(KiboFarmPage.Commission, token);
+        await _driver.TapEntryAsync(KiboFarmPage.StarMeeting, token);
+        await _driver.WaitForPageAsync(KiboFarmPage.StarMeeting, token);
+        await _driver.TapEntryAsync(KiboFarmPage.DuskShadow, token);
+        await _driver.WaitForPageAsync(KiboFarmPage.DuskShadow, token);
         // 日渡尘影默认落在汐变圆影，要先返回副本总选页。
-        await driver.TapEntryAsync(KiboFarmPage.DuskShadowHome, token);
-        await driver.WaitForPageAsync(KiboFarmPage.DuskShadowHome, token);
-        await driver.TapEntryAsync(KiboFarmPage.PlasticShadow, token);
-        await driver.WaitForPageAsync(KiboFarmPage.PlasticShadow, token);
+        await _driver.TapEntryAsync(KiboFarmPage.DuskShadowHome, token);
+        await _driver.WaitForPageAsync(KiboFarmPage.DuskShadowHome, token);
+        await _driver.TapEntryAsync(KiboFarmPage.PlasticShadow, token);
+        await _driver.WaitForPageAsync(KiboFarmPage.PlasticShadow, token);
         // 列表默认停在 III–VII，向左滑动才能露出塑流圆影 I。
-        await driver.SwipeLevelListAsync(token);
-        await driver.TapEntryAsync(KiboFarmPage.LevelDetail, token);
-        await driver.WaitForPageAsync(KiboFarmPage.LevelDetail, token);
-        _replacePageOpen = false;
+        await _driver.SwipeLevelListAsync(token);
+        await _driver.TapEntryAsync(KiboFarmPage.LevelDetail, token);
+        await _driver.WaitForPageAsync(KiboFarmPage.LevelDetail, token);
         context.Log("已进入塑流圆影 I 关卡详情页");
     }
 
@@ -112,10 +134,10 @@ public sealed class KiboFarmTask(
     {
         await OpenReplacePageAsync(slotNumber, token);
         await EnsurePageAsync(cell.Page, token);
-        var before = await driver.SampleSlotIconAsync(slotNumber, token);
-        await driver.TapReplaceSlotAsync(slotNumber, token);
-        await driver.TapCellAsync(cell.Slot, token);
-        var after = await driver.SampleSlotIconAsync(slotNumber, token);
+        var before = await _driver.SampleSlotIconAsync(slotNumber, token);
+        await _driver.TapReplaceSlotAsync(slotNumber, token);
+        await _driver.TapCellAsync(cell.Slot, token);
+        var after = await _driver.SampleSlotIconAsync(slotNumber, token);
         // 号位图标没有变化就说明该栏位是空格子，判据只看图标前后差异。
         return !string.Equals(before, after, StringComparison.Ordinal);
     }
@@ -124,8 +146,8 @@ public sealed class KiboFarmTask(
     private async Task OpenReplacePageAsync(int slotNumber, CancellationToken token)
     {
         if (_replacePageOpen) return;
-        await driver.TapReplaceSlotAsync(slotNumber, token);
-        await driver.WaitForPageAsync(KiboFarmPage.KiboReplace, token);
+        await _driver.TapReplaceSlotAsync(slotNumber, token);
+        await _driver.WaitForPageAsync(KiboFarmPage.KiboReplace, token);
         _replacePageOpen = true;
     }
 
@@ -134,12 +156,12 @@ public sealed class KiboFarmTask(
     {
         for (var attempt = 0; attempt < MaxPageTurnAttempts; attempt++)
         {
-            var current = await driver.ReadKiboPageNumberAsync(token)
+            var current = await _driver.ReadKiboPageNumberAsync(token)
                 ?? throw new NavigationException("读不到奇波小屋面号，请确认小屋名称未被修改。");
             if (current == page) return;
-            await driver.TurnKiboPageAsync(page > current, token);
+            await _driver.TurnKiboPageAsync(page > current, token);
         }
-        var final = await driver.ReadKiboPageNumberAsync(token);
+        var final = await _driver.ReadKiboPageNumberAsync(token);
         if (final == page) return;
         throw new NavigationException($"连续翻页 {MaxPageTurnAttempts} 次仍未到小屋 {page} 号（当前 {final?.ToString() ?? "读不到"}）。");
     }
@@ -150,7 +172,7 @@ public sealed class KiboFarmTask(
     /// </summary>
     private async Task PlayRoundsAsync(TaskContext context, CancellationToken token)
     {
-        for (var round = 1; round <= rounds; round++)
+        for (var round = 1; round <= _rounds; round++)
         {
             token.ThrowIfCancellationRequested();
             foreach (var step in KiboFarmSteps.Round())
@@ -158,24 +180,24 @@ public sealed class KiboFarmTask(
                 switch (step.Kind)
                 {
                     case KiboFarmStepKind.HoldForward:
-                        await driver.HoldForwardAsync(step.HoldMilliseconds, token);
+                        await _driver.HoldForwardAsync(step.HoldMilliseconds, token);
                         break;
                     case KiboFarmStepKind.Skill:
-                        await driver.PressSkillAsync(token);
+                        await _driver.PressSkillAsync(token);
                         break;
                     case KiboFarmStepKind.Switch:
-                        await driver.PressTeamSlotAsync(step.Slot, token);
+                        await _driver.PressTeamSlotAsync(step.Slot, token);
                         break;
                     default:
                         throw new NavigationException($"未登记的速刷动作：{step.Kind}");
                 }
                 if (step.WaitMilliseconds > 0) await _delay(step.WaitMilliseconds, token);
             }
-            context.Log($"第 {round}/{rounds} 轮完成");
-            if (round >= rounds) break;
-            await driver.PressEscapeAsync(token);
-            await driver.TapRestartAsync(token);
-            await driver.DismissLevelIntroAsync(token);
+            context.Log($"第 {round}/{_rounds} 轮完成");
+            if (round >= _rounds) break;
+            await _driver.PressEscapeAsync(token);
+            await _driver.TapRestartAsync(token);
+            await _driver.DismissLevelIntroAsync(token);
         }
     }
 }

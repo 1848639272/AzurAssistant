@@ -7,6 +7,7 @@ using AzurAssistant.Features.NavigationTest;
 using AzurAssistant.Game.Navigation;
 using AzurAssistant.Game.Ui;
 using AzurAssistant.Features.Routes;
+using AzurAssistant.Features.KiboFarm;
 using AzurAssistant.Features.StartJourney;
 using AzurAssistant.Features.Realtime;
 
@@ -21,6 +22,7 @@ public sealed class AutomationController(
     Func<NavigationTestRequest, Action<NavigationStatus>, IGameTask>? createNavigation = null,
     Func<RouteDefinition, Action<NavigationStatus>, IGameTask>? createRoute = null,
     Func<Action<NavigationStatus>, IRouteRecordingTask>? createRouteRecording = null,
+    Func<AssistantSettings, IGameTask>? createKiboFarm = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
     Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null)
 {
@@ -241,6 +243,33 @@ public sealed class AutomationController(
     /// <summary>Per-point minutes for the run budget: a wait step also reserves its own duration.</summary>
     internal static double RouteBudgetMinutes(RouteDefinition route) => route.Points.Sum(point =>
         (point.TeleportId is null ? 3 : 5) + (point.Action is { Kind: "wait", Seconds: { } seconds } ? seconds / 60 : 0));
+
+    /// <summary>星临图志速刷的运行预算：每组预留进出关卡与重开的加载开销，每轮再预留一分钟。</summary>
+    internal static double KiboFarmBudgetMinutes(AssistantSettings settings)
+    {
+        var slots = KiboFarmPlan.Range(settings.KiboStartPage, settings.KiboStartSlot,
+            settings.KiboEndPage, settings.KiboEndSlot).Count;
+        var groups = (slots + KiboFarmPlan.GroupSize - 1) / KiboFarmPlan.GroupSize;
+        return Math.Min(180, 2 + groups * (1 + settings.KiboRounds));
+    }
+
+    public bool StartKiboFarm()
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createKiboFarm is null) return RejectStart("星临图志速刷未装配。");
+            if (ModeError("kibo-farm") is { } modeError) return RejectStart(modeError);
+            var snapshot = Settings;
+            if (KiboFarmPlan.Validate(snapshot.KiboStartPage, snapshot.KiboStartSlot,
+                    snapshot.KiboEndPage, snapshot.KiboEndSlot, snapshot.KiboRounds) is { } kiboError)
+                return RejectStart(kiboError);
+            return Start(() => createKiboFarm(snapshot),
+                new TaskRunOptions(TimeSpan.FromMinutes(KiboFarmBudgetMinutes(snapshot)) + (resumeBudget ?? TimeSpan.Zero),
+                    RecoverForeground: true,
+                    ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
+        }
+    }
 
     public bool StartRouteQueue(IReadOnlyList<RouteDefinition> routes, int rounds)
     {

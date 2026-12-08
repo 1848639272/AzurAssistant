@@ -278,6 +278,8 @@ public partial class MainWindow : Window
     }
     private void OnActionMenu(object sender, RoutedEventArgs e)
     { if (sender is Button { ContextMenu: { } menu } button) { menu.PlacementTarget = button; menu.IsOpen = true; } }
+    private void OnRunKiboFarm(object sender, RoutedEventArgs e) => ViewModel.RunKiboFarm();
+    private void OnStopKiboFarm(object sender, RoutedEventArgs e) => ViewModel.StopKiboFarm();
     private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute(route =>
         new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private void OnRemoveRoutePoint(object sender, RoutedEventArgs e)

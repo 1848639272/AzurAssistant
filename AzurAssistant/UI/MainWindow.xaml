@@ -510,6 +510,33 @@
         </Border>
         <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8"><CheckBox x:Name="AutoTeleportOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoTeleport}" AutomationProperties.Name="自动点击传送"><StackPanel><TextBlock Text="自动点击传送" FontWeight="SemiBold" /><TextBlock Text="在地图上手动选中传送点后，自动点击详情页的传送按钮" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
         <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10"><CheckBox x:Name="HideUidOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding HideUid}" AutomationProperties.Name="隐藏 UID"><StackPanel><TextBlock Text="隐藏 UID" FontWeight="SemiBold" /><TextBlock Text="用边缘渐隐的圆角矩形遮住游戏左下角的 UID" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
+        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,8,0,0">
+         <StackPanel>
+          <DockPanel>
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button Content="开始" Click="OnRunKiboFarm" IsEnabled="{Binding CanRunKiboFarm}" Style="{StaticResource PrimaryAction}" MinWidth="72" AutomationProperties.Name="开始星临图志速刷" />
+            <Button Content="停止" Click="OnStopKiboFarm" MinWidth="60" Margin="8,0,0,0" />
+           </StackPanel>
+           <StackPanel>
+            <TextBlock Text="星临图志速刷" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding KiboMessage}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+           </StackPanel>
+          </DockPanel>
+          <WrapPanel Margin="0,10,0,0" VerticalAlignment="Center">
+           <TextBlock Text="起始" VerticalAlignment="Center" FontSize="12" Margin="0,0,6,0" />
+           <TextBox Style="{StaticResource CompactTextBox}" Width="46" TextAlignment="Center" Text="{Binding KiboStartPage, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="起始小屋号" />
+           <TextBlock Text="号第" VerticalAlignment="Center" FontSize="12" Margin="6,0" />
+           <TextBox Style="{StaticResource CompactTextBox}" Width="46" TextAlignment="Center" Text="{Binding KiboStartSlot, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="起始栏位" />
+           <TextBlock Text="栏 → 结束" VerticalAlignment="Center" FontSize="12" Margin="10,0,6,0" />
+           <TextBox Style="{StaticResource CompactTextBox}" Width="46" TextAlignment="Center" Text="{Binding KiboEndPage, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="结束小屋号" />
+           <TextBlock Text="号第" VerticalAlignment="Center" FontSize="12" Margin="6,0" />
+           <TextBox Style="{StaticResource CompactTextBox}" Width="46" TextAlignment="Center" Text="{Binding KiboEndSlot, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="结束栏位" />
+           <TextBlock Text="栏　每只" VerticalAlignment="Center" FontSize="12" Margin="10,0,6,0" />
+           <TextBox Style="{StaticResource CompactTextBox}" Width="46" TextAlignment="Center" Text="{Binding KiboRounds, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="每只刷取轮次" />
+           <TextBlock Text="轮" VerticalAlignment="Center" FontSize="12" Margin="6,0,0,0" />
+          </WrapPanel>
+         </StackPanel>
+        </Border>
        </StackPanel>
        <ui:CloudGameSettingsCard x:Name="CloudGameSettings" Visibility="{Binding IsCloudPage, Converter={StaticResource BoolVisibility}}" />
        <StackPanel x:Name="SettingsPage" Visibility="{Binding IsSettingsPage, Converter={StaticResource BoolVisibility}}">
