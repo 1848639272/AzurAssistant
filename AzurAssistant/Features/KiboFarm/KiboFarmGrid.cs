@@ -39,14 +39,22 @@ public static class KiboFarmGridReader
     /// <summary>按 y 排序的「完整行」名字条中心；残缺行（不满 5 个）会被丢掉。</summary>
     public static IReadOnlyList<KiboGridRow> LabelRows(FrameSnapshot frame, KiboFarmRegion band)
     {
-        var pills = LabelCenters(frame, band);
-        if (pills.Count == 0) return [];
+        // 先按「深色名字条」找；玩家关掉「显示名字」后标签会变成彩色属性条，
+        // 这时回退到与颜色无关的「窄条」检测。
+        var rows = Group(frame, band, names: true);
+        return rows.Count >= 3 ? rows : Group(frame, band, names: false);
+    }
+
+    private static List<KiboGridRow> Group(FrameSnapshot frame, KiboFarmRegion band, bool names)
+    {
+        var pills = PillCenters(frame, band, names);
         var rows = new List<KiboGridRow>();
-        // 名字条高度只有十几像素，同一行的中心 y 差不超过几个像素，按 y 聚簇即可。
-        foreach (var group in pills.GroupBy(pill => pill.Y / 10).OrderBy(group => group.Key))
+        if (pills.Count == 0) return rows;
+        // 标签条高度只有十几像素，同一行的中心 y 差不超过几个像素，按 y 聚簇即可。
+        foreach (var cluster in pills.GroupBy(pill => pill.Y / 10).OrderBy(cluster => cluster.Key))
         {
-            if (group.Count() < MinLabelsPerRow) continue;
-            rows.Add(new KiboGridRow(group.Select(pill => pill.Y).Order().ElementAt(group.Count() / 2)));
+            if (cluster.Count() < MinLabelsPerRow) continue;
+            rows.Add(new KiboGridRow(cluster.Select(pill => pill.Y).Order().ElementAt(cluster.Count() / 2)));
         }
         return rows;
     }
@@ -105,8 +113,8 @@ public static class KiboFarmGridReader
         return (grid.FirstCellX + column * grid.ColumnStep, CellCenterY(state, row));
     }
 
-    /// <summary>在给定区域内找深色名字条的中心点。</summary>
-    public static IReadOnlyList<(int X, int Y)> LabelCenters(FrameSnapshot frame, KiboFarmRegion band)
+    /// <summary>找标签条中心点。names=true 只认深色名字条；false 时认所有「非背景窄条」，与颜色无关。</summary>
+    public static IReadOnlyList<(int X, int Y)> PillCenters(FrameSnapshot frame, KiboFarmRegion band, bool names)
     {
         var width = Math.Min(band.Width, frame.Width - band.X);
         var height = Math.Min(band.Height, frame.Height - band.Y);
@@ -118,8 +126,19 @@ public static class KiboFarmGridReader
             for (var x = 0; x < width; x++)
             {
                 var index = ((band.Y + y) * frame.Width + band.X + x) * 4;
-                var luminance = (pixels[index] * 114 + pixels[index + 1] * 587 + pixels[index + 2] * 299) / 1000;
-                if (luminance < 105) mask[y * width + x] = true;
+                int b = pixels[index], g = pixels[index + 1], r = pixels[index + 2];
+                var luminance = (r * 299 + g * 587 + b * 114) / 1000;
+                if (names)
+                {
+                    if (luminance < 105) mask[y * width + x] = true;
+                }
+                else
+                {
+                    // 关掉名字后标签是彩色属性条：只要明显偏离浅灰背景就算前景。
+                    var max = Math.Max(r, Math.Max(g, b));
+                    var min = Math.Min(r, Math.Min(g, b));
+                    if (luminance < 170 || max - min > 38) mask[y * width + x] = true;
+                }
             }
 
         var seen = new bool[mask.Length];
@@ -157,4 +176,8 @@ public static class KiboFarmGridReader
         found.Sort((left, right) => left.Y != right.Y ? left.Y.CompareTo(right.Y) : left.X.CompareTo(right.X));
         return found;
     }
+
+    /// <summary>兼容旧调用：默认按深色名字条找。</summary>
+    public static IReadOnlyList<(int X, int Y)> LabelCenters(FrameSnapshot frame, KiboFarmRegion band) =>
+        PillCenters(frame, band, names: true);
 }
