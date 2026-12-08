@@ -25,9 +25,9 @@ public sealed record KiboFarmStep(KiboFarmStepKind Kind, int WaitMilliseconds, i
 public static class KiboFarmSteps
 {
     /// <summary>开局前进时长；把角色带离入场位置，避免技能空放。</summary>
-    public const int ForwardHoldMilliseconds = 2500;
-    /// <summary>每一步之后的稳定等待：实机基础 0.2 秒，再留 0.5 秒冷却给界面切动画。</summary>
-    public const int StepWaitMilliseconds = 700;
+    public const int ForwardHoldMilliseconds = 2000;
+    /// <summary>每一步之后的稳定等待：实机基础 0.15 秒，再留 0.5 秒冷却给界面切动画。</summary>
+    public const int StepWaitMilliseconds = 650;
 
     /// <summary>一轮的完整序列；顺序即执行顺序。</summary>
     public static IReadOnlyList<KiboFarmStep> Round() =>
