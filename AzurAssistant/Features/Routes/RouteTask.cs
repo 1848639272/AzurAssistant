@@ -130,7 +130,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 context.Log($"路线 {route.Name}：{i + 1}/{route.Points.Count}，{point.Name}");
                 var map = point.Map is { } owner ? recognizer.Maps.Single(m => m.Id == owner.Id) : firstMap;
                 session.ObserveRouteWorld = null;
-                if (point.Action?.Kind is "attack" or "switch")
+                if (point.Action?.Kind is "attack" or "switch" or "skill")
                 {
                     var settle = TimeSpan.FromMilliseconds(500);
                     await context.Execution.DelayAsync(settle, token);
@@ -144,6 +144,17 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                         singleInputStarted = true;
                         await context.Input.PressKeyAsync(world.Frame, key, token);
                     }
+                    else if (point.Action.Kind == "skill")
+                    {
+                        // Route validation already rejected an unknown key; keep the guard so a hand-edited file fails loudly.
+                        var key = point.Action.SkillKey switch
+                        {
+                            "Q" => GameKey.Q, "E" => GameKey.E, "R" => GameKey.R,
+                            _ => throw new NavigationException($"无效的技能按键：{point.Action.Key}。")
+                        };
+                        singleInputStarted = true;
+                        await context.Input.PressKeyAsync(world.Frame, key, token);
+                    }
                     else
                     {
                         if (session.Mounted || riding.Riding(world.Frame))
@@ -152,6 +163,16 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                         await context.Input.HoldCurrentMouseAsync(world.Frame, TimeSpan.FromMilliseconds(60), token);
                     }
                     await context.Execution.DelayAsync(settle, token);
+                    mover = null;
+                    finalArrival = null;
+                    return;
+                }
+                if (point.Action is { Kind: "wait" } wait)
+                {
+                    // A wait only burns time; the next point's boundary check is what notices a fight.
+                    var seconds = wait.Seconds ?? throw new NavigationException("等待步骤缺少时长。");
+                    context.Log($"路线 {route.Name}：原地等待 {seconds:g} 秒");
+                    await context.Execution.DelayAsync(TimeSpan.FromSeconds(seconds), token);
                     mover = null;
                     finalArrival = null;
                     return;

@@ -233,10 +233,14 @@ public sealed class AutomationController(
             if (ModeError("route") is { } modeError) return RejectStart(modeError);
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在启动路线"));
             return Start(() => createRoute(route, status => Volatile.Write(ref _navigationStatus, status)),
-                new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, route.Points.Sum(p => p.TeleportId is null ? 3 : 5) + 1)) + (resumeBudget ?? TimeSpan.Zero), RecoverForeground: true,
+                new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, RouteBudgetMinutes(route) + 1)) + (resumeBudget ?? TimeSpan.Zero), RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
         }
     }
+
+    /// <summary>Per-point minutes for the run budget: a wait step also reserves its own duration.</summary>
+    internal static double RouteBudgetMinutes(RouteDefinition route) => route.Points.Sum(point =>
+        (point.TeleportId is null ? 3 : 5) + (point.Action is { Kind: "wait", Seconds: { } seconds } ? seconds / 60 : 0));
 
     public bool StartRouteQueue(IReadOnlyList<RouteDefinition> routes, int rounds)
     {

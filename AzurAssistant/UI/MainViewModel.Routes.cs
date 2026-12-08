@@ -53,6 +53,8 @@ public sealed class RoutePointDraft(RoutePoint point, string mapName, string? de
     public string Location => Point.Action is { } action ? Error ?? (action.Kind switch
     {
         "attack" => "原地普攻一次", "switch" => $"切换到队伍位置 {action.Slot}",
+        "skill" => $"按下技能键 {action.SkillKey ?? action.Key}",
+        "wait" => $"原地等待 {action.Seconds:g} 秒",
         "mount" => $"{(action.MountType == "flying" ? "飞行" : "路行")} · 栏位 {action.Slot}",
         "dismount" => "返回步行", "ascend" => $"上升 {action.Seconds:g} 秒", "descend" => $"下降 {action.Seconds:g} 秒", _ => "未知动作"
     }) : Point.TeleportId is not null
@@ -95,7 +97,7 @@ public sealed partial class MainViewModel
         var map = last?.Landing?.Map ?? last?.Map ?? _editing?.Route.Map;
         if (map is null && SelectedTeleportMap is { } selection) map = new(selection.Id, selection.Floor, selection.CoordinateVersion);
         if (map is null) { SetRouteMessage("请先记录一个位置或选择起始地图。"); return; }
-        var name = action.Kind switch { "attack" => "普攻", "switch" => $"切换角色 {action.Slot}", "mount" => "骑乘奇波", "dismount" => "结束骑乘", "ascend" => "飞行上升", _ => "飞行下降" };
+        var name = action.Kind switch { "attack" => "普攻", "switch" => $"切换角色 {action.Slot}", "skill" => $"技能 {action.SkillKey ?? action.Key}", "wait" => $"等待 {action.Seconds:g} 秒", "mount" => "骑乘奇波", "dismount" => "结束骑乘", "ascend" => "飞行上升", _ => "飞行下降" };
         RecordedPoints.Add(MakeDraft(new(name, null, null, _editing?.Route.SchemaVersion == 1 ? null : map, Action: action), map, RecordedPoints.Count + 1));
         RefreshRouteState();
     }

@@ -11,6 +11,7 @@ using Microsoft.Win32;
 using AzurAssistant.Runtime;
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.NavigationTest;
+using AzurAssistant.Features.Routes;
 using AzurAssistant.Platform;
 
 namespace AzurAssistant.UI;
@@ -244,6 +245,22 @@ public partial class MainWindow : Window
             ViewModel.AddAction(new("switch", Slot: slot));
     }
     private void OnAddRouteAttack(object sender, RoutedEventArgs e) => ViewModel.AddAction(new("attack"));
+    private void OnAddRouteSkill(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string key }) ViewModel.AddAction(new("skill", Key: key));
+    }
+    private void OnAddRouteWait(object sender, RoutedEventArgs e)
+    {
+        var input = Microsoft.VisualBasic.Interaction.InputBox(
+            $"输入原地等待的秒数（1 至 {RouteDefinition.WaitLimitSeconds:g}）", "原地等待", "60");
+        if (!double.TryParse(input, out var seconds) || seconds is <= 0 or > RouteDefinition.WaitLimitSeconds)
+        {
+            if (!string.IsNullOrWhiteSpace(input))
+                MessageBox.Show(this, $"等待时长应为 1 至 {RouteDefinition.WaitLimitSeconds:g} 秒。", "原地等待");
+            return;
+        }
+        ViewModel.AddAction(new("wait", Seconds: Math.Round(seconds, 1)));
+    }
     private void OnRouteAction(object sender, RoutedEventArgs e)
     {
         if (sender is not MenuItem { Tag: string kind }) return;
