@@ -2,13 +2,16 @@ using AzurAssistant.Features.KiboFarm;
 
 namespace AzurAssistant.Tests;
 
-/// <summary><see cref="KiboFarmSteps"/> 的局内循环序列：步数、顺序、时长与轮次拼接。</summary>
+/// <summary>
+/// <see cref="KiboFarmSteps"/> 的局内循环序列：步数、顺序、时长与轮次拼接。
+/// 时长按实机口径：前进 2.5 秒，每步之间只停 0.2 秒。
+/// </summary>
 public sealed class KiboFarmStepsTests
 {
     [Fact]
-    public void 一轮应为8步()
+    public void 一轮应为6步()
     {
-        Assert.Equal(8, KiboFarmSteps.Round().Count);
+        Assert.Equal(6, KiboFarmSteps.Round().Count);
     }
 
     [Fact]
@@ -19,18 +22,17 @@ public sealed class KiboFarmStepsTests
             KiboFarmStepKind.HoldForward, KiboFarmStepKind.Skill,
             KiboFarmStepKind.Switch, KiboFarmStepKind.Skill,
             KiboFarmStepKind.Switch, KiboFarmStepKind.Skill,
-            KiboFarmStepKind.Escape, KiboFarmStepKind.Restart,
         ];
 
         Assert.Equal(expected, KiboFarmSteps.Round().Select(step => step.Kind));
     }
 
     [Fact]
-    public void 开局应前进3秒且不再额外等待()
+    public void 开局应前进两点五秒且不再额外等待()
     {
         var first = KiboFarmSteps.Round()[0];
 
-        Assert.Equal(KiboFarmSteps.ForwardHoldMilliseconds, first.HoldMilliseconds);
+        Assert.Equal(2500, first.HoldMilliseconds);
         Assert.Equal(0, first.WaitMilliseconds);
     }
 
@@ -44,27 +46,25 @@ public sealed class KiboFarmStepsTests
     }
 
     [Fact]
-    public void 各步应带稳定等待()
+    public void 每一步只停零点二秒()
     {
         var round = KiboFarmSteps.Round();
 
-        Assert.Equal(KiboFarmSteps.SkillWaitMilliseconds, round[1].WaitMilliseconds);
-        Assert.Equal(KiboFarmSteps.SwitchWaitMilliseconds, round[2].WaitMilliseconds);
-        Assert.Equal(KiboFarmSteps.MenuWaitMilliseconds, round[6].WaitMilliseconds);
-        Assert.Equal(KiboFarmSteps.MenuWaitMilliseconds, round[7].WaitMilliseconds);
+        foreach (var step in round.Where(step => step.Kind != KiboFarmStepKind.HoldForward))
+            Assert.Equal(200, step.WaitMilliseconds);
     }
 
     [Fact]
-    public void 一轮耗时应为8000毫秒()
+    public void 一轮耗时应为3500毫秒()
     {
-        // 3000 前进 + 3×800 技能 + 2×500 换人 + 2×800 菜单 = 8000
-        Assert.Equal(8000, KiboFarmSteps.RoundMilliseconds());
+        // 2500 前进 + 5×200 稳定等待
+        Assert.Equal(3500, KiboFarmSteps.RoundMilliseconds());
     }
 
     [Fact]
     public void 应按轮次拼接序列()
     {
-        Assert.Equal(8 * 3, KiboFarmSteps.Sequence(3).Count);
+        Assert.Equal(6 * 3, KiboFarmSteps.Sequence(3).Count);
     }
 
     [Fact]

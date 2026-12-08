@@ -18,7 +18,7 @@ public sealed record KiboFarmOffsetRegion(int OffsetX, int OffsetY, int Width, i
 public sealed record KiboFarmRegion(int X, int Y, int Width, int Height);
 
 /// <summary>
-/// 奇波小屋速刷所需的固定坐标与识别素材清单，来自 <c>assets/kibo/layout.json</c>。
+/// 奇波速刷所需的固定坐标与识别素材清单，来自 <c>assets/kibo/layout.json</c>。
 /// 坐标全部基于 1920×1080 客户区；素材 id 对应 <c>assets/kibo/recognition.json</c> 里的条目。
 /// </summary>
 public sealed record KiboFarmLayout(
@@ -30,20 +30,28 @@ public sealed record KiboFarmLayout(
     KiboFarmPoint StartChallenge,
     KiboFarmPoint Restart,
     KiboFarmPoint ReturnFromLevel,
+    KiboFarmPoint ReturnConfirm,
+    KiboFarmPoint SwipeFrom,
+    KiboFarmPoint SwipeTo,
+    KiboFarmPoint CommissionEntry,
+    KiboFarmPoint IntroDismiss,
     KiboFarmOffsetRegion SlotIconRegion,
     KiboFarmRegion PageTitleRegion,
     Dictionary<string, string> Templates)
 {
-    public const int CurrentSchema = 1;
+    public const int CurrentSchema = 2;
     public const string FileName = "layout.json";
     public const int ReferenceWidth = 1920;
     public const int ReferenceHeight = 1080;
 
     /// <summary>页面对应的素材 id；键名供任务代码引用。</summary>
     public static readonly string[] RequiredTemplateKeys =
-        ["commission", "starMeeting", "duskShadow", "levelEntry", "kiboHouse", "levelInside"];
+    [
+        "world", "commission", "starMeeting", "duskShadow", "duskShadowHome", "plasticShadow",
+        "levelDetail", "kiboReplace", "levelInside", "levelIntro", "pause", "restartConfirm", "kiboPageTitle",
+    ];
 
-    /// <summary>号位中心；<paramref name="slot"/> 从 1 开始。</summary>
+    /// <summary>号位中心（角色头像右下角的小奇波图标）；<paramref name="slot"/> 从 1 开始。</summary>
     public KiboFarmPoint SlotCenter(int slot) => slot is >= 1 and <= 3
         ? SlotCenters[slot - 1]
         : throw new ArgumentOutOfRangeException(nameof(slot), "号位应为 1 至 3。");
@@ -60,6 +68,11 @@ public sealed record KiboFarmLayout(
     public IEnumerable<string> TemplateIds => RequiredTemplateKeys
         .Select(key => Templates.TryGetValue(key, out var id) ? id : "")
         .Where(id => id.Length > 0);
+
+    /// <summary>取某个页面键对应的素材 id。</summary>
+    public string TemplateId(string key) => Templates.TryGetValue(key, out var id) && id.Length > 0
+        ? id
+        : throw new InvalidDataException($"速刷布局配置缺少素材键 {key}。");
 
     public static KiboFarmLayout Load(string directory)
     {
@@ -84,12 +97,15 @@ public sealed record KiboFarmLayout(
         foreach (var (point, name) in new[]
         {
             (PreviousPageArrow, "上一面箭头"), (NextPageArrow, "下一面箭头"), (StartChallenge, "开始挑战"),
-            (Restart, "重开"), (ReturnFromLevel, "退回关卡"),
+            (Restart, "重新挑战本间"), (ReturnFromLevel, "编队调整"), (ReturnConfirm, "确认"),
+            (SwipeFrom, "滑动起点"), (SwipeTo, "滑动终点"), (CommissionEntry, "委托入口"),
+            (IntroDismiss, "开场横幅关闭点"),
         })
         {
             if (point is null) return $"缺少{name}坐标。";
             if (Outside(point.X, point.Y)) return $"{name}坐标超出 1920×1080：({point.X}, {point.Y})。";
         }
+        if (SwipeFrom.X == SwipeTo.X && SwipeFrom.Y == SwipeTo.Y) return "滑动起点与终点不能相同。";
         for (var slot = 1; slot <= SlotCenters.Length; slot++)
             if (Outside(SlotCenters[slot - 1].X, SlotCenters[slot - 1].Y))
                 return $"{slot} 号位坐标超出 1920×1080。";

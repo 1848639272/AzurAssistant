@@ -4,8 +4,8 @@ using AzurAssistant.Game.Navigation;
 namespace AzurAssistant.Features.KiboFarm;
 
 /// <summary>
-/// 星临图志奇波主动技速刷：从「小屋 a 号 x1 栏位」跑到「小屋 b 号 x2 栏位」，
-/// 每 3 个栏位一组替换上场，进入深渊完成设定轮次后返回，再换下一组。
+/// 星临图志奇波主动技速刷：从「奇波小屋 a 号 x1 栏位」跑到「小屋 b 号 x2 栏位」，
+/// 每 3 个栏位一组替换上场，进入「塑流圆影 I」完成设定轮次后退出关卡，再换下一组。
 /// </summary>
 public sealed class KiboFarmTask(
     IKiboFarmDriver driver,
@@ -19,6 +19,7 @@ public sealed class KiboFarmTask(
 {
     public const int MaxPageTurnAttempts = 3;
     private readonly Func<int, CancellationToken, Task> _delay = delay ?? (static (ms, ct) => Task.Delay(ms, ct));
+    private bool _replacePageOpen;
 
     public string Id => "kibo-farm";
     public string Name => "星临图志速刷";
@@ -34,7 +35,7 @@ public sealed class KiboFarmTask(
                     $"共 {slots.Count} 个栏位，每组 {rounds} 轮");
         try
         {
-            await EnterKiboHouseAsync(token);
+            await EnterLevelDetailAsync(context, token);
             var index = 0;
             var batch = 0;
             while (index < slots.Count)
@@ -58,10 +59,12 @@ public sealed class KiboFarmTask(
                     break;
                 }
                 await driver.TapStartChallengeAsync(token);
-                await driver.WaitForPageAsync(KiboFarmPage.LevelInside, token);
+                await driver.DismissLevelIntroAsync(token);
                 await PlayRoundsAsync(context, token);
-                await driver.TapReturnFromLevelAsync(token);
-                await driver.WaitForPageAsync(KiboFarmPage.KiboHouse, token);
+                await driver.ReturnFromLevelAsync(token);
+                await driver.WaitForPageAsync(KiboFarmPage.LevelDetail, token);
+                // 退出关卡后回到详情页，替换页已关闭，下一组要重新打开。
+                _replacePageOpen = false;
                 batch++;
                 if (index < slots.Count)
                 {
@@ -79,24 +82,35 @@ public sealed class KiboFarmTask(
         catch (InputUnavailableException ex) { return new(false, ex.Message); }
     }
 
-    /// <summary>从大世界进入奇波小屋：委托 → 星协集会 → 日渡尘影 → 关卡 → 出战准备页。</summary>
-    private async Task EnterKiboHouseAsync(CancellationToken token)
+    /// <summary>
+    /// 从大世界走到「塑流圆影 I 详情页」：
+    /// 委托 → 星协集会 → 日渡尘影 → 副本总选 → 塑流圆影列表 → 向左滑动 → 塑流圆影 I。
+    /// </summary>
+    private async Task EnterLevelDetailAsync(TaskContext context, CancellationToken token)
     {
-        await driver.PressCommissionKeyAsync(token);
+        await driver.TapCommissionEntryAsync(token);
         await driver.WaitForPageAsync(KiboFarmPage.Commission, token);
         await driver.TapEntryAsync(KiboFarmPage.StarMeeting, token);
         await driver.WaitForPageAsync(KiboFarmPage.StarMeeting, token);
         await driver.TapEntryAsync(KiboFarmPage.DuskShadow, token);
         await driver.WaitForPageAsync(KiboFarmPage.DuskShadow, token);
-        await driver.TapEntryAsync(KiboFarmPage.LevelList, token);
-        await driver.WaitForPageAsync(KiboFarmPage.LevelList, token);
-        await driver.TapEntryAsync(KiboFarmPage.KiboHouse, token);
-        await driver.WaitForPageAsync(KiboFarmPage.KiboHouse, token);
+        // 日渡尘影默认落在汐变圆影，要先返回副本总选页。
+        await driver.TapEntryAsync(KiboFarmPage.DuskShadowHome, token);
+        await driver.WaitForPageAsync(KiboFarmPage.DuskShadowHome, token);
+        await driver.TapEntryAsync(KiboFarmPage.PlasticShadow, token);
+        await driver.WaitForPageAsync(KiboFarmPage.PlasticShadow, token);
+        // 列表默认停在 III–VII，向左滑动才能露出塑流圆影 I。
+        await driver.SwipeLevelListAsync(token);
+        await driver.TapEntryAsync(KiboFarmPage.LevelDetail, token);
+        await driver.WaitForPageAsync(KiboFarmPage.LevelDetail, token);
+        _replacePageOpen = false;
+        context.Log("已进入塑流圆影 I 关卡详情页");
     }
 
     /// <summary>把指定栏位的奇波替换到号位；返回是否替换生效（空格子返回 false）。</summary>
     private async Task<bool> ReplaceAsync(int slotNumber, KiboFarmPlan.FarmSlot cell, CancellationToken token)
     {
+        await OpenReplacePageAsync(slotNumber, token);
         await EnsurePageAsync(cell.Page, token);
         var before = await driver.SampleSlotIconAsync(slotNumber, token);
         await driver.TapReplaceSlotAsync(slotNumber, token);
@@ -104,6 +118,15 @@ public sealed class KiboFarmTask(
         var after = await driver.SampleSlotIconAsync(slotNumber, token);
         // 号位图标没有变化就说明该栏位是空格子，判据只看图标前后差异。
         return !string.Equals(before, after, StringComparison.Ordinal);
+    }
+
+    /// <summary>首次替换要先点号位的小奇波图标把替换页打开。</summary>
+    private async Task OpenReplacePageAsync(int slotNumber, CancellationToken token)
+    {
+        if (_replacePageOpen) return;
+        await driver.TapReplaceSlotAsync(slotNumber, token);
+        await driver.WaitForPageAsync(KiboFarmPage.KiboReplace, token);
+        _replacePageOpen = true;
     }
 
     /// <summary>翻到目标面；连续翻页仍未到位则抛异常。</summary>
@@ -121,7 +144,10 @@ public sealed class KiboFarmTask(
         throw new NavigationException($"连续翻页 {MaxPageTurnAttempts} 次仍未到小屋 {page} 号（当前 {final?.ToString() ?? "读不到"}）。");
     }
 
-    /// <summary>按固定序列跑完设定轮次。</summary>
+    /// <summary>
+    /// 按固定序列跑完设定轮次。轮与轮之间用 ESC →「重新挑战本间」重开，
+    /// 重开后角色回到入场点，所以每轮都会重新前进一次。
+    /// </summary>
     private async Task PlayRoundsAsync(TaskContext context, CancellationToken token)
     {
         for (var round = 1; round <= rounds; round++)
@@ -140,18 +166,16 @@ public sealed class KiboFarmTask(
                     case KiboFarmStepKind.Switch:
                         await driver.PressTeamSlotAsync(step.Slot, token);
                         break;
-                    case KiboFarmStepKind.Escape:
-                        await driver.PressEscapeAsync(token);
-                        break;
-                    case KiboFarmStepKind.Restart:
-                        await driver.TapRestartAsync(token);
-                        break;
                     default:
                         throw new NavigationException($"未登记的速刷动作：{step.Kind}");
                 }
                 if (step.WaitMilliseconds > 0) await _delay(step.WaitMilliseconds, token);
             }
             context.Log($"第 {round}/{rounds} 轮完成");
+            if (round >= rounds) break;
+            await driver.PressEscapeAsync(token);
+            await driver.TapRestartAsync(token);
+            await driver.DismissLevelIntroAsync(token);
         }
     }
 }

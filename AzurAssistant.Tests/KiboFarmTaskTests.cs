@@ -5,7 +5,7 @@ namespace AzurAssistant.Tests;
 
 /// <summary>
 /// <see cref="KiboFarmTask"/> 的状态机校验：用 <see cref="FakeKiboDriver"/> 记录调用，
-/// 检查页面顺序、替换顺序、局内循环次数、空格子顺延、跨面翻页与失败提示。
+/// 检查页面链路、替换顺序、局内循环次数、空格子顺延、翻页与失败提示。
 /// </summary>
 public sealed class KiboFarmTaskTests
 {
@@ -30,7 +30,7 @@ public sealed class KiboFarmTaskTests
     }
 
     [Fact]
-    public async Task 进入关卡应依次经过四个页面()
+    public async Task 进入关卡详情应走完整页面链路()
     {
         var driver = new FakeKiboDriver();
 
@@ -38,11 +38,25 @@ public sealed class KiboFarmTaskTests
 
         Assert.Equal(1, driver.Count("commission"));
         Assert.Equal(1, driver.Count("wait:" + KiboFarmPage.Commission));
-        Assert.Equal(1, driver.Count("wait:" + KiboFarmPage.StarMeeting));
-        Assert.Equal(1, driver.Count("wait:" + KiboFarmPage.DuskShadow));
-        Assert.Equal(1, driver.Count("wait:" + KiboFarmPage.LevelList));
-        // 进入前确认一次小屋页，从关卡退回后再确认一次。
-        Assert.Equal(2, driver.Count("wait:" + KiboFarmPage.KiboHouse));
+        Assert.Equal(1, driver.Count("entry:" + KiboFarmPage.StarMeeting));
+        Assert.Equal(1, driver.Count("entry:" + KiboFarmPage.DuskShadow));
+        Assert.Equal(1, driver.Count("entry:" + KiboFarmPage.DuskShadowHome));
+        Assert.Equal(1, driver.Count("entry:" + KiboFarmPage.PlasticShadow));
+        Assert.Equal(1, driver.Count("swipe"));
+        Assert.Equal(1, driver.Count("entry:" + KiboFarmPage.LevelDetail));
+        // 进入时确认一次详情页，退出关卡后再确认一次。
+        Assert.Equal(2, driver.Count("wait:" + KiboFarmPage.LevelDetail));
+    }
+
+    [Fact]
+    public async Task 首次替换应先打开替换页()
+    {
+        var driver = new FakeKiboDriver();
+
+        await NewTask(driver, (1, 1), (1, 3), rounds: 1).ExecuteAsync(Context, CancellationToken.None);
+
+        // 一组只打开一次替换页，之后三个号位都在同一页上换。
+        Assert.Equal(1, driver.Count("wait:" + KiboFarmPage.KiboReplace));
     }
 
     [Fact]
@@ -54,13 +68,13 @@ public sealed class KiboFarmTaskTests
 
         foreach (var slot in new[] { 1, 2, 3 })
         {
-            Assert.Equal(1, driver.Count("select:" + slot));
             Assert.Equal(1, driver.Count("cell:" + slot));
+            Assert.True(driver.Count("select:" + slot) >= 1, $"应点过 {slot} 号位的小奇波图标");
         }
     }
 
     [Fact]
-    public async Task 开始挑战与退回关卡各一次()
+    public async Task 一组应进出关卡各一次()
     {
         var driver = new FakeKiboDriver();
 
@@ -94,14 +108,17 @@ public sealed class KiboFarmTaskTests
     }
 
     [Fact]
-    public async Task 每轮应ESC并重开各一次()
+    public async Task 轮次之间应重开而最后一轮不重开()
     {
         var driver = new FakeKiboDriver();
 
         await NewTask(driver, (1, 1), (1, 3), rounds: 3).ExecuteAsync(Context, CancellationToken.None);
 
-        Assert.Equal(3, driver.Count("esc"));
-        Assert.Equal(3, driver.Count("restart"));
+        // 3 轮只需重开 2 次：最后一轮结束后直接退出关卡。
+        Assert.Equal(2, driver.Count("esc"));
+        Assert.Equal(2, driver.Count("restart"));
+        // 首次进入 + 两次重开，各要关一次开场横幅。
+        Assert.Equal(3, driver.Count("intro"));
     }
 
     [Fact]

@@ -1,16 +1,20 @@
 using System.IO;
 using AzurAssistant.Features.KiboFarm;
+using AzurAssistant.Vision;
 
 namespace AzurAssistant.Tests;
 
-/// <summary><see cref="KiboFarmLayout"/> 的配置契约：合法配置可加载、坐标越界与缺项被拒绝。</summary>
+/// <summary>
+/// <see cref="KiboFarmLayout"/> 的配置契约：合法配置可加载、坐标越界与缺项被拒绝，
+/// 并且随包发布的 assets/kibo 素材能与布局配置对齐。
+/// </summary>
 public sealed class KiboFarmLayoutTests : IDisposable
 {
     private readonly TempDirectory _dir = new();
 
     private const string BaseLayout = """
     {
-      "SchemaVersion": 1,
+      "SchemaVersion": 2,
       "Grid": { "FirstCellX": 100, "FirstCellY": 300, "ColumnStep": 60, "RowStep": 70 },
       "SlotCenters": [ { "X": 1500, "Y": 300 }, { "X": 1500, "Y": 400 }, { "X": 1500, "Y": 500 } ],
       "PreviousPageArrow": { "X": 400, "Y": 180 },
@@ -18,15 +22,27 @@ public sealed class KiboFarmLayoutTests : IDisposable
       "StartChallenge": { "X": 1600, "Y": 900 },
       "Restart": { "X": 960, "Y": 760 },
       "ReturnFromLevel": { "X": 960, "Y": 820 },
+      "ReturnConfirm": { "X": 960, "Y": 500 },
+      "SwipeFrom": { "X": 1100, "Y": 550 },
+      "SwipeTo": { "X": 500, "Y": 550 },
+      "CommissionEntry": { "X": 1680, "Y": 860 },
+      "IntroDismiss": { "X": 960, "Y": 540 },
       "SlotIconRegion": { "OffsetX": -24, "OffsetY": -30, "Width": 48, "Height": 60 },
       "PageTitleRegion": { "X": 430, "Y": 150, "Width": 260, "Height": 42 },
       "Templates": {
-        "commission": "kibo-commission-title",
-        "starMeeting": "kibo-star-meeting",
-        "duskShadow": "kibo-dusk-shadow",
-        "levelEntry": "kibo-level-entry",
-        "kiboHouse": "kibo-house-title",
-        "levelInside": "kibo-level-inside"
+        "world": "commission-entry",
+        "commission": "star-meeting-tab",
+        "starMeeting": "dusk-shadow-card",
+        "duskShadow": "shifting-title",
+        "duskShadowHome": "plastic-select",
+        "plasticShadow": "plastic-title",
+        "levelDetail": "level-detail",
+        "kiboReplace": "kibo-replace-hint",
+        "levelInside": "inlevel-scene",
+        "levelIntro": "inlevel-intro",
+        "pause": "pause-title",
+        "restartConfirm": "restart-confirm",
+        "kiboPageTitle": "kibo-page-title"
       }
     }
     """;
@@ -51,6 +67,7 @@ public sealed class KiboFarmLayoutTests : IDisposable
 
         Assert.Equal(KiboFarmPlan.GroupSize, layout.SlotCenters.Length);
         Assert.Equal(KiboFarmLayout.RequiredTemplateKeys.Length, layout.TemplateIds.Count());
+        Assert.Equal("commission-entry", layout.TemplateId("world"));
     }
 
     [Fact]
@@ -95,9 +112,18 @@ public sealed class KiboFarmLayoutTests : IDisposable
     [Fact]
     public void 缺少素材条目应被拒绝()
     {
-        Write(BaseLayout.Replace("\"commission\": \"kibo-commission-title\",", "", StringComparison.Ordinal));
+        Write(BaseLayout.Replace("\"world\": \"commission-entry\",", "", StringComparison.Ordinal));
 
-        Assert.Contains("素材清单缺少", Error(), StringComparison.Ordinal);
+        Assert.Contains("素材清单缺少 world", Error(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 滑动起终点相同应被拒绝()
+    {
+        Write(BaseLayout.Replace("\"SwipeTo\": { \"X\": 500, \"Y\": 550 }", "\"SwipeTo\": { \"X\": 1100, \"Y\": 550 }",
+            StringComparison.Ordinal));
+
+        Assert.Contains("滑动起点与终点不能相同", Error(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -114,7 +140,7 @@ public sealed class KiboFarmLayoutTests : IDisposable
     [Fact]
     public void 版本不符应被拒绝()
     {
-        Write(BaseLayout.Replace("\"SchemaVersion\": 1", "\"SchemaVersion\": 9", StringComparison.Ordinal));
+        Write(BaseLayout.Replace("\"SchemaVersion\": 2", "\"SchemaVersion\": 9", StringComparison.Ordinal));
 
         Assert.Contains("不支持的布局版本", Error(), StringComparison.Ordinal);
     }
@@ -124,5 +150,24 @@ public sealed class KiboFarmLayoutTests : IDisposable
     {
         // 目录里没有 layout.json。
         Assert.Contains("缺少速刷布局配置", Error(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void 随包素材应能加载且与布局配置对齐()
+    {
+        var directory = Path.Combine(TestAssets.Directory, "kibo");
+        Assert.True(Directory.Exists(directory), $"缺少素材目录：{directory}");
+
+        // 这一步会真正校验 recognition.json 的字段、每个模板的 SHA256 与搜索区。
+        var catalog = new TemplateCatalog(directory);
+        var layout = KiboFarmLayout.Load(directory);
+
+        Assert.Empty(layout.MissingTemplates(catalog));
+        foreach (var key in KiboFarmLayout.RequiredTemplateKeys)
+        {
+            // SearchRegion 找不到条目会抛 KeyNotFoundException，取到即说明素材键可用。
+            var region = catalog.SearchRegion(layout.TemplateId(key));
+            Assert.True(region.Width > 0 && region.Height > 0);
+        }
     }
 }

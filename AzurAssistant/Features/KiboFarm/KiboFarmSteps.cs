@@ -1,4 +1,4 @@
-﻿namespace AzurAssistant.Features.KiboFarm;
+namespace AzurAssistant.Features.KiboFarm;
 
 /// <summary>局内循环中的一步动作。</summary>
 public enum KiboFarmStepKind
@@ -9,10 +9,6 @@ public enum KiboFarmStepKind
     Skill,
     /// <summary>切换到指定队伍位置（1–3）。</summary>
     Switch,
-    /// <summary>按 ESC 打开菜单。</summary>
-    Escape,
-    /// <summary>点击「重开」。</summary>
-    Restart,
 }
 
 /// <summary>
@@ -22,31 +18,26 @@ public enum KiboFarmStepKind
 public sealed record KiboFarmStep(KiboFarmStepKind Kind, int WaitMilliseconds, int HoldMilliseconds = 0, int Slot = 0);
 
 /// <summary>
-/// 深渊内一轮的动作序列：前进 3 秒 → 奇波技 → 换 2 号位放技 → 换 3 号位放技 → ESC → 重开。
-/// 每轮结束后由调用方等待关卡重载，再开始下一轮。
+/// 深渊内一轮的动作序列（按实机走位实测：重开后角色回到入场点，所以每轮都要先前进）：
+/// 前进 2.5 秒 → 按 Q → 换 2 号位按 Q → 换 3 号位按 Q，每一步之间只停 0.2 秒。
+/// 重开（ESC →「重新挑战本间」）不在这里，由 <see cref="KiboFarmTask"/> 在轮次之间触发。
 /// </summary>
 public static class KiboFarmSteps
 {
-    /// <summary>开局前进时长；用于把角色带离入场位置，避免技能空放。</summary>
-    public const int ForwardHoldMilliseconds = 3000;
-    /// <summary>释放奇波技后的稳定等待。</summary>
-    public const int SkillWaitMilliseconds = 800;
-    /// <summary>切换角色后的稳定等待。</summary>
-    public const int SwitchWaitMilliseconds = 500;
-    /// <summary>打开菜单与点击重开之间的稳定等待。</summary>
-    public const int MenuWaitMilliseconds = 800;
+    /// <summary>开局前进时长；把角色带离入场位置，避免技能空放。</summary>
+    public const int ForwardHoldMilliseconds = 2500;
+    /// <summary>每一步之后的稳定等待；实机实测 0.2 秒足够。</summary>
+    public const int StepWaitMilliseconds = 200;
 
     /// <summary>一轮的完整序列；顺序即执行顺序。</summary>
     public static IReadOnlyList<KiboFarmStep> Round() =>
     [
         new(KiboFarmStepKind.HoldForward, 0, ForwardHoldMilliseconds),
-        new(KiboFarmStepKind.Skill, SkillWaitMilliseconds),
-        new(KiboFarmStepKind.Switch, SwitchWaitMilliseconds, Slot: 2),
-        new(KiboFarmStepKind.Skill, SkillWaitMilliseconds),
-        new(KiboFarmStepKind.Switch, SwitchWaitMilliseconds, Slot: 3),
-        new(KiboFarmStepKind.Skill, SkillWaitMilliseconds),
-        new(KiboFarmStepKind.Escape, MenuWaitMilliseconds),
-        new(KiboFarmStepKind.Restart, MenuWaitMilliseconds),
+        new(KiboFarmStepKind.Skill, StepWaitMilliseconds),
+        new(KiboFarmStepKind.Switch, StepWaitMilliseconds, Slot: 2),
+        new(KiboFarmStepKind.Skill, StepWaitMilliseconds),
+        new(KiboFarmStepKind.Switch, StepWaitMilliseconds, Slot: 3),
+        new(KiboFarmStepKind.Skill, StepWaitMilliseconds),
     ];
 
     /// <summary>把若干轮拼接成一串动作。</summary>
