@@ -324,10 +324,12 @@ public sealed class KiboFarmScreenDriver(
             {
                 var frame = await FrameAsync(deadline.Token);
                 var page = DetectPage(frame);
-                if (page == target)
+                // 替换页就是详情页的下一层：脚本从替换页起跑时应当直接继续，
+                // 而不是「退一步」——那样会什么都不做，最终空转到超时。
+                if (page == target || (page == KiboFarmPage.KiboReplace && target == KiboFarmPage.LevelDetail))
                 {
-                    _lastKnownPage = target;
-                    await DumpAsync("at-" + target, frame);
+                    _lastKnownPage = page;
+                    await DumpAsync("at-" + (page ?? target), frame);
                     return;
                 }
                 if (page is { } current)
