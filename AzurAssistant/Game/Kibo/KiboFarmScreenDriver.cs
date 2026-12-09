@@ -484,30 +484,35 @@ public sealed class KiboFarmScreenDriver(
         return null;
     }
 
-    public async Task TurnKiboPageAsync(bool next, CancellationToken token) =>
+    public async Task TurnKiboPageAsync(bool next, CancellationToken token)
+    {
+        // 换面后列表重新渲染：记为未下滑、行数重新探，绝不主动上拉。
+        _listScrolledDown = false;
+        _pageRows = 0;
         await ClickAsync(next ? layout.NextPageArrow : layout.PreviousPageArrow,
             frame => DetectPage(frame) == KiboFarmPage.KiboReplace, token);
+    }
 
-    public Task TapReplaceSlotAsync(int slot, CancellationToken token) =>
-        ClickAsync(layout.SlotCenter(slot), IsTeamPage, token);
-
-    /// <summary>网格名字条的搜索带（比格子区域略宽一点，避开右侧角色面板）。</summary>
-    private KiboFarmRegion GridBand => new(Math.Max(0, layout.Grid.FirstCellX - 120), 140, 900, 900);
-
-    /// <summary>读当前网格的滚动状态。</summary>
-    internal KiboGridState GridState(FrameSnapshot frame) => KiboFarmGridReader.DetectState(frame, GridBand);
-
-    private static string Describe(KiboGridState state) => state switch
+    public async Task TapReplaceSlotAsync(int slot, CancellationToken token)
     {
-        KiboGridState.Top => "顶部（可点 1–20）",
-        KiboGridState.Bottom => "底部（可点 6–30）",
-        _ => "既不是顶部也不是底部",
-    };
+        // 点右侧奇波图标后左侧列表必定回到本页顶部（实机确认）。
+        _listScrolledDown = false;
+        _pageRows = 0;
+        await ClickAsync(layout.SlotCenter(slot), IsTeamPage, token);
+    }
 
     /// <summary>
-    /// 滚动奇波列表：在网格内两列之间的空隙起手拖动。
-    /// 实机口径——指针向上移动显示更靠后的奇波（11–30），向下移动显示更靠前的（1–20）；
-    /// 移动约四分之一个窗口高度，松手后等 1 秒再继续定位。
+    /// 列表是否已经下滑过。点右侧奇波图标后必定回到本页顶部（实机确认），所以这里只记「有没有下滑」，
+    /// 永远不会主动上拉——上拉那一下是多余动作，会让每个栏位多花两秒。
+    /// </summary>
+    private bool _listScrolledDown;
+
+    /// <summary>本页奇波占了几行；0 表示还没探过。换页或重新选号位时清空。</summary>
+    private int _pageRows;
+
+    /// <summary>
+    /// 滚动奇波列表：在网格内两列之间的空隙起手拖动，一次拖三个行距（够从顶部夹到底部）。
+    /// 实机口径：指针向上移动显示更靠后的奇波。
     /// </summary>
     private async Task ScrollGridAsync(bool toLaterCells, CancellationToken token)
     {
@@ -517,92 +522,112 @@ public sealed class KiboFarmScreenDriver(
         var to = new ClientPoint(anchor.X, Math.Clamp(targetY, 10, KiboFarmLayout.ReferenceHeight - 10));
         await ActAsync($"在奇波列表内拖动，显示{(toLaterCells ? "下方" : "上方")}奇波", async frame =>
         {
-            RequirePage(frame, current => DetectPage(current) == KiboFarmPage.KiboReplace);
             await context.Input.DragAsync(frame, new ClientPoint(anchor.X, anchor.Y), to, token);
             await context.Execution.DelayAsync(ScrollSettle, token);
         }, token);
     }
 
     /// <summary>
-    /// 把列表滚到某一端并停住：连续朝同一方向拖动，直到名字条位置不再变化。
-    /// 只有两个「硬边界」是可锚定的——最顶上第一行必是 1–5 号，最底下最后一行必是 26–30 号。
+    /// 需要看 21 号以后的栏位时，下滑一次（游戏会夹在底部）。已经在底部就不用再拖。
     /// </summary>
-    private async Task<(IReadOnlyList<KiboGridRow> Rows, FrameSnapshot Frame)> ScrollToEdgeAsync(
-        bool toLater, CancellationToken token)
+    private async Task EnsureListBottomAsync(CancellationToken token)
     {
-        var frame = await FrameAsync(token);
-        var rows = KiboFarmGridReader.LabelRows(frame, GridBand);
-        var signature = KiboFarmGridReader.RowSignature(rows);
-        for (var attempt = 1; attempt <= ScrollAttempts; attempt++)
-        {
-            await ScrollGridAsync(toLater, token);
-            frame = await FrameAsync(token);
-            rows = KiboFarmGridReader.LabelRows(frame, GridBand);
-            var next = KiboFarmGridReader.RowSignature(rows);
-            if (next == signature)
-            {
-                context.Log($"奇波列表已滚到{(toLater ? "底" : "顶")}端（{rows.Count} 个完整行）");
-                return (rows, frame);
-            }
-            signature = next;
-        }
-        context.Log($"滚动 {ScrollAttempts} 次仍未到头，按当前位置继续");
-        return (rows, frame);
+        if (_listScrolledDown) return;
+        await ScrollGridAsync(toLaterCells: true, token);
+        _listScrolledDown = true;
     }
 
+    /// <summary>
+    /// 探明本页奇波占几行：把「顶部第 4 行（16–20 号）」和「下滑后倒数第二行」比指纹，
+    /// 同一批奇波说明这一页只有 5 行（最后一行就是 21–25 号）；不同说明满 6 行。
+    /// 只在需要点 21 号以后的栏位时探一次，结果按页缓存。
+    /// </summary>
+    private async Task<int> PageRowsAsync(CancellationToken token)
+    {
+        if (_pageRows > 0)
+        {
+            // 行数已经知道，只要确保列表在底部就行。
+            await EnsureListBottomAsync(token);
+            return _pageRows;
+        }
+        // 此时列表一定在顶部（点右侧奇波图标后的默认状态），先取顶部第 4 行，再下滑取倒数第二行。
+        var top = await FrameAsync(token);
+        var topRow = RowPrints(top, layout.Grid.FirstCellY + 3 * layout.Grid.RowStep);
+        await EnsureListBottomAsync(token);
+        var bottom = await FrameAsync(token);
+        var secondLastRow = RowPrints(bottom, KiboFarmCells.BottomSecondLastRowY(layout.Grid));
+        var same = topRow.Zip(secondLastRow).Count(pair => pair.First == pair.Second);
+        _pageRows = same >= 3 ? KiboFarmCells.FullPageRows - 1 : KiboFarmCells.FullPageRows;
+        context.Log($"本页奇波约 {_pageRows} 行（16–20 号那行与倒数第二行 {same}/5 相同）");
+        return _pageRows;
+    }
+
+    /// <summary>取一行 5 个栏位图标的粗指纹，用来判断两行是不是同一批奇波。</summary>
+    private string[] RowPrints(FrameSnapshot frame, int y) =>
+    [
+        .. Enumerable.Range(0, KiboFarmPlan.Columns).Select(column =>
+        {
+            var x = layout.Grid.FirstCellX + column * layout.Grid.ColumnStep;
+            return Fingerprint(frame, new KiboFarmRegion(x - CellSampleRadius, y - CellSampleRadius,
+                CellSampleRadius * 2, CellSampleRadius * 2));
+        }),
+    ];
+
+    /// <summary>
+    /// 点左侧奇波栏位。坐标按固定几何算（见 <see cref="KiboFarmCells"/>），不做顶/底识别：
+    /// 1–20 号在顶部状态，点右侧奇波图标后列表就在顶部，所以直接点、不拖；
+    /// 21–30 号才需要主动下滑一次，然后按底部状态点。
+    /// 返回 false 表示这一栏是空的（或本页没有这一栏），调用方顺延到下一个栏位。
+    /// </summary>
     public async Task<bool> TapCellAsync(int cell, CancellationToken token)
     {
-        // 先看当前是不是就在某一端：在端点就直接按该端的锚点换算，不浪费一次拖动。
-        var preferTop = cell <= KiboFarmGridReader.TopAnchorMaxCell;
-        for (var attempt = 1; attempt <= ScrollAttempts; attempt++)
+        if (cell is < 1 or > KiboFarmPlan.SlotsPerPage)
+            throw new ArgumentOutOfRangeException(nameof(cell), "栏位应在 1 至 30。");
+        // 1–20 号：列表默认就在顶部，直接点，不做任何拖动确认。
+        if (cell <= KiboFarmCells.TopAnchorLastCell)
         {
-            var frame = await FrameAsync(token);
-            var rows = KiboFarmGridReader.LabelRows(frame, GridBand);
-            var atTop = KiboFarmGridReader.IsAtTopEdge(rows);
-            var atBottom = KiboFarmGridReader.IsAtBottomEdge(rows);
-            var mapped = atTop
-                ? KiboFarmGridReader.TryMapFromTop(rows, layout.Grid, cell)
-                : atBottom
-                    ? KiboFarmGridReader.TryMapFromBottom(rows, layout.Grid, cell)
-                    : null;
-            if (mapped is { } point)
+            if (_listScrolledDown)
             {
-                var (x, y) = point;
-                // 空栏位是浅灰占位方块（亮度标准差 2 左右），先认出来直接跳过，省一次点击。
-                var region = new KiboFarmRegion(x - CellSampleRadius, y - CellSampleRadius,
-                    CellSampleRadius * 2, CellSampleRadius * 2);
-                if (region.X >= 0 && region.Y >= 0
-                    && region.X + region.Width <= frame.Width && region.Y + region.Height <= frame.Height
-                    && RegionLooksEmpty(frame, region))
-                {
-                    context.Log($"{cell} 号栏位是空栏位，跳过");
-                    await DumpAsync($"empty-cell-{cell}", frame);
-                    return false;
-                }
-                context.Log($"奇波列表在{(atTop ? "顶部" : "底部")}端点，点 {cell} 号栏位 ({x}, {y})");
-                await ClickAsync(new ClientPoint(x, y), current =>
-                {
-                    if (DetectPage(current) != KiboFarmPage.KiboReplace) return false;
-                    var currentRows = KiboFarmGridReader.LabelRows(current, GridBand);
-                    var currentPoint = atTop && KiboFarmGridReader.IsAtTopEdge(currentRows)
-                        ? KiboFarmGridReader.TryMapFromTop(currentRows, layout.Grid, cell)
-                        : !atTop && KiboFarmGridReader.IsAtBottomEdge(currentRows)
-                            ? KiboFarmGridReader.TryMapFromBottom(currentRows, layout.Grid, cell)
-                            : null;
-                    return currentPoint is { } target && Math.Abs(target.X - x) <= 4 && Math.Abs(target.Y - y) <= 4;
-                }, token);
-                return true;
+                // 只有在「已经下滑过、又要点前 20 号」这种回头情况下才需要拉回顶部；
+                // 正常顺序里换面会把标记清掉，走不到这里。
+                await ScrollGridAsync(toLaterCells: false, token);
+                _listScrolledDown = false;
             }
-            // 当前端点覆盖不到这个栏位，需要换到另一端；都不在端点时朝目标那一端拖。
-            var toLater = atTop || (!atBottom && !preferTop);
-            await DumpAsync($"grid-cell{cell}-attempt{attempt}", frame);
-            context.Log($"奇波列表不在{(preferTop ? "顶" : "底")}端或覆盖不到 {cell} 号栏位，" +
-                        $"向{(toLater ? "下" : "上")}拖动（{attempt}/{ScrollAttempts}）");
-            await ScrollGridAsync(toLater, token);
+            return await ClickCellAsync(cell, KiboFarmCells.TopAnchoredCell(layout.Grid, cell), token);
         }
-        throw new InputUnavailableException(
-            $"拖了 {ScrollAttempts} 次仍未把 {cell} 号栏位滚进可视区。请手动把奇波列表滚到顶或底后重试。");
+        var rows = await PageRowsAsync(token);
+        if (KiboFarmCells.CellPoint(layout.Grid, cell, rows) is not { } point)
+        {
+            context.Log($"本页奇波只有 {rows} 行，{cell} 号栏位不存在，跳过");
+            return false;
+        }
+        return await ClickCellAsync(cell, point, token);
     }
+
+    /// <summary>这一格有奇波就点它并返回 true；是空底座就返回 false，不点。</summary>
+    private async Task<bool> ClickCellAsync(int cell, (int X, int Y) point, CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        var region = new KiboFarmRegion(point.X - CellSampleRadius, point.Y - CellSampleRadius,
+            CellSampleRadius * 2, CellSampleRadius * 2);
+        if (region.X < 0 || region.Y < 0
+            || region.X + region.Width > frame.Width || region.Y + region.Height > frame.Height)
+        {
+            context.Log($"{cell} 号栏位算出的坐标 ({point.X}, {point.Y}) 超出画面，按空栏位处理");
+            return false;
+        }
+        if (RegionLooksEmpty(frame, region))
+        {
+            await DumpAsync($"empty-cell-{cell}", frame);
+            context.Log($"{cell} 号栏位是空栏位，跳过");
+            return false;
+        }
+        context.Log($"点 {cell} 号栏位 ({point.X}, {point.Y})");
+        // 上游 1.0.3 给每次点击都带了「点完再确认一次目标页面」的校验，这里照样保留。
+        await ClickAsync(new ClientPoint(point.X, point.Y), frame => DetectPage(frame) == KiboFarmPage.KiboReplace, token);
+        return true;
+    }
+
     /// <summary>号位图标的粗指纹：把采样区降成 8×8 灰度并量化，够判断「有没有变」。</summary>
     public async Task<string> SampleSlotIconAsync(int slot, CancellationToken token)
     {

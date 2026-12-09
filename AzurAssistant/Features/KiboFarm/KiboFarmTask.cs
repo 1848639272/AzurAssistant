@@ -31,6 +31,8 @@ public sealed class KiboFarmTask : IGameTask
     private readonly int _pageCount;
     /// <summary>当前确认过的小屋面号；0 表示未知，需要重新读一次。</summary>
     private int _currentKiboPage;
+    /// <summary>下一个要处理的栏位下标；一组的三个号位共用。</summary>
+    private int _index;
 
     public KiboFarmTask(Func<TaskContext, IKiboFarmDriver> createDriver,
         int startPage, int startSlot, int endPage, int endSlot, int rounds,
@@ -73,23 +75,14 @@ public sealed class KiboFarmTask : IGameTask
         try
         {
             await EnterLevelDetailAsync(context, token);
-            var index = 0;
+            _index = 0;
             var batch = 0;
-            while (index < slots.Count)
+            while (_index < slots.Count)
             {
                 token.ThrowIfCancellationRequested();
                 var assigned = 0;
-                for (var slotNumber = 1; slotNumber <= KiboFarmPlan.GroupSize && index < slots.Count; slotNumber++)
-                {
-                    // 同一号位可能连续遇到空格子；逐个栏位顺延，直到替换生效或区间用完。
-                    var placed = false;
-                    while (!placed && index < slots.Count)
-                    {
-                        placed = await ReplaceAsync(slotNumber, slots[index], token);
-                        index++;
-                    }
-                    if (placed) assigned++;
-                }
+                for (var slotNumber = 1; slotNumber <= KiboFarmPlan.GroupSize && _index < slots.Count; slotNumber++)
+                    if (await FillSlotAsync(slotNumber, slots, token)) assigned++;
                 if (assigned == 0)
                 {
                     context.Log("剩余栏位都是空格子，速刷结束");
@@ -103,10 +96,10 @@ public sealed class KiboFarmTask : IGameTask
                 // 退出关卡后回到详情页，替换页已关闭，下一组要重新打开。
                 _replacePageOpen = false;
                 batch++;
-                if (index < slots.Count)
+                if (_index < slots.Count)
                 {
-                    _onBatchDone?.Invoke(slots[index].Page, slots[index].Slot);
-                    context.Log($"已完成第 {batch} 组；下一组从 {slots[index].Page} 号第 {slots[index].Slot} 栏位继续");
+                    _onBatchDone?.Invoke(slots[_index].Page, slots[_index].Slot);
+                    context.Log($"已完成第 {batch} 组；下一组从 {slots[_index].Page} 号第 {slots[_index].Slot} 栏位继续");
                 }
                 else
                 {
@@ -133,35 +126,58 @@ public sealed class KiboFarmTask : IGameTask
     /// 把指定栏位的奇波替换到号位；返回是否替换生效（空格子返回 false）。
     /// 顺序是：点右侧该号位的小奇波图标 → 左侧弹出替换窗口 → 确认页码 → 点左侧栏位上阵。
     /// </summary>
-    private async Task<bool> ReplaceAsync(int slotNumber, KiboFarmPlan.FarmSlot cell, CancellationToken token)
+    /// <summary>
+    /// 给一个号位选一只奇波：点一次右侧奇波图标，然后在左侧按顺序看栏位。
+    /// 遇到空栏位就在左侧接着看下一个，不重新点右侧图标（一页只有几只奇波时能省几十次点击）。
+    /// 返回是否真的上阵成功。
+    /// </summary>
+    private async Task<bool> FillSlotAsync(int slotNumber, IReadOnlyList<KiboFarmPlan.FarmSlot> slots, CancellationToken token)
     {
         await _driver.TapReplaceSlotAsync(slotNumber, token);
         if (!_replacePageOpen)
         {
             await _driver.WaitForPageAsync(KiboFarmPage.KiboReplace, token);
             _replacePageOpen = true;
-            _currentKiboPage = 0;
         }
-        // 每次点右侧号位后左侧列表都会重新显示，页码必须重新确认一次。
-        await EnsurePageAsync(cell.Page, token);
-        var before = await _driver.SampleSlotIconAsync(slotNumber, token);
-        // 空栏位由驱动直接跳过，不用点也不用判。
-        if (!await _driver.TapCellAsync(cell.Slot, token)) return false;
-        var after = await _driver.SampleSlotIconAsync(slotNumber, token);
-        if (string.Equals(before, after, StringComparison.Ordinal))
+        // 关键：点右侧奇波图标后左侧列表会跳到「这只奇波所在的小屋」，不一定是我们上次确认过的那一面，
+        // 所以每次换号位都必须重新读小屋号，不能沿用上一次的结果。
+        _currentKiboPage = 0;
+        // 号位图标只在真的点中栏位后才会变，所以每次点击后取一次就够。
+        var current = await _driver.SampleSlotIconAsync(slotNumber, token);
+        while (_index < slots.Count)
         {
-            // 图标完全没变：该栏位是空格子，顺延到下一个。
-            return false;
+            token.ThrowIfCancellationRequested();
+            var cell = slots[_index];
+            // 目标在别的面时才翻页；同一面连续看几个栏位时不重复读页码（省掉不少 OCR）。
+            if (_currentKiboPage != cell.Page) await EnsurePageAsync(cell.Page, token);
+            if (!await _driver.TapCellAsync(cell.Slot, token))
+            {
+                // 空栏位：这个栏位算处理完了，直接在左侧看下一个栏位。
+                _context?.Log($"{cell.Page} 号第 {cell.Slot} 栏位是空的，接着看左侧下一个栏位");
+                _index++;
+                continue;
+            }
+            var after = await _driver.SampleSlotIconAsync(slotNumber, token);
+            if (string.Equals(current, after, StringComparison.Ordinal))
+            {
+                _context?.Log($"{cell.Page} 号第 {cell.Slot} 栏位点了号位也没变化，接着看左侧下一个栏位");
+                _index++;
+                continue;
+            }
+            current = after;
+            _index++;
+            if (await _driver.IsSlotEmptyAsync(slotNumber, token))
+            {
+                // 点下去之后号位变空了：说明点的正是该号位已有的同一只，这会被判为「下阵」。
+                // 再点一次把它补回上阵状态。
+                _context?.Log($"{slotNumber} 号位点的是已上阵的同一只，被下阵了，再点一次补回来");
+                await _driver.TapCellAsync(cell.Slot, token);
+                return !await _driver.IsSlotEmptyAsync(slotNumber, token);
+            }
+            _context?.Log($"{slotNumber} 号位上阵完成：{cell.Page} 号第 {cell.Slot} 栏位");
+            return true;
         }
-        if (await _driver.IsSlotEmptyAsync(slotNumber, token))
-        {
-            // 点下去之后号位变空了：说明点的正是该号位已有的同一只，这会被判为「下阵」。
-            // 再点一次把它补回上阵状态。
-            _context?.Log($"{slotNumber} 号位点的是已上阵的同一只，被下阵了，再点一次补回来");
-            await _driver.TapCellAsync(cell.Slot, token);
-            return !await _driver.IsSlotEmptyAsync(slotNumber, token);
-        }
-        return true;
+        return false;
     }
 
     /// <summary>
