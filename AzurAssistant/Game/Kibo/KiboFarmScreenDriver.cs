@@ -48,6 +48,8 @@ public sealed class KiboFarmScreenDriver(
     public const int EscapeRetries = 3;
     /// <summary>画面多久没更新就提示一次。</summary>
     public static readonly TimeSpan FrameStallWarning = TimeSpan.FromSeconds(3);
+    /// <summary>判空复检的等待：云游戏单帧偏糊时容易把有奇波的格子判成空。</summary>
+    public static readonly TimeSpan EmptyRecheckDelay = TimeSpan.FromMilliseconds(300);
     /// <summary>点「退出」后等回到关卡详情页的上限；超时再退回「编队调整 + 确认」。</summary>
     public static readonly TimeSpan LevelExitTimeout = TimeSpan.FromSeconds(12);
     /// <summary>点「退出」后若这段时间还停在暂停页，就认为这个按钮没用，立刻走兜底路线。</summary>
@@ -154,7 +156,11 @@ public sealed class KiboFarmScreenDriver(
     }
 
     /// <summary>号位图标采样区几乎没结构时，认为该号位是空的（没有奇波）。</summary>
-    internal static bool RegionLooksEmpty(FrameSnapshot frame, KiboFarmRegion region)
+    internal static bool RegionLooksEmpty(FrameSnapshot frame, KiboFarmRegion region) =>
+        RegionDeviation(frame, region) < EmptyRegionDeviation;
+
+    /// <summary>采样区的亮度标准差：空底座实测 2–6，带奇波 ≥18。日志里带出来便于按实机校门槛。</summary>
+    internal static double RegionDeviation(FrameSnapshot frame, KiboFarmRegion region)
     {
         long sum = 0, sumSquares = 0;
         var count = 0;
@@ -168,10 +174,10 @@ public sealed class KiboFarmScreenDriver(
                 sumSquares += luminance * luminance;
                 count++;
             }
-        if (count == 0) return true;
+        if (count == 0) return 0;
         var mean = (double)sum / count;
         var variance = (double)sumSquares / count - mean * mean;
-        return Math.Sqrt(Math.Max(0, variance)) < EmptyRegionDeviation;
+        return Math.Sqrt(Math.Max(0, variance));
     }
 
     public async Task<bool> IsSlotEmptyAsync(int slot, CancellationToken token)
@@ -629,13 +635,22 @@ public sealed class KiboFarmScreenDriver(
             context.Log($"{cell} 号栏位算出的坐标 ({point.X}, {point.Y}) 超出画面，按空栏位处理");
             return false;
         }
-        if (RegionLooksEmpty(frame, region))
+        var deviation = RegionDeviation(frame, region);
+        if (deviation < EmptyRegionDeviation)
         {
-            await DumpAsync($"empty-cell-{cell}", frame);
-            context.Log($"{cell} 号栏位是空栏位，跳过");
-            return false;
+            // 云游戏一帧比一帧糊，单帧判空可能误判：等 300 毫秒用新帧再确认一次，两次都空才当空栏位。
+            await context.Execution.DelayAsync(EmptyRecheckDelay, token);
+            var fresh = await FrameAsync(token);
+            deviation = RegionDeviation(fresh, region);
+            if (deviation < EmptyRegionDeviation)
+            {
+                await DumpAsync($"empty-cell-{cell}", fresh);
+                context.Log($"{cell} 号栏位是空栏位（对比度 {deviation:0.0}，门槛 {EmptyRegionDeviation:0}），不点，跳过");
+                return false;
+            }
+            context.Log($"{cell} 号栏位复检后不像空栏位（对比度 {deviation:0.0}），照常点击");
         }
-        context.Log($"点 {cell} 号栏位 ({point.X}, {point.Y})");
+        context.Log($"点 {cell} 号栏位 ({point.X}, {point.Y})，对比度 {deviation:0.0}");
         // 上游 1.0.3 给每次点击都带了「点完再确认一次目标页面」的校验，这里照样保留。
         await ClickAsync(new ClientPoint(point.X, point.Y), frame => DetectPage(frame) == KiboFarmPage.KiboReplace, token);
         return true;

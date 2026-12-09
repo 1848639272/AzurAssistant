@@ -95,7 +95,7 @@ public sealed class KiboFarmTask : IGameTask
                 }
                 // 开始挑战前逐个号位复核：点同一只已上阵的奇波会被判为「下阵」，
                 // 只要发现哪个号位空了，就按它原本该上阵的那一格重新上阵一次，避免空着进关卡。
-                await EnsureSlotsFilledAsync(context, token);
+                await EnsureSlotsFilledAsync(context, slots, token);
                 await _driver.TapStartChallengeAsync(token);
                 await _driver.DismissLevelIntroAsync(token);
                 await PlayRoundsAsync(context, assigned, token);
@@ -131,15 +131,52 @@ public sealed class KiboFarmTask : IGameTask
     }
 
     /// <summary>
-    /// 把指定栏位的奇波替换到号位；返回是否替换生效（空格子返回 false）。
-    /// 顺序是：点右侧该号位的小奇波图标 → 左侧弹出替换窗口 → 确认页码 → 点左侧栏位上阵。
-    /// </summary>
-    /// <summary>
-    /// 给一个号位选一只奇波：点一次右侧奇波图标，然后在左侧按顺序看栏位。
-    /// 遇到空栏位就在左侧接着看下一个，不重新点右侧图标（一页只有几只奇波时能省几十次点击）。
-    /// 返回是否真的上阵成功。
+    /// 给一个号位选一只奇波：点一次右侧奇波图标，然后在左侧按顺序看栏位，遇到空栏位就在左侧顺延到下一个。
+    /// 判定只看**号位到底有没有奇波**（游戏状态），不看图标指纹——云游戏画面抖动会让指纹假变，
+    /// 上一版因此把「点了个空栏位、游戏毫无反应」误判成上阵成功。
     /// </summary>
     private async Task<bool> FillSlotAsync(int slotNumber, IReadOnlyList<KiboFarmPlan.FarmSlot> slots, CancellationToken token)
+    {
+        await OpenReplacePanelAsync(slotNumber, token);
+        while (_index < slots.Count)
+        {
+            token.ThrowIfCancellationRequested();
+            var cell = slots[_index];
+            // 目标在别的面时才翻页；同一面连续看几个栏位时不重复读页码（省掉不少 OCR）。
+            if (_currentKiboPage != cell.Page) await EnsurePageAsync(cell.Page, token);
+            // 点之前这一位有没有奇波：用来区分「下阵」和「空格子」。
+            var hadKibo = !await _driver.IsSlotEmptyAsync(slotNumber, token);
+            if (!await _driver.TapCellAsync(cell.Slot, token))
+            {
+                // 驱动已经判出这是空底座，压根没点：这个栏位算处理完，接着看左侧下一个。
+                _context?.Log($"{cell.Page} 号第 {cell.Slot} 栏位是空栏位，不点，接着看左侧下一个栏位");
+                _index++;
+                continue;
+            }
+            var filled = !await _driver.IsSlotEmptyAsync(slotNumber, token);
+            if (!filled && hadKibo)
+            {
+                // 点中正是该号位已上阵的那一只 → 被判「下阵」了；同一格再点一次就恢复上阵。
+                _context?.Log($"{slotNumber} 号位点的是已上阵的同一只，被下阵了，再点一次补回来");
+                await _driver.TapCellAsync(cell.Slot, token);
+                filled = !await _driver.IsSlotEmptyAsync(slotNumber, token);
+            }
+            _index++;
+            if (!filled)
+            {
+                _context?.Log($"{cell.Page} 号第 {cell.Slot} 栏位点了号位仍然空着，当作空栏位继续看左侧下一个");
+                continue;
+            }
+            _assignedCells[slotNumber] = cell;
+            _context?.Log($"{slotNumber} 号位上阵完成：{cell.Page} 号第 {cell.Slot} 栏位");
+            return true;
+        }
+        _context?.Log($"{slotNumber} 号位在剩余栏位里没找到可上阵的奇波");
+        return false;
+    }
+
+    /// <summary>选中某个号位准备替换：点右侧奇波图标，必要时等替换页出现，并清掉页号缓存。</summary>
+    private async Task OpenReplacePanelAsync(int slotNumber, CancellationToken token)
     {
         await _driver.TapReplaceSlotAsync(slotNumber, token);
         if (!_replacePageOpen)
@@ -147,64 +184,32 @@ public sealed class KiboFarmTask : IGameTask
             await _driver.WaitForPageAsync(KiboFarmPage.KiboReplace, token);
             _replacePageOpen = true;
         }
-        // 关键：点右侧奇波图标后左侧列表会跳到「这只奇波所在的小屋」，不一定是我们上次确认过的那一面，
-        // 所以每次换号位都必须重新读小屋号，不能沿用上一次的结果。
+        // 点右侧奇波图标后左侧会跳到「这只奇波所在的小屋」，所以页号必须重新确认，不能沿用上一次的。
         _currentKiboPage = 0;
-        // 号位图标只在真的点中栏位后才会变，所以每次点击后取一次就够。
-        var current = await _driver.SampleSlotIconAsync(slotNumber, token);
-        while (_index < slots.Count)
-        {
-            token.ThrowIfCancellationRequested();
-            var cell = slots[_index];
-            // 目标在别的面时才翻页；同一面连续看几个栏位时不重复读页码（省掉不少 OCR）。
-            if (_currentKiboPage != cell.Page) await EnsurePageAsync(cell.Page, token);
-            if (!await _driver.TapCellAsync(cell.Slot, token))
-            {
-                // 空栏位：这个栏位算处理完了，直接在左侧看下一个栏位。
-                _context?.Log($"{cell.Page} 号第 {cell.Slot} 栏位是空的，接着看左侧下一个栏位");
-                _index++;
-                continue;
-            }
-            var after = await _driver.SampleSlotIconAsync(slotNumber, token);
-            if (string.Equals(current, after, StringComparison.Ordinal))
-            {
-                _context?.Log($"{cell.Page} 号第 {cell.Slot} 栏位点了号位也没变化，接着看左侧下一个栏位");
-                _index++;
-                continue;
-            }
-            current = after;
-            _index++;
-            _assignedCells[slotNumber] = cell;
-            if (await _driver.IsSlotEmptyAsync(slotNumber, token))
-            {
-                // 点下去之后号位变空了：说明点的正是该号位已有的同一只，这会被判为「下阵」。
-                // 再点一次把它补回上阵状态。
-                _context?.Log($"{slotNumber} 号位点的是已上阵的同一只，被下阵了，再点一次补回来");
-                await _driver.TapCellAsync(cell.Slot, token);
-                return !await _driver.IsSlotEmptyAsync(slotNumber, token);
-            }
-            _context?.Log($"{slotNumber} 号位上阵完成：{cell.Page} 号第 {cell.Slot} 栏位");
-            return true;
-        }
-        return false;
     }
 
     /// <summary>
-    /// 开始挑战前复核三个号位：只要发现哪一位是空的（典型原因是「点中的正是该号位已上阵的同一只」
-    /// 被判成下阵、或那一位压根没点上），就按它原本该上阵的那一格重新上阵一次。
+    /// 开始挑战前逐个号位复核：只看游戏状态——哪一位是空的就补上阵，
+    /// 包括「从头到尾都没点中过」的号位（上一版会把这些直接跳过，结果带着空号位进关卡）。
     /// </summary>
-    private async Task EnsureSlotsFilledAsync(TaskContext context, CancellationToken token)
+    private async Task EnsureSlotsFilledAsync(TaskContext context, IReadOnlyList<KiboFarmPlan.FarmSlot> slots, CancellationToken token)
     {
         for (var slotNumber = 1; slotNumber <= KiboFarmPlan.GroupSize; slotNumber++)
         {
-            var cell = _assignedCells[slotNumber];
-            if (cell is not { } target) continue;
             if (!await _driver.IsSlotEmptyAsync(slotNumber, token)) continue;
+            if (_assignedCells[slotNumber] is not { } target)
+            {
+                // 这个号位还没装上任何奇波：继续用剩余栏位找一只，找不到就交给游戏的「编队未满」确认。
+                context.Log($"{slotNumber} 号位还没有奇波，继续找下一个非空栏位补上");
+                if (await FillSlotAsync(slotNumber, slots, token)) continue;
+                context.Log($"警告：{slotNumber} 号位仍然没有奇波");
+                continue;
+            }
             context.Log($"{slotNumber} 号位是空的（{target.Page} 号第 {target.Slot} 栏位没装上），重新上阵一次");
             for (var attempt = 1; attempt <= SlotRefillAttempts; attempt++)
             {
                 // 重新点右侧奇波图标会把这号位的当前奇波卸下来，再点同一格就是重新上阵。
-                await _driver.TapReplaceSlotAsync(slotNumber, token);
+                await OpenReplacePanelAsync(slotNumber, token);
                 _currentKiboPage = 0;
                 await EnsurePageAsync(target.Page, token);
                 await _driver.TapCellAsync(target.Slot, token);
