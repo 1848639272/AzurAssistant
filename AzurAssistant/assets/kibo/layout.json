@@ -14,6 +14,7 @@
   "ReturnFromLevel": { "X": 720, "Y": 734 },
   "ReturnConfirm": { "X": 1238, "Y": 658 },
   "TeamIncompleteConfirm": { "X": 1255, "Y": 646 },
+  "DefeatRetry": { "X": 1145, "Y": 805 },
   "SwipeFrom": { "X": 250, "Y": 550 },
   "SwipeTo": { "X": 1530, "Y": 550 },
   "CommissionEntry": { "X": 1686, "Y": 862 },
@@ -42,6 +43,7 @@
     "pause": "pause-title",
     "restartConfirm": "restart-confirm",
     "teamIncomplete": "team-incomplete",
+    "defeat": "defeat-title",
     "kiboPageTitle": "kibo-page-title"
   }
 }

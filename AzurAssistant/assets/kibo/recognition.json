@@ -137,6 +137,15 @@
       "SourceCrop": { "X": 818, "Y": 522, "Width": 280, "Height": 32 },
       "Source": "编队未满的二次确认弹窗文字",
       "Version": "1.0.0"
+    },
+    "defeat-title": {
+      "File": "defeat-title.png",
+      "Search": { "X": 660, "Y": 200, "Width": 600, "Height": 200 },
+      "Threshold": 0.85,
+      "Sha256": "3C59122F1731A5EF63A4867C8EF922CCA4C9A83B23A167D47321F429A1B1E509",
+      "SourceCrop": { "X": 720, "Y": 240, "Width": 480, "Height": 110 },
+      "Source": "关卡挑战失败的 DUEL DEFEAT 标题",
+      "Version": "1.0.0"
     }
   }
 }

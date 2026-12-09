@@ -24,6 +24,7 @@ public sealed class KiboFarmLayoutTests : IDisposable
       "ReturnFromLevel": { "X": 960, "Y": 820 },
       "ReturnConfirm": { "X": 960, "Y": 500 },
       "TeamIncompleteConfirm": { "X": 1255, "Y": 646 },
+      "DefeatRetry": { "X": 1145, "Y": 805 },
       "SwipeFrom": { "X": 1100, "Y": 550 },
       "SwipeTo": { "X": 500, "Y": 550 },
       "CommissionEntry": { "X": 1680, "Y": 860 },
@@ -52,6 +53,7 @@ public sealed class KiboFarmLayoutTests : IDisposable
         "pause": "pause-title",
         "restartConfirm": "restart-confirm",
         "teamIncomplete": "team-incomplete",
+        "defeat": "defeat-title",
         "kiboPageTitle": "kibo-page-title"
       }
     }

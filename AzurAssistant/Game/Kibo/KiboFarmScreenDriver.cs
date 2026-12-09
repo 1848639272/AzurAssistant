@@ -645,6 +645,9 @@ public sealed class KiboFarmScreenDriver(
     public async Task HoldForwardAsync(int milliseconds, CancellationToken token)
     {
         var total = TimeSpan.FromMilliseconds(Math.Clamp(milliseconds, 100, 10_000));
+        // 关卡可能已经结算：失败界面下角色不能移动，直接长按会等不到定位。
+        var current = await FrameAsync(token);
+        if (IsDefeated(current)) await RecoverFromDefeatAsync(current, token);
         context.Log($"按住前进 {total.TotalMilliseconds:0} 毫秒");
         var remaining = total;
         for (var attempt = 1; attempt <= InputAttempts && remaining > TimeSpan.Zero; attempt++)
@@ -705,9 +708,56 @@ public sealed class KiboFarmScreenDriver(
         _ => throw new ArgumentOutOfRangeException(nameof(slot), "号位应为 1 至 3。"),
     };
 
+    /// <summary>是否停在关卡结算的失败界面（DUEL DEFEAT）。</summary>
+    internal bool IsDefeated(FrameSnapshot frame) =>
+        templates.Match(frame, layout.TemplateId("defeat")) is not null;
+
+    /// <summary>在失败界面点「重新挑战」，回到局内。</summary>
+    private async Task RecoverFromDefeatAsync(FrameSnapshot frame, CancellationToken token)
+    {
+        await DumpAsync("duel-defeat", frame);
+        context.Log("关卡挑战失败（DUEL DEFEAT），点「重新挑战」继续");
+        await ClickAsync(layout.DefeatRetry, token);
+        await WaitUntilAsync("等待重开进入局内",
+            current => IsLevelIntroVisible(current) || DetectPage(current) == KiboFarmPage.LevelInside,
+            LoadTimeout, token);
+    }
+
+    /// <summary>
+    /// 等暂停页。关卡可能在任意时刻结算（全灭或超时），这时 ESC 打不开暂停页，
+    /// 所以这里同时识别失败界面并点「重新挑战」，而不是死等到超时报错。
+    /// </summary>
+    private async Task WaitForPauseAsync(CancellationToken token)
+    {
+        using var deadline = context.Execution.CreateDeadline(token);
+        deadline.CancelAfter(LoadTimeout);
+        var reopens = 0;
+        try
+        {
+            while (true)
+            {
+                var frame = await FrameAsync(deadline.Token);
+                if (IsPaused(frame)) return;
+                if (IsDefeated(frame))
+                {
+                    await RecoverFromDefeatAsync(frame, deadline.Token);
+                    // 重开之后又回到局内，要再按一次 ESC 才回到暂停页。
+                    if (++reopens > 3) throw new InputUnavailableException("反复在挑战失败界面重开，已无法回到暂停页。");
+                    await PressAsync(GameKey.Escape, deadline.Token);
+                    continue;
+                }
+                await context.Execution.DelayAsync(PollInterval, deadline.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new InputUnavailableException($"等待暂停页：等待 {LoadTimeout.TotalSeconds:0} 秒仍未出现。");
+        }
+    }
+
     public async Task PressEscapeAsync(CancellationToken token)
     {
         await PressAsync(GameKey.Escape, token);
-        await WaitUntilAsync("等待暂停页", frame => IsPaused(frame), PageTimeout, token);
+        await WaitForPauseAsync(token);
     }
 }
