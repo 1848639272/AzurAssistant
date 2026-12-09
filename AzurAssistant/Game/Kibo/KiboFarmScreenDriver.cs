@@ -61,6 +61,8 @@ public sealed class KiboFarmScreenDriver(
     private TimeSpan _after = Now;
     private long _lastId;
     private bool _sizeLogged;
+    /// <summary>本轮是否已经因为关卡结算（挑战失败）重开过一次；有的话这一轮不算完整。</summary>
+    private bool _defeatRecovered;
     private Stopwatch? _stallClock;
     private double _stalledStage;
 
@@ -592,6 +594,7 @@ public sealed class KiboFarmScreenDriver(
 
     public async Task TapStartChallengeAsync(CancellationToken token)
     {
+        _defeatRecovered = false;
         await ClickAsync(layout.StartChallenge, token);
         // 号位上阵的奇波不满时会弹「当前编队未满，是否开始挑战？」，点确认继续，避免卡住。
         using var deadline = context.Execution.CreateDeadline(token);
@@ -641,6 +644,7 @@ public sealed class KiboFarmScreenDriver(
 
     public async Task TapRestartAsync(CancellationToken token)
     {
+        _defeatRecovered = false;
         await ClickAsync(layout.Restart, token);
         // 重新挑战本间没有二次确认，直接回到局内开场横幅。
         await WaitUntilAsync("等待重开进入局内",
@@ -739,6 +743,8 @@ public sealed class KiboFarmScreenDriver(
     {
         await DumpAsync("duel-defeat", frame);
         context.Log("关卡挑战失败（DUEL DEFEAT），点「重新挑战」继续");
+        // 结算过的这一轮不能算完整一轮，交给 ExitRoundAsync 报告为异常。
+        _defeatRecovered = true;
         await ClickAsync(layout.DefeatRetry, token);
         await WaitUntilAsync("等待重开进入局内",
             current => IsLevelIntroVisible(current) || DetectPage(current) == KiboFarmPage.LevelInside,
@@ -746,25 +752,29 @@ public sealed class KiboFarmScreenDriver(
     }
 
     /// <summary>
-    /// 等暂停页。关卡可能在任意时刻结算（全灭或超时），这时 ESC 打不开暂停页，
-    /// 所以这里同时识别失败界面并点「重新挑战」，而不是死等到超时报错。
+    /// 等暂停页，并报告这一轮是否正常结束。关卡可能在任意时刻结算（挑战失败），
+    /// 这时 ESC 打不开暂停页；首次 ESC 也可能被游戏吞掉。
+    /// 两种情况都会记录下来，交给调用方决定这一轮是否算数。
     /// </summary>
-    private async Task WaitForPauseAsync(CancellationToken token)
+    private async Task<KiboRoundExit> WaitForPauseAsync(CancellationToken token)
     {
         using var deadline = context.Execution.CreateDeadline(token);
         deadline.CancelAfter(LoadTimeout);
         var reopens = 0;
         var clock = Stopwatch.StartNew();
         var lastEscapeAt = TimeSpan.Zero;
+        // 局内已经撞上过结算框的话，这一轮无论后面 ESC 多顺利都不算完整一轮。
+        var result = _defeatRecovered ? KiboRoundExit.DefeatRecovered : KiboRoundExit.Normal;
         try
         {
             while (true)
             {
                 var frame = await FrameAsync(deadline.Token);
-                if (IsPaused(frame)) return;
+                if (IsPaused(frame)) return result;
                 if (IsDefeated(frame))
                 {
                     await RecoverFromDefeatAsync(frame, deadline.Token);
+                    result = KiboRoundExit.DefeatRecovered;
                     // 重开之后又回到局内，要再按一次 ESC 才回到暂停页。
                     if (++reopens > EscapeRetries) throw new InputUnavailableException("反复在挑战失败界面重开，已无法回到暂停页。");
                     lastEscapeAt = clock.Elapsed;
@@ -776,6 +786,7 @@ public sealed class KiboFarmScreenDriver(
                 {
                     reopens++;
                     lastEscapeAt = clock.Elapsed;
+                    if (result == KiboRoundExit.Normal) result = KiboRoundExit.EscapeRetried;
                     context.Log($"暂停页仍未出现，补按一次 ESC（{reopens}/{EscapeRetries}）");
                     await PressAsync(GameKey.Escape, deadline.Token);
                     continue;
@@ -789,9 +800,9 @@ public sealed class KiboFarmScreenDriver(
         }
     }
 
-    public async Task PressEscapeAsync(CancellationToken token)
+    public async Task<KiboRoundExit> ExitRoundAsync(CancellationToken token)
     {
         await PressAsync(GameKey.Escape, token);
-        await WaitForPauseAsync(token);
+        return await WaitForPauseAsync(token);
     }
 }

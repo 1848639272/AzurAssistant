@@ -134,17 +134,66 @@ public sealed class KiboFarmTaskTests
     }
 
     [Fact]
-    public async Task 轮次之间应重开而最后一轮不重开()
+    public async Task 轮次之间应重开而最后一轮停在暂停页()
     {
         var driver = new FakeKiboDriver();
 
         await NewTask(driver, (1, 1), (1, 3), rounds: 3).ExecuteAsync(Context, CancellationToken.None);
 
-        // 3 轮只需重开 2 次：最后一轮结束后直接退出关卡。
-        Assert.Equal(2, driver.Count("esc"));
+        // 每轮结束都要按一次 ESC 确认暂停页；重开只发生在前两轮之后。
+        Assert.Equal(3, driver.Count("esc"));
         Assert.Equal(2, driver.Count("restart"));
         // 首次进入 + 两次重开，各要关一次开场横幅。
         Assert.Equal(3, driver.Count("intro"));
+    }
+
+    [Theory]
+    [InlineData(KiboRoundExit.EscapeRetried)]
+    [InlineData(KiboRoundExit.DefeatRecovered)]
+    public async Task 过程异常的一轮应重打且不计数(KiboRoundExit anomaly)
+    {
+        var driver = new FakeKiboDriver();
+        driver.PendingExits.Enqueue(anomaly);
+
+        var result = await NewTask(driver, (1, 1), (1, 3), rounds: 2).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        // 2 轮目标 + 1 轮异常重打 = 打了 3 轮、放了 9 次技。
+        Assert.Equal(9, driver.Count("skill"));
+        Assert.Equal(3, driver.Count("esc"));
+        Assert.Equal(2, driver.Count("restart"));
+    }
+
+    [Fact]
+    public async Task 连续异常超过上限应停止()
+    {
+        var driver = new FakeKiboDriver();
+        for (var i = 0; i <= KiboFarmTask.MaxRoundAnomalies; i++) driver.PendingExits.Enqueue(KiboRoundExit.EscapeRetried);
+
+        var result = await NewTask(driver, (1, 1), (1, 3), rounds: 2).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.Contains("过程异常", result.Message);
+        Assert.Equal(KiboFarmTask.MaxRoundAnomalies, driver.Count("restart"));
+    }
+
+    [Fact]
+    public async Task 正常一轮后应清空连续异常计数()
+    {
+        var driver = new FakeKiboDriver();
+        // 两轮异常 → 一轮正常 → 再两轮异常：若不重置计数，第二次就会撞上限而中止。
+        driver.PendingExits.Enqueue(KiboRoundExit.EscapeRetried);
+        driver.PendingExits.Enqueue(KiboRoundExit.EscapeRetried);
+        driver.PendingExits.Enqueue(KiboRoundExit.Normal);
+        driver.PendingExits.Enqueue(KiboRoundExit.EscapeRetried);
+        driver.PendingExits.Enqueue(KiboRoundExit.EscapeRetried);
+
+        var result = await NewTask(driver, (1, 1), (1, 3), rounds: 3).ExecuteAsync(Context, CancellationToken.None);
+
+        Assert.True(result.Success, result.Message);
+        // 中间夹着正常轮次，两次孤立的异常不该累加到「连续异常」上限。
+        Assert.Equal(7, driver.Count("esc"));
+        Assert.Equal(21, driver.Count("skill"));
     }
 
     [Fact]

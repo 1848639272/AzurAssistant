@@ -13,6 +13,8 @@ public sealed class KiboFarmTask : IGameTask
     public const int MaxPageTurnAttempts = 3;
     /// <summary>页码核对最多几轮（每轮都按差值一次翻到位）。</summary>
     public const int MaxPageVerifyAttempts = 3;
+    /// <summary>连续多少轮过程异常就停止（防止在异常状态下无限重打）。</summary>
+    public const int MaxRoundAnomalies = 3;
     private readonly Func<TaskContext, IKiboFarmDriver> _createDriver;
     private readonly int _startPage;
     private readonly int _startSlot;
@@ -218,37 +220,60 @@ public sealed class KiboFarmTask : IGameTask
     }
 
     /// <summary>
-    /// 按固定序列跑完设定轮次。轮与轮之间用 ESC →「重新挑战本间」重开，
-    /// 重开后角色回到入场点，所以每轮都会重新前进一次。
+    /// 按固定序列跑完设定轮次。每轮结束都用 ESC 打开暂停页：
+    /// 只有「按一下 ESC 就出现暂停页」才算这一轮完成；补按过 ESC 或中途撞上挑战失败结算的那一轮
+    /// 属于过程异常，不计入轮次、在暂停页点「重新挑战本间」重打一次。
+    /// 重开后角色回到入场点，所以每轮都会重新前进一次；最后一轮正常结束后停在暂停页，
+    /// 交给 <see cref="ExecuteAsync"/> 的退出关卡流程点「编队调整」。
     /// </summary>
     private async Task PlayRoundsAsync(TaskContext context, CancellationToken token)
     {
-        for (var round = 1; round <= _rounds; round++)
+        var completed = 0;
+        var anomalies = 0;
+        while (completed < _rounds)
         {
             token.ThrowIfCancellationRequested();
-            foreach (var step in KiboFarmSteps.Round())
+            await PlayOneRoundAsync(token);
+            var exit = await _driver.ExitRoundAsync(token);
+            if (exit != KiboRoundExit.Normal)
             {
-                switch (step.Kind)
-                {
-                    case KiboFarmStepKind.HoldForward:
-                        await _driver.HoldForwardAsync(step.HoldMilliseconds, token);
-                        break;
-                    case KiboFarmStepKind.Skill:
-                        await _driver.PressSkillAsync(token);
-                        break;
-                    case KiboFarmStepKind.Switch:
-                        await _driver.PressTeamSlotAsync(step.Slot, token);
-                        break;
-                    default:
-                        throw new NavigationException($"未登记的速刷动作：{step.Kind}");
-                }
-                if (step.WaitMilliseconds > 0) await _delay(step.WaitMilliseconds, token);
+                // 这一轮过程异常（ESC 被吞或关卡已结算），不计入轮次，重打。
+                if (++anomalies > MaxRoundAnomalies)
+                    throw new NavigationException($"连续 {MaxRoundAnomalies} 轮过程异常（{exit}），已停止。");
+                context.Log($"本轮过程异常（{exit}），不计入轮次，重打（连续异常 {anomalies}/{MaxRoundAnomalies}）");
+                await _driver.TapRestartAsync(token);
+                await _driver.DismissLevelIntroAsync(token);
+                continue;
             }
-            context.Log($"第 {round}/{_rounds} 轮完成");
-            if (round >= _rounds) break;
-            await _driver.PressEscapeAsync(token);
+            anomalies = 0;
+            completed++;
+            context.Log($"第 {completed}/{_rounds} 轮完成");
+            if (completed >= _rounds) break;
             await _driver.TapRestartAsync(token);
             await _driver.DismissLevelIntroAsync(token);
+        }
+    }
+
+    /// <summary>打一轮：前进 → 奇波技 → 换 2 号位放技 → 换 3 号位放技。</summary>
+    private async Task PlayOneRoundAsync(CancellationToken token)
+    {
+        foreach (var step in KiboFarmSteps.Round())
+        {
+            switch (step.Kind)
+            {
+                case KiboFarmStepKind.HoldForward:
+                    await _driver.HoldForwardAsync(step.HoldMilliseconds, token);
+                    break;
+                case KiboFarmStepKind.Skill:
+                    await _driver.PressSkillAsync(token);
+                    break;
+                case KiboFarmStepKind.Switch:
+                    await _driver.PressTeamSlotAsync(step.Slot, token);
+                    break;
+                default:
+                    throw new NavigationException($"未登记的速刷动作：{step.Kind}");
+            }
+            if (step.WaitMilliseconds > 0) await _delay(step.WaitMilliseconds, token);
         }
     }
 }

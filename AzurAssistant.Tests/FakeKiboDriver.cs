@@ -79,5 +79,12 @@ internal sealed class FakeKiboDriver : IKiboFarmDriver
 
     public Task PressTeamSlotAsync(int slot, CancellationToken token) { Calls.Add("team:" + slot); return Task.CompletedTask; }
 
-    public Task PressEscapeAsync(CancellationToken token) { Calls.Add("esc"); return Task.CompletedTask; }
+    /// <summary>接下来几次退出轮次要报告为异常。</summary>
+    public Queue<KiboRoundExit> PendingExits { get; } = new();
+
+    public Task<KiboRoundExit> ExitRoundAsync(CancellationToken token)
+    {
+        Calls.Add("esc");
+        return Task.FromResult(PendingExits.Count > 0 ? PendingExits.Dequeue() : KiboRoundExit.Normal);
+    }
 }

@@ -1,5 +1,16 @@
 namespace AzurAssistant.Features.KiboFarm;
 
+/// <summary>一轮局内动作结束时的结果。</summary>
+public enum KiboRoundExit
+{
+    /// <summary>按 ESC 就出现了暂停页，这一轮正常完成。</summary>
+    Normal,
+    /// <summary>暂停页没出现，补按了 ESC 才出来——整个过程异常，这一轮不算数。</summary>
+    EscapeRetried,
+    /// <summary>中途出现关卡结算（挑战失败）框，点过重新挑战——这一轮不算数。</summary>
+    DefeatRecovered,
+}
+
 /// <summary>速刷流程中需要确认或点击的页面。</summary>
 public enum KiboFarmPage
 {
@@ -77,6 +88,9 @@ public interface IKiboFarmDriver
     /// <summary>按切换角色键（1–3 号位）。</summary>
     Task PressTeamSlotAsync(int slot, CancellationToken token);
 
-    /// <summary>按 ESC 打开暂停页。</summary>
-    Task PressEscapeAsync(CancellationToken token);
+    /// <summary>
+    /// 结束本轮的局内部分：按 ESC 打开暂停页。返回值说明这一轮是否正常结束——
+    /// 只有 <see cref="KiboRoundExit.Normal"/> 才算一轮完成，异常时调用方应重打这一轮。
+    /// </summary>
+    Task<KiboRoundExit> ExitRoundAsync(CancellationToken token);
 }
