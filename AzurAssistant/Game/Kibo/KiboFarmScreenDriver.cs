@@ -36,7 +36,9 @@ public sealed class KiboFarmScreenDriver(
     /// <summary>认不出画面时的宽限时间（loading 与转场用）。</summary>
     public static readonly TimeSpan UnknownGrace = TimeSpan.FromSeconds(3);
     /// <summary>区域亮度标准差低于此值即认为是空的（空奇波栏位实测 2–3，有奇波 20 以上）。</summary>
-    public const double EmptyRegionDeviation = 8;
+    public const double EmptyMaxDeviation = 20;
+    /// <summary>空栏位的平均饱和度上限（空底座 0.01–0.02，有奇波 0.10 以上）。</summary>
+    public const double EmptyMaxSaturation = 0.06;
 
     /// <summary>宽限期内重新确认画面的间隔。</summary>
     public static readonly TimeSpan UnknownPollInterval = TimeSpan.FromMilliseconds(500);
@@ -159,29 +161,44 @@ public sealed class KiboFarmScreenDriver(
         return null;
     }
 
-    /// <summary>号位图标采样区几乎没结构时，认为该号位是空的（没有奇波）。</summary>
-    internal static bool RegionLooksEmpty(FrameSnapshot frame, KiboFarmRegion region) =>
-        RegionDeviation(frame, region) < EmptyRegionDeviation;
+    /// <summary>
+    /// 格子里是不是空的（只有淡色底座、没有奇波）。
+    /// 只看亮度标准差在云游戏画面里会失效：串流是 720p 放大再糊过的，空格子实测对比度 4–11，
+    /// 原来门槛 8，于是整页空也被判成有奇波。改成两个条件同时成立：
+    /// · 平均饱和度很低（空底座灰白：实测 0.01–0.02；有奇波 0.10–0.27）；
+    /// · 亮度标准差也低（空 2–11；有奇波 40 以上）。
+    /// 灰白色的奇波饱和度虽低，但轮廓会把标准差顶上去，不会被误判成空。
+    /// </summary>
+    internal static bool RegionLooksEmpty(FrameSnapshot frame, KiboFarmRegion region)
+    {
+        var (deviation, saturation) = RegionMetrics(frame, region);
+        return saturation < EmptyMaxSaturation && deviation < EmptyMaxDeviation;
+    }
 
-    /// <summary>采样区的亮度标准差：空底座实测 2–6，带奇波 ≥18。日志里带出来便于按实机校门槛。</summary>
-    internal static double RegionDeviation(FrameSnapshot frame, KiboFarmRegion region)
+    /// <summary>采样区的亮度标准差与平均饱和度。</summary>
+    internal static (double Deviation, double Saturation) RegionMetrics(FrameSnapshot frame, KiboFarmRegion region)
     {
         long sum = 0, sumSquares = 0;
         var count = 0;
+        var saturation = 0.0;
         var pixels = frame.Pixels.Span;
         for (var y = 0; y < region.Height; y++)
             for (var x = 0; x < region.Width; x++)
             {
                 var index = ((region.Y + y) * frame.Width + region.X + x) * 4;
-                var luminance = (pixels[index] * 114 + pixels[index + 1] * 587 + pixels[index + 2] * 299) / 1000;
+                int blue = pixels[index], green = pixels[index + 1], red = pixels[index + 2];
+                var luminance = (red * 299 + green * 587 + blue * 114) / 1000;
                 sum += luminance;
                 sumSquares += luminance * luminance;
+                var max = Math.Max(red, Math.Max(green, blue));
+                var min = Math.Min(red, Math.Min(green, blue));
+                if (max > 0) saturation += (max - min) / (double)max;
                 count++;
             }
-        if (count == 0) return 0;
+        if (count == 0) return (0, 0);
         var mean = (double)sum / count;
         var variance = (double)sumSquares / count - mean * mean;
-        return Math.Sqrt(Math.Max(0, variance));
+        return (Math.Sqrt(Math.Max(0, variance)), saturation / count);
     }
 
     /// <summary>
@@ -653,22 +670,22 @@ public sealed class KiboFarmScreenDriver(
             context.Log($"{cell} 号栏位算出的坐标 ({point.X}, {point.Y}) 超出画面，按空栏位处理");
             return false;
         }
-        var deviation = RegionDeviation(frame, region);
-        if (deviation < EmptyRegionDeviation)
+        var (deviation, saturation) = RegionMetrics(frame, region);
+        if (RegionLooksEmpty(frame, region))
         {
             // 云游戏一帧比一帧糊，单帧判空可能误判：等 300 毫秒用新帧再确认一次，两次都空才当空栏位。
             await context.Execution.DelayAsync(EmptyRecheckDelay, token);
             var fresh = await FrameAsync(token);
-            deviation = RegionDeviation(fresh, region);
-            if (deviation < EmptyRegionDeviation)
+            (deviation, saturation) = RegionMetrics(fresh, region);
+            if (RegionLooksEmpty(fresh, region))
             {
                 await DumpAsync($"empty-cell-{cell}", fresh);
-                context.Log($"{cell} 号栏位是空栏位（对比度 {deviation:0.0}，门槛 {EmptyRegionDeviation:0}），不点，跳过");
+                context.Log($"{cell} 号栏位是空栏位（对比度 {deviation:0.0}、饱和度 {saturation:0.00}），不点，跳过");
                 return false;
             }
-            context.Log($"{cell} 号栏位复检后不像空栏位（对比度 {deviation:0.0}），照常点击");
+            context.Log($"{cell} 号栏位复检后不像空栏位（对比度 {deviation:0.0}、饱和度 {saturation:0.00}），照常点击");
         }
-        context.Log($"点 {cell} 号栏位 ({point.X}, {point.Y})，对比度 {deviation:0.0}");
+        context.Log($"点 {cell} 号栏位 ({point.X}, {point.Y})，对比度 {deviation:0.0}、饱和度 {saturation:0.00}");
         // 上游 1.0.3 给每次点击都带了「点完再确认一次目标页面」的校验，这里照样保留。
         await ClickAsync(new ClientPoint(point.X, point.Y), frame => DetectPage(frame) == KiboFarmPage.KiboReplace, token);
         return true;
