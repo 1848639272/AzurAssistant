@@ -143,6 +143,9 @@ public interface IGameInput
         => throw new NotSupportedException("当前输入后端不支持原位按住鼠标。");
     Task PressKeyAsync(FrameSnapshot observation, GameKey key, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持键盘。");
+    /// <summary>Taps one party slot key without ending an existing movement hold.</summary>
+    Task TapSlotKeyAsync(FrameSnapshot observation, int slot, CancellationToken token)
+        => throw new NotSupportedException("当前输入后端不支持独立角色切换。");
     Task PressKeysAsync(FrameSnapshot observation, IReadOnlyList<GameKey> keys, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持组合按键。");
     /// <summary>Holds one movement key for at most 500ms, revalidating foreground/geometry and releasing on every exit.</summary>

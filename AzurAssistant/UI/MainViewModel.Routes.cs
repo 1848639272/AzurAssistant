@@ -71,6 +71,18 @@ public sealed partial class MainViewModel
     private SavedRoute? _editing;
     public bool DraftEggs { get; set; }
     public string? DraftCombatTemplateName { get; set; }
+    private string _draftSwitchSeconds = "";
+    public string DraftSwitchSeconds
+    {
+        get => _draftSwitchSeconds;
+        set { _draftSwitchSeconds = value; Notify(); }
+    }
+    private bool _draftSwitchEnabled;
+    public bool DraftSwitchEnabled
+    {
+        get => _draftSwitchEnabled;
+        set { _draftSwitchEnabled = value; Notify(); }
+    }
     public bool DraftCombat { get; set; }
     public bool DraftKibo { get; set; }
     public ObservableCollection<SavedRoute> RouteQueue { get; } = [];
@@ -249,7 +261,7 @@ public sealed partial class MainViewModel
     {
         if (!CanBeginRoute) return;
         if (automation?.StartRecording() != true) { SetRouteMessage("无法开始定位，请检查助手与游戏连接。"); return; }
-        RecordedPoints.Clear(); RouteName = ""; DraftPickup = false; DraftEggs = false; DraftKibo = false; DraftCombatTemplateName = null; DraftCombat = false; Notify(nameof(DraftCombat)); Notify(nameof(DraftEggs)); Notify(nameof(DraftKibo));
+        RecordedPoints.Clear(); RouteName = ""; DraftPickup = false; DraftEggs = false; DraftKibo = false; DraftCombatTemplateName = null; DraftCombat = false; DraftSwitchEnabled = false; DraftSwitchSeconds = ""; Notify(nameof(DraftCombat)); Notify(nameof(DraftEggs)); Notify(nameof(DraftKibo));
         IsRecordingRoute = true; DraftChanged();
         SetRouteMessage("移动角色到点位后点击“添加当前点”，再编辑该点名称；完成后命名并保存整条路线。"); RefreshRouteState();
     }
@@ -261,7 +273,7 @@ public sealed partial class MainViewModel
         foreach (var point in selected.Route.Points)
             RecordedPoints.Add(MakeDraft(point, selected.Route.Map, RecordedPoints.Count + 1));
         RouteName = selected.Name;
-        DraftPickup = selected.DefaultsToPickup; DraftEggs = selected.MarksEggs; DraftKibo = selected.MarksKibo; DraftCombatTemplateName = selected.Route.CombatTemplateName; DraftCombat = selected.Route.AutoCombat == true; Notify(nameof(DraftCombat)); Notify(nameof(DraftEggs)); Notify(nameof(DraftKibo));
+        DraftPickup = selected.DefaultsToPickup; DraftEggs = selected.MarksEggs; DraftKibo = selected.MarksKibo; DraftCombatTemplateName = selected.Route.CombatTemplateName; DraftCombat = selected.Route.AutoCombat == true; DraftSwitchEnabled = selected.Route.CharacterSwitchEnabled == true; DraftSwitchSeconds = selected.Route.CharacterSwitchSeconds?.ToString() ?? ""; Notify(nameof(DraftCombat)); Notify(nameof(DraftEggs)); Notify(nameof(DraftKibo));
         DraftChanged();
         SetRouteMessage(selected.Route.SchemaVersion == 1 ? "旧版单地图路线支持追加同图步行点，保存时保留原格式。" : "编辑完成后保存，取消可还原此次修改。");
     }
@@ -321,16 +333,33 @@ public sealed partial class MainViewModel
         try
         {
             var original = _editing?.Route;
-            var schema = original?.SchemaVersion ?? RouteDefinition.CurrentSchema;
+            int? switchSeconds = null;
+            if (DraftSwitchEnabled)
+            {
+                if (!int.TryParse(DraftSwitchSeconds?.Trim(), out var parsed) || parsed is < 1 or > 3600)
+                {
+                    SetRouteMessage("启用定时切换角色时，间隔请输入 1–3600 的整数秒。");
+                    return;
+                }
+                switchSeconds = parsed;
+            }
+            if (DraftSwitchEnabled && original is { SchemaVersion: 1 })
+            {
+                SetRouteMessage("旧版单地图路线不支持定时切换，请先另存为新版路线。");
+                return;
+            }
+            var schema = original?.SchemaVersion ?? 4;
+            if (DraftSwitchEnabled) schema = 5;
             var points = RecordedPoints.Select(p => p.Point with { Name = p.Name.Trim() }).ToArray();
             var route = new RouteDefinition(schema, RouteName.Trim(), points[0].Map ?? original!.Map,
-                schema == 1 ? DraftPickup : schema == 4 ? DraftPickup ? true : original?.AutoPickup.HasValue == true ? false : null : null,
-                points, DraftEggs ? true : null, DraftKibo ? true : null, DraftCombat ? true : null, DraftCombatTemplateName)
+                schema >= 4 ? DraftPickup ? true : original?.AutoPickup.HasValue == true ? false : null : null,
+                points, DraftEggs ? true : null, DraftKibo ? true : null, DraftCombat ? true : null, DraftCombatTemplateName,
+                switchSeconds, DraftSwitchEnabled ? true : null)
                 { Description = original?.Description };
             if (schema is 2 or 3 && DraftPickup)
             {
                 // These legacy schemas have no pickup flag. Convert only for an explicitly enabled feature.
-                route = Routes.ForSaving(route) with { SchemaVersion = RouteDefinition.CurrentSchema, AutoPickup = true };
+                route = Routes.ForSaving(route) with { SchemaVersion = DraftSwitchEnabled ? 5 : 4, AutoPickup = true };
             }
             string path;
             var overwrite = _editing is not null && string.Equals(_editing.Name.Trim(), route.Name, StringComparison.OrdinalIgnoreCase);

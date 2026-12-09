@@ -122,6 +122,15 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             }, token);
         public Task PressKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
             => ActAsync(frame, () => backend.PressKeyAsync(frame, key, token), token);
+        public Task TapSlotKeyAsync(FrameSnapshot frame, int slot, CancellationToken token)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            token.ThrowIfCancellationRequested();
+            if (!_execution.IsObservationCurrent(frame)) throw new ObservationInvalidatedException();
+            // Deliberately bypass ActAsync: a character switch must not end a continuous movement hold
+            // or wait for another interaction slot. The backend still validates foreground and frame age.
+            return backend.TapSlotKeyAsync(frame, slot, token);
+        }
         public Task PressKeysAsync(FrameSnapshot frame, IReadOnlyList<GameKey> keys, CancellationToken token)
             => ActAsync(frame, () => backend.PressKeysAsync(frame, keys, token), token);
         public Task HoldKeyAsync(FrameSnapshot frame, GameKey key, TimeSpan duration, CancellationToken token)

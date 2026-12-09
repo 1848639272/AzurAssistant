@@ -15,6 +15,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
     private bool _leftHeld;
     private readonly HashSet<ushort> _heldScans = [];
     private readonly object _holdGate = new();
+    private readonly SemaphoreSlim _slotGate = new(1, 1);
     private ContinuousHold? _continuous;
     private readonly List<RhythmHold> _rhythmHolds = [];
     // Rhythm taps are released by a background pump so the observation loop never blocks for a key-up.
@@ -567,6 +568,44 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             await Task.Delay(60, token);
         }
         finally { ReleaseAll(); }
+    }
+
+    public async Task TapSlotKeyAsync(FrameSnapshot frame, int slot, CancellationToken token)
+    {
+        if (slot is < 1 or > 3) throw new ArgumentOutOfRangeException(nameof(slot));
+        token.ThrowIfCancellationRequested();
+        var target = _target ?? throw new InvalidOperationException("必须先激活游戏窗口。");
+        var geometry = target.Observe();
+        var age = WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp;
+        if (frame.WindowHandle != target.Handle || frame.ProcessId != target.ProcessId)
+            throw new InvalidOperationException("观察帧来自其他游戏窗口，已停止输入。");
+        if (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1)
+            || geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
+            || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight)
+            throw new InputUnavailableException("切换角色前观察帧或游戏前台已失效，等待重新观察。");
+        var key = slot switch { 1 => GameKey.Slot1, 2 => GameKey.Slot2, _ => GameKey.Slot3 };
+        var scan = checked((ushort)MapVirtualKey((uint)key, 0));
+        if (scan == 0) throw new InvalidOperationException("无法映射游戏按键。");
+        token.ThrowIfCancellationRequested();
+        RequireForeground(target);
+        if (target.Observe() != geometry
+            || WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp > TimeSpan.FromSeconds(1))
+            throw new InputUnavailableException("切换角色前窗口或观察已变化，等待重新观察。");
+        await _slotGate.WaitAsync(token);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            RequireForeground(target);
+            if (SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
+                throw new InvalidOperationException("Windows 拒绝角色切换按键，请检查运行权限。");
+            try { await Task.Delay(45, token); }
+            finally
+            {
+                if (SendInput(1, [KeyboardEvent(scan, true)], Marshal.SizeOf<Input>()) != 1)
+                    throw new InvalidOperationException("角色切换按键释放失败，请手动松开数字键。");
+            }
+        }
+        finally { _slotGate.Release(); }
     }
 
     public async Task PressKeysAsync(FrameSnapshot frame, IReadOnlyList<GameKey> keys, CancellationToken token)
