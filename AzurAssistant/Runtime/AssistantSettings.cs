@@ -121,6 +121,12 @@ public record DailyTaskSettings
 public sealed record DailyTaskGroup(string Name, DailyTaskSettings Tasks);
 public sealed record AssistantSettings : DailyTaskSettings
 {
+    public int KiboStartPage { get; init; } = 1;
+    public int KiboStartSlot { get; init; } = 1;
+    public int KiboEndPage { get; init; } = 1;
+    public int KiboEndSlot { get; init; } = 30;
+    public int KiboRounds { get; init; } = 3;
+
     public const string DefaultTaskGroup = "默认任务组";
     public string ActiveTaskGroup { get; init; } = DefaultTaskGroup;
     public DailyTaskGroup[] InactiveTaskGroups { get; init; } = [];

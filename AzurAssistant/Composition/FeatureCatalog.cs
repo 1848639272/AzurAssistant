@@ -20,6 +20,8 @@ using AzurAssistant.Features.LinkGame;
 using AzurAssistant.Features.Lockpick;
 using AzurAssistant.Features.Rhythm;
 using AzurAssistant.Features.Routes;
+using AzurAssistant.Features.KiboFarm;
+using AzurAssistant.Game.Kibo;
 using AzurAssistant.Game.Interaction;
 using AzurAssistant.Platform;
 
@@ -40,6 +42,8 @@ public sealed class FeatureCatalog : IDisposable
         InteractionAssets.Load(Path.Combine(AppContext.BaseDirectory, "assets", "realtime")));
     private readonly Func<PickupPreferences>? _pickupPreferences;
     private readonly Lazy<DiningSatietyReader> _dining;
+    private readonly Lazy<TemplateCatalog> _hatcheryTemplates;
+    private readonly Lazy<BuildingNumberReader> _buildingReader;
     private readonly Lazy<HatcheryRecognizer> _hatchery;
     private readonly Lazy<TemplateCatalog> _homeCraftTemplates;
     private readonly Lazy<ActivityRecognizer> _activity;
@@ -80,7 +84,9 @@ public sealed class FeatureCatalog : IDisposable
         _pickupPreferences = pickupPreferences;
         _navigation = new(() => new NavigationRecognizer(_daily.Value, _ocr));
         _dining = new(() => new DiningSatietyReader(_ocr));
-        _hatchery = new(() => new HatcheryRecognizer(_daily.Value, new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "hatchery")), _ocr, _cloud));
+        _hatcheryTemplates = new(() => new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "hatchery")));
+        _buildingReader = new(() => new BuildingNumberReader(_hatcheryTemplates.Value, _ocr));
+        _hatchery = new(() => new HatcheryRecognizer(_daily.Value, _hatcheryTemplates.Value, _ocr, _cloud, _buildingReader.Value));
         _homeCraftTemplates = new(() => new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "home-craft")));
         _activity = new(() => new ActivityRecognizer(_daily.Value, _ocr));
         _battlePass = new(() => BattlePassRecognizer.Load(_daily.Value, _cloud));
@@ -226,13 +232,13 @@ public sealed class FeatureCatalog : IDisposable
             settings.HomeRecipeLimits);
         var needBuildings = settings.HomeHatchery && (settings.HomeCollectHatched || settings.HomeStartHatching) || production.AnyCraft;
         IDailyUiRecognizer recognizer = needBuildings ? _hatchery.Value : _daily.Value;
-        if (production.Any) recognizer = new HomeCraftRecognizer(recognizer, _dailyTemplates.Value, _homeCraftTemplates.Value);
+        if (needBuildings || production.Any) recognizer = new HomeCraftRecognizer(recognizer, _dailyTemplates.Value, _homeCraftTemplates.Value);
         var seeds = settings.HomeBuySeeds
             ? HomeSeed.Choices.Where(seed => (settings.HomeSeedsToBuy ?? []).Contains(seed.Id, StringComparer.Ordinal)).ToArray()
             : [];
         return new HomeCenterTask(recognizer, _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly,
             settings.HomeCollectHatched, settings.HomeStartHatching, combat, production, _ocr,
-            settings.HomeDining, settings.HomeHatchery, _logDirectory)
+            settings.HomeDining, settings.HomeHatchery, _logDirectory, needBuildings ? _buildingReader.Value : null)
         {
             SeedsToBuy = seeds,
             CreateSeedShop = settings.HomeBuySeeds
@@ -259,4 +265,22 @@ public sealed class FeatureCatalog : IDisposable
             route.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, route.AutoPickup == true, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
             combat: route.AutoCombat == true ? CombatTemplates.Load(route.CombatTemplateName ?? combatTemplateName ?? CombatTemplates.Default.Name) : null);
     public RouteRecordingTask CreateRouteRecording(Action<NavigationStatus> report) => new(Navigation, report);
+
+    private readonly Lazy<KiboFarmLayout> _kiboLayout = new(() =>
+        KiboFarmLayout.Load(Path.Combine(AppContext.BaseDirectory, "assets", "kibo")));
+    private readonly Lazy<TemplateCatalog> _kiboTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "kibo")));
+
+    /// <summary>星临图志速刷：按设置里的起止面与栏位，一组一组做上阵替换与局内循环。</summary>
+    public IGameTask CreateKiboFarm(AssistantSettings settings, Action<int, int>? onBatchDone = null)
+    {
+        var layout = _kiboLayout.Value;
+        var templates = _kiboTemplates.Value;
+        if (layout.MissingTemplates(templates) is { Count: > 0 } missing)
+            throw new InvalidDataException($"速刷素材缺失：{string.Join("、", missing)}。");
+        return new KiboFarmTask(
+            context => new KiboFarmScreenDriver(context, templates, layout, _ocr),
+            settings.KiboStartPage, settings.KiboStartSlot, settings.KiboEndPage, settings.KiboEndSlot,
+            settings.KiboRounds, onBatchDone, pageCount: layout.PageCount);
+    }
 }

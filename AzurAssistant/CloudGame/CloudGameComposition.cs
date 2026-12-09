@@ -28,6 +28,7 @@ internal sealed class CloudGameComposition
         "navigation",
         "route",
         "recording",
+        "kibo-farm",
     ];
     /// <summary>The message <c>TaskRunner</c> gives a run the user stopped (F10 or 停止); such a run keeps the game open.</summary>
     private const string UserStoppedMessage = "功能已取消";
@@ -87,6 +88,13 @@ internal sealed class CloudGameComposition
     /// <summary>A navigation test inside the cloud run supervisor (pause only, no re-entry).</summary>
     public IGameTask SuperviseNavigation(IGameTask task, Func<AssistantSettings, IGameTask> createDaily) =>
         new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Navigation, task, _settings(), createDaily, _log);
+
+    /// <summary>
+    /// 单个功能任务（星临图志速刷）的云游戏外壳：网络抖动时暂停等待而不是判失败，断流时自动重进，
+    /// 并用 <paramref name="create"/> 按它自己上报的栏位重建任务接着跑。
+    /// </summary>
+    public IGameTask SuperviseFeature(IGameTask first, Func<IGameTask> create, Func<AssistantSettings, IGameTask> createDaily) =>
+        new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Feature, first, _settings(), createDaily, _log, createFeature: create);
 
     internal void BeginRun(CloudRunSupervisor run) => _activeRun = _lastRun = run;
     internal void EndRun(CloudRunSupervisor run) { if (_activeRun == run) _activeRun = null; }
@@ -152,6 +160,9 @@ internal sealed class CloudGameComposition
                 return ValidateRealtime();
             case "navigation" or "route" or "recording":
                 return ValidateNavigation(kind);
+            case "kibo-farm":
+                // 星临图志速刷按固定 1920×1080 坐标点击，必须像导航一样固定显示、屏蔽手动操作。
+                return ValidateKiboFarm();
         }
         _lastRun = null;
         _host.NextRunMode = CloudControlMode.Automation;
@@ -194,6 +205,7 @@ internal sealed class CloudGameComposition
             "navigation" => [(true, kind, "导航测试")],
             "route" => [(true, kind, "运行路线")],
             "recording" => [(true, kind, "路线录制")],
+            "kibo-farm" => [(true, kind, "星临图志速刷")],
             _ => [(settings.LaunchGame, "launch-game", "启动游戏"), (settings.EnterGame, "enter-game", "进入游戏"), (settings.ExitGame, "exit-game", "关闭游戏"),
                 .. DailyFeatureOrder.Choices.Select(c => (c.Selected(settings), c.Id, c.Name)),
                 (settings.HomeCenter && (settings.HomeCollectHatched || settings.HomeStartHatching), "hatchery", "家园中枢的孵化桩收取 / 孵化"),
@@ -232,6 +244,21 @@ internal sealed class CloudGameComposition
         Log(recording
             ? "路线录制：可以照常游玩（不屏蔽手动操作，画面固定 1080p）；按「记录当前点」快捷键记录，「前往目标传送点」时助手会接管几秒"
             : $"{name}：屏蔽手动操作（和一条龙一样），运行中显示（收起 / 全屏）暂时不能切换");
+        return null;
+    }
+
+    /// <summary>
+    /// 星临图志速刷：全程按 1920×1080 固定坐标点击，所以必须固定显示并屏蔽手动操作，
+    /// 否则用户一收起重置版面，坐标就全错。
+    /// </summary>
+    private string? ValidateKiboFarm()
+    {
+        if (!_host.IsInitialized) return "云游戏面板尚未就绪，请稍候再运行星临图志速刷。";
+        try { _host.EnsureInputReady(); }
+        catch (InvalidOperationException ex) { return ex.Message; }
+        _host.NextRunMode = CloudControlMode.Automation;
+        _host.NavigationRun = true;
+        Log("星临图志速刷：固定 1080p 显示并屏蔽手动操作（和一条龙一样），运行中显示（收起 / 全屏）暂时不能切换");
         return null;
     }
 

@@ -19,7 +19,7 @@ public static class Bootstrapper
         bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true, string? startupTaskGroup = null)
     {
         var log = startupLog ?? new DailyLogStore(Path.Combine(DataRoot(), "logs"));
-        log.Write("蔚蓝助手 v1.0.2 已就绪");
+        log.Write("蔚蓝助手 v1.0.3 已就绪");
         var settings = new SettingsStore(settingsPath ?? Path.Combine(DataRoot(), "settings.json"),
             preferences => PickupAllowlistCatalog.Default.Normalize(preferences));
         // The game mode is fixed at start-up; the local client path is unchanged.
@@ -116,6 +116,8 @@ public static class Bootstrapper
             createNavigation: cloudDaily is null ? features.CreateNavigation : (request, report) => cloudDaily.SuperviseNavigation(features.CreateNavigation(request, report), createDaily),
             createRoute: cloudDaily is null ? createRoute : (route, report) => cloudDaily.SuperviseRoute(route, r => createRoute(r, report), createDaily),
             createRouteRecording: cloudDaily is null ? features.CreateRouteRecording : report => cloudDaily.CreateRouteRecording(() => features.CreateRouteRecording(report)),
+            createKiboFarm: (snapshot, onBatchDone) => features.CreateKiboFarm(snapshot, onBatchDone),
+            superviseKiboFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>
             {

@@ -11,6 +11,7 @@ using Microsoft.Win32;
 using AzurAssistant.Runtime;
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.NavigationTest;
+using AzurAssistant.Features.Routes;
 using AzurAssistant.Platform;
 
 namespace AzurAssistant.UI;
@@ -25,17 +26,18 @@ public partial class MainWindow : Window
     private readonly Action<string> _showHotkeyMessage;
     public bool IsCapturingHotkey { get; private set; }
     public event Action<bool>? HotkeyCaptureChanged;
-    private int _mascotPose;
+    private const int GreenMascotRounds = 5;
+    private int _mascotStep;
     private Point _dailyDragStart;
     private Point _dailyDragOffset;
     private string? _dailyDragId;
     private Border? _dailyDragTile;
     private Border? _dailyDropTarget;
     private const string DailyDragFormat = "AzurAssistant.DailyTask";
-    private static readonly (string File, string Label)[] MascotPoses =
+    private static readonly (string File, string GrayFile, string Label)[] MascotPoses =
     [
-        ("cabbird-64.png", "小跑"), ("cabbird-hop-64.png", "蹦跳"),
-        ("cabbird-wave-64.png", "招手"), ("cabbird-peek-64.png", "探头")
+        ("cabbird-64.png", "cabbird-gray-leaf-64.png", "小跑"), ("cabbird-hop-64.png", "cabbird-hop-gray-leaf-64.png", "蹦跳"),
+        ("cabbird-wave-64.png", "cabbird-wave-gray-leaf-64.png", "招手"), ("cabbird-peek-64.png", "cabbird-peek-gray-leaf-64.png", "探头")
     ];
     public MainViewModel ViewModel { get; }
 
@@ -244,6 +246,22 @@ public partial class MainWindow : Window
             ViewModel.AddAction(new("switch", Slot: slot));
     }
     private void OnAddRouteAttack(object sender, RoutedEventArgs e) => ViewModel.AddAction(new("attack"));
+    private void OnAddRouteSkill(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string key }) ViewModel.AddAction(new("skill", Key: key));
+    }
+    private void OnAddRouteWait(object sender, RoutedEventArgs e)
+    {
+        var input = Microsoft.VisualBasic.Interaction.InputBox(
+            $"输入原地等待的秒数（1 至 {RouteDefinition.WaitLimitSeconds:g}）", "原地等待", "60");
+        if (!double.TryParse(input, out var seconds) || seconds is <= 0 or > RouteDefinition.WaitLimitSeconds)
+        {
+            if (!string.IsNullOrWhiteSpace(input))
+                MessageBox.Show(this, $"等待时长应为 1 至 {RouteDefinition.WaitLimitSeconds:g} 秒。", "原地等待");
+            return;
+        }
+        ViewModel.AddAction(new("wait", Seconds: Math.Round(seconds, 1)));
+    }
     private void OnRouteAction(object sender, RoutedEventArgs e)
     {
         if (sender is not MenuItem { Tag: string kind }) return;
@@ -261,7 +279,15 @@ public partial class MainWindow : Window
     }
     private void OnActionMenu(object sender, RoutedEventArgs e)
     { if (sender is Button { ContextMenu: { } menu } button) { menu.PlacementTarget = button; menu.IsOpen = true; } }
+    private void OnRunKiboFarm(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.CanRunKiboFarm && new KiboFarmStartWindow(this, ViewModel.EffectiveDarkMode).ShowDialog() == true)
+            ViewModel.RunKiboFarm();
+    }
+    private void OnStopKiboFarm(object sender, RoutedEventArgs e) => ViewModel.StopKiboFarm();
     private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute(route =>
+        new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
+    private async void OnTestRoutePoints(object sender, RoutedEventArgs e) => await ViewModel.TestDraftAsync(route =>
         new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private void OnRemoveRoutePoint(object sender, RoutedEventArgs e)
     { if (sender is FrameworkElement { DataContext: RoutePointDraft point }) ViewModel.RemoveRecordedPoint(point); }
@@ -533,10 +559,15 @@ public partial class MainWindow : Window
 
     private void OnChangeMascotPose(object sender, RoutedEventArgs e)
     {
-        _mascotPose = (_mascotPose + 1) % MascotPoses.Length;
-        var pose = MascotPoses[_mascotPose];
-        MascotImage.Source = new BitmapImage(new Uri($"/AzurAssistant;component/assets/branding/{pose.File}", UriKind.Relative));
-        AutomationProperties.SetName(MascotButton, $"菜鸡：{pose.Label}，点击切换动作");
+        var grayStart = GreenMascotRounds * MascotPoses.Length;
+        _mascotStep++;
+        if (_mascotStep >= grayStart + MascotPoses.Length) _mascotStep = grayStart;
+        var gray = _mascotStep >= grayStart;
+        var pose = MascotPoses[_mascotStep % MascotPoses.Length];
+        var file = gray ? pose.GrayFile : pose.File;
+        var mascot = gray ? "灰叶菜鸡" : "菜鸡";
+        MascotImage.Source = new BitmapImage(new Uri($"/AzurAssistant;component/assets/branding/{file}", UriKind.Relative));
+        AutomationProperties.SetName(MascotButton, $"{mascot}：{pose.Label}，点击切换动作");
         var bounce = new DoubleAnimation(0.92, 1, TimeSpan.FromMilliseconds(180))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },

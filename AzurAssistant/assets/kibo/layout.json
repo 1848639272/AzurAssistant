@@ -1,0 +1,49 @@
+{
+  "SchemaVersion": 2,
+  "PageCount": 20,
+  "Grid": { "FirstCellX": 147, "FirstCellY": 330, "ColumnStep": 145, "RowStep": 146 },
+  "SlotCenters": [
+    { "X": 1275, "Y": 550 },
+    { "X": 1444, "Y": 550 },
+    { "X": 1640, "Y": 550 }
+  ],
+  "PreviousPageArrow": { "X": 331, "Y": 222 },
+  "NextPageArrow": { "X": 554, "Y": 223 },
+  "StartChallenge": { "X": 1490, "Y": 909 },
+  "Restart": { "X": 999, "Y": 734 },
+  "ReturnFromLevel": { "X": 720, "Y": 734 },
+  "ReturnConfirm": { "X": 1238, "Y": 658 },
+  "TeamIncompleteConfirm": { "X": 1255, "Y": 646 },
+  "DefeatRetry": { "X": 1145, "Y": 805 },
+  "SwipeFrom": { "X": 250, "Y": 550 },
+  "SwipeTo": { "X": 1530, "Y": 550 },
+  "CommissionEntry": { "X": 1686, "Y": 862 },
+  "GridMargin": { "X": 220, "Y": 575 },
+  "IntroDismiss": { "X": 960, "Y": 540 },
+  "SlotIconRegion": { "OffsetX": -32, "OffsetY": -32, "Width": 64, "Height": 64 },
+  "PageTitleRegion": { "X": 372, "Y": 190, "Width": 145, "Height": 40 },
+  "EntryPoints": {
+    "starMeeting": { "X": 1110, "Y": 1035 },
+    "duskShadow": { "X": 1587, "Y": 637 },
+    "duskShadowHome": { "X": 1867, "Y": 50 },
+    "plasticShadow": { "X": 380, "Y": 638 },
+    "levelDetail": { "X": 417, "Y": 551 }
+  },
+  "Templates": {
+    "world": "commission-entry",
+    "commission": "star-meeting-tab",
+    "starMeeting": "dusk-shadow-card",
+    "duskShadow": "shifting-title",
+    "duskShadowHome": "plastic-select",
+    "plasticShadow": "plastic-title",
+    "levelDetail": "level-detail",
+    "kiboReplace": "kibo-replace-hint",
+    "levelInside": "inlevel-scene",
+    "levelIntro": "inlevel-intro",
+    "pause": "pause-title",
+    "restartConfirm": "restart-confirm",
+    "teamIncomplete": "team-incomplete",
+    "defeat": "defeat-title",
+    "kiboPageTitle": "kibo-page-title"
+  }
+}

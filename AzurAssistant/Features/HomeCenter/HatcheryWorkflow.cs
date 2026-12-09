@@ -3,26 +3,29 @@ using AzurAssistant.Game.Ui;
 
 namespace AzurAssistant.Features.HomeCenter;
 
-internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool incubate,
+internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSession session, bool collect, bool incubate,
     Func<ObservedUi, Task<ObservedUi>>? collectObscuringOutput = null)
 {
     public int Piles { get; private set; }
     public int Collected { get; private set; }
     public int Started { get; private set; }
     private bool _cardDepleted;
+    private readonly HashSet<int> _processedPiles = [];
     private bool CanIncubate => incubate && !_cardDepleted;
 
     public async Task<ObservedUi> RunAsync(ObservedUi buildings, CancellationToken token)
     {
         if (!collect && !incubate) return buildings;
         var inspected = new HashSet<int>();
-        var processedPiles = new HashSet<int>();
         var seenNumbers = new HashSet<int>();
         var retriedCollection = false;
         var highestSeen = 0;
         int? lastNumberAtBottom = null;
         // The list can reopen at any offset. Shorter passes recover cards clipped at a
         // boundary, or skipped when a drag scrolls farther than the requested distance.
+        var detailAttempts = new Dictionary<int, int>();
+        // Pass 0 & 1 use non-click identification (cache -> templates -> list OCR);
+        // Pass 2 falls back to opening any still-unidentified cards to confirm via detail view.
         for (var pass = 0; pass < 3; pass++)
         {
             var down = pass != 1;
@@ -34,51 +37,54 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
             {
                 if (!buildings.Ui.Has("shelf"))
                     buildings = await navigator.WaitAsync("确认生产建筑列表已显示", token, "shelf", DailyPage.Buildings);
-                var labels = NumberedTargets(buildings, "building-no:");
+                var labels = HomeBuildingSession.NumberedTargets(buildings, "building-no:");
                 if (labels.Count == 0) throw new UiStepException("未能确认生产建筑编号");
                 highestSeen = Math.Max(highestSeen, labels.Keys.Max());
                 seenNumbers.UnionWith(labels.Where(p => p.Value.Y + 204 <= 932).Select(p => p.Key));
 
-                var checkedCards = NumberedTargets(buildings, "building-checked:");
-                var obscuredCard = labels.Any(entry =>
+                var completeNumbers = HomeBuildingSession.VisibleOpenNumbers(buildings).ToArray();
+                foreach (var number in completeNumbers)
                 {
-                    // A later card in the same row also establishes the first card's number when
-                    // the banner covers its printed header. A clipped row is checked after scrolling.
-                    var number = entry.Key - (entry.Key - 1) % 4;
-                    var y = entry.Value.Y;
-                    return y + 204 <= 932 && !inspected.Contains(number) && !checkedCards.ContainsKey(number)
-                        && buildings.Frame.DeferIfObscured(207, y - 12, 206, 216);
-                });
-                if (obscuredCard)
-                {
-                    buildings = await navigator.WaitAsync("重新确认被遮挡的建筑", token, "shelf", DailyPage.Buildings);
-                    continue;
-                }
-                var piles = buildings.Ui.Targets.Keys.Where(k => k.StartsWith("pile-", StringComparison.Ordinal))
-                    .ToDictionary(k => int.Parse(k.AsSpan(k.IndexOf(':') + 1)), k => k);
-                int? next = null;
-                foreach (var number in checkedCards.Keys.Order())
-                {
-                    if (!labels.ContainsKey(number)) continue;
-                    if (!piles.TryGetValue(number, out var pileKey) || processedPiles.Contains(number)
-                        || !CanIncubate && pileKey.StartsWith("pile-idle:", StringComparison.Ordinal))
+                    if (inspected.Contains(number)) continue;
+                    var identity = await session.TryIdentifyVisibleAsync(buildings, number, token);
+                    if (identity is null) continue;
+                    if (!identity.IsHatchery)
+                    {
                         inspected.Add(number);
-                    else if (!pileKey.StartsWith("pile-unknown:", StringComparison.Ordinal))
-                        next ??= number;
-                }
-
-                if (next is int target)
-                {
-                    var pile = await navigator.TransitionAsync(buildings, piles[target], $"打开 NO.{target} 孵化桩", token, "close",
-                        accept: (current, _) => Task.FromResult(SlotsKnown(current)), pages: [DailyPage.Hatchery]);
-                    pile = await ProcessPileAsync(pile, token);
-                    buildings = await navigator.TransitionAsync(pile, "close", $"关闭 NO.{target} 孵化桩", token, "shelf", pages: [DailyPage.Buildings]);
-                    processedPiles.Add(target);
-                    inspected.Add(target);
-                    Piles++;
+                        continue;
+                    }
+                    if (_processedPiles.Contains(number))
+                    {
+                        inspected.Add(number);
+                        continue;
+                    }
+                    var state = session.ReadCardState(buildings, number);
+                    if (!CanIncubate && state == BuildingCardState.Idle)
+                    {
+                        inspected.Add(number);
+                        continue;
+                    }
+                    buildings = await OpenAndProcessPileAsync(buildings, number, token);
+                    inspected.Add(number);
                     if (_cardDepleted && !collect) return buildings;
                     stationary = 0;
-                    continue;
+                    goto NextObservation;
+                }
+
+                if (pass == 2)
+                {
+                    var unknown = completeNumbers.Where(n => !inspected.Contains(n) && !session.TryGetCached(n, out _)
+                        && detailAttempts.GetValueOrDefault(n) < 2).ToArray();
+                    if (unknown.Length > 0)
+                    {
+                        var number = unknown[0];
+                        detailAttempts[number] = detailAttempts.GetValueOrDefault(number) + 1;
+                        buildings = await ProbeUnknownCardAsync(buildings, number, token);
+                        if (session.TryGetCached(number, out _)) inspected.Add(number);
+                        if (_cardDepleted && !collect) return buildings;
+                        stationary = 0;
+                        goto NextObservation;
+                    }
                 }
 
                 if (stationary >= 2)
@@ -98,28 +104,18 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
                 if (++drags > 60) throw new UiStepException("生产建筑列表在限定次数内未到达边界");
                 var dragStart = new ClientPoint(stationary == 0 ? 1120 : 790, down ? 785 : 445);
                 var dragEnd = dragStart with { Y = dragStart.Y + (down ? -distance : distance) };
-                var interrupted = false;
-                try
-                {
-                    buildings = await navigator.DragRowAsync(buildings, dragStart, dragEnd,
-                        down ? "向下查找孵化桩" : "向上查找孵化桩", token);
-                }
-                catch (InterruptedDragException ex) when (ex.InnerException?.GetType() == typeof(InputUnavailableException))
-                {
-                    // The mouse was released; the list may already have scrolled.
-                    interrupted = true;
-                    navigator.Log("建筑列表翻页中断，重新确认可见编号");
-                    buildings = await navigator.WaitAsync("重新读取翻页后的建筑列表", token, "shelf", DailyPage.Buildings);
-                }
+                (buildings, var interrupted) = await session.DragBuildingsListAsync(buildings, dragStart, dragEnd,
+                    down ? "向下查找孵化桩" : "向上查找孵化桩", token);
                 if (!buildings.Ui.Has("shelf"))
                     buildings = await navigator.WaitAsync("确认翻页后的生产建筑编号", token, "shelf", DailyPage.Buildings);
-                var after = NumberedTargets(buildings, "building-no:");
+                var after = HomeBuildingSession.NumberedTargets(buildings, "building-no:");
                 var unchanged = labels.Count == after.Count && labels.All(p => after.TryGetValue(p.Key, out var other)
                     && Math.Abs(p.Value.Y - other.Y) <= 3);
                 interruptedWithoutMovement = interrupted && unchanged ? interruptedWithoutMovement + 1 : 0;
                 if (interruptedWithoutMovement >= 2)
                     throw new UiStepException("建筑列表连续两次翻页中断且编号未移动");
                 stationary = !interrupted && unchanged ? stationary + 1 : 0;
+                NextObservation:;
             }
         }
         var missing = Enumerable.Range(1, highestSeen).Where(n => !inspected.Contains(n)).Take(8).ToArray();
@@ -129,9 +125,67 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, bool collect, bool
         throw new UiStepException("复查后仍未确认生产建筑：" + string.Join("、", missing.Select(n => $"NO.{n}")));
     }
 
-    private static Dictionary<int, ClientPoint> NumberedTargets(ObservedUi page, string prefix) =>
-        page.Ui.Targets.Where(p => p.Key.StartsWith(prefix, StringComparison.Ordinal))
-            .ToDictionary(p => int.Parse(p.Key.AsSpan(prefix.Length)), p => p.Value);
+    private async Task<ObservedUi> OpenAndProcessPileAsync(ObservedUi buildings, int number, CancellationToken token)
+    {
+        var key = "building-open:" + number;
+        var pile = await navigator.TransitionAsync(buildings, key, $"打开 NO.{number} 孵化桩", token, "close",
+            accept: (current, _) => Task.FromResult(SlotsKnown(current)), pages: [DailyPage.Hatchery]);
+        navigator.ForgetFailedAction(DailyPage.Buildings, key);
+        pile = await ProcessPileAsync(pile, token);
+        _processedPiles.Add(number);
+        Piles++;
+        return await session.CloseFacilityAsync(pile, $"NO.{number} 孵化桩", token);
+    }
+
+    private async Task<ObservedUi> ProbeUnknownCardAsync(ObservedUi buildings, int number, CancellationToken token)
+    {
+        navigator.Log($"列表无法识别 NO.{number}，点开详情页兜底确认");
+        var opened = await session.OpenAndIdentifyAsync(number, "未知建筑", token);
+        if (opened.Page.Ui.Page == DailyPage.Buildings) return opened.Page;
+
+        if (opened.Page.Ui.Page is DailyPage.Hatchery or DailyPage.HatchedPet || opened.Identity?.IsHatchery == true)
+        {
+            var pile = opened.Page;
+            if (pile.Ui.Page == DailyPage.HatchedPet && pile.Ui.Has("pet-close"))
+                pile = await navigator.TransitionAsync(pile, "pet-close", "关闭奇波展示", token, pages: [DailyPage.Hatchery]);
+            if (pile.Ui.Page == DailyPage.Hatchery)
+            {
+                if (!SlotsKnown(pile))
+                    pile = await WaitForHatcherySlotsAsync(pile, $"确认 NO.{number} 孵化桩槽位", token);
+                var hasReady = Count(pile, "slot-ready-") > 0;
+                var hasIdle = Count(pile, "slot-idle-") > 0;
+                if (collect && hasReady || CanIncubate && hasIdle)
+                {
+                    pile = await ProcessPileAsync(pile, token);
+                    _processedPiles.Add(number);
+                    Piles++;
+                }
+                else
+                {
+                    _processedPiles.Add(number);
+                    navigator.Log($"NO.{number} 孵化桩当前无需处理，关闭继续");
+                }
+            }
+            return await session.CloseFacilityAsync(pile, $"NO.{number} 孵化桩", token);
+        }
+
+        var name = opened.Identity?.Name ?? "未知建筑";
+        navigator.Log(opened.Identity is null
+            ? $"未确认 NO.{number} 的建筑身份，关闭后保留待检查"
+            : $"详情页确认 NO.{number} 为「{name}」，已缓存并关闭");
+        return await session.CloseFacilityAsync(opened.Page, $"NO.{number} {name}", token);
+    }
+
+    private async Task<ObservedUi> WaitForHatcherySlotsAsync(ObservedUi pile, string step, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 15; attempt++)
+        {
+            pile = await navigator.WaitAsync(step, token, "close", DailyPage.Hatchery);
+            if (SlotsKnown(pile)) return pile;
+            await Task.Delay(200, token);
+        }
+        return pile;
+    }
 
     private async Task<ObservedUi> ProcessPileAsync(ObservedUi pile, CancellationToken token)
     {

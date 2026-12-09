@@ -3,20 +3,38 @@ using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.HomeCenter;
 
+public enum BuildingCardState { Unknown, Ready, Idle, Working }
+
+public enum BuildingIdentitySource { Template, ListOcr, DetailPage }
+
+public sealed record BuildingIdentity(string Name, bool IsHatchery, BuildingIdentitySource Source);
+
+internal interface IBuildingCardReader
+{
+    BuildingCardState ReadCardState(FrameSnapshot frame, ClientPoint label);
+    BuildingIdentity? TryIdentifyByTemplate(FrameSnapshot frame, ClientPoint label);
+    Task<BuildingIdentity?> TryIdentifyByListOcrAsync(FrameSnapshot frame, ClientPoint label, CancellationToken token);
+}
+
 /// <summary>Reads the four-column production list in normalized game coordinates.</summary>
-internal sealed class BuildingNumberReader(TemplateCatalog templates, PpOcrReader ocr)
+public sealed class BuildingNumberReader(TemplateCatalog templates, PpOcrReader ocr) : IBuildingCardReader
 {
     internal static PixelRegion CardTitleRegion(ClientPoint label) => new(label.X - 29, label.Y + 14, 124, 28);
     private const int ListTop = 148;
     private const int ListBottom = 932;
     private const int RowPitch = 307;
-    private static readonly string[] States = ["pile-ready", "pile-idle", "pile-working"];
-    private static readonly string[] OrdinaryArt = ["bench", "starlight-mine", "orchard", "resonance", "pot",
-        "furnace", "alchemy", "copper-mine", "forge", "elemental-stove", "feeder", "mill",
-        "workshop", "tannery", "weaving", "smelter", "cooking"];
+    private static readonly (string Key, string Name)[] OrdinaryArt =
+    [
+        ("bench", "工作台"), ("starlight-mine", "星辉矿场"), ("orchard", "林果园"),
+        ("resonance", "共鸣石台"), ("pot", "烹饪锅"), ("furnace", "熔炉"),
+        ("alchemy", "炼金台"), ("copper-mine", "风铜矿场"), ("forge", "锻造铺"),
+        ("elemental-stove", "元素石炉"), ("feeder", "饲养设施"), ("mill", "磨坊"),
+        ("workshop", "工作室"), ("tannery", "制革铺"), ("weaving", "纺织铺"),
+        ("smelter", "熔炼铺"), ("cooking", "料理铺")
+    ];
     private readonly record struct Header(int Column, int Y, int Number);
 
-    public async Task ReadAsync(FrameSnapshot frame, Dictionary<string, ClientPoint> targets, CancellationToken token)
+    public void ReadLayout(FrameSnapshot frame, Dictionary<string, ClientPoint> targets)
     {
         var headers = FindHeaders(frame);
         if (headers.Count == 0) return;
@@ -41,14 +59,70 @@ internal sealed class BuildingNumberReader(TemplateCatalog templates, PpOcrReade
             {
                 var number = firstNumber + row * 4 + column;
                 if (number <= 0) continue;
-                token.ThrowIfCancellationRequested();
                 var numbered = headers.Count >= 2 || headers.Any(h => h.Number == number);
-                await ReadCardAsync(frame, targets, number, column, y, numbered, token);
+                ReadCardLayout(frame, targets, number, column, y, numbered);
             }
         }
-        if (targets.Keys.Any(k => k.StartsWith("building-checked:", StringComparison.Ordinal)))
+        if (targets.Keys.Any(k => k.StartsWith("building-no:", StringComparison.Ordinal)))
             targets["shelf"] = new(450, 475);
     }
+
+    public BuildingCardState ReadCardState(FrameSnapshot frame, ClientPoint label)
+    {
+        if (label.Y + 204 > ListBottom) return BuildingCardState.Unknown;
+        var x = label.X + 60;
+        var region = new PixelRegion(x - 36, label.Y + 156, 116, 48);
+        if (templates.Match(frame, "pile-ready", region) is not null) return BuildingCardState.Ready;
+        if (templates.Match(frame, "pile-idle", region) is not null) return BuildingCardState.Idle;
+        if (templates.Match(frame, "pile-working", region) is not null) return BuildingCardState.Working;
+        return BuildingCardState.Unknown;
+    }
+
+    public BuildingIdentity? TryIdentifyByTemplate(FrameSnapshot frame, ClientPoint label)
+    {
+        if (label.Y + 204 > ListBottom) return null;
+        var x = label.X + 60;
+        var basket = templates.Match(frame, "pile-basket", new PixelRegion(x - 46, label.Y + 114, 94, 50));
+        if (basket is not null || templates.Match(frame, "pile-name", CardTitleRegion(label)) is not null)
+            return new("孵化桩", true, BuildingIdentitySource.Template);
+        var artwork = new PixelRegion(x - 43, label.Y + 89, 89, 73);
+        foreach (var (key, name) in OrdinaryArt)
+            if (templates.Match(frame, "building-" + key, artwork) is not null)
+                return new(name, false, BuildingIdentitySource.Template);
+        return null;
+    }
+
+    public Task<BuildingIdentity?> TryIdentifyByListOcrAsync(FrameSnapshot frame, ClientPoint label, CancellationToken token)
+        => ReadCardIdentityByOcrAsync(ocr, frame, label, token);
+
+    internal static async Task<BuildingIdentity?> ReadCardIdentityByOcrAsync(PpOcrReader ocr, FrameSnapshot frame,
+        ClientPoint label, CancellationToken token)
+    {
+        if (label.Y + 204 > ListBottom) return null;
+        var titleArea = CardTitleRegion(label);
+        foreach (var (scale, preprocessing) in new (int, OcrPreprocessing)[]
+        {
+            (3, OcrPreprocessing.Original),
+            (2, OcrPreprocessing.Original),
+            (3, OcrPreprocessing.WhiteText)
+        })
+        {
+            var blocks = await ocr.ReadAsync(frame, token, titleArea, scale, preprocessing);
+            if (blocks.Count == 0) continue;
+            var text = string.Concat(blocks.OrderBy(block => block.Y).ThenBy(block => block.X).Select(block => block.Text));
+            var canonical = HomeCraftCatalog.CanonicalName(text);
+            if (canonical == "孵化桩")
+                return new("孵化桩", true, BuildingIdentitySource.ListOcr);
+            if (HomeCraftCatalog.FindBuilding(canonical) is { } known)
+                return new(known.Name, false, BuildingIdentitySource.ListOcr);
+            foreach (var (_, name) in OrdinaryArt)
+                if (canonical == name) return new(name, false, BuildingIdentitySource.ListOcr);
+        }
+        return null;
+    }
+
+    internal static bool IsPlausibleBuildingName(string text)
+        => text.Length is >= 2 and <= 8 && text.All(c => c is >= '\u4e00' and <= '\u9fff');
 
     private List<Header> FindHeaders(FrameSnapshot frame)
     {
@@ -126,15 +200,14 @@ internal sealed class BuildingNumberReader(TemplateCatalog templates, PpOcrReade
         return best - runnerUp >= .035 ? result : -1;
     }
 
-    private async Task ReadCardAsync(FrameSnapshot frame, Dictionary<string, ClientPoint> targets,
-        int number, int column, int headerY, bool numbered, CancellationToken token)
+    private void ReadCardLayout(FrameSnapshot frame, Dictionary<string, ClientPoint> targets,
+        int number, int column, int headerY, bool numbered)
     {
         var x = LabelX(column) + 60;
+        var label = new ClientPoint(LabelX(column), headerY);
         var complete = headerY + 204 <= ListBottom;
         var platform = headerY + 151 < ListBottom && HasPlatform(frame, x, headerY);
-        var state = complete ? States.FirstOrDefault(id => templates.Match(frame, id,
-            new PixelRegion(x - 36, headerY + 156, 116, 48)) is not null) : null;
-        if (!platform && state is null)
+        if (!platform && (!complete || ReadCardState(frame, label) == BuildingCardState.Unknown))
         {
             // The last row may be clipped just below its yield bubble, which hides the NO. label.
             var top = Math.Max(ListTop, headerY - 41);
@@ -142,36 +215,10 @@ internal sealed class BuildingNumberReader(TemplateCatalog templates, PpOcrReade
             if (height < 37 || templates.Match(frame, "building-yield-edge",
                 new PixelRegion(x - 103, top, 59, height)) is null) return;
         }
-        var label = new ClientPoint(LabelX(column), headerY);
         targets[numbered ? $"building-no:{number}" : "building-unbound"] = label;
         if (!numbered || !complete || !platform) return;
         // A full numbered grass tile can be opened for title verification even when its name is obscured.
         targets[$"building-open:{number}"] = new(x, headerY + 125);
-        var basket = templates.Match(frame, "pile-basket", new PixelRegion(x - 46, headerY + 114, 94, 50));
-        var titleArea = new PixelRegion(LabelX(column) - 29, headerY + 14, 124, 28);
-        var pile = basket is not null || templates.Match(frame, "pile-name", titleArea) is not null;
-        if (!pile)
-        {
-            if (state is null) return;
-            var artwork = new PixelRegion(x-43, headerY+89, 89, 73);
-            if (!OrdinaryArt.Any(kind => templates.Match(frame, "building-" + kind, artwork) is not null))
-            {
-                // New building types can be classified by a fully legible name without adding a picture.
-                var text = await ocr.ReadAsync(frame,token,titleArea,3);
-                if (text.Count != 1) return;
-                var name = text[0];
-                if (name.Text.Length is < 2 or > 8 || !name.Text.All(c => c is >= '\u4e00' and <= '\u9fff') ||
-                    name.Confidence < .85 || name.X < titleArea.X || name.X > titleArea.X + 12) return;
-                pile = name.Text == "孵化桩";
-                if (!pile && name.Text.Any("孵化桩".Contains)) return;
-            }
-        }
-        targets[$"building-checked:{number}"] = label;
-        if (pile)
-        {
-            targets.Remove($"building-open:{number}");
-            targets[$"{state ?? "pile-unknown"}:{number}"] = basket?.Center ?? new(x, headerY + 142);
-        }
     }
 
     private static bool HasPlatform(FrameSnapshot frame, int x, int y)

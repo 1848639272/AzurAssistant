@@ -6,12 +6,13 @@ using AzurAssistant.Runtime;
 
 namespace AzurAssistant.CloudGame;
 
-internal enum CloudRunKind { Daily, Route, Navigation }
+internal enum CloudRunKind { Daily, Route, Navigation, Feature }
 
 /// <summary>
-/// Wraps a 一条龙, a route run or a navigation test in cloud mode: upstream's tasks run
-/// unchanged under the network pause gate, and when the stream ends the game is started again (free buttons only) and
-/// the run continues where it was. Progress is read from the tasks' own log lines (<see cref="CloudRunProgress"/>).
+/// Wraps a 一条龙, a route run, a navigation test or a single feature run (星临图志速刷) in cloud mode: upstream's tasks
+/// run unchanged under the network pause gate, and when the stream ends the game is started again (free buttons only) and
+/// the run continues where it was. Progress is read from the tasks' own log lines (<see cref="CloudRunProgress"/>);
+/// a feature run resumes from the point its factory reports instead.
 /// </summary>
 internal sealed class CloudRunSupervisor : IGameTask
 {
@@ -29,6 +30,8 @@ internal sealed class CloudRunSupervisor : IGameTask
     private readonly RouteDefinition? _route;
     private readonly Func<RouteDefinition, IGameTask>? _createRoute;
     private readonly Func<RouteDefinition, IGameTask>? _createDailyRoute;
+    /// <summary>Rebuilds a feature task (星临图志速刷) from the point it last reported, for the resume after a re-entry.</summary>
+    private readonly Func<IGameTask>? _createFeature;
     private readonly Action<string> _log;
     private int _relaunches, _simulatedRelaunches, _networkResumes;
     private Phase? _current;
@@ -37,7 +40,8 @@ internal sealed class CloudRunSupervisor : IGameTask
 
     public CloudRunSupervisor(CloudGameComposition owner, CloudGameHost host, CapturePreviewService preview, CloudRunKind kind, IGameTask first,
         AssistantSettings settings, Func<AssistantSettings, IGameTask> createDaily, Action<string> log, RouteDefinition? route = null,
-        Func<RouteDefinition, IGameTask>? createRoute = null, Func<RouteDefinition, IGameTask>? createDailyRoute = null)
+        Func<RouteDefinition, IGameTask>? createRoute = null, Func<RouteDefinition, IGameTask>? createDailyRoute = null,
+        Func<IGameTask>? createFeature = null)
     {
         _owner = owner;
         _host = host;
@@ -50,6 +54,7 @@ internal sealed class CloudRunSupervisor : IGameTask
         _route = route;
         _createRoute = createRoute;
         _createDailyRoute = createDailyRoute;
+        _createFeature = createFeature;
     }
 
     public string Id => _first.Id;
@@ -59,7 +64,13 @@ internal sealed class CloudRunSupervisor : IGameTask
     public bool StopNotified { get; private set; }
     public int Relaunches => _relaunches + _simulatedRelaunches;
 
-    private string KindName => _kind switch { CloudRunKind.Daily => "一条龙", CloudRunKind.Route => "路线", _ => "导航测试" };
+    private string KindName => _kind switch
+    {
+        CloudRunKind.Daily => "一条龙",
+        CloudRunKind.Route => "路线",
+        CloudRunKind.Feature => _first.Name,
+        _ => "导航测试",
+    };
     private static TimeSpan Now => TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
 
     /// <summary>One step of the run: upstream's task, and for a resumed route which route and from which point.</summary>
@@ -261,9 +272,15 @@ internal sealed class CloudRunSupervisor : IGameTask
     private bool IsNetworkFailure(Phase phase, string message)
     {
         var recent = RecentPause();
+        // 功能任务（星临图志速刷）没有「视口」概念，画面过期、串流中断都是网络侧的抖动，按可恢复中断处理，
+        // 由重建任务的工厂从最后一次上报的栏位接着跑，而不是把整趟判死。
+        if (_kind == CloudRunKind.Feature)
+            return recent || Contains("帧") || Contains("画面") || Contains("串流") || Contains("云游戏");
         var routeRunning = _kind == CloudRunKind.Navigation || phase.RouteKey is not null
             || Progress.Current is { } current && current.StartsWith(CloudRunProgress.RoutePrefix, StringComparison.Ordinal);
         return routeRunning && (recent || message.Contains("视口", StringComparison.Ordinal) || message.Contains("画面区域", StringComparison.Ordinal));
+
+        bool Contains(string word) => message.Contains(word, StringComparison.Ordinal);
     }
 
     /// <summary>Ends the game if it is still connected, starts it again (free buttons only) and restarts the capture. Null on success.</summary>
@@ -315,6 +332,7 @@ internal sealed class CloudRunSupervisor : IGameTask
 
     private string ResumeDescription()
     {
+        if (_kind == CloudRunKind.Feature) return "从最后一次上报的栏位继续";
         var current = Progress.Current;
         if (current is null) return Progress.Finished.Count == 0 ? "从头开始" : "接着做后面的项目";
         if (current.StartsWith(CloudRunProgress.RoutePrefix, StringComparison.Ordinal))
@@ -338,6 +356,8 @@ internal sealed class CloudRunSupervisor : IGameTask
         {
             CloudRunKind.Daily => DailyResume(current, withJourney),
             CloudRunKind.Route => RouteResume(withJourney),
+            // 功能任务从自己上报的续做点重建；没有工厂时只能从头再来。
+            CloudRunKind.Feature => new Queue<Phase>([new Phase(_createFeature?.Invoke() ?? _first)]),
             _ => new Queue<Phase>([new Phase(_first)])
         };
     }

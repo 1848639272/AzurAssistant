@@ -426,7 +426,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
             context.Log(step + "未完成：" + error.Message + "；留在建筑列表，不因此停止整项");
             try
             {
-                return await WaitAsync("确认仍在建筑列表", token, "shelf", DailyPage.Buildings);
+                return await WaitAsync("确认仍在建筑列表", token, null, DailyPage.Buildings);
             }
             catch (UiStepException)
             {
@@ -495,11 +495,15 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
     private static bool SameWindow(ObservedUi left, ObservedUi right) => left.Ui.Page == right.Ui.Page
         && left.Frame.SameViewport(right.Frame);
 
-    // Center entrances are independent; only the title and next target must remain stable for arrival.
+    // Center and building-list entrances are independent; only the page title and requested target must stay stable.
     // Retry evidence stays stricter and compares every observed target.
     private static bool SameResult(ObservedUi left, ObservedUi right, string? target) =>
-        left.Ui.Page != DailyPage.HomeCenter ? Same(left, right) : SameWindow(left, right)
-        && TargetNear(left, right, "home-title") && (target is null || TargetNear(left, right, target));
+        left.Ui.Page switch
+        {
+            DailyPage.HomeCenter => SameWindow(left, right) && TargetNear(left, right, "home-title") && (target is null || TargetNear(left, right, target)),
+            DailyPage.Buildings => SameWindow(left, right) && TargetNear(left, right, "buildings-title") && (target is null || TargetNear(left, right, target)),
+            _ => Same(left, right)
+        };
     private static bool TargetNear(ObservedUi left, ObservedUi right, string target) =>
         left.Ui.Targets.TryGetValue(target, out var point) && right.Ui.Targets.TryGetValue(target, out var other) && Near(point, other);
     private static bool Same(ObservedUi left, ObservedUi right) => SameWindow(left, right) && SameEvidence(left, right);

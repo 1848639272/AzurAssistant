@@ -4,12 +4,13 @@
 
 # 蔚蓝助手
 
-蓝色星原：旅谣自动化辅助 · 公测适配 v1.0.1
+蓝色星原：旅谣自动化辅助 · v1.0.3
 
 蔚蓝助手（AzurAssistant）是一款基于计算机视觉的《蓝色星原：旅谣》自动化辅助，通过图像识别、OCR 与模拟键鼠操作，处理日常领奖、副本挑战、剧情与采集交互，并提供地图定位和路线管理。
 
-**交流1群：1129014322（满）**<br>
-**交流2群：1136083581**
+**交流1群：1129014322（已满）**<br>
+**交流2群：1136083581（已满）**<br>
+**交流3群：1136869209**
 
 ## 安装与使用
 
@@ -202,13 +203,29 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 
 </details>
 
+## 实用工具与路线试跑
+
+- 在「实用工具」展开星临图志速刷卡片，可设置起止奇波小屋、栏位和轮数。启动前请核对塑流圜影Ⅰ的队伍并确认提示。云游戏重新进入后从尚未完成的一组继续。
+- 编辑既有路线时可勾选点位并试跑当前草稿。路线编辑支持 Q、E、R 技能和原地等待步骤。路线运行页可查看特殊奇波标记，点击缩略图会用系统默认应用打开原图。
+
+<details>
+<summary>源码和资源索引</summary>
+
+- `Features/KiboFarm/` 实现速刷范围、编队与轮次。`Game/Kibo/KiboFarmScreenDriver.cs` 识别并交互对应关卡，`assets/kibo/` 提供位置配置与模板。
+- `UI/MainViewModel.Kibo.cs` 负责速刷参数，`UI/KiboFarmStartWindow.xaml` 及同名后台文件提供开始前的确认。
+- `Features/HomeCenter/HomeBuildingSession.cs` 管理家园建筑识别结果与详情页进出。
+- `Runtime/SpecialKiboArchive.cs` 读取特殊奇波记录，`UI/MainWindow.KiboArchive.cs` 显示记录和缩略图。
+
+</details>
+
 ## 社区贡献
 
 - **o柴v柴o** 负责蔚蓝助手的开发与维护。[GitHub 主页](https://github.com/1848639272)
 - **jinitaimei-114514** 贡献了游戏画面缩放与坐标映射，使助手能以统一尺寸识别画面，再将点击位置映射回游戏窗口。[原始贡献](https://github.com/1848639272/AzurAssistant/commit/a03e3fba6ab6165f0bb8767b2dbe6d9ffc8b145e)
-- **kiloveice** 修复了家园饱食度、委托体力消耗和孵化桩选蛋等识别与流程问题。[#9](https://github.com/1848639272/AzurAssistant/pull/9) · [#21](https://github.com/1848639272/AzurAssistant/pull/21) · [#29](https://github.com/1848639272/AzurAssistant/pull/29)
+- **kiloveice** 修复了家园饱食度、委托体力消耗和孵化桩选蛋等识别与流程问题，并贡献了多日常委托和小游戏辅助。[#9](https://github.com/1848639272/AzurAssistant/pull/9) · [#21](https://github.com/1848639272/AzurAssistant/pull/21) · [#29](https://github.com/1848639272/AzurAssistant/pull/29) · [#25](https://github.com/1848639272/AzurAssistant/pull/25) · [#27](https://github.com/1848639272/AzurAssistant/pull/27)
 - **CCND214** 为家园中枢增加了制作和补种功能，并改进了建筑识别。[#24](https://github.com/1848639272/AzurAssistant/pull/24)
 - **Rnbyil** 贡献了云游戏模式的初始实现，并修复了模型文件检出时的校验问题。[云游戏系列 PR](https://github.com/1848639272/AzurAssistant/pull/12) · [#11](https://github.com/1848639272/AzurAssistant/pull/11)
+- **pufeng-yi** 修复了日服简中界面的剧情跳过与梗概识别。[#33](https://github.com/1848639272/AzurAssistant/pull/33)
 
 ## 许可
 

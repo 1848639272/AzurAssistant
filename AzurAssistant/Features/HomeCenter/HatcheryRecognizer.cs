@@ -5,10 +5,10 @@ using AzurAssistant.Vision;
 namespace AzurAssistant.Features.HomeCenter;
 
 internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatalog templates, PpOcrReader ocr,
-    CloudGame.CloudTolerances? cloud = null) : IDailyUiRecognizer
+    CloudGame.CloudTolerances? cloud = null, BuildingNumberReader? buildingReader = null) : IDailyUiRecognizer
 {
     private static readonly string[] SlotStates = ["slot-ready", "slot-idle", "slot-occupied"];
-    private readonly BuildingNumberReader buildings = new(templates, ocr);
+    private readonly BuildingNumberReader buildings = buildingReader ?? new(templates, ocr);
 
     public async Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
     {
@@ -49,7 +49,7 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
         var observed = await daily.ObserveAsync(frame, token);
         if (observed.Page != DailyPage.Buildings || !observed.Has("buildings-production")) return observed;
         foreach (var pair in observed.Targets) targets.Add(pair.Key, pair.Value);
-        await buildings.ReadAsync(frame, targets, token);
+        buildings.ReadLayout(frame, targets);
         return Page(DailyPage.Buildings);
     }
 

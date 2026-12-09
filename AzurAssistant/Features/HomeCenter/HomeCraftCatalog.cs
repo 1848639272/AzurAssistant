@@ -45,6 +45,9 @@ internal static class HomeCraftCatalog
     ];
 
     public static PixelRegion TitleRegion { get; } = new(55, 155, 240, 90);
+    // 锻造铺等装备制作界面标题位于左侧偏下位置 (X: 51..172, Y: 266..302)。
+    // 仅在 TitleRegion 未读出有效标题时回退读取，避免扫入林果园/星辉矿场在 Y=248 的「已建造增效设施」。
+    public static PixelRegion SecondaryTitleRegion { get; } = new(40, 250, 220, 65);
     // Recipe name only, measured on the user-marked 1920×1080-space detail and 部分流程 shots.
     // Names sit at y=212-236, x=1223-(up to 1424 for 6-character names). 「添加心愿清单」 starts
     // at x≈1497. The previous box (1285,155,360,100) cut the first character and included that

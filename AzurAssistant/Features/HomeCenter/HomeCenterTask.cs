@@ -8,7 +8,8 @@ namespace AzurAssistant.Features.HomeCenter;
 public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatietyReader dining, DailyUiTiming? timing = null,
     bool keepMenuOpen = false, bool cakesOnly = false, bool collectHatched = false, bool startHatching = false,
     CombatMenuRecovery? combat = null, HomeProductionOptions? production = null, PpOcrReader? ocr = null,
-    bool diningEnabled = true, bool hatcheryEnabled = true, string? logDirectory = null) : IGameTask
+    bool diningEnabled = true, bool hatcheryEnabled = true, string? logDirectory = null,
+    BuildingNumberReader? buildingReader = null) : IGameTask
 {
     public string Id => "home-center";
     public string Name => "家园中枢";
@@ -19,6 +20,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
     {
         var delays = timing ?? DailyUiTiming.Default;
         var navigator = new UiNavigator(context, recognizer, delays, combat);
+        var buildingSession = new HomeBuildingSession(navigator, buildingReader, ocr, context, logDirectory);
         var pendingClaim = "";
         var diningDiagnostic = "";
         var collectionOutcomes = new List<string>();
@@ -85,16 +87,24 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 var resumed = await navigator.TryReturnToHomeWorkAsync(token);
                 if (resumed is null)
                 {
+                    buildingSession.Clear();
                     context.Log("未能恢复到可继续的家园中枢页面，结束剩余子项");
                     return false;
                 }
                 if (resumed.Ui.Page == DailyPage.Buildings) { buildings = resumed; center = null; }
-                else { center = resumed; buildings = null; }
+                else if (resumed.Ui.Page == DailyPage.HomeCenter) { center = resumed; buildings = null; }
+                else
+                {
+                    buildingSession.Clear();
+                    center = null;
+                    buildings = null;
+                }
                 context.Log(resumed.Ui.Page == DailyPage.Buildings ? "已回到建筑列表，继续后续步骤" : "已回到家园中枢，继续后续步骤");
                 return true;
             }
             catch (UiStepException recoverError)
             {
+                buildingSession.Clear();
                 context.Log($"回到家园中枢未完成：{recoverError.Message}；结束剩余子项");
                 return false;
             }
@@ -195,7 +205,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             {
                 Sub(collectHatched ? "孵化收取" : "孵化开始");
                 buildings = await EnsureBuildingsAsync();
-                hatchery = new HatcheryWorkflow(navigator, collectHatched, startHatching, async current =>
+                hatchery = new HatcheryWorkflow(navigator, buildingSession, collectHatched, startHatching, async current =>
                 {
                     context.Log("仍有建筑未能辨认，收取一次新产出后复查编号");
                     if (!current.Ui.Has("buildings-claim-label"))
@@ -228,7 +238,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 Sub("制作");
                 if (ocr is null) throw new InvalidOperationException("家园制作需要 OCR 识别器。");
                 buildings = await EnsureBuildingsAsync();
-                var craft = new HomeCraftWorkflow(navigator, ocr, plan, context, logDirectory);
+                var craft = new HomeCraftWorkflow(navigator, buildingSession, ocr, plan, context, logDirectory);
                 buildings = await craft.RunAsync(buildings, token);
                 collectionOutcomes.Add(craft.Summary);
             }

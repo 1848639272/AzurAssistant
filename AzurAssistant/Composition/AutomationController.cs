@@ -7,6 +7,7 @@ using AzurAssistant.Features.NavigationTest;
 using AzurAssistant.Game.Navigation;
 using AzurAssistant.Game.Ui;
 using AzurAssistant.Features.Routes;
+using AzurAssistant.Features.KiboFarm;
 using AzurAssistant.Features.StartJourney;
 using AzurAssistant.Features.Realtime;
 
@@ -21,6 +22,8 @@ public sealed class AutomationController(
     Func<NavigationTestRequest, Action<NavigationStatus>, IGameTask>? createNavigation = null,
     Func<RouteDefinition, Action<NavigationStatus>, IGameTask>? createRoute = null,
     Func<Action<NavigationStatus>, IRouteRecordingTask>? createRouteRecording = null,
+    Func<AssistantSettings, Action<int, int>?, IGameTask>? createKiboFarm = null,
+    Func<IGameTask, Func<IGameTask>, IGameTask>? superviseKiboFarm = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
     Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null)
 {
@@ -233,7 +236,61 @@ public sealed class AutomationController(
             if (ModeError("route") is { } modeError) return RejectStart(modeError);
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在启动路线"));
             return Start(() => createRoute(route, status => Volatile.Write(ref _navigationStatus, status)),
-                new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, route.Points.Sum(p => p.TeleportId is null ? 3 : 5) + 1)) + (resumeBudget ?? TimeSpan.Zero), RecoverForeground: true,
+                new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, RouteBudgetMinutes(route) + 1)) + (resumeBudget ?? TimeSpan.Zero), RecoverForeground: true,
+                    ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
+        }
+    }
+
+    /// <summary>Per-point minutes for the run budget: a wait step also reserves its own duration.</summary>
+    internal static double RouteBudgetMinutes(RouteDefinition route) => route.Points.Sum(point =>
+        (point.TeleportId is null ? 3 : 5) + (point.Action is { Kind: "wait", Seconds: { } seconds } ? seconds / 60 : 0));
+
+    /// <summary>速刷总预算上限：12 小时，够跑完一整片小屋区间。</summary>
+    public const double KiboFarmBudgetCeilingMinutes = 12 * 60;
+
+    /// <summary>
+    /// 星临图志速刷的运行预算。每组预留进出关卡与替换上阵的开销，每轮按实测约 12 秒估算
+    /// ——早先按「每轮一分钟」估，虚高约六倍，长区间会跑到一半就被预算掐断。
+    /// </summary>
+    internal static double KiboFarmBudgetMinutes(AssistantSettings settings)
+    {
+        var slots = KiboFarmPlan.Range(settings.KiboStartPage, settings.KiboStartSlot,
+            settings.KiboEndPage, settings.KiboEndSlot).Count;
+        var groups = (slots + KiboFarmPlan.GroupSize - 1) / KiboFarmPlan.GroupSize;
+        return Math.Min(KiboFarmBudgetCeilingMinutes, 5 + groups * (2 + settings.KiboRounds * 0.2));
+    }
+
+    public bool StartKiboFarm()
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createKiboFarm is null) return RejectStart("星临图志速刷未装配。");
+            if (ModeError("kibo-farm") is { } modeError) return RejectStart(modeError);
+            var snapshot = Settings;
+            if (KiboFarmPlan.Validate(snapshot.KiboStartPage, snapshot.KiboStartSlot,
+                    snapshot.KiboEndPage, snapshot.KiboEndSlot, snapshot.KiboRounds) is { } kiboError)
+                return RejectStart(kiboError);
+            // 云游戏断流会自动重进并从断点续跑：这里记着「下一组从哪个栏位开始」，重进时用它重建任务；
+            // 本机模式不会重进，第一次建的任务就是全部。
+            var resumePage = snapshot.KiboStartPage;
+            var resumeSlot = snapshot.KiboStartSlot;
+            IGameTask Create()
+            {
+                lock (_completionGate)
+                {
+                    var page = resumePage;
+                    var slot = resumeSlot;
+                    return createKiboFarm(
+                        snapshot with { KiboStartPage = page, KiboStartSlot = slot },
+                        (nextPage, nextSlot) => { lock (_completionGate) { resumePage = nextPage; resumeSlot = nextSlot; } });
+                }
+            }
+            var first = Create();
+            var task = superviseKiboFarm is null ? first : superviseKiboFarm(first, Create);
+            return Start(() => task,
+                new TaskRunOptions(TimeSpan.FromMinutes(KiboFarmBudgetMinutes(snapshot)) + (resumeBudget ?? TimeSpan.Zero),
+                    RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
         }
     }

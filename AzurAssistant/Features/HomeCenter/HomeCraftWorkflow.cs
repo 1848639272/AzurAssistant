@@ -7,7 +7,7 @@ using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.HomeCenter;
 
-internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, HomeProductionOptions options, TaskContext context,
+internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSession session, PpOcrReader ocr, HomeProductionOptions options, TaskContext context,
     string? diagnosticDirectory = null)
 {
     private readonly List<string> _outcomes = [];
@@ -25,7 +25,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
             buildings = await ScanListForBuildingsAsync(buildings, pending, remaining, probedUnnamed, probeUnnamed: false, token);
             if (remaining.Count > 0)
             {
-                context.Log($"两轮按名称查找后仍缺：{DescribeRemaining(pending, remaining)}；开始尝试打开读不到名称的完整卡片，并以页内标题核对");
+                context.Log($"两轮按名称查找后仍缺：{DescribeRemaining(pending, remaining)}；开始尝试打开未识别的完整卡片，并以页内标题核对");
                 buildings = await ScanListForBuildingsAsync(buildings, pending, remaining, probedUnnamed, probeUnnamed: true, token);
             }
             foreach (var building in pending.Where(item => remaining.Contains(item.Name)))
@@ -45,10 +45,11 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
     private async Task<ObservedUi> ScanListForBuildingsAsync(ObservedUi buildings, IReadOnlyList<HomeBuilding> pending,
         HashSet<string> remaining, HashSet<int> probedUnnamed, bool probeUnnamed, CancellationToken token)
     {
-        // Down to the bottom, then back to the top. Skip any building still unfound at the top.
+        var preferUp = ShouldStartUpward(buildings, remaining);
+        // Down/up across the list, then reverse on the second pass. Skip any building still unfound.
         for (var pass = 0; pass < 2 && remaining.Count > 0; pass++)
         {
-            var down = pass != 1;
+            var down = preferUp ? pass == 1 : pass == 0;
             var distance = pass == 0 ? 255 : 130;
             var triedNamed = new HashSet<int>();
             var stationary = 0;
@@ -64,10 +65,10 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                     buildings = await OpenAndMaybeProcessAsync(buildings, named.Number, named.Building, pending, remaining, token);
                     openedNow = true;
                 }
-                else if (probeUnnamed && await TryFindUnnamedCompleteCardAsync(buildings, probedUnnamed, token) is int unnamed)
+                else if (probeUnnamed && TryFindUncachedCompleteCard(buildings, probedUnnamed) is int unnamed)
                 {
                     probedUnnamed.Add(unnamed);
-                    context.Log($"尝试打开读不到名称的 NO.{unnamed}，以页内标题核对");
+                    context.Log($"尝试打开未确认身份的 NO.{unnamed}，以页内标题核对");
                     buildings = await OpenAndMaybeProcessAsync(buildings, unnamed, null, pending, remaining, token);
                     openedNow = true;
                 }
@@ -81,21 +82,20 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 if (stationary >= 2)
                 {
                     context.Log(pass == 0
-                        ? $"本轮已到列表边界，准备进入第 2/2 轮向上查找；{DescribeRemaining(pending, remaining)}"
+                        ? $"本轮已到列表边界，准备进入第 2/2 轮{(down ? "向上" : "向下")}查找；{DescribeRemaining(pending, remaining)}"
                         : $"已两轮找完；{DescribeRemaining(pending, remaining)}");
                     break;
                 }
                 if (++drags > 60) throw new UiStepException("生产建筑列表在限定次数内未到达边界");
-                var labels = Numbered(buildings, "building-no:");
+                var labels = HomeBuildingSession.NumberedTargets(buildings, "building-no:");
                 var dragStart = new ClientPoint(stationary == 0 ? 1120 : 790, down ? 785 : 445);
                 var dragEnd = dragStart with { Y = dragStart.Y + (down ? -distance : distance) };
                 context.Log(DescribeSearchIntent(pending, remaining, pass, down, afterClose: false));
-                buildings = await DragCraftSearchListAsync(buildings, dragStart, dragEnd,
-                    down ? "向下查找生产建筑" : "向上查找生产建筑", "shelf", DailyPage.Buildings,
-                    "建筑列表", "生产建筑列表", token);
+                (buildings, _) = await session.DragBuildingsListAsync(buildings, dragStart, dragEnd,
+                    down ? "向下查找生产建筑" : "向上查找生产建筑", token);
                 if (!buildings.Ui.Has("shelf"))
                     buildings = await navigator.WaitAsync("确认翻页后的生产建筑编号", token, "shelf", DailyPage.Buildings);
-                var after = Numbered(buildings, "building-no:");
+                var after = HomeBuildingSession.NumberedTargets(buildings, "building-no:");
                 stationary = labels.Count == after.Count && labels.All(pair => after.TryGetValue(pair.Key, out var other)
                     && Math.Abs(pair.Value.Y - other.Y) <= 3) ? stationary + 1 : 0;
             }
@@ -103,19 +103,21 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         return buildings;
     }
 
-    private static Dictionary<int, ClientPoint> Numbered(ObservedUi page, string prefix) =>
-        page.Ui.Targets.Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal))
-            .ToDictionary(pair => int.Parse(pair.Key.AsSpan(prefix.Length)), pair => pair.Value);
+    private bool ShouldStartUpward(ObservedUi buildings, HashSet<string> remaining)
+    {
+        var cachedTargets = session.Identities
+            .Where(pair => !pair.Value.IsHatchery && remaining.Contains(pair.Value.Name))
+            .Select(pair => pair.Key)
+            .ToArray();
+        if (cachedTargets.Length == 0) return false;
+        var visible = HomeBuildingSession.NumberedTargets(buildings, "building-no:").Keys;
+        if (!visible.Any()) return false;
+        var minVisible = visible.Min();
+        return cachedTargets.All(number => number < minVisible);
+    }
 
     private static int Count(ObservedUi page, string prefix)
         => page.Ui.Targets.Keys.Count(key => key.StartsWith(prefix, StringComparison.Ordinal));
-
-    private static IEnumerable<int> VisibleOpenNumbers(ObservedUi page)
-        => Numbered(page, "building-open:").Keys.Order();
-
-    private static bool IsPileCard(ObservedUi page, int number)
-        => page.Ui.Has("pile-ready:" + number) || page.Ui.Has("pile-idle:" + number)
-            || page.Ui.Has("pile-working:" + number) || page.Ui.Has("pile-unknown:" + number);
 
     private static HomeBuilding? MatchRemaining(string? observed, IReadOnlyList<HomeBuilding> pending, HashSet<string> remaining)
     {
@@ -127,91 +129,25 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
     private async Task<(HomeBuilding Building, int Number)?> TryFindNamedPendingAsync(ObservedUi buildings,
         IReadOnlyList<HomeBuilding> pending, HashSet<string> remaining, HashSet<int> triedNamed, CancellationToken token)
     {
-        foreach (var number in VisibleOpenNumbers(buildings))
+        foreach (var number in HomeBuildingSession.VisibleOpenNumbers(buildings))
         {
-            if (triedNamed.Contains(number) || IsPileCard(buildings, number)) continue;
-            var name = await ReadCardNameAsync(buildings, number, token);
-            if (name is null) continue;
-            if (MatchRemaining(name, pending, remaining) is { } matched)
+            if (triedNamed.Contains(number)) continue;
+            var identity = await session.TryIdentifyVisibleAsync(buildings, number, token);
+            if (identity is null || identity.IsHatchery) continue;
+            if (MatchRemaining(identity.Name, pending, remaining) is { } matched)
                 return (matched, number);
         }
         return null;
     }
 
-    private async Task<int?> TryFindUnnamedCompleteCardAsync(ObservedUi buildings, HashSet<int> probedUnnamed,
-        CancellationToken token)
+    private int? TryFindUncachedCompleteCard(ObservedUi buildings, HashSet<int> probedUnnamed)
     {
-        foreach (var number in VisibleOpenNumbers(buildings))
+        foreach (var number in HomeBuildingSession.VisibleOpenNumbers(buildings))
         {
-            if (probedUnnamed.Contains(number) || IsPileCard(buildings, number)) continue;
-            if (await ReadCardNameAsync(buildings, number, token) is null)
-                return number;
+            if (probedUnnamed.Contains(number) || session.TryGetCached(number, out _)) continue;
+            return number;
         }
         return null;
-    }
-
-    private async Task<string?> ReadCardNameAsync(ObservedUi page, int number, CancellationToken token)
-    {
-        if (!page.Ui.Targets.TryGetValue("building-no:" + number, out var label)) return null;
-        var region = BuildingNumberReader.CardTitleRegion(label);
-        string? fallback = null;
-        foreach (var (scale, preprocessing) in new (int, OcrPreprocessing)[]
-        {
-            (3, OcrPreprocessing.Original),
-            (2, OcrPreprocessing.Original),
-            (3, OcrPreprocessing.WhiteText)
-        })
-        {
-            var blocks = await ocr.ReadAsync(page.Frame, token, region, scale, preprocessing);
-            var text = string.Concat(blocks.OrderBy(block => block.Y).ThenBy(block => block.X).Select(block => block.Text));
-            var canonical = HomeCraftCatalog.CanonicalName(text);
-            if (HomeCraftCatalog.FindBuilding(canonical) is { } known) return known.Name;
-            if (IsPlausibleCardName(canonical)) fallback ??= canonical;
-        }
-        return fallback;
-    }
-
-    private static bool IsPlausibleCardName(string text)
-        => text.Length is >= 2 and <= 8 && text.All(character => character is >= '\u4e00' and <= '\u9fff');
-
-    private async Task<string> ReadPageTitleAsync(ObservedUi page, CancellationToken token)
-    {
-        var last = "";
-        foreach (var (scale, preprocessing) in new (int, OcrPreprocessing)[]
-        {
-            (2, OcrPreprocessing.Original),
-            (3, OcrPreprocessing.Original),
-            (2, OcrPreprocessing.WhiteText),
-            (3, OcrPreprocessing.WhiteText)
-        })
-        {
-            var blocks = await ocr.ReadAsync(page.Frame, token, HomeCraftCatalog.TitleRegion, scale, preprocessing);
-            var text = string.Concat(blocks.OrderBy(block => block.Y).ThenBy(block => block.X).Select(block => block.Text));
-            if (string.IsNullOrEmpty(text)) continue;
-            var canonical = HomeCraftCatalog.CanonicalName(text);
-            if (HomeCraftCatalog.FindBuilding(canonical) is { } known) return known.Name;
-            if (last.Length == 0 && IsPlausibleCardName(canonical)) last = canonical;
-        }
-        return HomeCraftCatalog.CanonicalName(last);
-    }
-
-    private async Task<bool> AcceptOpenedFacilityAsync(ObservedUi current, CancellationToken token)
-    {
-        if (current.Ui.Page is DailyPage.HomeProduction or DailyPage.Hatchery or DailyPage.HatchedPet)
-            return true;
-        if (current.Ui.Page != DailyPage.Unknown) return false;
-        var title = await ReadPageTitleAsync(current, token);
-        return title.Length >= 2;
-    }
-
-    internal async Task<ObservedUi> OpenFacilityAsync(int listNumber, string label, CancellationToken token)
-    {
-        var key = "building-open:" + listNumber;
-        var list = await navigator.WaitAsync("打开前确认生产建筑列表已显示", token, key, DailyPage.Buildings);
-        SaveCraftOpenShot(list, listNumber, label, "open-click", $"打开 NO.{listNumber} {label}");
-        return await navigator.TransitionAsync(list, key, $"打开 NO.{listNumber} {label}", token,
-            accept: AcceptOpenedFacilityAsync,
-            pages: [DailyPage.HomeProduction, DailyPage.Unknown, DailyPage.Hatchery, DailyPage.HatchedPet]);
     }
 
     private async Task<ObservedUi> OpenAndMaybeProcessAsync(ObservedUi buildings, int listNumber, HomeBuilding? intended,
@@ -221,43 +157,42 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         var step = $"打开 NO.{listNumber} {label}";
         context.SetSubLog(intended is null ? "制作" : "制作-" + intended.Name);
         navigator.ForgetFailedActions(DailyPage.HomeProduction);
-        ObservedUi opened;
+        OpenedFacility opened;
         try
         {
-            opened = await OpenFacilityAsync(listNumber, label, token);
+            opened = await session.OpenAndIdentifyAsync(listNumber, label, token, saveDiagnosticShot: true);
         }
         catch (UiStepException error)
         {
             context.Log($"{step}未确认结果：{error.Message}；尝试关闭后继续查找");
             navigator.ForgetFailedAction(DailyPage.Buildings, "building-open:" + listNumber);
-            return await CloseUnexpectedOrRethrowAsync(label, token, error);
+            return await session.CloseUnexpectedOrRethrowAsync(label, token, error);
         }
 
-        navigator.ForgetFailedAction(DailyPage.Buildings, "building-open:" + listNumber);
-        if (opened.Ui.Page == DailyPage.Buildings)
+        if (opened.Page.Ui.Page == DailyPage.Buildings)
         {
             context.Log($"{step}后仍在建筑列表，未进入设施，继续查找");
             context.SetSubLog("制作");
-            return opened;
+            return opened.Page;
         }
 
-        var title = await ReadPageTitleAsync(opened, token);
+        var title = opened.Identity?.Name ?? "";
         var matched = MatchRemaining(title, pending, remaining);
-        if (opened.Ui.Page == DailyPage.HomeProduction && matched is not null)
+        if (opened.Page.Ui.Page == DailyPage.HomeProduction && matched is not null)
         {
             if (intended is not null && matched.Name != intended.Name)
                 context.Log($"列表名称是{intended.Name}，页内标题是{matched.Name}，按{matched.Name}处理");
-            return await ProcessOpenedProductionAsync(opened, matched, remaining, token);
+            return await ProcessOpenedProductionAsync(opened.Page, matched, remaining, token);
         }
 
         if (string.IsNullOrEmpty(title))
-            context.Log($"NO.{listNumber} 打开后当前页为{opened.Ui.Page}，未读到页内标题，已关闭并继续查找");
+            context.Log($"NO.{listNumber} 打开后当前页为{opened.Page.Ui.Page}，未读到页内标题，已关闭并继续查找");
         else if (matched is null)
             context.Log($"NO.{listNumber} 页内标题「{title}」不是待制作建筑，已关闭并继续查找");
         else
-            context.Log($"NO.{listNumber} 页内标题像「{matched.Name}」，但当前页不是制作页（{opened.Ui.Page}），已关闭并继续查找");
+            context.Log($"NO.{listNumber} 页内标题像「{matched.Name}」，但当前页不是制作页（{opened.Page.Ui.Page}），已关闭并继续查找");
         context.SetSubLog("制作");
-        return await CloseOpenedFacilityAsync(opened, label, token);
+        return await session.CloseFacilityAsync(opened.Page, label, token);
     }
 
     private async Task<ObservedUi> ProcessOpenedProductionAsync(ObservedUi production, HomeBuilding building,
@@ -322,10 +257,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
             recorded = true;
             remaining.Remove(building.Name);
             context.SetSubLog("制作");
-            // FindRecipe / category OCR can age the opening frame past Fresh(<1s). SendAsync
-            // would then throw 「识别帧已过期」 on close and mark the whole building unfinished.
-            production = await navigator.WaitAsync("配方处理完后取新鲜制作页再关闭", token, "close", DailyPage.HomeProduction);
-            return await navigator.TransitionAsync(production, "close", $"关闭 {building.Name}", token, "shelf", pages: [DailyPage.Buildings]);
+            return await session.CloseFacilityAsync(production, building.Name, token);
             }
             finally
             {
@@ -344,48 +276,8 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 _outcomes.Add($"{building.Name}：未完成（{error.Message}）");
             remaining.Remove(building.Name);
             context.SetSubLog("制作");
-            return await CloseUnexpectedOrRethrowAsync(building.Name, token, error);
+            return await session.CloseUnexpectedOrRethrowAsync(building.Name, token, error);
         }
-    }
-
-    private async Task<ObservedUi> CloseOpenedFacilityAsync(ObservedUi opened, string label, CancellationToken token)
-    {
-        try
-        {
-            if (opened.Ui.Page == DailyPage.Buildings) return opened;
-            if (opened.Ui.Page == DailyPage.HatchedPet && opened.Ui.Has("pet-close"))
-                opened = await navigator.TransitionAsync(opened, "pet-close", "关闭奇波展示", token, pages: [DailyPage.Hatchery]);
-            if (opened.Ui.Page == DailyPage.Buildings) return opened;
-            if (opened.Ui.Has("close"))
-                return await navigator.TransitionAsync(opened, "close", $"关闭 {label}", token, "shelf", pages: [DailyPage.Buildings]);
-        }
-        catch (UiStepException closeError)
-        {
-            return await CloseUnexpectedOrRethrowAsync(label, token, closeError);
-        }
-        return await CloseUnexpectedOrRethrowAsync(label, token);
-    }
-
-    private async Task<ObservedUi> CloseUnexpectedOrRethrowAsync(string label, CancellationToken token, UiStepException? error = null)
-    {
-        try
-        {
-            var current = await navigator.WaitAsync("确认制作页、建筑列表或可关闭页面", token, null,
-                DailyPage.HomeProduction, DailyPage.Buildings, DailyPage.Unknown, DailyPage.Hatchery, DailyPage.HatchedPet);
-            if (current.Ui.Page == DailyPage.Buildings) return current;
-            if (current.Ui.Page == DailyPage.HatchedPet && current.Ui.Has("pet-close"))
-                current = await navigator.TransitionAsync(current, "pet-close", "关闭奇波展示", token, pages: [DailyPage.Hatchery]);
-            if (current.Ui.Page == DailyPage.Buildings) return current;
-            if (current.Ui.Has("close"))
-                return await navigator.TransitionAsync(current, "close", $"关闭 {label}", token, "shelf", pages: [DailyPage.Buildings]);
-        }
-        catch (UiStepException closeError)
-        {
-            throw new UiStepException(error is null
-                ? $"关闭后未回到建筑列表：{closeError.Message}"
-                : $"{error.Message}；关闭后未回到建筑列表：{closeError.Message}");
-        }
-        throw error ?? new UiStepException("关闭后未回到建筑列表：未识别到关闭键或建筑列表");
     }
 
 
@@ -992,7 +884,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
             return await navigator.DragRowAsync(page, from, to, step, token);
         }
         catch (Exception error) when (error is InterruptedDragException or InputUnavailableException
-            && IsAgeOnlyObservationFailure(error))
+            && HomeBuildingSession.IsAgeOnlyObservationFailure(error))
         {
             context.Log($"{step}：仅帧龄超限，取新鲜观察后再拖一次");
             page = await RefreshObservationBeforeListDragAsync(step, ready, expectedPage, fallbackLogName, waitName, token);
@@ -1001,7 +893,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 return await navigator.DragRowAsync(page, from, to, step, token);
             }
             catch (Exception retryError) when (retryError is InterruptedDragException or InputUnavailableException
-                && IsAgeOnlyObservationFailure(retryError))
+                && HomeBuildingSession.IsAgeOnlyObservationFailure(retryError))
             {
                 var qualified = await TryWaitForQualifiedObservationBeforeLastDragAsync(step, expectedPage, page, token);
                 if (qualified is null) throw;
@@ -1034,35 +926,20 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
                 context.Log($"{step}：2 秒内未取到年龄在 0–1.000 秒以内的观察，按原样中止");
                 return null;
             }
-            if (ClientGeometryChanged(previous.Frame, fresh.Frame))
+            if (HomeBuildingSession.ClientGeometryChanged(previous.Frame, fresh.Frame))
             {
                 context.Log($"{step}：等待合格观察时窗口客户区几何已变化，按原样中止");
-                throw new InputUnavailableException(DescribeClientGeometryChange(previous.Frame, fresh.Frame));
+                throw new InputUnavailableException(HomeBuildingSession.DescribeClientGeometryChange(previous.Frame, fresh.Frame));
             }
-            if (IsQualifiedObservationAge(fresh.Frame) && fresh.Ui.Page == expectedPage)
+            if (HomeBuildingSession.IsQualifiedObservationAge(fresh.Frame) && fresh.Ui.Page == expectedPage)
             {
                 context.Log($"{step}：已取到年龄在 0–1.000 秒以内的观察，立刻再拖最后一次");
                 return fresh;
             }
-            if (!IsQualifiedObservationAge(fresh.Frame))
+            if (!HomeBuildingSession.IsQualifiedObservationAge(fresh.Frame))
                 context.Log($"{step}：等待中取到的观察年龄仍大于 1.000 秒，窗口几何未变，继续等待合格观察");
         }
     }
-
-    private static bool IsQualifiedObservationAge(FrameSnapshot frame)
-    {
-        var age = Stopwatch.GetElapsedTime(0) - frame.SystemTimestamp;
-        return age >= TimeSpan.Zero && age <= TimeSpan.FromSeconds(1);
-    }
-
-    private static bool ClientGeometryChanged(FrameSnapshot before, FrameSnapshot after)
-        => after.ClientLeft != before.ClientLeft || after.ClientTop != before.ClientTop
-            || after.ContentWidth != before.ContentWidth || after.ContentHeight != before.ContentHeight;
-
-    private static string DescribeClientGeometryChange(FrameSnapshot before, FrameSnapshot after)
-        => "输入前观察帧或游戏前台已失效，请重新开始。"
-            + $"；窗口客户区几何已变化（旧 X={before.ClientLeft} Y={before.ClientTop} 宽={before.ContentWidth} 高={before.ContentHeight}"
-            + $"；新 X={after.ClientLeft} Y={after.ClientTop} 宽={after.ContentWidth} 高={after.ContentHeight}）";
 
     private async Task<ObservedUi> RefreshObservationBeforeListDragAsync(string step, string ready, DailyPage expectedPage,
         string fallbackLogName, string waitName, CancellationToken token)
@@ -1079,32 +956,11 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, PpOcrReader ocr, 
         return await navigator.WaitAsync($"{step}前确认{waitName}已显示", token, ready, expectedPage);
     }
 
-    private static bool IsAgeOnlyObservationFailure(Exception error)
-    {
-        var text = error.Message ?? "";
-        if (error.InnerException is { Message: { Length: > 0 } inner }
-            && !text.Contains(inner, StringComparison.Ordinal))
-            text += "；" + inner;
-        return text.Contains("观察帧年龄不在 0–1 秒", StringComparison.Ordinal)
-            && !text.Contains("窗口客户区几何已变化", StringComparison.Ordinal);
-    }
-
     private string SaveProductionShot(ObservedUi page, string building, string recipe, string reason)
     {
         if (string.IsNullOrWhiteSpace(diagnosticDirectory))
             return "未配置日志目录，未保存制作页截图";
         var path = DiagnosticScreenshotStore.TrySave(diagnosticDirectory, page.Frame, building, recipe, reason, out var error);
         return path is null ? $"制作页截图保存失败：{error}" : $"制作页截图 {path}";
-    }
-
-    private void SaveCraftOpenShot(ObservedUi page, int number, string name, string step, string description)
-    {
-        if (string.IsNullOrWhiteSpace(diagnosticDirectory))
-        {
-            context.Log($"{description}：未配置日志目录，未保存诊断截图");
-            return;
-        }
-        var path = DiagnosticScreenshotStore.TrySave(diagnosticDirectory, page.Frame, "craft", $"NO-{number}-{name}", step, out var error);
-        context.Log(path is null ? $"{description}：诊断截图保存失败：{error}" : $"{description}：诊断截图 {path}");
     }
 }

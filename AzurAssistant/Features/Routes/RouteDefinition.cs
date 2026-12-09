@@ -12,7 +12,24 @@ public sealed record RouteLanding([property: JsonRequired] RouteMap Map, [proper
 public sealed record RouteAction([property: JsonRequired] string Kind,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? MountType = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Slot = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Seconds = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Seconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Key = null)
+{
+    /// <summary>技能步骤允许的按键，与 <see cref="AzurAssistant.Contracts.GameKey"/> 中的应用内技能键一致。</summary>
+    private static readonly string[] SkillKeyNames = ["Q", "E", "R"];
+
+    /// <summary>技能步骤的规范按键名；为空或无法识别时返回 null。</summary>
+    [JsonIgnore]
+    public string? SkillKey
+    {
+        get
+        {
+            if (Key is not { } raw) return null;
+            var name = raw.Trim().ToUpperInvariant();
+            return Array.IndexOf(SkillKeyNames, name) >= 0 ? name : null;
+        }
+    }
+}
 public sealed record RoutePoint([property: JsonRequired] string Name,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? X,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? Y,
@@ -30,6 +47,8 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CombatTemplateName = null)
 {
     public const int MaxDescriptionLength = 100;
+    /// <summary>单个等待步骤的上限秒数；更长的停留请拆成多个步骤。</summary>
+    public const double WaitLimitSeconds = 600;
     private string? _description;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Description
@@ -60,6 +79,10 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
                 "attack" => null,
                 "switch" when action.Slot is >= 1 and <= 3 && action.MountType is null && action.Seconds is null => null,
                 "switch" => "切换角色需要有效的队伍位置（1 至 3）",
+                "skill" when action.SkillKey is not null && action.MountType is null && action.Slot is null && action.Seconds is null => null,
+                "skill" => "技能步骤需要按键 Q、E 或 R，且不接受骑乘、栏位或时长参数",
+                "wait" when action.MountType is null && action.Slot is null && action.Key is null && action.Seconds is (> 0 and <= WaitLimitSeconds) => null,
+                "wait" => $"等待步骤需要 {WaitLimitSeconds} 秒以内的时长，且不接受其他参数",
                 "mount" when map == "200000" => "夏露露村无法骑乘",
                 "mount" when mount is not null => "请先结束当前骑乘",
                 "mount" when action.MountType is not ("ground" or "flying") || action.Slot is not (>= 1 and <= 8) => "骑乘类型或栏位无效",

@@ -312,6 +312,9 @@
      <RadioButton x:Name="RealtimeNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="realtime" Checked="OnNavigate" IsChecked="{Binding IsRealtimePage, Mode=OneWay}" AutomationProperties.Name="实时辅助">
       <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE945;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="实时辅助" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
      </RadioButton>
+     <RadioButton x:Name="ToolsNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="tools" Checked="OnNavigate" IsChecked="{Binding IsToolsPage, Mode=OneWay}" AutomationProperties.Name="实用工具">
+      <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE90F;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="实用工具" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
+     </RadioButton>
      <RadioButton x:Name="RoutesNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="routes" Checked="OnNavigate" IsChecked="{Binding IsRouteLibraryPage, Mode=OneWay}" AutomationProperties.Name="路线运行">
       <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8AB;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="路线运行" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
      </RadioButton>
@@ -328,7 +331,7 @@
     <StackPanel Grid.Row="3" Margin="5,0,0,0">
      <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,0,0,16" />
      <TextBlock Text="AZUR ASSISTANT" Foreground="{DynamicResource Subtle}" FontSize="10" FontWeight="SemiBold" />
-     <TextBlock Text="v1.0.2" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
+     <TextBlock Text="v1.0.3" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
     </StackPanel>
    </Grid>
   </Border>
@@ -510,6 +513,53 @@
         </Border>
         <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8"><CheckBox x:Name="AutoTeleportOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoTeleport}" AutomationProperties.Name="自动点击传送"><StackPanel><TextBlock Text="自动点击传送" FontWeight="SemiBold" /><TextBlock Text="在地图上手动选中传送点后，自动点击详情页的传送按钮" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
         <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10"><CheckBox x:Name="HideUidOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding HideUid}" AutomationProperties.Name="隐藏 UID"><StackPanel><TextBlock Text="隐藏 UID" FontWeight="SemiBold" /><TextBlock Text="用边缘渐隐的圆角矩形遮住游戏左下角的 UID" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
+       </StackPanel>
+       <StackPanel x:Name="ToolsPage" Visibility="{Binding IsToolsPage, Converter={StaticResource BoolVisibility}}">
+        <Border x:Name="KiboFarmCard" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel>
+          <DockPanel>
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="StartKiboFarmButton" Content="开始" Click="OnRunKiboFarm" IsEnabled="{Binding CanRunKiboFarm}" Style="{StaticResource PrimaryAction}" MinWidth="72" AutomationProperties.Name="开始星临图志速刷" />
+            <Button Content="停止" Click="OnStopKiboFarm" MinWidth="60" Margin="8,0,0,0" />
+            <ToggleButton x:Name="KiboFarmSettingsToggle" Style="{StaticResource TaskSettingsToggleStyle}" Margin="8,0,0,0" ToolTip="展开或收起速刷参数" AutomationProperties.Name="展开或收起速刷参数"/>
+           </StackPanel>
+           <StackPanel>
+            <TextBlock Text="星临图志速刷" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding KiboMessage}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+           </StackPanel>
+          </DockPanel>
+          <StackPanel x:Name="KiboFarmParameters" Margin="0,10,0,0" Visibility="{Binding IsChecked, ElementName=KiboFarmSettingsToggle, Converter={StaticResource BoolVisibility}}">
+           <StackPanel.Resources>
+            <Style TargetType="TextBox" BasedOn="{StaticResource CompactTextBox}">
+             <Setter Property="Width" Value="38"/><Setter Property="Height" Value="28"/><Setter Property="Padding" Value="4,2"/>
+             <Setter Property="MaxLength" Value="2"/><Setter Property="TextAlignment" Value="Center"/><Setter Property="Margin" Value="6,0"/>
+            </Style>
+            <Style TargetType="TextBlock"><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="FontSize" Value="12"/></Style>
+           </StackPanel.Resources>
+           <StackPanel Orientation="Horizontal">
+            <TextBlock Text="起始"/>
+            <TextBox Text="{Binding KiboStartPageText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="起始奇波小屋号"/>
+            <TextBlock Text="号奇波小屋，第"/>
+            <TextBox Text="{Binding KiboStartSlotText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="起始栏位"/>
+            <TextBlock Text="栏"/>
+           </StackPanel>
+           <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+            <TextBlock Text="结束"/>
+            <TextBox Text="{Binding KiboEndPageText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="结束奇波小屋号"/>
+            <TextBlock Text="号奇波小屋，第"/>
+            <TextBox Text="{Binding KiboEndSlotText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="结束栏位"/>
+            <TextBlock Text="栏"/>
+           </StackPanel>
+           <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+            <TextBlock Text="每组"/>
+            <TextBox Text="{Binding KiboRoundsText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="每组刷取轮次"/>
+            <TextBlock Text="轮"/>
+           </StackPanel>
+          </StackPanel>
+          <TextBlock Text="{Binding KiboInputError}" Foreground="#E5484D" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
+                     Visibility="{Binding HasKiboInputError, Converter={StaticResource BoolVisibility}}" />
+         </StackPanel>
+        </Border>
        </StackPanel>
        <ui:CloudGameSettingsCard x:Name="CloudGameSettings" Visibility="{Binding IsCloudPage, Converter={StaticResource BoolVisibility}}" />
        <StackPanel x:Name="SettingsPage" Visibility="{Binding IsSettingsPage, Converter={StaticResource BoolVisibility}}">
@@ -693,13 +743,13 @@
          <Grid Grid.Row="1" Grid.ColumnSpan="3" x:Name="RouteRecordingPanel" VerticalAlignment="Top" Visibility="{Binding IsRouteDraftOpen, Converter={StaticResource BoolVisibility}}">
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
           <Grid.RowDefinitions>
-           <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+           <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
           <Button x:Name="RouteMountStepButton" Style="{StaticResource RouteAction}" Content="添加骑乘步骤" Click="OnActionMenu" Margin="0,0,0,8" IsEnabled="{Binding CanChangeDraft}">
            <Button.ContextMenu><ContextMenu><MenuItem Header="骑乘路行奇波" Tag="ground" Click="OnRouteAction"/><MenuItem Header="骑乘飞行奇波" Tag="flying" Click="OnRouteAction"/><MenuItem Header="结束骑乘" Tag="dismount" Click="OnRouteAction"/><MenuItem Header="飞行上升" Tag="ascend" Click="OnRouteAction"/><MenuItem Header="飞行下降" Tag="descend" Click="OnRouteAction"/></ContextMenu></Button.ContextMenu>
           </Button>
           <Button Grid.Column="2" x:Name="RouteAttackStepButton" Style="{StaticResource RouteAction}" Content="添加角色操作" Margin="0,0,0,8" Click="OnActionMenu" IsEnabled="{Binding CanChangeDraft}">
-           <Button.ContextMenu><ContextMenu><MenuItem Header="普攻" Click="OnAddRouteAttack"/><MenuItem Header="切换角色"><MenuItem Header="位置 1" Tag="1" Click="OnAddRouteCharacter"/><MenuItem Header="位置 2" Tag="2" Click="OnAddRouteCharacter"/><MenuItem Header="位置 3" Tag="3" Click="OnAddRouteCharacter"/></MenuItem></ContextMenu></Button.ContextMenu>
+           <Button.ContextMenu><ContextMenu><MenuItem Header="普攻" Click="OnAddRouteAttack"/><MenuItem Header="切换角色"><MenuItem Header="位置 1" Tag="1" Click="OnAddRouteCharacter"/><MenuItem Header="位置 2" Tag="2" Click="OnAddRouteCharacter"/><MenuItem Header="位置 3" Tag="3" Click="OnAddRouteCharacter"/></MenuItem><MenuItem Header="释放技能"><MenuItem Header="奇波技 Q" Tag="Q" Click="OnAddRouteSkill"/><MenuItem Header="技能 E" Tag="E" Click="OnAddRouteSkill"/><MenuItem Header="技能 R" Tag="R" Click="OnAddRouteSkill"/></MenuItem><MenuItem Header="原地等待…" Click="OnAddRouteWait"/></ContextMenu></Button.ContextMenu>
           </Button>
           <Button Grid.Row="1" x:Name="RouteCaptureButton" Content="添加当前点" Click="OnCaptureRoutePoint" IsEnabled="{Binding CanCaptureRoutePoint}" Style="{StaticResource RouteAction}"/>
           <Button Grid.Row="1" Grid.Column="2" Content="添加传送点" Padding="2,4" Click="OnRecordTeleport" IsEnabled="{Binding CanRecordTeleport}" Style="{StaticResource RouteAction}"/>
@@ -707,6 +757,9 @@
           <TextBlock Grid.Row="3" Grid.ColumnSpan="3" x:Name="RouteDraftDescription" Text="{Binding DraftDescription}" Foreground="{DynamicResource Muted}" FontSize="13" TextWrapping="Wrap"/>
           <Button Grid.Row="4" x:Name="RouteSaveButton" Content="保存路线" Click="OnSaveRecordedRoute" IsEnabled="{Binding CanSaveRoute}" Style="{StaticResource RoutePrimary}" Margin="0,12,0,0"/>
           <Button Grid.Row="4" Grid.Column="2" Content="取消修改" IsEnabled="{Binding CanCancelDraft}" Click="OnCancelRouteRecording" Style="{StaticResource RouteAction}" Margin="0,12,0,0"/>
+          <Button Grid.Row="5" Grid.ColumnSpan="3" Content="试跑选中点位" IsEnabled="{Binding CanTestDraft}"
+                  Visibility="{Binding IsEditingSavedRoute, Converter={StaticResource BoolVisibility}}" Click="OnTestRoutePoints"
+                  Style="{StaticResource RouteAction}" Margin="0,8,0,0"/>
          </Grid>
           <Border x:Name="RouteFeaturesPanel" Grid.Row="0" Grid.RowSpan="2" Grid.Column="4"
                   Visibility="{Binding IsRouteDraftOpen, Converter={StaticResource BoolVisibility}}"
@@ -768,27 +821,26 @@
         <TextBlock Grid.Row="3" Text="{Binding RouteMessage}" ToolTip="{Binding RouteMessage}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Top" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,8,0,0"/>
        </Grid>
       </Grid>
-      <Border Grid.Column="2" x:Name="RoutePointsPanel" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="11">
+      <Border Grid.Column="2" x:Name="RoutePointsPanel" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="11"
+              Visibility="{Binding IsRouteEditorPage, Converter={StaticResource BoolVisibility}}">
        <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
         <StackPanel Margin="0,0,0,8">
          <DockPanel><TextBlock Text="路线点位" FontWeight="SemiBold" FontSize="14"/><TextBlock Text="{Binding ElementName=RouteRows, Path=Items.Count, StringFormat={}{0} 个点}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" FontSize="11"/></DockPanel>
          <ui:SelectAllCheckBox x:Name="RouteSelectAllPoints" Content="全选" AutomationProperties.Name="全选路线点位"
              HorizontalAlignment="Left" Margin="0,6,0,0" IsThreeState="True"
-             IsChecked="{Binding AllRoutePointsEnabled, Mode=TwoWay}" IsEnabled="{Binding CanRunRoute}"
-             ToolTip="选择或取消本次手动运行的所有点位">
-          <ui:SelectAllCheckBox.Style><Style TargetType="{x:Type ui:SelectAllCheckBox}"><Style.Triggers>
-           <DataTrigger Binding="{Binding IsRouteDraftOpen}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-          </Style.Triggers></Style></ui:SelectAllCheckBox.Style>
-         </ui:SelectAllCheckBox>
+             IsChecked="{Binding AllRoutePointsEnabled, Mode=TwoWay}" IsEnabled="{Binding CanSelectDraftPoints}"
+             Visibility="{Binding IsEditingSavedRoute, Converter={StaticResource BoolVisibility}}"
+             ToolTip="选择或取消本次试跑的所有点位"/>
         </StackPanel>
         <ListBox x:Name="RouteRows" Grid.Row="1" ItemsSource="{Binding VisibleRoutePoints}" Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" VirtualizingPanel.VirtualizationMode="Recycling">
          <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Focusable" Value="False"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate></Setter.Value></Setter></Style></ListBox.ItemContainerStyle>
          <ListBox.ItemTemplate><DataTemplate>
           <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="0,6"><Grid><Grid.Style><Style TargetType="Grid"><Style.Triggers><DataTrigger Binding="{Binding Invalid}" Value="True"><Setter Property="Opacity" Value="0.55"/></DataTrigger></Style.Triggers></Style></Grid.Style>
            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-           <StackPanel Orientation="Horizontal"><CheckBox IsChecked="{Binding EnabledForRun}" ToolTip="仅本次手动运行启用此点位" AutomationProperties.Name="本次运行启用点位" Margin="0,0,5,0" VerticalAlignment="Center" IsEnabled="{Binding DataContext.CanRunRoute, RelativeSource={RelativeSource AncestorType=Window}}">
-            <CheckBox.Style><Style TargetType="CheckBox"><Style.Triggers><DataTrigger Binding="{Binding DataContext.IsRouteDraftOpen, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></CheckBox.Style>
-           </CheckBox><TextBlock Text="{Binding Number}" MinWidth="18" VerticalAlignment="Top" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,3,4,0"/></StackPanel>
+           <StackPanel Orientation="Horizontal"><CheckBox IsChecked="{Binding EnabledForRun}" ToolTip="仅本次试跑启用此点位" AutomationProperties.Name="本次试跑启用点位" Margin="0,0,5,0" VerticalAlignment="Center"
+            Visibility="{Binding DataContext.IsEditingSavedRoute, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolVisibility}}"
+            IsEnabled="{Binding DataContext.CanSelectDraftPoints, RelativeSource={RelativeSource AncestorType=Window}}"/>
+            <TextBlock Text="{Binding Number}" MinWidth="18" VerticalAlignment="Top" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,3,4,0"/></StackPanel>
            <StackPanel Grid.Column="1">
             <Grid>
              <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding DataContext.IsRouteDraftOpen, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
@@ -801,6 +853,52 @@
            <Button Content="M2,4 L14,4 M5,4 L5,2 11,2 11,4 M3.5,4 L4.5,14 11.5,14 12.5,4 M6.5,6.5 L7,11.5 M9.5,6.5 L9,11.5" Click="OnRemoveRoutePoint" Style="{StaticResource RouteIcon}" IsEnabled="{Binding DataContext.CanRemovePoint, RelativeSource={RelativeSource AncestorType=Window}}" Margin="4,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="删除点位" ToolTip="删除点位，保存路线后生效"/></StackPanel>
           </Grid></Border>
          </DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+       </Grid>
+      </Border>
+      <Border Grid.Column="2" x:Name="KiboArchivePanel" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="11"
+              Visibility="{Binding IsRouteLibraryPage, Converter={StaticResource BoolVisibility}}"
+              IsVisibleChanged="OnKiboArchiveVisibilityChanged" Loaded="OnKiboArchiveLoaded" Unloaded="OnKiboArchiveUnloaded">
+       <Border.Resources><ui:KiboThumbnailConverter x:Key="KiboThumbnail"/></Border.Resources>
+       <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+        <TextBlock Text="特殊奇波扫描记录" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,8"/>
+        <TextBlock Grid.Row="1" x:Name="KiboArchiveStatus" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+        <ListBox Grid.Row="2" x:Name="KiboArchiveList" Background="Transparent" BorderThickness="0"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling">
+         <ListBox.ItemContainerStyle>
+          <Style TargetType="ListBoxItem">
+           <Setter Property="Focusable" Value="False"/>
+           <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate></Setter.Value></Setter>
+          </Style>
+         </ListBox.ItemContainerStyle>
+         <ListBox.ItemTemplate>
+          <DataTemplate>
+           <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,0,7">
+            <StackPanel>
+             <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+             <TextBlock Text="{Binding Timestamp}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,3,0,6"/>
+             <ItemsControl ItemsSource="{Binding Pictures}">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="2"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+               <DataTemplate>
+                <Button CommandParameter="{Binding Path}" Click="OnOpenKiboPicture" Margin="0,0,4,0" Padding="2" ToolTip="{Binding Label, TargetNullValue=查看原图}">
+                 <StackPanel>
+                  <Image Height="60" Source="{Binding Path, Converter={StaticResource KiboThumbnail}}" Stretch="Uniform"/>
+                  <TextBlock Text="{Binding Label}" HorizontalAlignment="Center" FontSize="10">
+                   <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
+                    <DataTrigger Binding="{Binding Label}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                   </Style.Triggers></Style></TextBlock.Style>
+                  </TextBlock>
+                 </StackPanel>
+                </Button>
+               </DataTemplate>
+              </ItemsControl.ItemTemplate>
+             </ItemsControl>
+            </StackPanel>
+           </Border>
+          </DataTemplate>
+         </ListBox.ItemTemplate>
         </ListBox>
        </Grid>
       </Border>
