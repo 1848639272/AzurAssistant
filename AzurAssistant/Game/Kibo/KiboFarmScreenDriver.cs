@@ -44,6 +44,13 @@ public sealed class KiboFarmScreenDriver(
     public static readonly TimeSpan HoldRefreshInterval = TimeSpan.FromMilliseconds(300);
     /// <summary>滚轮之后等列表停稳。</summary>
     public static readonly TimeSpan ScrollSettle = TimeSpan.FromMilliseconds(1000);
+    /// <summary>暂停页不出现时最多补按几次 ESC。</summary>
+    public const int EscapeRetries = 3;
+    /// <summary>画面多久没更新就提示一次。</summary>
+    public static readonly TimeSpan FrameStallWarning = TimeSpan.FromSeconds(3);
+    /// <summary>补按 ESC 的间隔。</summary>
+    public static readonly TimeSpan EscapeRetryInterval = TimeSpan.FromSeconds(4);
+
     /// <summary>最多尝试几轮滚动。</summary>
     public const int ScrollAttempts = 6;
     /// <summary>判断栏位是否为空时采样的半径（跟实测的空栏位方块差不多大）。</summary>
@@ -54,6 +61,8 @@ public sealed class KiboFarmScreenDriver(
     private TimeSpan _after = Now;
     private long _lastId;
     private bool _sizeLogged;
+    private Stopwatch? _stallClock;
+    private double _stalledStage;
 
     private static TimeSpan Now => Stopwatch.GetElapsedTime(0);
 
@@ -169,9 +178,22 @@ public sealed class KiboFarmScreenDriver(
             await context.Execution.WaitAsync(token);
             if (frame.SystemTimestamp <= _after || frame.Id <= _lastId)
             {
+                // 画面不再更新时给出可读提示：最常见原因是窗口被最小化，或采集/串流中断。
+                _stallClock ??= Stopwatch.StartNew();
+                if (_stallClock.Elapsed >= FrameStallWarning)
+                {
+                    var stage = Math.Floor(_stallClock.Elapsed.TotalSeconds / 10);
+                    if (stage > _stalledStage)
+                    {
+                        _stalledStage = stage;
+                        context.Log($"画面已 {_stallClock.Elapsed.TotalSeconds:0} 秒未更新（窗口可能被最小化，或采集/串流中断）");
+                    }
+                }
                 await context.Execution.DelayAsync(PollInterval, token);
                 continue;
             }
+            _stallClock = null;
+            _stalledStage = 0;
             if (!context.Execution.IsObservationCurrent(frame))
             {
                 // 已经被更新的一帧取代，重新取一帧再判断。
@@ -732,6 +754,8 @@ public sealed class KiboFarmScreenDriver(
         using var deadline = context.Execution.CreateDeadline(token);
         deadline.CancelAfter(LoadTimeout);
         var reopens = 0;
+        var clock = Stopwatch.StartNew();
+        var lastEscapeAt = TimeSpan.Zero;
         try
         {
             while (true)
@@ -742,7 +766,17 @@ public sealed class KiboFarmScreenDriver(
                 {
                     await RecoverFromDefeatAsync(frame, deadline.Token);
                     // 重开之后又回到局内，要再按一次 ESC 才回到暂停页。
-                    if (++reopens > 3) throw new InputUnavailableException("反复在挑战失败界面重开，已无法回到暂停页。");
+                    if (++reopens > EscapeRetries) throw new InputUnavailableException("反复在挑战失败界面重开，已无法回到暂停页。");
+                    lastEscapeAt = clock.Elapsed;
+                    await PressAsync(GameKey.Escape, deadline.Token);
+                    continue;
+                }
+                // 暂停页迟迟不出现时补按 ESC（首次按键偶尔会被游戏吞掉），最多补几次。
+                if (reopens < EscapeRetries && clock.Elapsed - lastEscapeAt >= EscapeRetryInterval)
+                {
+                    reopens++;
+                    lastEscapeAt = clock.Elapsed;
+                    context.Log($"暂停页仍未出现，补按一次 ESC（{reopens}/{EscapeRetries}）");
                     await PressAsync(GameKey.Escape, deadline.Token);
                     continue;
                 }
