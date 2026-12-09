@@ -244,13 +244,19 @@ public sealed class AutomationController(
     internal static double RouteBudgetMinutes(RouteDefinition route) => route.Points.Sum(point =>
         (point.TeleportId is null ? 3 : 5) + (point.Action is { Kind: "wait", Seconds: { } seconds } ? seconds / 60 : 0));
 
-    /// <summary>星临图志速刷的运行预算：每组预留进出关卡与重开的加载开销，每轮再预留一分钟。</summary>
+    /// <summary>速刷总预算上限：12 小时，够跑完一整片小屋区间。</summary>
+    public const double KiboFarmBudgetCeilingMinutes = 12 * 60;
+
+    /// <summary>
+    /// 星临图志速刷的运行预算。每组预留进出关卡与替换上阵的开销，每轮按实测约 12 秒估算
+    /// ——早先按「每轮一分钟」估，虚高约六倍，长区间会跑到一半就被预算掐断。
+    /// </summary>
     internal static double KiboFarmBudgetMinutes(AssistantSettings settings)
     {
         var slots = KiboFarmPlan.Range(settings.KiboStartPage, settings.KiboStartSlot,
             settings.KiboEndPage, settings.KiboEndSlot).Count;
         var groups = (slots + KiboFarmPlan.GroupSize - 1) / KiboFarmPlan.GroupSize;
-        return Math.Min(180, 2 + groups * (1 + settings.KiboRounds));
+        return Math.Min(KiboFarmBudgetCeilingMinutes, 5 + groups * (2 + settings.KiboRounds * 0.2));
     }
 
     public bool StartKiboFarm()
