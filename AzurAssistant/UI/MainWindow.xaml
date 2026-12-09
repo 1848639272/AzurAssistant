@@ -722,8 +722,35 @@
             <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="5,0" Margin="0,5,0,0"><DockPanel><Button x:Name="RouteCombatSettings" DockPanel.Dock="Right" Style="{StaticResource PickupSettingsGear}" VerticalAlignment="Center"
               IsEnabled="{Binding CanChangeDraft}" ToolTip="选择或编辑战斗模板" AutomationProperties.Name="路线战斗模板设置" Click="OnRouteCombatSettings"/>
              <CheckBox Content="自动战斗" ToolTip="使用所选战斗模板，确认脱战后继续路线" IsChecked="{Binding DraftCombat}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="36"/></DockPanel></Border>
-            <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="5,0" Margin="0,5,0,0"><CheckBox Content="标记神秘的蛋" IsChecked="{Binding DraftEggs}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="36"/></Border>
-            <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="5,0" Margin="0,5,0,0"><CheckBox Content="标记特殊奇波" IsChecked="{Binding DraftKibo}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="36"/></Border>
+             <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="8,0" Margin="0,5,0,0">
+              <Grid>
+               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="48"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+               <CheckBox Content="定时切换角色" IsChecked="{Binding DraftSwitchEnabled}" IsEnabled="{Binding CanChangeDraft}"
+                         Style="{StaticResource FeatureOption}" MinHeight="36"
+                         ToolTip="勾选后才会按间隔切换；传送、菜单和骑乘期间暂停"/>
+               <TextBox Grid.Column="1" x:Name="RouteSwitchSecondsBox" Width="48"
+                        Text="{Binding DraftSwitchSeconds, UpdateSourceTrigger=LostFocus}" MaxLength="4"
+                        AutomationProperties.Name="定时切换角色间隔秒数">
+                <TextBox.Style>
+                 <Style TargetType="TextBox" BasedOn="{StaticResource CompactTextBox}">
+                  <Setter Property="IsEnabled" Value="False"/>
+                  <Style.Triggers>
+                   <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                     <Condition Binding="{Binding CanChangeDraft}" Value="True"/>
+                     <Condition Binding="{Binding DraftSwitchEnabled}" Value="True"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="IsEnabled" Value="True"/>
+                   </MultiDataTrigger>
+                  </Style.Triggers>
+                 </Style>
+                </TextBox.Style>
+               </TextBox>
+               <TextBlock Grid.Column="2" Text="秒" Margin="4,0,0,0" VerticalAlignment="Center"/>
+              </Grid>
+             </Border>
+             <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="5,0" Margin="0,5,0,0"><CheckBox Content="标记神秘的蛋" IsChecked="{Binding DraftEggs}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="36"/></Border>
+             <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="5,0" Margin="0,5,0,0"><CheckBox Content="标记特殊奇波" IsChecked="{Binding DraftKibo}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="36"/></Border>
 
            </StackPanel>
           </Border>

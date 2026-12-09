@@ -27,7 +27,9 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? MarkEggs = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? MarkKibo = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AutoCombat = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CombatTemplateName = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CombatTemplateName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? CharacterSwitchSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? CharacterSwitchEnabled = null)
 {
     public const int MaxDescriptionLength = 100;
     private string? _description;
@@ -83,7 +85,7 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
     }
 
     public const int LandingSchema = 3;
-    public const int CurrentSchema = 4;
+    public const int CurrentSchema = 5;
     public NavigationMap Validate(IReadOnlyList<NavigationMap> maps)
     {
         if (SchemaVersion is < 1 or > CurrentSchema) throw new InvalidDataException("不支持的路线文件版本，请使用蔚蓝助手路线 JSON。");
@@ -91,6 +93,12 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
             throw new InvalidDataException("路线名称、地图或点位数量无效（1–2000点）。");
         if (Description is { } description && new System.Globalization.StringInfo(description).LengthInTextElements > MaxDescriptionLength)
             throw new InvalidDataException($"路线说明最多 {MaxDescriptionLength} 字。");
+        if (CharacterSwitchSeconds is { } switchSeconds && switchSeconds is < 1 or > 3600)
+            throw new InvalidDataException("定时切换角色间隔须为 1–3600 秒。");
+        if (CharacterSwitchEnabled == true && CharacterSwitchSeconds is null)
+            throw new InvalidDataException("启用定时切换角色时必须填写切换间隔。");
+        if ((CharacterSwitchSeconds is not null || CharacterSwitchEnabled is not null) && SchemaVersion < 5)
+            throw new InvalidDataException("定时切换角色需要路线格式 5。");
         if ((SchemaVersion == 1 && !AutoPickup.HasValue) || ((SchemaVersion is 2 or LandingSchema) && AutoPickup.HasValue))
             throw new InvalidDataException("路线文件的拾取设置与格式版本不符。");
         NavigationMap Resolve(RouteMap map) => maps.SingleOrDefault(m => (m.Id, m.Floor, m.CoordinateVersion) ==
