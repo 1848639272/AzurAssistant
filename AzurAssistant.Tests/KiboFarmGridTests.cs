@@ -118,6 +118,38 @@ public sealed class KiboFarmGridTests
     }
 
     [Fact]
+    public void 顶部锚点应把第一行映射为1到5号()
+    {
+        if (!ShotsAvailable) return;
+        var layout = Assets.Value.Layout;
+        var rows = KiboFarmGridReader.LabelRows(Frame("09-kibo-replace"), Band(layout));
+
+        // 滚到最顶上：第一行 = 1–5 号，1 号栏位实机中心约 (147, 330)。
+        var first = KiboFarmGridReader.TryMapFromTop(rows, layout.Grid, 1);
+        Assert.NotNull(first);
+        Assert.InRange(first!.Value.X, 130, 165);
+        Assert.InRange(first.Value.Y, 315, 345);
+        Assert.Equal(first.Value.Y, KiboFarmGridReader.TryMapFromTop(rows, layout.Grid, 5)!.Value.Y);
+        // 顶部只有 4 个完整行，21 号映射不到（必须改用底部锚点）。
+        Assert.Null(KiboFarmGridReader.TryMapFromTop(rows, layout.Grid, 21));
+    }
+
+    [Fact]
+    public void 底部锚点应把最后一行映射为26到30号()
+    {
+        if (!ShotsAvailable) return;
+        var layout = Assets.Value.Layout;
+        var rows = KiboFarmGridReader.LabelRows(Frame("09b-kibo-replace-bottom"), Band(layout));
+
+        // 滚到最底下：最后一行 = 26–30 号，21–25 是倒数第二行。
+        var last = KiboFarmGridReader.TryMapFromBottom(rows, layout.Grid, 30);
+        Assert.NotNull(last);
+        Assert.Equal(last!.Value.Y, KiboFarmGridReader.TryMapFromBottom(rows, layout.Grid, 26)!.Value.Y);
+        Assert.True(last.Value.Y > KiboFarmGridReader.TryMapFromBottom(rows, layout.Grid, 25)!.Value.Y);
+        Assert.NotNull(KiboFarmGridReader.TryMapFromBottom(rows, layout.Grid, 21));
+    }
+
+    [Fact]
     public void 两种状态都不像时应判为未知()
     {
         // 用整屏纯色画面，没有名字条，必然是未知状态，从而触发「请手动滚动」的提示。

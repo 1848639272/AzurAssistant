@@ -36,6 +36,38 @@ public static class KiboFarmGridReader
     /// <summary>判断状态时允许的误差。</summary>
     public const int StateTolerance = 20;
 
+    /// <summary>滚到顶部极端时能点到的最大栏位（4 个完整行）。</summary>
+    public const int TopAnchorMaxCell = 20;
+
+    /// <summary>
+    /// 以「顶部极端」为锚点换算：滚到最顶上时，第一条完整名字条就是 1–5 号栏位。
+    /// </summary>
+    public static (int X, int Y)? TryMapFromTop(IReadOnlyList<KiboGridRow> rows, KiboFarmGrid grid, int cell)
+    {
+        if (rows.Count == 0 || cell < 1) return null;
+        var row = (cell - 1) / KiboFarmPlan.Columns;
+        if (row >= rows.Count) return null;
+        var column = (cell - 1) % KiboFarmPlan.Columns;
+        return (grid.FirstCellX + column * grid.ColumnStep, rows[row].Y - CellOffsetY);
+    }
+
+    /// <summary>
+    /// 以「底部极端」为锚点换算：滚到最底下时，最后一条完整名字条就是 26–30 号栏位。
+    /// </summary>
+    public static (int X, int Y)? TryMapFromBottom(IReadOnlyList<KiboGridRow> rows, KiboFarmGrid grid, int cell)
+    {
+        if (rows.Count == 0 || cell < 1 || cell > KiboFarmPlan.SlotsPerPage) return null;
+        var fromBottom = (KiboFarmPlan.SlotsPerPage - cell) / KiboFarmPlan.Columns;
+        var index = rows.Count - 1 - fromBottom;
+        if (index < 0) return null;
+        var column = (cell - 1) % KiboFarmPlan.Columns;
+        return (grid.FirstCellX + column * grid.ColumnStep, rows[index].Y - CellOffsetY);
+    }
+
+    /// <summary>名字条位置的签名，用来判断是否已经滚到头（没再变化）。</summary>
+    public static string RowSignature(IReadOnlyList<KiboGridRow> rows) =>
+        string.Join(",", rows.Select(row => row.Y / 5));
+
     /// <summary>按 y 排序的「完整行」名字条中心；残缺行（不满 5 个）会被丢掉。</summary>
     public static IReadOnlyList<KiboGridRow> LabelRows(FrameSnapshot frame, KiboFarmRegion band)
     {
