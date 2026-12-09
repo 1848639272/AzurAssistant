@@ -89,6 +89,13 @@ internal sealed class CloudGameComposition
     public IGameTask SuperviseNavigation(IGameTask task, Func<AssistantSettings, IGameTask> createDaily) =>
         new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Navigation, task, _settings(), createDaily, _log);
 
+    /// <summary>
+    /// 单个功能任务（星临图志速刷）的云游戏外壳：网络抖动时暂停等待而不是判失败，断流时自动重进，
+    /// 并用 <paramref name="create"/> 按它自己上报的栏位重建任务接着跑。
+    /// </summary>
+    public IGameTask SuperviseFeature(IGameTask first, Func<IGameTask> create, Func<AssistantSettings, IGameTask> createDaily) =>
+        new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Feature, first, _settings(), createDaily, _log, createFeature: create);
+
     internal void BeginRun(CloudRunSupervisor run) => _activeRun = _lastRun = run;
     internal void EndRun(CloudRunSupervisor run) { if (_activeRun == run) _activeRun = null; }
 

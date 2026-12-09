@@ -48,6 +48,10 @@ public sealed class KiboFarmScreenDriver(
     public const int EscapeRetries = 3;
     /// <summary>画面多久没更新就提示一次。</summary>
     public static readonly TimeSpan FrameStallWarning = TimeSpan.FromSeconds(3);
+    /// <summary>画面多久没有新帧就判定串流/采集中断；云游戏一次断流到恢复通常几秒，给足余量。</summary>
+    public static readonly TimeSpan FrameStallTolerance = TimeSpan.FromSeconds(30);
+    /// <summary>「画面过期」类失败后重新观察前的短暂等待，让串流把下一帧送过来。</summary>
+    public static readonly TimeSpan StaleFrameRetryDelay = TimeSpan.FromMilliseconds(400);
     /// <summary>补按 ESC 的间隔。</summary>
     public static readonly TimeSpan EscapeRetryInterval = TimeSpan.FromSeconds(4);
 
@@ -191,6 +195,10 @@ public sealed class KiboFarmScreenDriver(
                         context.Log($"画面已 {_stallClock.Elapsed.TotalSeconds:0} 秒未更新（窗口可能被最小化，或采集/串流中断）");
                     }
                 }
+                // 抖动可以等（重试会补上），但长时间没有新帧就是串流/采集断了：给出可读原因，别无限挂着。
+                if (_stallClock.Elapsed >= FrameStallTolerance)
+                    throw new InputUnavailableException(
+                        $"画面已 {_stallClock.Elapsed.TotalSeconds:0} 秒没有新帧（云游戏串流或采集可能中断），已停止本次运行。");
                 await context.Execution.DelayAsync(PollInterval, token);
                 continue;
             }
@@ -218,6 +226,8 @@ public sealed class KiboFarmScreenDriver(
     /// <summary>
     /// 在新鲜画面上执行一次输入。窗口位置变化、帧过期或暂停打断都会让输入层抛
     /// <see cref="ObservationInvalidatedException"/>，按标准做法重新观察后重试。
+    /// 云游戏串流偶发少给几帧时输入层抛的是「观察帧已过期」这类 <see cref="InputUnavailableException"/>，
+    /// 此时什么都没有发出去，同样重新观察后重试——一个两三秒的抖动不该把整趟速刷判死。
     /// </summary>
     private async Task ActAsync(string step, Func<FrameSnapshot, Task> action, CancellationToken token)
     {
@@ -236,9 +246,18 @@ public sealed class KiboFarmScreenDriver(
                 context.Log($"{step}：画面已失效，重新观察后重试（{attempt}/{InputAttempts}）");
                 await context.Execution.DelayAsync(PollInterval, token);
             }
+            catch (InputUnavailableException ex) when (attempt < InputAttempts && !token.IsCancellationRequested && IsObservationProblem(ex))
+            {
+                context.Log($"{step}：{ex.Message.TrimEnd('。')}，重新观察后重试（{attempt}/{InputAttempts}）");
+                await context.Execution.DelayAsync(StaleFrameRetryDelay, token);
+            }
         }
         throw new InputUnavailableException($"{step}：连续 {InputAttempts} 次未能在有效画面上完成。");
     }
+
+    /// <summary>这条失败是不是「画面没有按预期更新」造成的（重新观察就能过去），而不是输入本身不可用。</summary>
+    private static bool IsObservationProblem(InputUnavailableException error) =>
+        error.Message.Contains("帧", StringComparison.Ordinal) || error.Message.Contains("画面", StringComparison.Ordinal);
 
     /// <summary>一直轮询到 <paramref name="predicate"/> 为真；超时抛异常。</summary>
     private async Task<FrameSnapshot> WaitUntilAsync(string step, Func<FrameSnapshot, bool> predicate,

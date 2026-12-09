@@ -116,7 +116,9 @@ public static class Bootstrapper
             createNavigation: cloudDaily is null ? features.CreateNavigation : (request, report) => cloudDaily.SuperviseNavigation(features.CreateNavigation(request, report), createDaily),
             createRoute: cloudDaily is null ? createRoute : (route, report) => cloudDaily.SuperviseRoute(route, r => createRoute(r, report), createDaily),
             createRouteRecording: cloudDaily is null ? features.CreateRouteRecording : report => cloudDaily.CreateRouteRecording(() => features.CreateRouteRecording(report)),
-            createKiboFarm: snapshot => features.CreateKiboFarm(snapshot),
+            createKiboFarm: (snapshot, onBatchDone) => features.CreateKiboFarm(snapshot, onBatchDone),
+            // 云游戏里速刷也要挂上网络暂停闸门与断流自动重进，否则串流抖一下整趟就白了。
+            superviseKiboFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>
             {

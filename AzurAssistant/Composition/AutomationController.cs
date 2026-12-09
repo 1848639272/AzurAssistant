@@ -22,7 +22,8 @@ public sealed class AutomationController(
     Func<NavigationTestRequest, Action<NavigationStatus>, IGameTask>? createNavigation = null,
     Func<RouteDefinition, Action<NavigationStatus>, IGameTask>? createRoute = null,
     Func<Action<NavigationStatus>, IRouteRecordingTask>? createRouteRecording = null,
-    Func<AssistantSettings, IGameTask>? createKiboFarm = null,
+    Func<AssistantSettings, Action<int, int>?, IGameTask>? createKiboFarm = null,
+    Func<IGameTask, Func<IGameTask>, IGameTask>? superviseKiboFarm = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
     Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null)
 {
@@ -270,7 +271,24 @@ public sealed class AutomationController(
             if (KiboFarmPlan.Validate(snapshot.KiboStartPage, snapshot.KiboStartSlot,
                     snapshot.KiboEndPage, snapshot.KiboEndSlot, snapshot.KiboRounds) is { } kiboError)
                 return RejectStart(kiboError);
-            return Start(() => createKiboFarm(snapshot),
+            // 云游戏断流会自动重进并从断点续跑：这里记着「下一组从哪个栏位开始」，重进时用它重建任务；
+            // 本机模式不会重进，第一次建的任务就是全部。
+            var resumePage = snapshot.KiboStartPage;
+            var resumeSlot = snapshot.KiboStartSlot;
+            IGameTask Create()
+            {
+                lock (_completionGate)
+                {
+                    var page = resumePage;
+                    var slot = resumeSlot;
+                    return createKiboFarm(
+                        snapshot with { KiboStartPage = page, KiboStartSlot = slot },
+                        (nextPage, nextSlot) => { lock (_completionGate) { resumePage = nextPage; resumeSlot = nextSlot; } });
+                }
+            }
+            var first = Create();
+            var task = superviseKiboFarm is null ? first : superviseKiboFarm(first, Create);
+            return Start(() => task,
                 new TaskRunOptions(TimeSpan.FromMinutes(KiboFarmBudgetMinutes(snapshot)) + (resumeBudget ?? TimeSpan.Zero),
                     RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
