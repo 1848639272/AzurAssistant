@@ -58,8 +58,6 @@ public sealed class KiboFarmScreenDriver(
     public static readonly TimeSpan EmptyRecheckDelay = TimeSpan.FromMilliseconds(300);
     /// <summary>点「退出」后等回到关卡详情页的上限；云游戏读盘慢，30 秒才算稳。</summary>
     public static readonly TimeSpan LevelExitTimeout = TimeSpan.FromSeconds(30);
-    /// <summary>退出关卡最多尝试几轮（每轮等 LevelExitTimeout）。云游戏退关卡读盘能到一分钟以上。</summary>
-    public const int LevelExitAttempts = 3;
     /// <summary>等暂停页（ESC 之后）的上限：局内刚起跑或刚结算时转场可能要十几秒。</summary>
     public static readonly TimeSpan PauseTimeout = TimeSpan.FromSeconds(30);
     /// <summary>点「退出」后若这段时间还停在暂停页，就认为这个按钮没用，立刻走兜底路线。</summary>
@@ -803,54 +801,60 @@ public sealed class KiboFarmScreenDriver(
     }
 
     /// <summary>
-    /// 退出关卡回到关卡详情页。暂停页最左边那个圆形按钮就是「退出」，
-    /// 点它比「编队调整 + 确认」少一步；万一它弹出确认框就顺手确认，万一什么都没变再退回老办法。
-    /// 注意：点了「退出」之后游戏要读盘，云游戏上十几秒很常见，所以等待上限给到 30 秒，
-    /// 不能因为还在加载就走兜底去按「编队调整」（那时暂停页早就没了）。
+    /// 退出本间、回到关卡详情页，好继续换下一组。
+    /// 主路径就是暂停页的「编队调整」→ 确认框「确认」：实机长期验证过，确认后一两秒就回到详情页。
+    /// 暂停页最左边那个圆形「退出」按钮只是兜底——实测点它之后要读盘一分钟以上，不能当主路径。
     /// </summary>
     public async Task ReturnFromLevelAsync(CancellationToken token)
     {
         var frame = await FrameAsync(token);
-        var clicked = false;
-        for (var attempt = 1; attempt <= LevelExitAttempts; attempt++)
+        if (!IsPaused(frame))
         {
-            if (!clicked)
-            {
-                if (!IsPaused(frame))
-                {
-                    await PressAsync(GameKey.Escape, token);
-                    await WaitUntilAsync("等待暂停页", IsPaused, PauseTimeout, token);
-                }
-                await ClickAsync(layout.ExitChallenge, IsPaused, token);
-                clicked = true;
-            }
-            if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
-            frame = await FrameAsync(token);
-            if (IsPaused(frame))
-            {
-                // 点了「退出」还停在暂停页：这个按钮没生效，再点一次；实在不行走老路子。
-                if (attempt == LevelExitAttempts) break;
-                context.Log($"点「退出」后仍停在暂停页，再点一次（{attempt}/{LevelExitAttempts}）");
-                clicked = false;
-                continue;
-            }
-            // 认不出画面 = 还在读盘。云游戏退关卡的加载能到一分钟以上，继续等，别判死。
-            context.Log($"点「退出」后仍在加载（已等 {LevelExitTimeout.TotalSeconds * attempt:0} 秒），继续等关卡详情页");
-            if (attempt == LevelExitAttempts) break;
+            await PressAsync(GameKey.Escape, token);
+            await WaitUntilAsync("等待暂停页", IsPaused, PauseTimeout, token);
         }
-        // 兜底：只有「点了退出还停在暂停页」才改用「编队调整 + 确认」。
-        var current = await FrameAsync(token);
-        if (IsPaused(current))
+        context.Log("点「编队调整」放弃本间进度、回关卡详情页");
+        await ClickAsync(layout.ReturnFromLevel, IsPaused, token);
+        if (await TryConfirmReturnAsync(token))
         {
-            context.Log("点「退出」多次仍停在暂停页，改用「编队调整 + 确认」");
-            await ClickAsync(layout.ReturnFromLevel, IsPaused, token);
-            await WaitUntilAsync("等待编队调整确认框", IsReturnConfirmation, PageTimeout, token);
-            await ClickAsync(layout.ReturnConfirm, IsReturnConfirmation, token);
+            await WaitForLevelDetailOrThrowAsync(token);
             return;
         }
-        await DumpAsync("exit-level-timeout", current);
+        // 没弹确认框：改用暂停页最左边的「退出」按钮兜底（它会读盘，所以等久一点）。
+        context.Log("点「编队调整」后没出现确认框，改用「退出」按钮回详情页");
+        if (!IsPaused(await FrameAsync(token)))
+            await WaitUntilAsync("等待暂停页", IsPaused, PauseTimeout, token);
+        await ClickAsync(layout.ExitChallenge, IsPaused, token);
+        if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
+        if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
+        await DumpAsync("exit-level-timeout", await FrameAsync(token));
         throw new InputUnavailableException(
-            $"点「退出」后等待 {LevelExitTimeout.TotalSeconds * LevelExitAttempts:0} 秒仍未回到关卡详情页，请手动确认画面。");
+            $"「编队调整」和「退出」都没能回到关卡详情页，请手动确认画面。");
+    }
+
+    /// <summary>点「编队调整」之后等确认框并点确认；没出现返回 false。</summary>
+    private async Task<bool> TryConfirmReturnAsync(CancellationToken token)
+    {
+        try
+        {
+            using var deadline = context.Execution.CreateDeadline(token);
+            deadline.CancelAfter(PageTimeout);
+            await WaitUntilAsync("等待编队调整确认框", IsReturnConfirmation, PageTimeout, deadline.Token);
+            await ClickAsync(layout.ReturnConfirm, IsReturnConfirmation, deadline.Token);
+            return true;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return false; }
+        catch (InputUnavailableException) { return false; }
+    }
+
+    /// <summary>确认退出后等回到关卡详情页；云游戏读盘慢，给足 30 秒。</summary>
+    private async Task WaitForLevelDetailOrThrowAsync(CancellationToken token)
+    {
+        if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
+        if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
+        await DumpAsync("return-level-timeout", await FrameAsync(token));
+        throw new InputUnavailableException(
+            $"确认退出后等待 {LevelExitTimeout.TotalSeconds * 2:0} 秒仍未回到关卡详情页，请手动确认画面。");
     }
 
     /// <summary>
