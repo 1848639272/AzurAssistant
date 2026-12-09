@@ -56,8 +56,10 @@ public sealed class KiboFarmScreenDriver(
     public const int SlotBadgeSearchBottom = 105;
     /// <summary>判空复检的等待：云游戏单帧偏糊时容易把有奇波的格子判成空。</summary>
     public static readonly TimeSpan EmptyRecheckDelay = TimeSpan.FromMilliseconds(300);
-    /// <summary>点「退出」后等回到关卡详情页的上限；超时再退回「编队调整 + 确认」。</summary>
-    public static readonly TimeSpan LevelExitTimeout = TimeSpan.FromSeconds(12);
+    /// <summary>点「退出」后等回到关卡详情页的上限；云游戏读盘慢，30 秒才算稳。</summary>
+    public static readonly TimeSpan LevelExitTimeout = TimeSpan.FromSeconds(30);
+    /// <summary>等暂停页（ESC 之后）的上限：局内刚起跑或刚结算时转场可能要十几秒。</summary>
+    public static readonly TimeSpan PauseTimeout = TimeSpan.FromSeconds(30);
     /// <summary>点「退出」后若这段时间还停在暂停页，就认为这个按钮没用，立刻走兜底路线。</summary>
     public static readonly TimeSpan ExitProbeWindow = TimeSpan.FromSeconds(3);
     /// <summary>画面多久没有新帧就判定串流/采集中断；云游戏一次断流到恢复通常几秒，给足余量。</summary>
@@ -801,24 +803,38 @@ public sealed class KiboFarmScreenDriver(
     /// <summary>
     /// 退出关卡回到关卡详情页。暂停页最左边那个圆形按钮就是「退出」，
     /// 点它比「编队调整 + 确认」少一步；万一它弹出确认框就顺手确认，万一什么都没变再退回老办法。
+    /// 注意：点了「退出」之后游戏要读盘，云游戏上十几秒很常见，所以等待上限给到 30 秒，
+    /// 不能因为还在加载就走兜底去按「编队调整」（那时暂停页早就没了）。
     /// </summary>
     public async Task ReturnFromLevelAsync(CancellationToken token)
     {
         var frame = await FrameAsync(token);
-        if (!IsPaused(frame)) await PressAsync(GameKey.Escape, token);
-        await WaitUntilAsync("等待暂停页", IsPaused, PageTimeout, token);
+        if (!IsPaused(frame))
+        {
+            await PressAsync(GameKey.Escape, token);
+            await WaitUntilAsync("等待暂停页", IsPaused, PauseTimeout, token);
+        }
         await ClickAsync(layout.ExitChallenge, IsPaused, token);
         if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
-        // 兜底：老路子——编队调整会弹确认框（标题「编队调整」），确认后回到关卡详情页。
-        context.Log("点「退出」后没回到关卡详情页，改用「编队调整 + 确认」");
+        // 加载还没结束就再等一个周期，别在这儿按别的按钮。
         if (!IsPaused(await FrameAsync(token)))
-            await WaitUntilAsync("等待暂停页", IsPaused, PageTimeout, token);
+        {
+            context.Log("点「退出」后仍在加载，继续等关卡详情页");
+            if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
+            throw new InputUnavailableException(
+                $"点「退出」后等待 {LevelExitTimeout.TotalSeconds * 2:0} 秒仍未回到关卡详情页，请手动确认画面。");
+        }
+        // 兜底：点了「退出」还停在暂停页，说明这个按钮没起作用——走老路子「编队调整 + 确认」。
+        context.Log("点「退出」后仍停在暂停页，改用「编队调整 + 确认」");
         await ClickAsync(layout.ReturnFromLevel, IsPaused, token);
         await WaitUntilAsync("等待编队调整确认框", IsReturnConfirmation, PageTimeout, token);
         await ClickAsync(layout.ReturnConfirm, IsReturnConfirmation, token);
     }
 
-    /// <summary>等回到关卡详情页；等不到返回 false（不抛异常，交给调用方兜底）。</summary>
+    /// <summary>
+    /// 等回到关卡详情页；等不到返回 false（不抛异常，交给调用方兜底）。
+    /// 加载/转场画面认不出来时继续等，只有「还停在暂停页」才说明点出去没生效、可以提前返回。
+    /// </summary>
     private async Task<bool> TryWaitForLevelDetailAsync(TimeSpan timeout, CancellationToken token)
     {
         using var deadline = context.Execution.CreateDeadline(token);
@@ -942,7 +958,8 @@ public sealed class KiboFarmScreenDriver(
     private async Task<KiboRoundExit> WaitForPauseAsync(CancellationToken token)
     {
         using var deadline = context.Execution.CreateDeadline(token);
-        deadline.CancelAfter(LoadTimeout);
+        // 暂停页打不开多半是在转场/读盘：给 30 秒，别 12 秒就判死。
+        deadline.CancelAfter(PauseTimeout);
         var reopens = 0;
         var clock = Stopwatch.StartNew();
         var lastEscapeAt = TimeSpan.Zero;
@@ -979,7 +996,7 @@ public sealed class KiboFarmScreenDriver(
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new InputUnavailableException($"等待暂停页：等待 {LoadTimeout.TotalSeconds:0} 秒仍未出现。");
+            throw new InputUnavailableException($"等待暂停页：等待 {PauseTimeout.TotalSeconds:0} 秒仍未出现。");
         }
     }
 

@@ -7,7 +7,7 @@
  <StackPanel Margin="16">
   <Border Style="{StaticResource Card}" Padding="18">
    <TextBlock x:Name="TeamRequirements" TextWrapping="Wrap"
-              Text="注意事项：&#10;1. 本地化运行本功能时，请将游戏设为窗口化1920*1080&#10;2. 请将「塑流圜影I 」关卡队伍的2号位设置为星临者&#10;3. 本功能尚在测试阶段，有问题欢迎随时反馈我们~"/>
+              Text="注意事项：&#10;1.本地客户端运行此功能前，请将游戏设为窗口化1920*1080&#10;2.请在「塑流圆影I」关卡中，将队伍的2号位设置为星临者&#10;3.本功能尚在测试阶段，有问题欢迎随时反馈我们~"/>
   </Border>
   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
    <Button x:Name="CancelButton" Content="取消" IsCancel="True" MinWidth="78" Padding="14,7"/>
