@@ -56,7 +56,6 @@ public sealed class KiboFarmScreenDriver(
     public static readonly TimeSpan EscapeRetryInterval = TimeSpan.FromSeconds(4);
 
     /// <summary>最多尝试几轮滚动。</summary>
-    public const int ScrollAttempts = 6;
     /// <summary>判断栏位是否为空时采样的半径（跟实测的空栏位方块差不多大）。</summary>
     public const int CellSampleRadius = 40;
     /// <summary>上一帧认出的页面，用来判断「刚才在局内，不要按 ESC」。</summary>
@@ -502,8 +501,8 @@ public sealed class KiboFarmScreenDriver(
     }
 
     /// <summary>
-    /// 列表是否已经下滑过。点右侧奇波图标后必定回到本页顶部（实机确认），所以这里只记「有没有下滑」，
-    /// 永远不会主动上拉——上拉那一下是多余动作，会让每个栏位多花两秒。
+    /// 列表是否已经下滑过。点右侧奇波图标后必定回到本页顶部（实机确认），所以这里只记「有没有下滑」。
+    /// 代码里**只有下滑这一个方向**：任何时候都不主动上滑——上滑那一下是多余动作，每个栏位白白多花两秒。
     /// </summary>
     private bool _listScrolledDown;
 
@@ -511,16 +510,15 @@ public sealed class KiboFarmScreenDriver(
     private int _pageRows;
 
     /// <summary>
-    /// 滚动奇波列表：在网格内两列之间的空隙起手拖动，一次拖三个行距（够从顶部夹到底部）。
-    /// 实机口径：指针向上移动显示更靠后的奇波。
+    /// 把奇波列表往下滑一次：在网格内两列之间的空隙起手拖动，一次拖三个行距，游戏会把它夹在底部。
+    /// 实机口径：指针向上移动显示更靠后的奇波。整个驱动里只有这一处会拖动奇波列表。
     /// </summary>
-    private async Task ScrollGridAsync(bool toLaterCells, CancellationToken token)
+    private async Task ScrollListDownAsync(CancellationToken token)
     {
         var anchor = layout.GridMargin;
         var distance = layout.Grid.RowStep * 3;
-        var targetY = toLaterCells ? anchor.Y - distance : anchor.Y + distance;
-        var to = new ClientPoint(anchor.X, Math.Clamp(targetY, 10, KiboFarmLayout.ReferenceHeight - 10));
-        await ActAsync($"在奇波列表内拖动，显示{(toLaterCells ? "下方" : "上方")}奇波", async frame =>
+        var to = new ClientPoint(anchor.X, Math.Clamp(anchor.Y - distance, 10, KiboFarmLayout.ReferenceHeight - 10));
+        await ActAsync("在奇波列表内下滑一次，显示下方奇波", async frame =>
         {
             await context.Input.DragAsync(frame, new ClientPoint(anchor.X, anchor.Y), to, token);
             await context.Execution.DelayAsync(ScrollSettle, token);
@@ -533,7 +531,7 @@ public sealed class KiboFarmScreenDriver(
     private async Task EnsureListBottomAsync(CancellationToken token)
     {
         if (_listScrolledDown) return;
-        await ScrollGridAsync(toLaterCells: true, token);
+        await ScrollListDownAsync(token);
         _listScrolledDown = true;
     }
 
@@ -583,15 +581,14 @@ public sealed class KiboFarmScreenDriver(
     {
         if (cell is < 1 or > KiboFarmPlan.SlotsPerPage)
             throw new ArgumentOutOfRangeException(nameof(cell), "栏位应在 1 至 30。");
-        // 1–20 号：列表默认就在顶部，直接点，不做任何拖动确认。
+        // 1–20 号：列表默认就在顶部（点右侧奇波图标后如此），直接点，永远不上滑确认。
         if (cell <= KiboFarmCells.TopAnchorLastCell)
         {
             if (_listScrolledDown)
             {
-                // 只有在「已经下滑过、又要点前 20 号」这种回头情况下才需要拉回顶部；
-                // 正常顺序里换面会把标记清掉，走不到这里。
-                await ScrollGridAsync(toLaterCells: false, token);
-                _listScrolledDown = false;
+                // 正常流程走不到这里：换面或重新点奇波图标都会把标记清掉。
+                // 真发生了也不做上滑——宁可让随后的「号位没变化」判据把它当空格跳过，也不多做一次拖动。
+                context.Log($"注意：{cell} 号栏位在已下滑的状态下被要求点击，按约定不再上滑，直接按顶部坐标点");
             }
             return await ClickCellAsync(cell, KiboFarmCells.TopAnchoredCell(layout.Grid, cell), token);
         }
