@@ -75,9 +75,15 @@ public sealed record KiboFarmLayout(
     }
 
     /// <summary>所有必需素材 id。</summary>
-    public IEnumerable<string> TemplateIds => RequiredTemplateKeys
-        .Select(key => Templates.TryGetValue(key, out var id) ? id : "")
-        .Where(id => id.Length > 0);
+    public IEnumerable<string> TemplateIds => Templates.Values.Distinct(StringComparer.Ordinal);
+
+    /// <summary>主素材与可选语言变体（例如 world.zh-TW）；旧布局仍只需提供主素材。</summary>
+    public IEnumerable<string> TemplateVariants(string key)
+    {
+        yield return TemplateId(key);
+        foreach (var (variant, id) in Templates)
+            if (variant.StartsWith(key + ".", StringComparison.Ordinal)) yield return id;
+    }
 
     /// <summary>取某个页面键对应的素材 id。</summary>
     public string TemplateId(string key) => Templates.TryGetValue(key, out var id) && id.Length > 0
