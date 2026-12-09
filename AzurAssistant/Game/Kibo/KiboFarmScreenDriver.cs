@@ -46,6 +46,8 @@ public sealed class KiboFarmScreenDriver(
     public static readonly TimeSpan ScrollSettle = TimeSpan.FromMilliseconds(1000);
     /// <summary>暂停页不出现时最多补按几次 ESC。</summary>
     public const int EscapeRetries = 3;
+    /// <summary>横幅可能在入场动画后才显示；关闭失败时有限重试。</summary>
+    public const int IntroDismissAttempts = 3;
     /// <summary>画面多久没更新就提示一次。</summary>
     public static readonly TimeSpan FrameStallWarning = TimeSpan.FromSeconds(3);
     /// <summary>画面多久没有新帧就判定串流/采集中断；云游戏一次断流到恢复通常几秒，给足余量。</summary>
@@ -90,13 +92,16 @@ public sealed class KiboFarmScreenDriver(
     internal KiboFarmPage? DetectPage(FrameSnapshot frame)
     {
         foreach (var (page, key) in PageKeys)
-            if (templates.Match(frame, layout.TemplateId(key)) is not null) return page;
+            if (MatchesPageTemplate(frame, key)) return page;
         return null;
     }
 
+    private bool MatchesPageTemplate(FrameSnapshot frame, string key) =>
+        layout.TemplateVariants(key).Any(id => templates.Match(frame, id) is not null);
+
     /// <summary>开场横幅是否还在（局内刚进入时会有）。</summary>
     internal bool IsLevelIntroVisible(FrameSnapshot frame) =>
-        templates.Match(frame, layout.TemplateId("levelIntro")) is not null;
+        MatchesPageTemplate(frame, "levelIntro");
 
     /// <summary>暂停页是否已打开。</summary>
     internal bool IsPaused(FrameSnapshot frame) =>
@@ -380,6 +385,13 @@ public sealed class KiboFarmScreenDriver(
             while (true)
             {
                 var frame = await FrameAsync(deadline.Token);
+                // 横幅遮住局内标题时仍要先收掉，不能把它当成未知页面反复按 ESC。
+                if (IsLevelIntroVisible(frame))
+                {
+                    _lastKnownPage = KiboFarmPage.LevelInside;
+                    await DismissLevelIntroAsync(deadline.Token);
+                    continue;
+                }
                 var page = DetectPage(frame);
                 // 替换页就是详情页的下一层：脚本从替换页起跑时应当直接继续，
                 // 而不是「退一步」——那样会什么都不做，最终空转到超时。
@@ -679,25 +691,39 @@ public sealed class KiboFarmScreenDriver(
 
     public async Task DismissLevelIntroAsync(CancellationToken token)
     {
-        var frame = await FrameAsync(token);
-        if (!IsLevelIntroVisible(frame)) return;
-        await ActAsync("关闭开场横幅", async current =>
+        // 局内标题可能先于横幅出现；避免只看一帧就误以为不需要关闭。
+        var arrival = Stopwatch.StartNew();
+        while (true)
         {
-            if (!IsLevelIntroVisible(current)) return;
-            var point = layout.IntroDismiss;
-            await context.Input.ClickAsync(current, new ClientPoint(point.X, point.Y), token);
-            await context.Execution.DelayAsync(ActionSettle, token);
-        }, token);
-        // 横幅消失只做尽力等待：它只是装饰，超时不能把整条流程卡死。
-        try
-        {
-            await WaitUntilAsync("等待开场横幅消失", current => !IsLevelIntroVisible(current),
-                UnknownGrace, token);
+            if (IsLevelIntroVisible(await FrameAsync(token))) break;
+            if (arrival.Elapsed >= UnknownGrace) return;
+            await context.Execution.DelayAsync(PollInterval, token);
         }
-        catch (InputUnavailableException)
+
+        for (var attempt = 1; attempt <= IntroDismissAttempts; attempt++)
         {
-            context.Log("开场横幅仍未消失，继续执行后续步骤");
+            await ActAsync($"关闭开场横幅（{attempt}/{IntroDismissAttempts}）", async current =>
+            {
+                if (!IsLevelIntroVisible(current)) return;
+                var point = layout.IntroDismiss;
+                await context.Input.ClickAsync(current, new ClientPoint(point.X, point.Y), token);
+                await context.Execution.DelayAsync(ActionSettle, token);
+            }, token);
+            // 持续观察一个稳定窗口；一帧漏检不能被当作横幅已经关闭。
+            var stable = Stopwatch.StartNew();
+            var visible = false;
+            while (stable.Elapsed < UnknownGrace)
+            {
+                if (IsLevelIntroVisible(await FrameAsync(token)))
+                {
+                    visible = true;
+                    break;
+                }
+                await context.Execution.DelayAsync(PollInterval, token);
+            }
+            if (!visible) return;
         }
+        throw new InputUnavailableException($"开场横幅连续 {IntroDismissAttempts} 次关闭失败，已停止，避免在遮挡界面下执行战斗操作。");
     }
 
     public async Task TapRestartAsync(CancellationToken token)
