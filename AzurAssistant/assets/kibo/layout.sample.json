@@ -4,7 +4,8 @@
     "FirstCellX": 0,
     "FirstCellY": 0,
     "ColumnStep": 0,
-    "RowStep": 0
+    "RowStep": 0,
+    "BottomLastCellY": 819
   },
   "SlotCenters": [
     { "X": 0, "Y": 0 },

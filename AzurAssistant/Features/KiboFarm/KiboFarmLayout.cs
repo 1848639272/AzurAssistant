@@ -8,8 +8,18 @@ namespace AzurAssistant.Features.KiboFarm;
 /// <summary>屏幕上的一点，坐标基于 1920×1080 客户区。</summary>
 public sealed record KiboFarmPoint(int X, int Y);
 
-/// <summary>奇波格子网格：首格中心与行列间距，配合 <see cref="KiboFarmPlan.CellCenter"/> 换算每个栏位。</summary>
-public sealed record KiboFarmGrid(int FirstCellX, int FirstCellY, int ColumnStep, int RowStep);
+/// <summary>
+/// 奇波格子网格：首格中心与行列间距。<see cref="FirstCellY"/> 是「列表在顶部」时第一行的格子中心；
+/// <see cref="BottomLastCellY"/> 是「列表下滑一次到底」时最后一行的格子中心（实机 819）。
+/// 两种状态下各显示 5 行、行距相同，所以底部第一行 = <see cref="BottomLastCellY"/> − 4 × <see cref="RowStep"/>。
+/// </summary>
+public sealed record KiboFarmGrid(int FirstCellX, int FirstCellY, int ColumnStep, int RowStep)
+{
+    /// <summary>底部状态最后一行的格子中心 y；来自实机点击记录（26–30 号栏位 y=819）。</summary>
+    public int BottomLastCellY { get; init; } = 819;
+    /// <summary>顶部与底部状态各自显示的完整行数。</summary>
+    public const int VisibleRows = 5;
+}
 
 /// <summary>以某点为基准的偏移区域，用于采样号位上的奇波图标。</summary>
 public sealed record KiboFarmOffsetRegion(int OffsetX, int OffsetY, int Width, int Height);
@@ -109,6 +119,7 @@ public sealed record KiboFarmLayout(
         if (PageCount is < 1 or > KiboFarmPlan.MaxPage) return $"小屋总页数应在 1 至 {KiboFarmPlan.MaxPage}。";
         if (Grid is null) return "缺少格子网格。";
         if (Grid.ColumnStep <= 0 || Grid.RowStep <= 0) return "格子行列间距必须为正数。";
+        if (Grid.BottomLastCellY <= Grid.FirstCellY) return "底部锚点的 y 必须大于顶部首行的 y。";
         if (SlotCenters is not { Length: KiboFarmPlan.GroupSize }) return "号位中心必须正好提供 3 个。";
         foreach (var (point, name) in new[]
         {

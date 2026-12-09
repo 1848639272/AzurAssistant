@@ -9,7 +9,11 @@ using OpenCvSharp;
 namespace AzurAssistant.Tests;
 
 /// <summary>
-/// 用实机截图验证奇波网格的滚动状态识别：图一是顶部（可点 1–20），图二是沉底（可点 6–30）。
+/// 奇波栏位的点击坐标全部按固定几何算：顶部状态（1–20 号）与底部状态（21–30 号）。
+/// 这里锁的是三条实机结论：
+/// 1. 点右侧奇波图标后左侧列表在顶部 → 1–20 号直接用顶部锚点；
+/// 2. 下滑一次必定夹在底部 → 21–30 号用底部锚点，最后一行固定在 y=819；
+/// 3. 21–25 号落在哪一行取决于本页奇波占几行（满 6 行时是倒数第二行，只有 5 行时就是最后一行）。
 /// 截图在仓库外，缺失时本机跳过。
 /// </summary>
 public sealed class KiboFarmGridTests
@@ -34,67 +38,84 @@ public sealed class KiboFarmGridTests
         return new FrameSnapshot(1, TimeSpan.Zero, DateTimeOffset.UnixEpoch, source.Width, source.Height, 1, 0, pixels);
     }
 
-    private static KiboFarmRegion Band(KiboFarmLayout layout) =>
-        new(Math.Max(0, layout.Grid.FirstCellX - 120), 140, 900, 900);
+    private static KiboFarmRegion Box(int x, int y, int radius) =>
+        new(x - radius, y - radius, radius * 2, radius * 2);
 
-    [Fact]
-    public void 图一应识别为顶部状态且覆盖1到20()
+    [Theory]
+    [InlineData(1, 147, 330)]
+    [InlineData(5, 727, 330)]
+    [InlineData(6, 147, 476)]
+    [InlineData(11, 147, 622)]
+    [InlineData(16, 147, 768)]
+    [InlineData(20, 727, 768)]
+    public void 顶部锚点应与实机点击坐标一致(int cell, int x, int y)
     {
-        if (!ShotsAvailable) return;
-        var layout = Assets.Value.Layout;
+        var grid = Assets.Value.Layout.Grid;
 
-        var state = KiboFarmGridReader.DetectState(Frame("09-kibo-replace"), Band(layout));
+        var point = KiboFarmCells.TopAnchoredCell(grid, cell);
 
-        Assert.Equal(KiboGridState.Top, state);
-        Assert.True(KiboFarmGridReader.Covers(state, 1));
-        Assert.True(KiboFarmGridReader.Covers(state, 20));
-        Assert.False(KiboFarmGridReader.Covers(state, 21));
+        // 实机日志里的真实点击值：1 号 (147,330)、11 号 (147,621)、16 号 (147,767)、20 号 (727,767)。
+        Assert.Equal(x, point.X);
+        Assert.InRange(point.Y, y - 2, y + 2);
+    }
+
+    [Theory]
+    [InlineData(21, 147, 673)]
+    [InlineData(25, 727, 673)]
+    [InlineData(26, 147, 819)]
+    [InlineData(30, 727, 819)]
+    public void 底部锚点应与实机点击坐标一致(int cell, int x, int y)
+    {
+        var grid = Assets.Value.Layout.Grid;
+
+        var point = KiboFarmCells.BottomAnchoredCell(grid, cell);
+
+        // 实机日志里的真实点击值：21–25 号 (…,674)、26–30 号 (…,819)。
+        Assert.Equal(x, point.X);
+        Assert.InRange(point.Y, y - 2, y + 2);
     }
 
     [Fact]
-    public void 图二应识别为沉底状态且覆盖6到30()
+    public void 满六行时21到25号在倒数第二行()
     {
-        if (!ShotsAvailable) return;
-        var layout = Assets.Value.Layout;
+        var grid = Assets.Value.Layout.Grid;
 
-        var state = KiboFarmGridReader.DetectState(Frame("09b-kibo-replace-bottom"), Band(layout));
-
-        Assert.Equal(KiboGridState.Bottom, state);
-        Assert.True(KiboFarmGridReader.Covers(state, 6));
-        Assert.True(KiboFarmGridReader.Covers(state, 30));
-        Assert.False(KiboFarmGridReader.Covers(state, 5));
+        Assert.InRange(KiboFarmCells.CellPoint(grid, 21, KiboFarmCells.FullPageRows)!.Value.Y, 671, 675);
+        Assert.InRange(KiboFarmCells.CellPoint(grid, 26, KiboFarmCells.FullPageRows)!.Value.Y, 817, 821);
     }
 
     [Fact]
-    public void 顶部状态下栏位坐标应落在实机格子上()
+    public void 只有五行时21到25号就在最后一行而26号以后不存在()
     {
-        if (!ShotsAvailable) return;
-        var layout = Assets.Value.Layout;
-        var state = KiboFarmGridReader.DetectState(Frame("09-kibo-replace"), Band(layout));
+        var grid = Assets.Value.Layout.Grid;
 
-        // 1 号栏位就是图一上被红框标出来的那个格子，实机中心约 (147, 330)。
-        var first = KiboFarmGridReader.CellCenter(state, layout.Grid, 1);
-        Assert.InRange(first.X, 130, 165);
-        Assert.InRange(first.Y, 315, 345);
+        Assert.InRange(KiboFarmCells.CellPoint(grid, 21, rows: 5)!.Value.Y, 817, 821);
+        Assert.InRange(KiboFarmCells.CellPoint(grid, 25, rows: 5)!.Value.Y, 817, 821);
+        Assert.Null(KiboFarmCells.CellPoint(grid, 26, rows: 5));
+    }
 
-        // 5 号栏位在同一行最右列。
-        var fifth = KiboFarmGridReader.CellCenter(state, layout.Grid, 5);
-        Assert.InRange(fifth.X, 710, 745);
-        Assert.Equal(first.Y, fifth.Y);
+    [Theory]
+    [InlineData(4)]
+    [InlineData(1)]
+    public void 本页行数不够的栏位应判为不存在(int rows)
+    {
+        var grid = Assets.Value.Layout.Grid;
+
+        Assert.Null(KiboFarmCells.CellPoint(grid, 21, rows));
+        Assert.NotNull(KiboFarmCells.CellPoint(grid, 1, rows));
     }
 
     [Fact]
-    public void 空栏位应被识别为空而不是奇波()
+    public void 顶部截图里空格子应判为空而带奇波的不空()
     {
         if (!ShotsAvailable) return;
-        var layout = Assets.Value.Layout;
+        var grid = Assets.Value.Layout.Grid;
         var frame = Frame("09e-empty-cell");
 
-        // 该图里第 11、12 号栏位是空栏位（浅灰占位方块），第 1 号是有奇波的。
-        static KiboFarmRegion Box(int x, int y, int radius) => new(x - radius, y - radius, radius * 2, radius * 2);
-        var empty11 = KiboFarmGridReader.CellCenter(KiboGridState.Top, layout.Grid, 11);
-        var empty12 = KiboFarmGridReader.CellCenter(KiboGridState.Top, layout.Grid, 12);
-        var filled1 = KiboFarmGridReader.CellCenter(KiboGridState.Top, layout.Grid, 1);
+        // 该实机截图里 11、12 号是空栏位（浅灰占位底座），1 号有奇波。
+        var empty11 = KiboFarmCells.TopAnchoredCell(grid, 11);
+        var empty12 = KiboFarmCells.TopAnchoredCell(grid, 12);
+        var filled1 = KiboFarmCells.TopAnchoredCell(grid, 1);
 
         Assert.True(KiboFarmScreenDriver.RegionLooksEmpty(frame, Box(empty11.X, empty11.Y, 40)));
         Assert.True(KiboFarmScreenDriver.RegionLooksEmpty(frame, Box(empty12.X, empty12.Y, 40)));
@@ -102,70 +123,17 @@ public sealed class KiboFarmGridTests
     }
 
     [Fact]
-    public void 关闭显示名字时行位置应不变()
+    public void 只有五行的页面按最后一行算时21号位置上有奇波()
     {
         if (!ShotsAvailable) return;
-        var layout = Assets.Value.Layout;
+        var grid = Assets.Value.Layout.Grid;
+        // 19 号小屋只有 21 只奇波：下滑到底后最后一行就是 21–25 号，21 号上有奇波、22 号之后是空底座。
+        var frame = Frame("19-kibo-sparse-bottom");
 
-        // 关掉「显示名字」后格子下方变成属性图标 + Lv.xx 的彩色条，但行位置与开名字时一致。
-        var state = KiboFarmGridReader.DetectState(Frame("09c-kibo-replace-noname"), Band(layout));
+        var cell21 = KiboFarmCells.CellPoint(grid, 21, rows: 5)!.Value;
+        var cell22 = KiboFarmCells.CellPoint(grid, 22, rows: 5)!.Value;
 
-        Assert.Equal(KiboGridState.Top, state);
-        Assert.True(KiboFarmGridReader.Covers(state, 1));
-        Assert.True(KiboFarmGridReader.Covers(state, 20));
-        var first = KiboFarmGridReader.CellCenter(state, layout.Grid, 1);
-        Assert.InRange(first.Y, 315, 345);
-    }
-
-    [Fact]
-    public void 顶部锚点应把第一行映射为1到5号()
-    {
-        if (!ShotsAvailable) return;
-        var layout = Assets.Value.Layout;
-        var rows = KiboFarmGridReader.LabelRows(Frame("09-kibo-replace"), Band(layout));
-
-        // 滚到最顶上：第一行 = 1–5 号，1 号栏位实机中心约 (147, 330)。
-        var first = KiboFarmGridReader.TryMapFromTop(rows, layout.Grid, 1);
-        Assert.NotNull(first);
-        Assert.InRange(first!.Value.X, 130, 165);
-        Assert.InRange(first.Value.Y, 315, 345);
-        Assert.Equal(first.Value.Y, KiboFarmGridReader.TryMapFromTop(rows, layout.Grid, 5)!.Value.Y);
-        // 顶部只有 4 个完整行，21 号映射不到（必须改用底部锚点）。
-        Assert.Null(KiboFarmGridReader.TryMapFromTop(rows, layout.Grid, 21));
-    }
-
-    [Fact]
-    public void 底部锚点应把最后一行映射为26到30号()
-    {
-        if (!ShotsAvailable) return;
-        var layout = Assets.Value.Layout;
-        var rows = KiboFarmGridReader.LabelRows(Frame("09b-kibo-replace-bottom"), Band(layout));
-
-        // 滚到最底下：最后一行 = 26–30 号，21–25 是倒数第二行。
-        var last = KiboFarmGridReader.TryMapFromBottom(rows, layout.Grid, 30);
-        Assert.NotNull(last);
-        Assert.Equal(last!.Value.Y, KiboFarmGridReader.TryMapFromBottom(rows, layout.Grid, 26)!.Value.Y);
-        Assert.True(last.Value.Y > KiboFarmGridReader.TryMapFromBottom(rows, layout.Grid, 25)!.Value.Y);
-        Assert.NotNull(KiboFarmGridReader.TryMapFromBottom(rows, layout.Grid, 21));
-    }
-
-    [Fact]
-    public void 两种状态都不像时应判为未知()
-    {
-        // 用整屏纯色画面，没有名字条，必然是未知状态，从而触发「请手动滚动」的提示。
-        var pixels = new byte[KiboFarmLayout.ReferenceWidth * KiboFarmLayout.ReferenceHeight * 4];
-        for (var index = 0; index < pixels.Length; index += 4)
-        {
-            pixels[index] = 0x80;
-            pixels[index + 1] = 0x80;
-            pixels[index + 2] = 0x80;
-            pixels[index + 3] = 0xFF;
-        }
-        var frame = new FrameSnapshot(1, TimeSpan.Zero, DateTimeOffset.UnixEpoch,
-            KiboFarmLayout.ReferenceWidth, KiboFarmLayout.ReferenceHeight, 1, 0, pixels);
-        var layout = Assets.Value.Layout;
-
-        Assert.Equal(KiboGridState.Unknown, KiboFarmGridReader.DetectState(frame, Band(layout)));
-        Assert.False(KiboFarmGridReader.Covers(KiboGridState.Unknown, 1));
+        Assert.False(KiboFarmScreenDriver.RegionLooksEmpty(frame, Box(cell21.X, cell21.Y, 40)));
+        Assert.True(KiboFarmScreenDriver.RegionLooksEmpty(frame, Box(cell22.X, cell22.Y, 40)));
     }
 }

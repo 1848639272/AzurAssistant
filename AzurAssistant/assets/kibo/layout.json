@@ -1,7 +1,7 @@
 {
   "SchemaVersion": 2,
   "PageCount": 20,
-  "Grid": { "FirstCellX": 147, "FirstCellY": 330, "ColumnStep": 145, "RowStep": 146 },
+  "Grid": { "FirstCellX": 147, "FirstCellY": 330, "ColumnStep": 145, "RowStep": 146, "BottomLastCellY": 819 },
   "SlotCenters": [
     { "X": 1275, "Y": 550 },
     { "X": 1444, "Y": 550 },
