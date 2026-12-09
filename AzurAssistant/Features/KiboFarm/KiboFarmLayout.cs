@@ -62,7 +62,7 @@ public sealed record KiboFarmLayout(
     /// <summary>页面对应的素材 id；键名供任务代码引用。</summary>
     public static readonly string[] RequiredTemplateKeys =    [
         "world", "commission", "starMeeting", "duskShadow", "duskShadowHome", "plasticShadow",
-        "levelDetail", "kiboReplace", "levelInside", "levelIntro", "pause", "restartConfirm", "teamIncomplete", "defeat", "kiboPageTitle",
+        "levelDetail", "kiboReplace", "levelInside", "levelIntro", "pause", "restartConfirm", "teamIncomplete", "defeat", "kiboPageTitle", "slotEmpty",
     ];
 
     /// <summary>点击进入下一页所需的入口坐标键。</summary>

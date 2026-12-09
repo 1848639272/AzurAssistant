@@ -45,6 +45,7 @@
     "restartConfirm": "restart-confirm",
     "teamIncomplete": "team-incomplete",
     "defeat": "defeat-title",
-    "kiboPageTitle": "kibo-page-title"
+    "kiboPageTitle": "kibo-page-title",
+    "slotEmpty": "slot-empty"
   }
 }

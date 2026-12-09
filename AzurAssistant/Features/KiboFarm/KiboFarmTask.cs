@@ -157,7 +157,7 @@ public sealed class KiboFarmTask : IGameTask
             if (!filled && hadKibo)
             {
                 // 点中正是该号位已上阵的那一只 → 被判「下阵」了；同一格再点一次就恢复上阵。
-                _context?.Log($"{slotNumber} 号位点的是已上阵的同一只，被下阵了，再点一次补回来");
+                _context?.Log($"{slotNumber} 号位点的是已上阵的同一只，被下阵了（空位图标得分 {_driver.SlotEmptyScore:0.00}），再点一次补回来");
                 await _driver.TapCellAsync(cell.Slot, token);
                 filled = !await _driver.IsSlotEmptyAsync(slotNumber, token);
             }
@@ -205,7 +205,7 @@ public sealed class KiboFarmTask : IGameTask
                 context.Log($"警告：{slotNumber} 号位仍然没有奇波");
                 continue;
             }
-            context.Log($"{slotNumber} 号位是空的（{target.Page} 号第 {target.Slot} 栏位没装上），重新上阵一次");
+            context.Log($"{slotNumber} 号位是空的（空位图标得分 {_driver.SlotEmptyScore:0.00}；{target.Page} 号第 {target.Slot} 栏位没装上），重新上阵一次");
             for (var attempt = 1; attempt <= SlotRefillAttempts; attempt++)
             {
                 // 重新点右侧奇波图标会把这号位的当前奇波卸下来，再点同一格就是重新上阵。
@@ -217,7 +217,7 @@ public sealed class KiboFarmTask : IGameTask
                 context.Log($"{slotNumber} 号位补上阵第 {attempt}/{SlotRefillAttempts} 次仍是空的");
             }
             if (await _driver.IsSlotEmptyAsync(slotNumber, token))
-                context.Log($"警告：{slotNumber} 号位仍然空着，这一组会带着空号位进关卡");
+                context.Log($"警告：{slotNumber} 号位仍然空着（空位图标得分 {_driver.SlotEmptyScore:0.00}），这一组会带着空号位进关卡");
         }
     }
 

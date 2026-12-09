@@ -69,6 +69,9 @@ public interface IKiboFarmDriver
     /// <summary>号位是否已经空了（没有奇波）。用于识别「再点同一只 = 下阵」的情况。</summary>
     Task<bool> IsSlotEmptyAsync(int slot, CancellationToken token);
 
+    /// <summary>最近一次判空时「空奇波占位图标」的匹配得分，写进日志便于排查。</summary>
+    double SlotEmptyScore { get; }
+
     /// <summary>点击「开始挑战」并等待进入局内。</summary>
     Task TapStartChallengeAsync(CancellationToken token);
 

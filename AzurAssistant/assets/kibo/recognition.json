@@ -138,6 +138,15 @@
       "Source": "编队未满的二次确认弹窗文字",
       "Version": "1.0.0"
     },
+    "slot-empty": {
+      "File": "slot-empty.png",
+      "Search": { "X": 1180, "Y": 500, "Width": 580, "Height": 180 },
+      "Threshold": 0.75,
+      "Sha256": "BF754871108E2F27C78A2CE7C0B55FB174ED977BF5C4E6162FF1D0799B8BEA2F",
+      "SourceCrop": { "X": 1442, "Y": 566, "Width": 50, "Height": 48 },
+      "Source": "号位没有奇波时的白色兔子+号占位图标（空奇波）",
+      "Version": "1.0.0"
+    },
     "defeat-title": {
       "File": "defeat-title.png",
       "Search": { "X": 660, "Y": 200, "Width": 600, "Height": 200 },

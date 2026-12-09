@@ -48,6 +48,10 @@ public sealed class KiboFarmScreenDriver(
     public const int EscapeRetries = 3;
     /// <summary>画面多久没更新就提示一次。</summary>
     public static readonly TimeSpan FrameStallWarning = TimeSpan.FromSeconds(3);
+    /// <summary>判空时在号位中心附近找「空奇波占位图标」的搜索范围：横向 ±75，纵向 −25 至 +105。</summary>
+    public const int SlotBadgeSearchX = 75;
+    public const int SlotBadgeSearchTop = 25;
+    public const int SlotBadgeSearchBottom = 105;
     /// <summary>判空复检的等待：云游戏单帧偏糊时容易把有奇波的格子判成空。</summary>
     public static readonly TimeSpan EmptyRecheckDelay = TimeSpan.FromMilliseconds(300);
     /// <summary>点「退出」后等回到关卡详情页的上限；超时再退回「编队调整 + 确认」。</summary>
@@ -180,11 +184,25 @@ public sealed class KiboFarmScreenDriver(
         return Math.Sqrt(Math.Max(0, variance));
     }
 
+    /// <summary>
+    /// 号位上有没有奇波。判据是模板匹配「空奇波占位图标」（白色兔子 + 号）：
+    /// 上一版用采样区亮度标准差猜，但号位那块是角色立绘卡片，纹路本身就重，
+    /// 空号位和有奇波都测出 20–60，永远判不出空——于是「点空格子」被当成上阵成功，保险也失效。
+    /// </summary>
     public async Task<bool> IsSlotEmptyAsync(int slot, CancellationToken token)
     {
         var frame = await FrameAsync(token);
-        return RegionLooksEmpty(frame, layout.IconRegion(slot));
+        var center = layout.SlotCenter(slot);
+        var search = new KiboFarmRegion(center.X - SlotBadgeSearchX, center.Y - SlotBadgeSearchTop,
+            SlotBadgeSearchX * 2, SlotBadgeSearchTop + SlotBadgeSearchBottom);
+        var match = templates.Match(frame, layout.TemplateId("slotEmpty"),
+            new PixelRegion(search.X, search.Y, search.Width, search.Height));
+        SlotEmptyScore = match?.Score ?? 0;
+        return match is not null;
     }
+
+    /// <summary>最近一次号位空位判据的匹配得分，日志里带出来便于校门槛。</summary>
+    public double SlotEmptyScore { get; private set; }
 
     /// <summary>取一帧比上次更新、且仍是当前观测的画面。</summary>
     private async Task<FrameSnapshot> FrameAsync(CancellationToken token)
