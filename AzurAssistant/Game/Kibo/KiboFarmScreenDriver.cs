@@ -451,7 +451,7 @@ public sealed class KiboFarmScreenDriver(
     private async Task ScrollGridAsync(bool toLaterCells, CancellationToken token)
     {
         var anchor = layout.GridMargin;
-        var distance = layout.Grid.RowStep * 2;
+        var distance = layout.Grid.RowStep * 3;
         var targetY = toLaterCells ? anchor.Y - distance : anchor.Y + distance;
         var to = new ClientPoint(anchor.X, Math.Clamp(targetY, 10, KiboFarmLayout.ReferenceHeight - 10));
         await ActAsync($"在奇波列表内拖动，显示{(toLaterCells ? "下方" : "上方")}奇波", async frame =>
@@ -490,35 +490,47 @@ public sealed class KiboFarmScreenDriver(
 
     public async Task<bool> TapCellAsync(int cell, CancellationToken token)
     {
-        // 1–20 号以顶部为锚点，21–30 号以底部为锚点；锚点确定后映射就是唯一的，不会点错。
-        var toLater = cell > KiboFarmGridReader.TopAnchorMaxCell;
-        var (rows, frame) = await ScrollToEdgeAsync(toLater, token);
-        var point = toLater
-            ? KiboFarmGridReader.TryMapFromBottom(rows, layout.Grid, cell)
-            : KiboFarmGridReader.TryMapFromTop(rows, layout.Grid, cell);
-        if (point is not { } mapped)
+        // 先看当前是不是就在某一端：在端点就直接按该端的锚点换算，不浪费一次拖动。
+        var preferTop = cell <= KiboFarmGridReader.TopAnchorMaxCell;
+        for (var attempt = 1; attempt <= ScrollAttempts; attempt++)
         {
-            await DumpAsync($"grid-cell{cell}-unreachable", frame);
-            throw new InputUnavailableException(
-                $"滚到{(toLater ? "底" : "顶")}端后仍然定位不到 {cell} 号栏位（只认出 {rows.Count} 个完整行）。请手动把奇波列表滚到合适位置后重试。");
+            var frame = await FrameAsync(token);
+            var rows = KiboFarmGridReader.LabelRows(frame, GridBand);
+            var atTop = KiboFarmGridReader.IsAtTopEdge(rows);
+            var atBottom = KiboFarmGridReader.IsAtBottomEdge(rows);
+            var mapped = atTop
+                ? KiboFarmGridReader.TryMapFromTop(rows, layout.Grid, cell)
+                : atBottom
+                    ? KiboFarmGridReader.TryMapFromBottom(rows, layout.Grid, cell)
+                    : null;
+            if (mapped is { } point)
+            {
+                var (x, y) = point;
+                // 空栏位是浅灰占位方块（亮度标准差 2 左右），先认出来直接跳过，省一次点击。
+                var region = new KiboFarmRegion(x - CellSampleRadius, y - CellSampleRadius,
+                    CellSampleRadius * 2, CellSampleRadius * 2);
+                if (region.X >= 0 && region.Y >= 0
+                    && region.X + region.Width <= frame.Width && region.Y + region.Height <= frame.Height
+                    && RegionLooksEmpty(frame, region))
+                {
+                    context.Log($"{cell} 号栏位是空栏位，跳过");
+                    await DumpAsync($"empty-cell-{cell}", frame);
+                    return false;
+                }
+                context.Log($"奇波列表在{(atTop ? "顶部" : "底部")}端点，点 {cell} 号栏位 ({x}, {y})");
+                await ClickAsync(new ClientPoint(x, y), token);
+                return true;
+            }
+            // 当前端点覆盖不到这个栏位，需要换到另一端；都不在端点时朝目标那一端拖。
+            var toLater = atTop || (!atBottom && !preferTop);
+            await DumpAsync($"grid-cell{cell}-attempt{attempt}", frame);
+            context.Log($"奇波列表不在{(preferTop ? "顶" : "底")}端或覆盖不到 {cell} 号栏位，" +
+                        $"向{(toLater ? "下" : "上")}拖动（{attempt}/{ScrollAttempts}）");
+            await ScrollGridAsync(toLater, token);
         }
-        var (x, y) = mapped;
-        // 空栏位是浅灰占位方块（亮度标准差 2 左右），先认出来直接跳过，省一次点击。
-        var region = new KiboFarmRegion(x - CellSampleRadius, y - CellSampleRadius,
-            CellSampleRadius * 2, CellSampleRadius * 2);
-        if (region.X >= 0 && region.Y >= 0
-            && region.X + region.Width <= frame.Width && region.Y + region.Height <= frame.Height
-            && RegionLooksEmpty(frame, region))
-        {
-            context.Log($"{cell} 号栏位是空栏位，跳过");
-            await DumpAsync($"empty-cell-{cell}", frame);
-            return false;
-        }
-        context.Log($"奇波列表以{(toLater ? "底" : "顶")}端为锚点，点 {cell} 号栏位 ({x}, {y})");
-        await ClickAsync(new ClientPoint(x, y), token);
-        return true;
+        throw new InputUnavailableException(
+            $"拖了 {ScrollAttempts} 次仍未把 {cell} 号栏位滚进可视区。请手动把奇波列表滚到顶或底后重试。");
     }
-
     /// <summary>号位图标的粗指纹：把采样区降成 8×8 灰度并量化，够判断「有没有变」。</summary>
     public async Task<string> SampleSlotIconAsync(int slot, CancellationToken token)
     {

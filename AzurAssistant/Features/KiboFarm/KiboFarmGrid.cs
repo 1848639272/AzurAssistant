@@ -39,6 +39,17 @@ public static class KiboFarmGridReader
     /// <summary>滚到顶部极端时能点到的最大栏位（4 个完整行）。</summary>
     public const int TopAnchorMaxCell = 20;
 
+    /// <summary>滚到底部极端时最后一条名字条的中心 y；来自 9.5 实机截图。</summary>
+    public const int BottomLastLabelY = 843;
+
+    /// <summary>当前是否就在顶部极端（第一条完整名字条在顶部位置）。</summary>
+    public static bool IsAtTopEdge(IReadOnlyList<KiboGridRow> rows) =>
+        rows.Count > 0 && Math.Abs(rows[0].Y - TopFirstLabelY) <= StateTolerance;
+
+    /// <summary>当前是否就在底部极端（最后一条完整名字条在底部位置）。</summary>
+    public static bool IsAtBottomEdge(IReadOnlyList<KiboGridRow> rows) =>
+        rows.Count > 0 && Math.Abs(rows[^1].Y - BottomLastLabelY) <= StateTolerance;
+
     /// <summary>
     /// 以「顶部极端」为锚点换算：滚到最顶上时，第一条完整名字条就是 1–5 号栏位。
     /// </summary>
