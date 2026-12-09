@@ -58,6 +58,8 @@ public sealed class KiboFarmScreenDriver(
     public static readonly TimeSpan EmptyRecheckDelay = TimeSpan.FromMilliseconds(300);
     /// <summary>点「退出」后等回到关卡详情页的上限；云游戏读盘慢，30 秒才算稳。</summary>
     public static readonly TimeSpan LevelExitTimeout = TimeSpan.FromSeconds(30);
+    /// <summary>退出关卡最多尝试几轮（每轮等 LevelExitTimeout）。云游戏退关卡读盘能到一分钟以上。</summary>
+    public const int LevelExitAttempts = 3;
     /// <summary>等暂停页（ESC 之后）的上限：局内刚起跑或刚结算时转场可能要十几秒。</summary>
     public static readonly TimeSpan PauseTimeout = TimeSpan.FromSeconds(30);
     /// <summary>点「退出」后若这段时间还停在暂停页，就认为这个按钮没用，立刻走兜底路线。</summary>
@@ -809,26 +811,46 @@ public sealed class KiboFarmScreenDriver(
     public async Task ReturnFromLevelAsync(CancellationToken token)
     {
         var frame = await FrameAsync(token);
-        if (!IsPaused(frame))
+        var clicked = false;
+        for (var attempt = 1; attempt <= LevelExitAttempts; attempt++)
         {
-            await PressAsync(GameKey.Escape, token);
-            await WaitUntilAsync("等待暂停页", IsPaused, PauseTimeout, token);
-        }
-        await ClickAsync(layout.ExitChallenge, IsPaused, token);
-        if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
-        // 加载还没结束就再等一个周期，别在这儿按别的按钮。
-        if (!IsPaused(await FrameAsync(token)))
-        {
-            context.Log("点「退出」后仍在加载，继续等关卡详情页");
+            if (!clicked)
+            {
+                if (!IsPaused(frame))
+                {
+                    await PressAsync(GameKey.Escape, token);
+                    await WaitUntilAsync("等待暂停页", IsPaused, PauseTimeout, token);
+                }
+                await ClickAsync(layout.ExitChallenge, IsPaused, token);
+                clicked = true;
+            }
             if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
-            throw new InputUnavailableException(
-                $"点「退出」后等待 {LevelExitTimeout.TotalSeconds * 2:0} 秒仍未回到关卡详情页，请手动确认画面。");
+            frame = await FrameAsync(token);
+            if (IsPaused(frame))
+            {
+                // 点了「退出」还停在暂停页：这个按钮没生效，再点一次；实在不行走老路子。
+                if (attempt == LevelExitAttempts) break;
+                context.Log($"点「退出」后仍停在暂停页，再点一次（{attempt}/{LevelExitAttempts}）");
+                clicked = false;
+                continue;
+            }
+            // 认不出画面 = 还在读盘。云游戏退关卡的加载能到一分钟以上，继续等，别判死。
+            context.Log($"点「退出」后仍在加载（已等 {LevelExitTimeout.TotalSeconds * attempt:0} 秒），继续等关卡详情页");
+            if (attempt == LevelExitAttempts) break;
         }
-        // 兜底：点了「退出」还停在暂停页，说明这个按钮没起作用——走老路子「编队调整 + 确认」。
-        context.Log("点「退出」后仍停在暂停页，改用「编队调整 + 确认」");
-        await ClickAsync(layout.ReturnFromLevel, IsPaused, token);
-        await WaitUntilAsync("等待编队调整确认框", IsReturnConfirmation, PageTimeout, token);
-        await ClickAsync(layout.ReturnConfirm, IsReturnConfirmation, token);
+        // 兜底：只有「点了退出还停在暂停页」才改用「编队调整 + 确认」。
+        var current = await FrameAsync(token);
+        if (IsPaused(current))
+        {
+            context.Log("点「退出」多次仍停在暂停页，改用「编队调整 + 确认」");
+            await ClickAsync(layout.ReturnFromLevel, IsPaused, token);
+            await WaitUntilAsync("等待编队调整确认框", IsReturnConfirmation, PageTimeout, token);
+            await ClickAsync(layout.ReturnConfirm, IsReturnConfirmation, token);
+            return;
+        }
+        await DumpAsync("exit-level-timeout", current);
+        throw new InputUnavailableException(
+            $"点「退出」后等待 {LevelExitTimeout.TotalSeconds * LevelExitAttempts:0} 秒仍未回到关卡详情页，请手动确认画面。");
     }
 
     /// <summary>
