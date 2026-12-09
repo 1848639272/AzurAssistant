@@ -31,6 +31,7 @@
   },
   "Templates": {
     "world": "commission-entry",
+    "world.zh-TW": "commission-entry-zh-tw",
     "commission": "star-meeting-tab",
     "starMeeting": "dusk-shadow-card",
     "duskShadow": "shifting-title",
@@ -40,6 +41,7 @@
     "kiboReplace": "kibo-replace-hint",
     "levelInside": "inlevel-scene",
     "levelIntro": "inlevel-intro",
+    "levelIntro.zh-TW": "inlevel-intro-zh-tw",
     "pause": "pause-title",
     "restartConfirm": "restart-confirm",
     "teamIncomplete": "team-incomplete",

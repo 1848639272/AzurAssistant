@@ -146,6 +146,44 @@
       "SourceCrop": { "X": 720, "Y": 240, "Width": 480, "Height": 110 },
       "Source": "关卡挑战失败的 DUEL DEFEAT 标题",
       "Version": "1.0.0"
+    },
+    "commission-entry-zh-tw": {
+      "File": "commission-entry-zh-tw.png",
+      "Search": {
+        "X": 1580,
+        "Y": 800,
+        "Width": 220,
+        "Height": 110
+      },
+      "Threshold": 0.85,
+      "Sha256": "98BFCE48F1A697E312C86DDA04B1D5FB5A05077E1C3133001BD654EB30C50D34",
+      "SourceCrop": {
+        "X": 1648,
+        "Y": 841,
+        "Width": 92,
+        "Height": 38
+      },
+      "Source": "繁体主菜单右下角委託按钮",
+      "Version": "1.0.3"
+    },
+    "inlevel-intro-zh-tw": {
+      "File": "inlevel-intro-zh-tw.png",
+      "Search": {
+        "X": 820,
+        "Y": 1000,
+        "Width": 340,
+        "Height": 70
+      },
+      "Threshold": 0.85,
+      "Sha256": "CAF4DF4E90583FEEF4465CB36A1C612DDB07C59A34E2DD99787D0027922F91C2",
+      "SourceCrop": {
+        "X": 888,
+        "Y": 1025,
+        "Width": 145,
+        "Height": 28
+      },
+      "Source": "繁体开场横幅底部點擊任意處關閉",
+      "Version": "1.0.3"
     }
   }
 }
