@@ -48,6 +48,10 @@ public sealed class KiboFarmScreenDriver(
     public const int EscapeRetries = 3;
     /// <summary>画面多久没更新就提示一次。</summary>
     public static readonly TimeSpan FrameStallWarning = TimeSpan.FromSeconds(3);
+    /// <summary>点「退出」后等回到关卡详情页的上限；超时再退回「编队调整 + 确认」。</summary>
+    public static readonly TimeSpan LevelExitTimeout = TimeSpan.FromSeconds(12);
+    /// <summary>点「退出」后若这段时间还停在暂停页，就认为这个按钮没用，立刻走兜底路线。</summary>
+    public static readonly TimeSpan ExitProbeWindow = TimeSpan.FromSeconds(3);
     /// <summary>画面多久没有新帧就判定串流/采集中断；云游戏一次断流到恢复通常几秒，给足余量。</summary>
     public static readonly TimeSpan FrameStallTolerance = TimeSpan.FromSeconds(30);
     /// <summary>「画面过期」类失败后重新观察前的短暂等待，让串流把下一帧送过来。</summary>
@@ -74,6 +78,8 @@ public sealed class KiboFarmScreenDriver(
     /// <summary>页面 → 素材键；顺序即识别优先级。</summary>
     private static readonly (KiboFarmPage Page, string Key)[] PageKeys =
     [
+        // 暂停页盖在局内上面，标题「时序暂停」最好认，放在最前面优先判定。
+        (KiboFarmPage.Paused, "pause"),
         (KiboFarmPage.LevelInside, "levelInside"),
         (KiboFarmPage.KiboReplace, "kiboReplace"),
         (KiboFarmPage.LevelDetail, "levelDetail"),
@@ -353,9 +359,11 @@ public sealed class KiboFarmScreenDriver(
     private async Task StepBackAsync(KiboFarmPage page, KiboFarmPage target, CancellationToken token)
     {
         if (page == KiboFarmPage.KiboReplace && target == KiboFarmPage.LevelDetail) return;
-        if (page == KiboFarmPage.LevelInside)
+        if (page is KiboFarmPage.LevelInside or KiboFarmPage.Paused)
         {
-            context.Log("当前在关卡内，先退出关卡");
+            context.Log(page == KiboFarmPage.Paused
+                ? "当前停在暂停页，点「退出」回到关卡详情页"
+                : "当前在关卡内，先退出关卡");
             await ReturnFromLevelAsync(token);
             return;
         }
@@ -414,6 +422,14 @@ public sealed class KiboFarmScreenDriver(
                 {
                     context.Log("画面未识别，但刚才在局内，先等待而不按 ESC");
                     await context.Execution.DelayAsync(UnknownGrace, deadline.Token);
+                    continue;
+                }
+                // 局内刚进来时开场横幅还盖在画面上：点掉它再认，绝不能按 ESC。
+                if (IsLevelIntroVisible(frame))
+                {
+                    context.Log("画面未识别但开场横幅还在，先点掉横幅而不是按 ESC");
+                    await DismissLevelIntroAsync(deadline.Token);
+                    await context.Execution.DelayAsync(UnknownPollInterval, deadline.Token);
                     continue;
                 }
                 await DumpAsync($"unknown-grace-{escapes}", frame);
@@ -732,15 +748,53 @@ public sealed class KiboFarmScreenDriver(
             LoadTimeout, token);
     }
 
+    /// <summary>
+    /// 退出关卡回到关卡详情页。暂停页最左边那个圆形按钮就是「退出」，
+    /// 点它比「编队调整 + 确认」少一步；万一它弹出确认框就顺手确认，万一什么都没变再退回老办法。
+    /// </summary>
     public async Task ReturnFromLevelAsync(CancellationToken token)
     {
         var frame = await FrameAsync(token);
         if (!IsPaused(frame)) await PressAsync(GameKey.Escape, token);
-        await WaitUntilAsync("等待暂停页", current => IsPaused(current), PageTimeout, token);
+        await WaitUntilAsync("等待暂停页", IsPaused, PageTimeout, token);
+        await ClickAsync(layout.ExitChallenge, IsPaused, token);
+        if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
+        // 兜底：老路子——编队调整会弹确认框（标题「编队调整」），确认后回到关卡详情页。
+        context.Log("点「退出」后没回到关卡详情页，改用「编队调整 + 确认」");
+        if (!IsPaused(await FrameAsync(token)))
+            await WaitUntilAsync("等待暂停页", IsPaused, PageTimeout, token);
         await ClickAsync(layout.ReturnFromLevel, IsPaused, token);
-        // 编队调整会弹确认框（标题「编队调整」），确认后回到关卡详情页。
         await WaitUntilAsync("等待编队调整确认框", IsReturnConfirmation, PageTimeout, token);
         await ClickAsync(layout.ReturnConfirm, IsReturnConfirmation, token);
+    }
+
+    /// <summary>等回到关卡详情页；等不到返回 false（不抛异常，交给调用方兜底）。</summary>
+    private async Task<bool> TryWaitForLevelDetailAsync(TimeSpan timeout, CancellationToken token)
+    {
+        using var deadline = context.Execution.CreateDeadline(token);
+        deadline.CancelAfter(timeout);
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            while (true)
+            {
+                var frame = await FrameAsync(deadline.Token);
+                var page = DetectPage(frame);
+                if (page == KiboFarmPage.LevelDetail) return true;
+                // 退出按钮也可能先弹一个确认框：认出来就点确认。
+                if (IsReturnConfirmation(frame))
+                {
+                    context.Log("点「退出」后弹出确认框，点确认");
+                    await ClickAsync(layout.ReturnConfirm, IsReturnConfirmation, deadline.Token);
+                    continue;
+                }
+                // 点了「退出」几秒后画面还停在暂停页：这个按钮没起作用，早点回去走「编队调整 + 确认」。
+                if (clock.Elapsed > ExitProbeWindow && page == KiboFarmPage.Paused) return false;
+                await context.Execution.DelayAsync(PollInterval, deadline.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return false; }
+        catch (InputUnavailableException) { return false; }
     }
 
     /// <summary>

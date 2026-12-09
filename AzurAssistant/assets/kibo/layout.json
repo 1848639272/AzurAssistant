@@ -12,6 +12,7 @@
   "StartChallenge": { "X": 1490, "Y": 909 },
   "Restart": { "X": 999, "Y": 734 },
   "ReturnFromLevel": { "X": 720, "Y": 734 },
+  "ExitChallenge": { "X": 531, "Y": 730 },
   "ReturnConfirm": { "X": 1238, "Y": 658 },
   "TeamIncompleteConfirm": { "X": 1255, "Y": 646 },
   "DefeatRetry": { "X": 1145, "Y": 805 },

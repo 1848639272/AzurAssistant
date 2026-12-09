@@ -33,6 +33,10 @@ public sealed class KiboFarmTask : IGameTask
     private int _currentKiboPage;
     /// <summary>下一个要处理的栏位下标；一组的三个号位共用。</summary>
     private int _index;
+    /// <summary>每个号位这一组是用哪一格上阵的；开始挑战前用它给空号位补上阵。</summary>
+    private readonly KiboFarmPlan.FarmSlot?[] _assignedCells = new KiboFarmPlan.FarmSlot?[KiboFarmPlan.GroupSize + 1];
+    /// <summary>补上阵最多重试几次。</summary>
+    public const int SlotRefillAttempts = 2;
 
     public KiboFarmTask(Func<TaskContext, IKiboFarmDriver> createDriver,
         int startPage, int startSlot, int endPage, int endSlot, int rounds,
@@ -81,6 +85,7 @@ public sealed class KiboFarmTask : IGameTask
             {
                 token.ThrowIfCancellationRequested();
                 var assigned = 0;
+                Array.Clear(_assignedCells);
                 for (var slotNumber = 1; slotNumber <= KiboFarmPlan.GroupSize && _index < slots.Count; slotNumber++)
                     if (await FillSlotAsync(slotNumber, slots, token)) assigned++;
                 if (assigned == 0)
@@ -88,6 +93,9 @@ public sealed class KiboFarmTask : IGameTask
                     context.Log("剩余栏位都是空格子，速刷结束");
                     break;
                 }
+                // 开始挑战前逐个号位复核：点同一只已上阵的奇波会被判为「下阵」，
+                // 只要发现哪个号位空了，就按它原本该上阵的那一格重新上阵一次，避免空着进关卡。
+                await EnsureSlotsFilledAsync(context, token);
                 await _driver.TapStartChallengeAsync(token);
                 await _driver.DismissLevelIntroAsync(token);
                 await PlayRoundsAsync(context, assigned, token);
@@ -166,6 +174,7 @@ public sealed class KiboFarmTask : IGameTask
             }
             current = after;
             _index++;
+            _assignedCells[slotNumber] = cell;
             if (await _driver.IsSlotEmptyAsync(slotNumber, token))
             {
                 // 点下去之后号位变空了：说明点的正是该号位已有的同一只，这会被判为「下阵」。
@@ -178,6 +187,33 @@ public sealed class KiboFarmTask : IGameTask
             return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// 开始挑战前复核三个号位：只要发现哪一位是空的（典型原因是「点中的正是该号位已上阵的同一只」
+    /// 被判成下阵、或那一位压根没点上），就按它原本该上阵的那一格重新上阵一次。
+    /// </summary>
+    private async Task EnsureSlotsFilledAsync(TaskContext context, CancellationToken token)
+    {
+        for (var slotNumber = 1; slotNumber <= KiboFarmPlan.GroupSize; slotNumber++)
+        {
+            var cell = _assignedCells[slotNumber];
+            if (cell is not { } target) continue;
+            if (!await _driver.IsSlotEmptyAsync(slotNumber, token)) continue;
+            context.Log($"{slotNumber} 号位是空的（{target.Page} 号第 {target.Slot} 栏位没装上），重新上阵一次");
+            for (var attempt = 1; attempt <= SlotRefillAttempts; attempt++)
+            {
+                // 重新点右侧奇波图标会把这号位的当前奇波卸下来，再点同一格就是重新上阵。
+                await _driver.TapReplaceSlotAsync(slotNumber, token);
+                _currentKiboPage = 0;
+                await EnsurePageAsync(target.Page, token);
+                await _driver.TapCellAsync(target.Slot, token);
+                if (!await _driver.IsSlotEmptyAsync(slotNumber, token)) break;
+                context.Log($"{slotNumber} 号位补上阵第 {attempt}/{SlotRefillAttempts} 次仍是空的");
+            }
+            if (await _driver.IsSlotEmptyAsync(slotNumber, token))
+                context.Log($"警告：{slotNumber} 号位仍然空着，这一组会带着空号位进关卡");
+        }
     }
 
     /// <summary>

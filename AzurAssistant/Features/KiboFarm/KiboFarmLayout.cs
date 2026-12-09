@@ -40,6 +40,7 @@ public sealed record KiboFarmLayout(
     KiboFarmPoint StartChallenge,
     KiboFarmPoint Restart,
     KiboFarmPoint ReturnFromLevel,
+    KiboFarmPoint ExitChallenge,
     KiboFarmPoint ReturnConfirm,
     KiboFarmPoint TeamIncompleteConfirm,
     KiboFarmPoint DefeatRetry,
@@ -124,7 +125,7 @@ public sealed record KiboFarmLayout(
         foreach (var (point, name) in new[]
         {
             (PreviousPageArrow, "上一面箭头"), (NextPageArrow, "下一面箭头"), (StartChallenge, "开始挑战"),
-            (Restart, "重新挑战本间"), (ReturnFromLevel, "编队调整"), (ReturnConfirm, "确认"), (TeamIncompleteConfirm, "编队未满确认"), (DefeatRetry, "挑战失败重试"),
+            (Restart, "重新挑战本间"), (ReturnFromLevel, "编队调整"), (ExitChallenge, "退出关卡按钮"), (ReturnConfirm, "确认"), (TeamIncompleteConfirm, "编队未满确认"), (DefeatRetry, "挑战失败重试"),
             (SwipeFrom, "滑动起点"), (SwipeTo, "滑动终点"), (CommissionEntry, "委托入口"),
             (IntroDismiss, "开场横幅关闭点"), (GridMargin, "奇波列表空白点"),
         })

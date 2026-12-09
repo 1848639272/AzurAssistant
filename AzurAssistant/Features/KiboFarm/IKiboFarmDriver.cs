@@ -32,6 +32,8 @@ public enum KiboFarmPage
     KiboReplace,
     /// <summary>局内。</summary>
     LevelInside,
+    /// <summary>局内按 ESC 打开的「时序暂停」页（有 编队调整 / 重新挑战本间 / 继续挑战）。</summary>
+    Paused,
 }
 
 /// <summary>
