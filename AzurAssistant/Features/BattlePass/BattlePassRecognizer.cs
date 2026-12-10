@@ -42,7 +42,7 @@ public sealed class BattlePassRecognizer(IDailyUiRecognizer shared, TemplateCata
             Match("tasks-label"); Match("rewards-label");
             var claim = Match("claim-all");
             var empty = Match("empty-unlocked") || Match("empty-unlock-label", "empty-unlocked")
-                || rewards && Match("empty-deluxe-label", "empty-unlocked");
+                || Match("empty-deluxe-label", "empty-unlocked");
             // The streamed 「解锁豪华版游记」 button misses the label template; it is translucent, so each tab needs its own.
             if (!empty && cloud?.DeluxeLockedButton == true)
                 empty = Match("empty-locked", "empty-unlocked") || Match("empty-locked-tasks", "empty-unlocked");
