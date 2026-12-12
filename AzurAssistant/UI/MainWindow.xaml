@@ -576,6 +576,29 @@
                      Visibility="{Binding HasKiboInputError, Converter={StaticResource BoolVisibility}}" />
          </StackPanel>
         </Border>
+        <Border x:Name="BossFarmCard" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel>
+          <DockPanel>
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="StartBossFarmButton" Content="开始" Click="OnRunBossFarm" IsEnabled="{Binding CanRunBossFarm}" Style="{StaticResource PrimaryAction}" MinWidth="72" AutomationProperties.Name="开始每日Boss速刷" />
+            <Button Content="停止" Click="OnStopBossFarm" MinWidth="60" Margin="8,0,0,0" />
+            <ToggleButton x:Name="BossFarmSettingsToggle" Style="{StaticResource TaskSettingsToggleStyle}" Margin="8,0,0,0" ToolTip="展开或收起 Boss 速刷参数" AutomationProperties.Name="展开或收起Boss速刷参数" />
+           </StackPanel>
+           <StackPanel>
+            <TextBlock Text="每日 Boss 速刷" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding BossMessage}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+           </StackPanel>
+          </DockPanel>
+          <StackPanel Margin="0,10,0,0" Visibility="{Binding IsChecked, ElementName=BossFarmSettingsToggle, Converter={StaticResource BoolVisibility}}">
+           <TextBlock Text="要刷的 Boss 点位 Id（逗号分隔，留空表示全部）" FontSize="12" Foreground="{DynamicResource Muted}" />
+           <TextBox Text="{Binding BossPointIds, UpdateSourceTrigger=PropertyChanged}" Margin="0,6,0,0" AutomationProperties.Name="Boss点位Id" />
+           <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+            <Button Content="记录战位" Click="OnRecordBossSpot" MinWidth="88" ToolTip="站在要开打的位置点这里，记下当前地图坐标" />
+            <Button Content="记录地图点位" Click="OnRecordBossPoint" MinWidth="104" Margin="8,0,0,0" ToolTip="打开地图逐个点 Boss 图标，记下地图坐标" />
+           </StackPanel>
+          </StackPanel>
+         </StackPanel>
+        </Border>
        </StackPanel>
        <ui:CloudGameSettingsCard x:Name="CloudGameSettings" Visibility="{Binding IsCloudPage, Converter={StaticResource BoolVisibility}}" />
        <StackPanel x:Name="SettingsPage" Visibility="{Binding IsSettingsPage, Converter={StaticResource BoolVisibility}}">
