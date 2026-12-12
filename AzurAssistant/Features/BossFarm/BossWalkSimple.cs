@@ -1,6 +1,7 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
+using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.BossFarm;
 
@@ -24,8 +25,8 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
     public const double CloseEnoughRadius = 60;
     /// <summary>对准容差（度）。</summary>
     private const double AlignTolerance = 6;
-    /// <summary>鼠标灵敏度（度/像素）：实测约 300 像素 ≈ 11°。</summary>
-    private double _gain = .037;
+    /// <summary>鼠标灵敏度（度/像素）：实测约 480 像素 ≈ 44°。</summary>
+    private double _gain = .09;
     /// <summary>判定"真卡住"的观察窗口。</summary>
     private static readonly TimeSpan StallWindow = TimeSpan.FromSeconds(3);
     /// <summary>卡住时单次偏转角度（度），左右交替。</summary>
@@ -122,6 +123,12 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
                 await RenewAsync();
                 var now = await LocateAsync(session, mapId, token, quiet: true);
                 await RenewAsync();
+                // 血条一亮就说明 Boss 已经进战斗了：立刻停止赶路，交给战斗逻辑。
+                if (await BossVisibleAsync(token))
+                {
+                    context.Log("Boss 血条已亮 → 停止赶路，进入战斗");
+                    return;
+                }
                 if (now.Position is not { } moved) continue;
                 var distance = moved.DistanceTo(target);
                 position = moved;
@@ -185,6 +192,18 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
     }
 
     // ───────────────────────── 小工具 ─────────────────────────
+
+    /// <summary>Boss 血条是否已经亮起（亮起 = 已进入战斗，必须停止赶路）。</summary>
+    private async Task<bool> BossVisibleAsync(CancellationToken token)
+    {
+        try
+        {
+            var frame = await context.Frames.ReadForInputCheckAsync(
+                Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(500), token);
+            return frame is not null && EnemyHealthBars.Visible(frame);
+        }
+        catch (ObservationInvalidatedException) { return false; }
+    }
 
     /// <summary>平滑旋转：拆成 ≤80 像素的小包、包间 25ms，镜头是滑过去的。</summary>
     private async Task RotateAsync(NavigationSession session, FrameSnapshot basis, int dx, CancellationToken token)
