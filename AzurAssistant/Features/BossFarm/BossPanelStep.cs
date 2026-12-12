@@ -24,6 +24,10 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     private static readonly TimeSpan PanelReadWindow = TimeSpan.FromSeconds(16);
     /// <summary>读次数的重试间隔。</summary>
     private static readonly TimeSpan PanelPollInterval = TimeSpan.FromMilliseconds(300);
+    /// <summary>「是否传送至目标附近？」白色底板上的取样区域（1920×1080 客户端像素，实测自截图）。</summary>
+    private static readonly BossFarmRect DialogProbe = new(560, 440, 200, 70);
+    /// <summary>等二次确认窗口出现/消失的单次窗口。</summary>
+    private static readonly TimeSpan DialogWait = TimeSpan.FromSeconds(1.6);
 
     /// <summary>走完「打开地图 → 点这只 Boss 的图标 → 读面板 → 点追踪/传送 → 确认」，返回面板读到的当日剩余次数（读不到为 null）。</summary>
     public async Task<int?> OpenAndTravelAsync(BossFarmPoint point, CancellationToken token)
@@ -211,18 +215,33 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
             if (remaining == 0)
                 context.Log("面板显示今日次数已用完，仍然点一次「追踪」把角色送到附近（调用方会跳过这个点位）");
             await ClickPanelAsync(session, track, "追踪", token);
-            // 确认框什么时候弹出来是不定的，所以不硬等一个固定时长：
-            // 每次先看一眼是否已经离开地图页（说明已经在传送），没离开就补点一次「确认」，最多 3 次。
+            // 二次确认窗口什么时候弹出来不定；而且如果这只 Boss 已经在追踪中，按钮这时是「取消追踪」，
+            // 点它只会取消、不弹窗。所以：点一次等一等，没等到窗口就再点一次（这时按钮已变回「追踪」）。
+            var dialog = false;
+            for (var attempt = 1; attempt <= 3 && !dialog; attempt++)
+            {
+                if (attempt > 1) await ClickPanelAsync(session, track, "追踪（再点一次）", token);
+                dialog = await WaitForDialogAsync(token);
+                if (!dialog && attempt < 3)
+                    context.Log("没等到二次确认窗口（可能这一下点成了「取消追踪」），再点一次「追踪」");
+            }
+            if (!dialog)
+            {
+                context.Log("三次点「追踪」都没等到二次确认窗口，直接按确认坐标盲点一次收尾");
+                await ClickPanelAsync(session, confirm, "确认传送", token);
+                await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+                return;
+            }
+            context.Log("二次确认窗口已出现，点「确认」");
             for (var attempt = 1; attempt <= 3; attempt++)
             {
-                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(attempt == 1 ? 700 : 1200), token);
-                if (await LeftMapAsync(session, token))
+                await ClickPanelAsync(session, confirm, "确认传送", token);
+                if (await WaitForDialogAsync(token, gone: true))
                 {
-                    context.Log("确认框已处理，传送已开始");
+                    context.Log("确认框已关闭，传送开始");
                     break;
                 }
-                context.Log($"点「确认」({confirm.X}, {confirm.Y})：确认传送至目标附近（第 {attempt} 次）");
-                await ClickPanelAsync(session, confirm, "确认传送", token);
+                context.Log($"确认框还在（第 {attempt} 次点击没生效），再点一次");
             }
         }
         else
@@ -233,14 +252,65 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
     }
 
-    /// <summary>点面板上的固定坐标按钮：先取一帧最新画面，再点。</summary>
+    /// <summary>点面板上的固定坐标按钮：先取一帧新画面再点。</summary>
     private async Task ClickPanelAsync(NavigationSession session, BossFarmPoint2 button, string step, CancellationToken token)
     {
-        var observation = await WaitAsync(session, o => o.Page != NavigationPage.Unknown, "准备点击" + step, token);
+        _ = session;
         context.Log($"点「{step}」：屏幕坐标 ({button.X}, {button.Y})");
-        await session.ActAsync(observation, o => o.Page != NavigationPage.Unknown,
-            (o, ct) => context.Input.ClickAsync(o.Frame, new ClientPoint(button.X, button.Y), ct), "点「" + step + "」", token,
-            stability: NavigationStability.Page, stableMilliseconds: 0);
+        // 面板按钮是固定坐标，不需要重新识别地图，只要一帧"够新"的画面。
+        // 之前拿通过地图配准得到的帧去点：配准本身要 600ms 左右，帧一过期就被输入层拒掉，
+        // 表现就是"点了追踪/确认没反应"（得手动点）。
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            var frame = await context.Frames.ReadForInputCheckAsync(
+                Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token);
+            if (frame is not null)
+            {
+                try
+                {
+                    await context.Input.ClickAsync(frame, new ClientPoint(button.X, button.Y), token);
+                    return;
+                }
+                catch (ObservationInvalidatedException) { /* 帧又过期了，下一轮重取 */ }
+            }
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(80), token);
+        }
+        throw new NavigationException($"连续几次都拿不到可用于点击的新画面，没能点「{step}」。");
+    }
+
+    /// <summary>等二次确认窗口出现（<paramref name="gone"/> 为真时改成等它消失）。</summary>
+    private async Task<bool> WaitForDialogAsync(CancellationToken token, bool gone = false)
+    {
+        var until = Stopwatch.GetElapsedTime(0) + DialogWait;
+        while (Stopwatch.GetElapsedTime(0) < until)
+        {
+            var frame = await context.Frames.ReadForInputCheckAsync(
+                Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token);
+            if (frame is not null && DialogVisible(frame) != gone) return true;
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(150), token);
+        }
+        return false;
+    }
+
+    /// <summary>对话框是不是在：白色底板区域的平均亮度足够高就算在（地图和世界画面都不会这么白）。</summary>
+    private static bool DialogVisible(FrameSnapshot frame)
+    {
+        if (DialogProbe.X + DialogProbe.Width >= frame.Width || DialogProbe.Y + DialogProbe.Height >= frame.Height) return false;
+        var pixels = frame.Pixels.Span;
+        var stride = frame.Stride;
+        long total = 0;
+        var count = 0;
+        for (var y = DialogProbe.Y; y < DialogProbe.Y + DialogProbe.Height; y += 4)
+        {
+            var row = y * stride;
+            for (var x = DialogProbe.X; x < DialogProbe.X + DialogProbe.Width; x += 4)
+            {
+                var i = row + 4 * x;
+                total += (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3;
+                count++;
+            }
+        }
+        return count > 0 && total / count >= 195;
     }
 
     /// <summary>看一眼是否已经离开地图页（说明确认框被点掉、传送已经开始）。读不到就当"还没走"。</summary>

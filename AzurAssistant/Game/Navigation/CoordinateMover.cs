@@ -1240,12 +1240,22 @@ internal sealed class ForwardProgress(TimeSpan start, double initialDistance, do
     public bool Observe(TimeSpan now, double distance)
     {
         if (distance < _best - .8) { _best = distance; _lastGain = now; }
-        if ((now - _lastGain).TotalSeconds >= 1.8) return true;
+        // 只有彻底不往前走了才算受阻；游泳比跑步慢很多，慢不等于卡住。
+        if ((now - _lastGain).TotalSeconds >= 2.6) return true;
         var seconds = (now - _windowStart).TotalSeconds;
         if (seconds < 1) return false;
-        var speed = Math.Max(0, (_windowDistance - distance) / seconds);
+        var advanced = _windowDistance - distance;
         _windowStart = now;
         _windowDistance = distance;
+        // 这一窗口确实朝目标挪了 >=1.5 像素：视为在前进，清掉慢速计数（水里靠这条不误判）。
+        if (advanced >= 1.5)
+        {
+            _slowWindows = 0;
+            _normalSpeed = Math.Max(_normalSpeed, advanced / seconds);
+            _previousSpeed = advanced / seconds;
+            return false;
+        }
+        var speed = Math.Max(0, advanced / seconds);
         if (_normalSpeed >= 4 && speed <= _normalSpeed * .5)
             return ++_slowWindows >= 2;
         _slowWindows = 0;
