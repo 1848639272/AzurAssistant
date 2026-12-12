@@ -17,8 +17,8 @@ namespace AzurAssistant.Features.BossFarm;
 /// </summary>
 public sealed class BossFlyMover(TaskContext context, INavigationRecognizer recognizer)
 {
-    /// <summary>按 T 之后等多久上坐骑。</summary>
-    private static readonly TimeSpan MountHold = TimeSpan.FromSeconds(2);
+    /// <summary>按 T 起飞之后等多久再补空格（短按 T 上坐骑，不按住）。</summary>
+    private static readonly TimeSpan MountSettle = TimeSpan.FromSeconds(2);
     /// <summary>两次空格之间的间隔（起飞）。</summary>
     private static readonly TimeSpan TakeOffGap = TimeSpan.FromMilliseconds(600);
     /// <summary>多久补按一次 Shift 加速。</summary>
@@ -29,8 +29,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private const double AlignTolerance = 8;
     /// <summary>对准阶段最多转几次。</summary>
     private const int AlignAttempts = 14;
-    /// <summary>到多近算到了。</summary>
-    public const double ArrivalRadius = 25;
+    /// <summary>到多近算到了：≤10 就松 W 落地。</summary>
+    public const double ArrivalRadius = 10;
     /// <summary>连续多久没靠近就算卡住。</summary>
     private static readonly TimeSpan StuckWindow = TimeSpan.FromSeconds(3);
     /// <summary>卡住时抬升多久。</summary>
@@ -71,20 +71,17 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             world = await LocateAsync(session, world.Position?.MapId ?? recognizer.Layout.MapId, token);
         }
         var frame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
-        context.Log($"按 T 上坐骑：按住 {MountHold.TotalSeconds:0} 秒");
-        using (var hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Mount, token))
-        {
-            var clock = Stopwatch.StartNew();
-            while (clock.Elapsed < MountHold)
-            {
-                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(80), token);
-                frame = await RenewAsync(hold, frame, token);
-            }
-        }
-        await context.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
+        context.Log("短按一次 T 上坐骑（不按住）");
+        await context.Input.PressKeyAsync(frame, GameKey.Mount, token);
+        await context.Execution.DelayAsync(MountSettle, token);
         var afterMount = await LocateAsync(session, world.Position?.MapId ?? recognizer.Layout.MapId, token);
-        if (!_hud.IsRiding(afterMount.Frame)) context.Log("没确认到骑乘状态（可能坐骑轮盘还在），继续按流程起飞");
+        if (!_hud.IsRiding(afterMount.Frame)) context.Log("没确认到骑乘状态，仍然继续按流程起飞");
         else session.SetMount(true, _hud.IsFlying(afterMount.Frame));
+        if (_hud.IsFlying(afterMount.Frame))
+        {
+            context.Log("按 T 后已经直接进入飞行状态，跳过两次空格");
+            return;
+        }
         // 起飞：一次空格，0.6 秒后再一次。
         var liftFrame = (await session.WorldForInputAsync(afterMount.Frame, token)).Frame;
         context.Log("按一次空格起跳");
