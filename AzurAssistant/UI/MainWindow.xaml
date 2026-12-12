@@ -592,7 +592,7 @@
           <StackPanel Margin="0,10,0,0" Visibility="{Binding IsChecked, ElementName=BossFarmSettingsToggle, Converter={StaticResource BoolVisibility}}">
            <DockPanel>
             <TextBlock DockPanel.Dock="Right" Text="{Binding BossRecordSummary}" FontSize="11" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" />
-            <TextBlock Text="Boss 点位：点「录制」后到游戏里把鼠标停在那只的地图图标上" FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
+            <TextBlock Text="Boss 点位：点「录制」后到游戏里把鼠标停在那只的地图图标上（可拖动画布，缩放别动）" FontSize="12" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" />
            </DockPanel>
            <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto" Margin="0,6,0,0">
             <ItemsControl ItemsSource="{Binding BossPointRows}">
@@ -600,7 +600,7 @@
               <DataTemplate>
                <DockPanel Margin="0,2">
                 <Button DockPanel.Dock="Right" Content="录制" Tag="{Binding Id}" Click="OnRecordOneBoss" MinWidth="52" Height="26"
-                        ToolTip="按 M 打开地图，把鼠标停在这只 Boss 的图标上别动，停稳就自动写回配置" />
+                        ToolTip="按 M 打开地图，把鼠标停在这只 Boss 的图标上别动；图标不在画面里可以拖动画布，缩放保持默认" />
                 <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" FontSize="11" Foreground="{DynamicResource Muted}"
                            VerticalAlignment="Center" Margin="8,0" />
                 <TextBlock Text="{Binding Label}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />

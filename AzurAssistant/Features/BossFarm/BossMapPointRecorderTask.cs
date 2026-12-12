@@ -30,7 +30,8 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, s
             ?? throw new InvalidDataException($"点位 {pointId} 不在 assets/boss/points.json 里。");
         var expectedMap = point.MapId;
         context.Log($"正在记录「{point.Name}」（{point.Id}）。");
-        context.Log($"请按 M 打开地区地图（保持默认缩放、不要拖动画布），把鼠标停在「{point.Name}」的图标上别动。");
+        context.Log($"请按 M 打开地区地图，把鼠标停在「{point.Name}」的图标上别动，停稳 1.2 秒就记下。" +
+                    "图标不在画面里可以拖动画布（松手等画面停住再停鼠标），缩放保持默认、不要滚轮。");
 
         var session = new NavigationSession(context, recognizer);
         // observationOnly：只读坐标不点鼠标，允许画面稍旧（地图配准本身就要几百毫秒）。
