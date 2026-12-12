@@ -1,3 +1,4 @@
+using System.IO;
 using AzurAssistant.Features.BossFarm;
 
 namespace AzurAssistant.UI;
@@ -8,8 +9,20 @@ namespace AzurAssistant.UI;
 /// </summary>
 public sealed partial class MainViewModel
 {
-    /// <summary>点位清单：界面直接绑这一份，坐标未录的点位标注出来。</summary>
-    public IReadOnlyList<BossFarmPoint> BossPoints { get; } = BossFarmPoints.Load();
+    /// <summary>点位清单：界面直接绑这一份；配置读不出来时留空并记下原因，不让主窗口起不来。</summary>
+    public IReadOnlyList<BossFarmPoint> BossPoints { get; } = LoadBossPoints();
+
+    private static string _bossPointsError = "";
+
+    private static IReadOnlyList<BossFarmPoint> LoadBossPoints()
+    {
+        try { return BossFarmPoints.Load(); }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            _bossPointsError = "Boss 点位配置读取失败：" + ex.Message;
+            return [];
+        }
+    }
 
     public string BossMessage { get; private set; } = "按 黄 → 红 → 蓝 顺序，每个点打满当日剩余次数；红色和蓝色有入场动画会自动跳过。";
 
@@ -38,6 +51,11 @@ public sealed partial class MainViewModel
     /// <summary>启动速刷：先拦下"没勾选"和"坐标没录"两种必然失败的情况。</summary>
     public void RunBossFarm()
     {
+        if (_bossPointsError.Length > 0)
+        {
+            SetBossMessage(_bossPointsError);
+            return;
+        }
         // 这里只做"有没有勾选、坐标有没有录"的粗筛，地图与传送点的严格校验留给启动时做。
         var ids = (Settings.BossPointIds ?? "").Split([',', '，', ' ', ';'],
             StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
