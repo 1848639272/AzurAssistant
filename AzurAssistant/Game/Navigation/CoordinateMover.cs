@@ -292,7 +292,11 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 }
                 var bearing = CameraSteering.Bearing(current.Position, target);
                 var error = CameraSteering.Difference(bearing, motion.Heading);
-                if (NeedsCourseCorrection(error, current.Position!.DistanceTo(target), 12, session.ArrivalRadius))
+                // 已经知道"鼠标增量→转角"的换算关系、目标又还远时，不要在站定状态转镜头：
+                // 直接进 TravelAsync 边走边修（W 全程按住），避免"走一段、停下、大转、再起步"。
+                var steerWhileMoving = _turnGain is not null && !session.Flying && !session.Mounted
+                    && current.Position!.DistanceTo(target) > 60;
+                if (!steerWhileMoving && NeedsCourseCorrection(error, current.Position!.DistanceTo(target), 12, session.ArrivalRadius))
                 {
                     var turnMode = ApproachMode(current.Position!);
                     current = await SetModeAsync(turnMode, token);
@@ -963,7 +967,8 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
         var lastTurn = current.Frame.SystemTimestamp;
         (int Dx, double Heading)? pendingTurn = null;
         int pendingFlightDirection = 0;
-        var largeSteers = 0;
+        // 已经连续就地修正了多少次镜头；只要还在前进就清零，避免长距离被误判"改成走不动了"。
+        var movingSteers = 0;
         void LogTravelTurn(NavigationObservation result)
         {
             if (pendingTurn is not { } turn || result.Frame.SystemTimestamp - lastTurn < TimeSpan.FromMilliseconds(150)
@@ -997,6 +1002,21 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             }
             // A buffered frame may already show the held movement. Keep samples after the last input.
             var inputAt = Stopwatch.GetElapsedTime(0);
+            // 行进中就地修正镜头：鼠标转视角，W 一直按着不松开。
+            // 只要还测得动、方向也能用，就绝不为"转镜头"停下来——这是走位走走停停的根源。
+            async Task<bool> SteerWhileMovingAsync(NavigationObservation observation, double degrees)
+            {
+                if (session.Flying || gain is not { } response || observation.FacingDegrees is not { } arrow) return false;
+                if (++movingSteers > 24) return false;
+                var dx = Math.Clamp((int)Math.Round(degrees / Math.Max(.05, response) * .7), -240, 240);
+                if (dx == 0) return false;
+                context.Log($"行进中修正镜头：鼠标 dx={dx}（偏差 {degrees:F1}°），W 保持按住");
+                await context.Input.MovePointerRelativeAsync(observation.Frame, dx, 0, moveToken);
+                inputAt = lastTurn = observation.Frame.SystemTimestamp + NavigationSession.Age(observation.Frame);
+                pendingTurn = (dx, CameraSteering.Difference(arrow - 90, 0));
+                checkpoint = observation;
+                return true;
+            }
             while (true)
             {
                 var far = previous.Position!.DistanceTo(target) > Math.Max(30, speed * 1.6);
@@ -1037,9 +1057,10 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 if (current.Frame.Id != lastObservation.Id)
                 {
                     pendingFlightDirection = 0;
-                    var fallbackHeading = current.FacingDegrees is not null ? headingError :
-                        Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(current.Position, target), motion.Heading));
-                    if (NeedsCourseCorrection(fallbackHeading, distance, session.Flying ? 12 : 40, session.ArrivalRadius)) break;
+                    var signedHeading = CameraSteering.Difference(CameraSteering.Bearing(current.Position, target),
+                        current.FacingDegrees is { } facingNow ? CameraSteering.Difference(facingNow - 90, 0) : motion.Heading);
+                    if (NeedsCourseCorrection(Math.Abs(signedHeading), distance, session.Flying ? 12 : 40, session.ArrivalRadius)
+                        && !await SteerWhileMovingAsync(current, signedHeading)) break;
                     await RenewAsync(lastObservation, moveToken);
                     previous = current;
                     continue;
@@ -1096,6 +1117,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 if (newDisplacement)
                 {
                     speed = travelled / elapsed;
+                    movingSteers = 0;
                     if (session.Flying && speed is >= 4 and <= 180) _measuredFlightSpeed = speed;
                     var travelHeading = CameraSteering.Bearing(checkpoint.Position, current.Position);
                     // A fence can deflect displacement sideways while the character still faces the target.
@@ -1109,26 +1131,18 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 if (!session.Flying && distance <= (mode == MovementMode.Run ? Math.Max(12, speed * (.25 + observationLag))
                     : Math.Max(2.5, speed * (.12 + observationLag)))) break;
                 await RenewAsync(current.Frame, moveToken);
-                var error = CameraSteering.Difference(CameraSteering.Bearing(current.Position, target), motion.Heading);
+                // 方向参考优先用画面上的朝向箭头（也就是玩家眼里"对准了"的那个方向），
+                // 位移估出来的航向在短距离/水里会滞后，用它容易误判成"偏了"然后停下来大转。
+                var error = CameraSteering.Difference(CameraSteering.Bearing(current.Position, target),
+                    current.FacingDegrees is { } facingNow2 ? CameraSteering.Difference(facingNow2 - 90, 0) : motion.Heading);
                 if (session.Flying ? FlightTrackNeedsCorrection(error, headingError, distance, session.ArrivalRadius,
                     newDisplacement, ref pendingFlightDirection) : NeedsCourseCorrection(error, distance, 90, session.ArrivalRadius))
                 {
-                    // 大角度偏航也别松 W：直接甩鼠标把镜头带过去，键盘一直按着。
-                    // 这样过弯/换向时人始终在动，不会出现"停一下、四处张望、再起步"。
-                    if (!session.Flying && largeSteers < 6 && gain is { } bigResponse && current.FacingDegrees is { } bigFacing)
+                    // 大角度偏航也别松 W：原地甩鼠标把镜头带过去，键盘一直按着。
+                    if (await SteerWhileMovingAsync(current, error))
                     {
-                        largeSteers++;
-                        var bigDx = Math.Clamp((int)Math.Round(error / Math.Max(.05, bigResponse) * .7), -240, 240);
-                        if (bigDx != 0)
-                        {
-                            context.Log($"行进大角度修正：鼠标 dx={bigDx}（偏差 {error:F1}°），W 保持按住");
-                            await context.Input.MovePointerRelativeAsync(current.Frame, bigDx, 0, moveToken);
-                            inputAt = lastTurn = current.Frame.SystemTimestamp + NavigationSession.Age(current.Frame);
-                            pendingTurn = (bigDx, CameraSteering.Difference(bigFacing - 90, 0));
-                            checkpoint = current;
-                            previous = current;
-                            continue;
-                        }
+                        previous = current;
+                        continue;
                     }
                     break;
                 }
