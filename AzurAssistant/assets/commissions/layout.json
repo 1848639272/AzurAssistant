@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 1,
-  "Version": "2026.11.30",
+  "Version": "2026.12.10",
   "Source": "蓝色星原：旅谣 · 委托界面",
   "Regions": {
     "daily-name": {
@@ -34,9 +34,9 @@
       "Height": 60
     },
     "crisis-name": {
-      "X": 1190,
+      "X": 1206,
       "Y": 196,
-      "Width": 490,
+      "Width": 474,
       "Height": 84
     },
     "crisis-list": {
@@ -388,6 +388,12 @@
     }
   },
   "RegionSources": {
+    "crisis-name": {
+      "Source": "蓝色星原：旅谣 · 危机讨伐详情",
+      "Version": "2026.12.10",
+      "RequiredPage": "Crisis",
+      "Description": "Selected dungeon title to the right of the highest-score badge."
+    },
     "reward-cost-number": {
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "Version": "1.4.3",

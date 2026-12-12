@@ -25,7 +25,8 @@ public sealed class AutomationController(
     Func<AssistantSettings, Action<int, int>?, IGameTask>? createKiboFarm = null,
     Func<IGameTask, Func<IGameTask>, IGameTask>? superviseKiboFarm = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
-    Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null)
+    Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null,
+    Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, IGameTask>? createTrackedRoute = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -213,7 +214,7 @@ public sealed class AutomationController(
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在定位"));
             return Start(() => createNavigation(request, status => Volatile.Write(ref _navigationStatus, status)),
                 new TaskRunOptions(request.Mode == NavigationTestMode.Observe ? null
-                    : TimeSpan.FromMinutes(request.Mode == NavigationTestMode.Teleport ? 5 : 3), RecoverForeground: true,
+                    : TimeSpan.FromMinutes(request.Mode == NavigationTestMode.Teleport ? 5 : 20), RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
         }
     }
@@ -227,17 +228,20 @@ public sealed class AutomationController(
 
     public Task StopAsync() => runner.StopAsync();
 
-    public bool StartRoute(RouteDefinition route)
+    public bool StartRoute(RouteDefinition route, bool saveTrace = false)
     {
         lock (_completionGate)
         {
             if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
-            if (createRoute is null) return RejectStart("路线功能未装配。");
+            if (createRoute is null && createTrackedRoute is null) return RejectStart("路线功能未装配。");
             if (ModeError("route") is { } modeError) return RejectStart(modeError);
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在启动路线"));
-            return Start(() => createRoute(route, status => Volatile.Write(ref _navigationStatus, status)),
+            var trace = saveTrace && createTrackedRoute is not null ? new RouteTraceRecording([route], 1) : null;
+            var started = Start(() => BuildRoute(route, trace),
                 new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, RouteBudgetMinutes(route) + 1)) + (resumeBudget ?? TimeSpan.Zero), RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
+            if (started && trace is not null) StartTraceExport(trace);
+            return started;
         }
     }
 
@@ -295,14 +299,63 @@ public sealed class AutomationController(
         }
     }
 
-    public bool StartRouteQueue(IReadOnlyList<RouteDefinition> routes, int rounds)
+    public bool StartRouteQueue(IReadOnlyList<RouteDefinition> routes, int rounds, bool saveTrace = false, IReadOnlySet<int>? traceRoutes = null)
     {
         lock (_completionGate)
         {
-            if (IsBusy || createRoute is null || routes.Count == 0 || rounds is < 1 or > 99) return false;
-            return Start(() => new RouteQueueTask(routes.Select(route => createRoute(route,
-                status => Volatile.Write(ref _navigationStatus, status))).ToArray(), rounds),
+            if (IsBusy || createRoute is null && createTrackedRoute is null || routes.Count == 0 || rounds is < 1 or > 99) return false;
+            var trace = createTrackedRoute is not null && (saveTrace || traceRoutes is { Count: > 0 })
+                ? new RouteTraceRecording(routes, rounds, saveTrace ? null : traceRoutes) : null;
+            var started = Start(() => new RouteQueueTask(routes.Select((route, index) =>
+                BuildRoute(route, trace?.IncludesRoute(index + 1) == true ? trace : null)).ToArray(), rounds, trace),
                 new TaskRunOptions(null, RecoverForeground: true, ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
+            if (started && trace is not null) StartTraceExport(trace);
+            return started;
+        }
+    }
+
+    private IGameTask BuildRoute(RouteDefinition route, RouteTraceRecording? trace)
+    {
+        void Report(NavigationStatus status) => Volatile.Write(ref _navigationStatus, status);
+        return createTrackedRoute is not null ? createTrackedRoute(route, Report, trace) : createRoute!(route, Report);
+    }
+
+    private int _traceExportVersion;
+    private string _routeTraceStatus = "";
+    public string RouteTraceStatus => Volatile.Read(ref _routeTraceStatus);
+
+    private void StartTraceExport(RouteTraceRecording trace)
+    {
+        var version = ++_traceExportVersion;
+        Volatile.Write(ref _routeTraceStatus, "");
+        var completion = runner.Completion;
+        var maps = NavigationMaps;
+        _ = Task.Run(async () =>
+        {
+            string message;
+            try
+            {
+                var result = await completion.ConfigureAwait(false);
+                Publish("正在导出轨迹报告…");
+                var directory = Path.Combine(log.DirectoryPath, "路线轨迹报告");
+                var exported = RouteTraceExporter.Save(directory, trace.Finish(result), maps);
+                message = exported.ImageFailures > 0
+                    ? $"轨迹 JSON 已保存，{exported.ImageFailures} 张地图导出失败。"
+                    : $"轨迹报告已保存（{exported.Images} 张地图）。";
+                log.Write($"{message} 目录：{exported.Directory}");
+            }
+            catch (Exception ex)
+            {
+                message = "轨迹报告导出失败，详见日志。";
+                log.Write($"{message} {ex.Message}", LogLevel.Warning);
+            }
+            Publish(message);
+        });
+
+        void Publish(string message)
+        {
+            lock (_completionGate)
+                if (_traceExportVersion == version) Volatile.Write(ref _routeTraceStatus, message);
         }
     }
 

@@ -72,6 +72,8 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
                 : ClickWhenReadyAsync(frame, () => backend.ClickAsync(frame, point, token), token);
         public Task HoldCurrentMouseAsync(FrameSnapshot frame, TimeSpan duration, CancellationToken token)
             => ActAsync(frame, () => backend.HoldCurrentMouseAsync(frame, duration, token), token);
+        public Task ClickMiddleAsync(FrameSnapshot frame, CancellationToken token)
+            => ActAsync(frame, () => backend.ClickMiddleAsync(frame, token), token);
         public bool TryReadPointerState(out DesktopPointerState state)
         {
             if (_disposed) { state = default; return false; }
@@ -124,6 +126,8 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             => ActAsync(frame, () => backend.PressKeyAsync(frame, key, token), token);
         public Task PressKeysAsync(FrameSnapshot frame, IReadOnlyList<GameKey> keys, CancellationToken token)
             => ActAsync(frame, () => backend.PressKeysAsync(frame, keys, token), token);
+        public Task TapSlotKeyAsync(FrameSnapshot frame, int slot, CancellationToken token)
+            => ActAsync(frame, () => backend.TapSlotKeyAsync(frame, slot, token), token, newInteraction: false);
         public Task HoldKeyAsync(FrameSnapshot frame, GameKey key, TimeSpan duration, CancellationToken token)
             => ActAsync(frame, () => backend.HoldKeyAsync(frame, key, duration, token), token);
         public Task ScrollAsync(FrameSnapshot frame, int notches, CancellationToken token)

@@ -8,6 +8,12 @@ namespace AzurAssistant.Features.Routes;
 public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition route,
     Action<NavigationStatus> report, IPickupRecognizer? pickup = null, bool autoPickup = false, int retryCount = 0, string? logDirectory = null, CombatTemplate? combat = null) : IGameTask
 {
+    internal const string SpecialKiboStopMessage = "已发现特殊奇波，任务已停止";
+    internal static readonly TimeSpan SpecialKiboMapSettle = TimeSpan.FromMilliseconds(300);
+    internal bool ScreenshotOnSpecialKibo { get; init; } = true;
+    internal bool StopOnSpecialKibo { get; init; }
+    internal RouteTraceRecording? Trace { get; init; }
+    internal int TracePointOffset { get; init; }
     public string Id => "route-run";
     public string Name => "运行路线 · " + route.Name;
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
@@ -40,16 +46,60 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
         var firstMap = route.Validate(recognizer.Maps);
         try { route.RequireRunnable(); }
         catch (System.IO.InvalidDataException ex) { return new(false, ex.Message); }
+        Trace?.Break();
+        var navigationContext = context;
+        var switchGate = route.CharacterSwitchEnabled == true ? new RouteSwitchGate(context.Execution) : null;
         var watch = route.AutoCombat == true ? new RouteCombat(context, combat ?? CombatTemplates.Default, recognizer.HasTravelHud) : null;
         if (watch is not null) context = context with { Frames = watch };
-        NavigationSession CreateSession() => new(context, recognizer, o => report(new(o.Position, o.Frame.CapturedAt, o.Diagnostic, o.FacingDegrees)));
+        var tracingTeleport = false;
+        NavigationObservation? latestWorldFix = null;
+        NavigationSession CreateSession() => new(context, recognizer, ObserveStatus)
+        {
+            SuspendAmbientInput = switchGate is null ? null : switchGate.SuspendAsync,
+            ObserveConfirmedPosition = Trace is null ? null : ObservePosition,
+            LocalizationInterrupted = Trace is { } recording ? recording.Break : null
+        };
+        void ObserveStatus(NavigationObservation status)
+        {
+            if (StopOnSpecialKibo && route.MarkKibo == true && status is { Page: NavigationPage.World, Position: not null })
+                Volatile.Write(ref latestWorldFix, status);
+            report(new(status.Position, status.Frame.CapturedAt, status.Diagnostic, status.FacingDegrees));
+        }
+        void ObservePosition(MapPosition position)
+        {
+            if (tracingTeleport) Trace!.Break();
+            Trace!.Observe(position);
+        }
+        async ValueTask<IDisposable?> SuspendSwitchAsync(CancellationToken cancellation)
+            => switchGate is null ? null : await switchGate.SuspendAsync(cancellation);
         var session = CreateSession();
+        using var pulseStop = switchGate is null ? null : CancellationTokenSource.CreateLinkedTokenSource(token);
+        var pulse = switchGate is null ? null : new RouteSwitchPulse(navigationContext,
+            TimeSpan.FromSeconds(route.CharacterSwitchSeconds!.Value), switchGate, recognizer.HasTravelHud).RunAsync(pulseStop!.Token);
+        var kiboStopped = false;
+        MapPosition? kiboStopPosition = null;
+        var kiboMonitor = route.MarkKibo == true && (StopOnSpecialKibo || ScreenshotOnSpecialKibo)
+            ? new RouteKiboMonitor(navigationContext, recognizer.HasTravelHud, OnAmbientKibo) : null;
+        using var markerStop = kiboMonitor is null ? null : CancellationTokenSource.CreateLinkedTokenSource(token);
+        var markerWorker = kiboMonitor is null ? null : Task.Run(async () =>
+        {
+            try { await kiboMonitor.RunAsync(markerStop!.Token); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                if (StopOnSpecialKibo && !markerStop!.IsCancellationRequested)
+                    navigationContext.RequestStop("特殊奇波检测失败，已停止路线：" + ex.Message);
+                else navigationContext.Log("特殊奇波检测失败：" + ex.Message);
+            }
+        });
         try
         {
             if (autoPickup && pickup is null) throw new NavigationException("自动拾取能力未装配，路线未启动。");
             var collector = autoPickup ? new NavigationPickup(context, pickup!) : null;
-            using var markers = route.MarkEggs == true || route.MarkKibo == true
-                ? new RouteMarkers(route.MarkEggs == true, route.MarkKibo == true, logDirectory) : null;
+            var pairedKibo = route.MarkKibo == true && !StopOnSpecialKibo;
+            using var markers = route.MarkEggs == true || pairedKibo
+                ? new RouteMarkers(route.MarkEggs == true, pairedKibo, logDirectory,
+                    found => ReactToMarker(found, context, ScreenshotOnSpecialKibo, false, logDirectory, Trace, token),
+                    kiboMonitor?.Counter) : null;
             var riding = new RouteMount(context, session);
             var activeMapId = firstMap.Id;
             var checkInitialRiding = true;
@@ -68,7 +118,8 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 {
                     if (watch is not null)
                     {
-                        await watch.CheckBoundaryAsync(token);
+                        if (index == route.Points.Count || route.Points[index].Action?.Kind != RouteDefinition.SweepAction)
+                            await watch.CheckBoundaryAsync(token);
                         if (index == route.Points.Count) { checkLastBoundary = false; continue; }
                         var point = route.Points[index];
                         // Finish an already-issued teleport or mount transition before handing over.
@@ -82,6 +133,8 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 }
                 catch (RouteEncounter encounter) when (watch is not null)
                 {
+                    Trace?.Break();
+                    using var suspended = await SuspendSwitchAsync(token);
                     watch.Watching = false;
                     context.Input.ReleaseAll();
                     session.ObserveRouteWorld = null;
@@ -110,6 +163,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     && ex is not HomeTurnRecoveryException
                     && ex is NavigationException or InputUnavailableException or InterruptedDragException or OperationCanceledException)
                 {
+                    Trace?.Break();
                     context.Input.ReleaseAll();
                     session.ObserveRouteWorld = null;
                     if (stepRetries >= 3)
@@ -127,11 +181,27 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             async Task RunPointAsync(int i)
             {
                 var point = route.Points[i];
+                Trace?.BeginPoint(i + 1 + TracePointOffset, point.TeleportId is not null);
                 context.Log($"路线 {route.Name}：{i + 1}/{route.Points.Count}，{point.Name}");
                 var map = point.Map is { } owner ? recognizer.Maps.Single(m => m.Id == owner.Id) : firstMap;
                 session.ObserveRouteWorld = null;
+                if (point.Action?.Kind == RouteDefinition.SweepAction)
+                {
+                    using var suspended = await SuspendSwitchAsync(token);
+                    var world = await session.WaitAsync(o => o.Page == NavigationPage.World, "索敌清怪前确认大世界",
+                        token, stableMilliseconds: 0, requestFreshFrame: true, observe: session.WorldPageReader);
+                    if (session.Mounted || riding.Riding(world.Frame)) await riding.DismountAsync(world, token);
+                    Trace?.Break();
+                    await new RouteEnemySweep(context, recognizer, watch!).RunAsync(token);
+                    context.Log("已完成四个方向索敌，继续路线");
+                    context.Log("已完成一圈索敌，继续路线");
+                    mover = null;
+                    finalArrival = null;
+                    return;
+                }
                 if (point.Action?.Kind is "attack" or "switch" or "skill")
                 {
+                    using var suspended = await SuspendSwitchAsync(token);
                     var settle = TimeSpan.FromMilliseconds(500);
                     await context.Execution.DelayAsync(settle, token);
                     var world = await session.WaitAsync(o => o.Page == NavigationPage.World, "角色操作前确认大世界",
@@ -179,6 +249,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 }
                 if (point.Action is { } action)
                 {
+                    using var suspended = await SuspendSwitchAsync(token);
                     NavigationObservation? prepared = null;
                     if (checkInitialRiding && action.Kind == "mount")
                         prepared = await riding.EnsureOnFootAsync(await session.PrepareRouteAsync(token, activeMapId), token);
@@ -200,7 +271,10 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 }
                 if (point.TeleportId is { } id)
                 {
-                    await session.TeleportAsync(map.Id, id, token, teleportIssued, () => teleportIssued = true);
+                    using var suspended = await SuspendSwitchAsync(token);
+                    tracingTeleport = true;
+                    try { await session.TeleportAsync(map.Id, id, token, teleportIssued, () => teleportIssued = true); }
+                    finally { tracingTeleport = false; Trace?.Break(); }
                     activeMapId = map.Teleports.Single(n => n.Id == id).ArrivalMapId;
                     if (activeMapId == "200000") { session.SetMount(false); activeMount = null; }
                     mover = null;
@@ -214,6 +288,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                         recoveringStep: stepRetries > 0);
                     if (checkInitialRiding)
                     {
+                        using var suspended = await SuspendSwitchAsync(token);
                         start = await riding.EnsureOnFootAsync(start, token);
                         checkInitialRiding = false;
                     }
@@ -238,6 +313,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 {
                     var generation = context.Execution.Generation;
                     if (markers is not null) session.ObserveRouteWorld = markers.Observe;
+                    if (kiboMonitor is not null && pairedKibo) kiboMonitor.NavigationCapturesMap = true;
                     try { finalArrival = await mover.MoveAsync(target, deadline.Token, maximumDistance: double.PositiveInfinity, verifiedMapDistance: VerifiedMapProgress); }
                     catch (RouteMarkerFound found)
                     {
@@ -258,7 +334,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                                 }
                                 catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
                                 { context.Log("特殊标记的地区地图截图保存失败：" + e.Message); }
-                            });
+                            }, mapShownSettle: found.Kibo && pictures is not null ? SpecialKiboMapSettle : TimeSpan.Zero);
                         if (session.Flying && anchor.HasConfirmedHeading) mover.ResumeFromMap(anchor);
                         else
                         {
@@ -267,11 +343,16 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                         }
                         continue;
                     }
-                    finally { session.ObserveRouteWorld = null; }
+                    finally
+                    {
+                        session.ObserveRouteWorld = null;
+                        if (kiboMonitor is not null) kiboMonitor.NavigationCapturesMap = false;
+                    }
                     if (collector is null) break;
                     try
                     {
                         if (context.Execution.Generation != generation) continue;
+                        using var suspended = await SuspendSwitchAsync(deadline.Token);
                         if (await collector.CollectAsync(deadline.Token))
                             finalArrival = await mover.ConfirmAfterToolAsync(target, deadline.Token);
                         break;
@@ -284,11 +365,72 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 }
                 if (i == route.Points.Count - 1 && finalArrival is not null) await mover!.ConfirmArrivalAsync(finalArrival, token);
             }
+
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
             throw new NavigationException("路线点位执行超时。");
         }
-        finally { context.Input.ReleaseAll(); }
+        finally
+        {
+            try
+            {
+                if (markerWorker is not null)
+                {
+                    markerStop!.Cancel();
+                    await markerWorker;
+                    if (kiboStopped) Trace?.FoundSpecialKibo(kiboStopPosition);
+                }
+                if (pulse is not null)
+                {
+                    pulseStop!.Cancel();
+                    try { await pulse; }
+                    catch (OperationCanceledException) when (pulseStop.IsCancellationRequested) { }
+                    catch (Exception ex) { context.Log("定时切换角色停止：" + ex.Message); }
+                }
+            }
+            finally { context.Input.ReleaseAll(); }
+        }
+        void OnAmbientKibo(RouteMarkerFound found)
+        {
+            if (StopOnSpecialKibo)
+            {
+                var fix = Volatile.Read(ref latestWorldFix);
+                if (fix is not null && fix.Frame.SameViewport(found.Detected) &&
+                    found.Detected.SystemTimestamp - fix.Frame.SystemTimestamp is var age &&
+                    age >= TimeSpan.Zero && age < TimeSpan.FromSeconds(1))
+                    kiboStopPosition = fix.Position;
+                kiboStopped = true;
+                ReactToMarker(found, navigationContext, ScreenshotOnSpecialKibo, true, logDirectory, null, token);
+                return;
+            }
+            try
+            {
+                var saved = RouteMarkers.SaveWorld(logDirectory, found);
+                navigationContext.Log($"已保存标记截图：{string.Join("、", saved.Stems)}（现场）");
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            { navigationContext.Log("特殊奇波的现场截图保存失败：" + ex.Message); }
+        }
+    }
+
+    internal static RouteMarkerFound? ReactToMarker(RouteMarkerFound found, TaskContext context,
+        bool screenshot, bool stop, string? logDirectory, RouteTraceRecording? trace, CancellationToken token)
+    {
+        if (!found.Kibo) return found;
+        trace?.FoundSpecialKibo(found.DetectedPosition);
+        if (!stop)
+            return screenshot ? found : found.Egg ? new RouteMarkerFound(found.World, found.Detected, true, false) : null;
+
+        context.RequestStop(SpecialKiboStopMessage, screenshot ? SaveScene : null);
+        token.ThrowIfCancellationRequested();
+        throw new InvalidOperationException("当前路线未连接全局停止流程。");
+
+        void SaveScene()
+        {
+            var scene = new RouteMarkerFound(found.World, found.Detected, false, true, found.DetectedPosition);
+            var saved = RouteMarkers.SaveWorld(logDirectory, scene);
+            context.Log($"已保存标记截图：{string.Join("、", saved.Stems)}（现场）");
+        }
     }
 }

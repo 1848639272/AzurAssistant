@@ -7,6 +7,8 @@ public static class BuiltInRoutes
 {
     public const string VillageFile = "【内置】夏露露村-采集测试-816f2d3b.json";
     public const string ValleyFile = "【内置】新芽山谷-特殊奇波扫图测试-c3509736.json";
+    public const string CityFile = "【内置】弗利斯城邦-特殊奇波扫图测试-7412284e.json";
+    private static readonly string[] Files = [VillageFile, ValleyFile, CityFile];
     private static readonly (string File, string Name)[] PreviousVillageRoutes =
     [
         ("夏露露村测试.json", "夏露露村测试"),
@@ -14,8 +16,7 @@ public static class BuiltInRoutes
     ];
 
     public static bool IsBuiltIn(string path) =>
-        Path.GetFileName(path).Equals(VillageFile, StringComparison.OrdinalIgnoreCase)
-        || Path.GetFileName(path).Equals(ValleyFile, StringComparison.OrdinalIgnoreCase);
+        Files.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase);
 
     public static string ResolveLibraryFile(string directory, string file)
     {
@@ -28,7 +29,7 @@ public static class BuiltInRoutes
     public static void Install(string assets, string directory)
     {
         Directory.CreateDirectory(directory);
-        foreach (var file in new[] { VillageFile, ValleyFile })
+        foreach (var file in Files)
         {
             var bytes = File.ReadAllBytes(Path.Combine(assets, file));
             var target = Path.Combine(directory, file);

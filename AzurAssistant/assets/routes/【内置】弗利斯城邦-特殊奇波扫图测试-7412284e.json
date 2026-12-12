@@ -1,0 +1,1838 @@
+{
+  "schemaVersion": 5,
+  "name": "【内置】弗利斯城邦-特殊奇波扫图测试",
+  "map": {
+    "id": "101000",
+    "floor": 0,
+    "coordinateVersion": "map-pixel-v1"
+  },
+  "autoPickup": false,
+  "points": [
+    {
+      "name": "护林员之家·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-ranger-home",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 2181.25,
+        "y": 2047.67
+      }
+    },
+    {
+      "name": "切换角色 2",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "switch",
+        "slot": 2
+      }
+    },
+    {
+      "name": "切换角色 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "switch",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 2 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2142.74,
+      "y": 2186.48,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 1960.42,
+      "y": 1853.84,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 2 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "扫图点 2",
+      "x": 2051.3,
+      "y": 1729.28,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 3",
+      "x": 2505.51,
+      "y": 1663.91,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "丰饶谷地·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-fertile-valley-west",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 1690.51,
+        "y": 2542.1
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1907.07,
+      "y": 2648.35,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 1.3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 1.3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2063.4,
+      "y": 2819.06,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "扫图点 25",
+      "x": 2373.05,
+      "y": 2781.26,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 5
+      }
+    },
+    {
+      "name": "弗利斯城·星脉节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-fris-city",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 2875.34,
+        "y": 3388.65
+      }
+    },
+    {
+      "name": "上升 1 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1
+      }
+    },
+    {
+      "name": "扫图点 73",
+      "x": 2556.07,
+      "y": 3381.35,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 74",
+      "x": 2733.49,
+      "y": 2818.93,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 2879.03,
+      "y": 2859.43,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 6 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 6
+      }
+    },
+    {
+      "name": "途径点修复",
+      "x": 3010.7,
+      "y": 2744.75,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 62
+    },
+    {
+      "name": "途径点",
+      "x": 3188.37,
+      "y": 2755.54,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 75",
+      "x": 3413.28,
+      "y": 3005.19,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 4 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 4
+      }
+    },
+    {
+      "name": "扫图点 76",
+      "x": 3590.99,
+      "y": 3428.15,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 1.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "扫图点 77",
+      "x": 3453.87,
+      "y": 3872.71,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "缤纷巡游团·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-parade",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 2002.22,
+        "y": 3999.21
+      }
+    },
+    {
+      "name": "上升 1.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "扫图点 15",
+      "x": 2130.87,
+      "y": 4335.58,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "缤纷巡游团·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-parade",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 2002.22,
+        "y": 3999.21
+      }
+    },
+    {
+      "name": "上升 2.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2.5
+      }
+    },
+    {
+      "name": "扫图点 16",
+      "x": 2000.01,
+      "y": 3698.75,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 17",
+      "x": 1643.02,
+      "y": 3716.08,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 1156.6,
+      "y": 3802.14,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 4.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 4.5
+      }
+    },
+    {
+      "name": "扫图点 19",
+      "x": 1171.96,
+      "y": 4014.49,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5
+      }
+    },
+    {
+      "name": "扫图点 20",
+      "x": 938.54,
+      "y": 4360.3,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 1159.36,
+      "y": 4399.63,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "扫图点 21",
+      "x": 1415.68,
+      "y": 4416.31,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "迷迹森林·星脉节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-lost-forest",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 2413.77,
+        "y": 5026.16
+      }
+    },
+    {
+      "name": "途径点修复",
+      "x": 2444.45,
+      "y": 4981.54,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 90
+    },
+    {
+      "name": "扫图点 5",
+      "x": 2662.82,
+      "y": 5065.21,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 2758.98,
+      "y": 5067.66,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 2 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "扫图点 6",
+      "x": 3072.32,
+      "y": 5085.18,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 7",
+      "x": 3284.07,
+      "y": 4811.4,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 2975.04,
+      "y": 4600.89,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "扫图点 8",
+      "x": 2784.03,
+      "y": 4473.96,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 9",
+      "x": 2379.69,
+      "y": 4595.12,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 10",
+      "x": 2027.09,
+      "y": 4711.61,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 2.5 秒 修复",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1926.46,
+      "y": 4869.31,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 1806.63,
+      "y": 5054.14,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 12",
+      "x": 2152.76,
+      "y": 5373.76,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 1 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 1
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2375.8,
+      "y": 5541.58,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 1.2 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 1.2
+      }
+    },
+    {
+      "name": "扫图点 13",
+      "x": 2675.28,
+      "y": 5763.27,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 1 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 1
+      }
+    },
+    {
+      "name": "扫图点 14",
+      "x": 2864.13,
+      "y": 5659.78,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "花林幽境·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-flower-woods",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 1668.78,
+        "y": 5773.06
+      }
+    },
+    {
+      "name": "上升 6 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 6
+      }
+    },
+    {
+      "name": "扫图点 55",
+      "x": 1492.38,
+      "y": 5312.33,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 56",
+      "x": 1193.67,
+      "y": 4969.01,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 2.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 2.5
+      }
+    },
+    {
+      "name": "扫图点 57",
+      "x": 1079.72,
+      "y": 5544.4,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 2.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 2.5
+      }
+    },
+    {
+      "name": "扫图点 58",
+      "x": 1241.5,
+      "y": 6061.2,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 1 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1
+      }
+    },
+    {
+      "name": "扫图点 60",
+      "x": 1339.56,
+      "y": 6250.36,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 1300.01,
+      "y": 6460.63,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 2.3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 2.3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1385.16,
+      "y": 6612.91,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 61",
+      "x": 1104.38,
+      "y": 6718.26,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 62",
+      "x": 713.39,
+      "y": 6807.65,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 63",
+      "x": 861.8,
+      "y": 6503.23,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "瀑布湖·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-waterfall-lake",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 3326.34,
+        "y": 6559.98
+      }
+    },
+    {
+      "name": "上升 1 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3476.2,
+      "y": 6552.29,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 80",
+      "x": 3796.27,
+      "y": 6540.82,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 3678.53,
+      "y": 6166.39,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 6 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 6
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3380.81,
+      "y": 6028.07,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 82",
+      "x": 3249.93,
+      "y": 5629.28,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "终战之痕·星脉节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-last-battle",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 4228.91,
+        "y": 5799.42
+      }
+    },
+    {
+      "name": "上升 1 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1
+      }
+    },
+    {
+      "name": "扫图点 69",
+      "x": 4311.45,
+      "y": 6310.04,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 4825.73,
+      "y": 5885.84,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 1.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "扫图点 70",
+      "x": 4634.22,
+      "y": 5394.47,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 4322.32,
+      "y": 5369.22,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 71",
+      "x": 4177.8,
+      "y": 5362.84,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 72",
+      "x": 3634.46,
+      "y": 5484.87,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 1.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "贡多洛镇·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-fertile-valley",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 4284.66,
+        "y": 4174.93
+      }
+    },
+    {
+      "name": "上升 2 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "扫图点 26",
+      "x": 4389.81,
+      "y": 3947.76,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 2 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "扫图点 27",
+      "x": 3904.77,
+      "y": 3850.26,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 1 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 1
+      }
+    },
+    {
+      "name": "扫图点 28",
+      "x": 3637.44,
+      "y": 4246.66,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 29",
+      "x": 3326.11,
+      "y": 4455.42,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 30",
+      "x": 3750.23,
+      "y": 4929.66,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 31",
+      "x": 4280.82,
+      "y": 4585.5,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 32",
+      "x": 4621.28,
+      "y": 4853.83,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "执言者祭坛·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-speaker-altar",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 4345.68,
+        "y": 2470.09
+      }
+    },
+    {
+      "name": "扫图点 33",
+      "x": 4422.47,
+      "y": 2189.2,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 34",
+      "x": 4052.58,
+      "y": 2530.8,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 2.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 2.5
+      }
+    },
+    {
+      "name": "途径点修复",
+      "x": 4047.46,
+      "y": 2708.35,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 192
+    },
+    {
+      "name": "下降 1.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3954.2,
+      "y": 3125.57,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 4207.34,
+      "y": 3198.71,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 2 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "扫图点 36",
+      "x": 4289.79,
+      "y": 3222.57,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 38",
+      "x": 4633.05,
+      "y": 2773.42,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 39",
+      "x": 4804.13,
+      "y": 2552.62,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 3.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 3.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4976.29,
+      "y": 2291.26,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 40",
+      "x": 5161.21,
+      "y": 2247.44,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 41",
+      "x": 5535.32,
+      "y": 1998.39,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 42",
+      "x": 6176.17,
+      "y": 1851.71,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 43",
+      "x": 6710.12,
+      "y": 1591.52,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 44",
+      "x": 6912.14,
+      "y": 1264.44,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 0.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 0.5
+      }
+    },
+    {
+      "name": "扫图点 45",
+      "x": 6590.41,
+      "y": 1222.76,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 6393.73,
+      "y": 1157.55,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 2.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 2.5
+      }
+    },
+    {
+      "name": "扫图点 46",
+      "x": 6159.52,
+      "y": 1079.32,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 5995.4,
+      "y": 1200.54,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上升 2.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2.5
+      }
+    },
+    {
+      "name": "扫图点 47",
+      "x": 5786.86,
+      "y": 1349.97,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 5736.75,
+      "y": 1324.88,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下降 2.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "descend",
+        "seconds": 2.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 5731.92,
+      "y": 1476.12,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 235.83814455955132
+    },
+    {
+      "name": "融冬湖·星脉节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-winter-lake",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 3527.81,
+        "y": 2104.46
+      }
+    },
+    {
+      "name": "上升 2 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "扫图点 65",
+      "x": 3520.41,
+      "y": 2286.17,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 66",
+      "x": 3827.74,
+      "y": 2008.48,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 67",
+      "x": 4039.3,
+      "y": 1702.73,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "融冬飞瀑·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-winter-falls",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 3435.12,
+        "y": 1300.79
+      }
+    },
+    {
+      "name": "上升 1.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "扫图点 84",
+      "x": 3163.32,
+      "y": 1340.7,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "途径点",
+      "x": 3181.49,
+      "y": 1836.66,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "扫图点 85",
+      "x": 2915.02,
+      "y": 2131.93,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    }
+  ],
+  "markKibo": true,
+  "description": "这是一条城邦扫描特殊奇波的扫图测试路线，需要提前将坐骑1号栏换成蝴蝶，耗时预估50min。扫描到特殊奇波会截图保存。",
+  "characterSwitchSeconds": 11,
+  "characterSwitchEnabled": true
+}

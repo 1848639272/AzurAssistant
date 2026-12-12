@@ -80,12 +80,7 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
                     // Clicking a card only changes the cart. The purchase is authorized after total verification.
                     await ClickAsync(card, "选择" + seed.Name, f => IsShop(f) && Product(f, seed) is { } current
                         ? current with { Y = current.Y + 67 } : null, token);
-                    var details = await WaitAsync("确认" + seed.Name + "详情", f => IsShop(f) && Match(f, "quantity-max") is not null,
-                        token, (f, ct) => IsDetailAsync(f, seed, ct));
-                    await ClickAsync(details, "设置" + seed.Name + "的 MAX 数量",
-                        f => IsShop(f) ? Match(f, "quantity-max")?.Center : null,
-                        token, (f, ct) => IsDetailAsync(f, seed, ct));
-                    var quantity = await VerifyMaximumAsync(seed, token);
+                    var quantity = await SelectPurchaseQuantityAsync(seed, token);
                     totalCost = checked(totalCost + seed.UnitPrice * quantity);
                     purchased.Add(seed);
                     left.Remove(seed);
@@ -398,20 +393,38 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
         return grid;
     }
 
-    private async Task<int> VerifyMaximumAsync(HomeSeed seed, CancellationToken token)
+    private async Task<int> SelectPurchaseQuantityAsync(HomeSeed seed, CancellationToken token)
     {
-        int? result = null;
-        await WaitAsync("确认" + seed.Name + "已选 MAX", f => IsShop(f) && Match(f, "quantity-max") is not null, token,
-            async (frame, ct) =>
-            {
-                if (!await IsDetailAsync(frame, seed, ct)) return false;
-                var quantity = await ReadNumberAsync(frame, new(1463, 900, 72, 36), ct);
-                var limit = await ReadNumberAsync(frame, new(1710, 730, 50, 34), ct);
-                if (quantity is not > 0 || quantity != limit) return false;
-                result = quantity;
-                return true;
-            });
-        return result!.Value;
+        ClientPoint? MaxButton(FrameSnapshot frame) => IsShop(frame) ? Match(frame, "quantity-max")?.Center : null;
+
+        var (frame, initialQuantity) = await ReadSelectedQuantityAsync(seed, token);
+        var quantity = initialQuantity;
+        for (var attempt = 0; attempt < 2 && MaxButton(frame) is not null; attempt++)
+        {
+            if (attempt == 1) context.Log(seed.Name + "选购数量未变化，补点一次 MAX");
+            await ClickAsync(frame, "设置" + seed.Name + "的 MAX 数量", MaxButton,
+                token, (f, ct) => IsDetailAsync(f, seed, ct));
+            (frame, quantity) = await ReadSelectedQuantityAsync(seed, token);
+            if (quantity != initialQuantity) break;
+        }
+        context.Log($"按已确认的 {quantity} 份{seed.Name}继续核对订单");
+        return quantity;
+    }
+
+    private async Task<(FrameSnapshot Frame, int Quantity)> ReadSelectedQuantityAsync(HomeSeed seed, CancellationToken token)
+    {
+        int? quantity = null;
+        var frame = await WaitAsync("确认" + seed.Name + "选购数量", IsShop, token, async (candidate, ct) =>
+        {
+            var current = await IsDetailAsync(candidate, seed, ct)
+                ? await ReadNumberAsync(candidate, new(1463, 900, 72, 36), ct)
+                    ?? (Match(candidate, "quantity-1") is not null ? 1 : (int?)null)
+                : null;
+            var unchanged = current is > 0 && current == quantity;
+            quantity = current;
+            return unchanged;
+        });
+        return (frame, quantity!.Value);
     }
 
     private async Task<bool> IsDetailAsync(FrameSnapshot frame, HomeSeed seed, CancellationToken token)

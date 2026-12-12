@@ -16,6 +16,7 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
 {
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(10);
     private readonly GameWindow _window;
+    private readonly Action<string>? _log;
     private IDirect3DDevice? _device;
     private Direct3D11CaptureFramePool? _pool;
     private GraphicsCaptureSession? _session;
@@ -23,6 +24,8 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
     private WindowGeometry? _geometry;
     private long _viewportVersion;
     private long _sequence;
+    private TimeSpan? _lastReturnedTimestamp;
+    private bool _loggedDuplicateRecovery;
     private bool _recreate;
     private static int _borderPermissionVersion;
     private int _borderVersion;
@@ -43,9 +46,10 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
         _borderVersion = version;
     }
 
-    public WindowsGraphicsFrameSource(GameWindow window)
+    public WindowsGraphicsFrameSource(GameWindow window, Action<string>? log = null)
     {
         _window = window;
+        _log = log;
         try
         {
             if (!GraphicsCaptureSession.IsSupported()) throw new NotSupportedException("当前系统不支持 Windows 窗口捕获。");
@@ -71,6 +75,7 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
         timeout.CancelAfter(ReadTimeout);
         var received = 0;
         var stale = 0;
+        var duplicateTimestamps = 0;
         var geometryChanges = 0;
         var stage = "等待帧池新帧";
         try
@@ -101,6 +106,8 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
                     continue;
                 }
                 var timestamp = frame.SystemRelativeTime;
+                // A fresh capture request can return another frame with the last published timestamp.
+                if (timestamp == _lastReturnedTimestamp) { duplicateTimestamps++; continue; }
                 if (SystemNow - timestamp > TimeSpan.FromSeconds(1)) { stale++; continue; }
                 stage = "复制捕获表面";
                 using var software = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface, BitmapAlphaMode.Ignore).AsTask(timeout.Token);
@@ -123,9 +130,16 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
                     Buffer.BlockCopy(full, ((row + y) * software.PixelWidth + x) * 4, pixels, row * before.Width * 4, before.Width * 4);
                 if (SystemNow - timestamp > TimeSpan.FromSeconds(1)) { stale++; continue; }
                 if (_geometry != before) { _viewportVersion++; _geometry = before; }
-                return new FrameSnapshot(++_sequence, timestamp, DateTimeOffset.Now - (SystemNow - timestamp), before.Width, before.Height,
+                var snapshot = new FrameSnapshot(++_sequence, timestamp, DateTimeOffset.Now - (SystemNow - timestamp), before.Width, before.Height,
                     _viewportVersion, _window.Handle, pixels, before.X, before.Y, _window.ProcessId)
                     { IsJapaneseClient = _window.IsJapaneseClient };
+                _lastReturnedTimestamp = timestamp;
+                if (duplicateTimestamps > 0 && !_loggedDuplicateRecovery)
+                {
+                    _loggedDuplicateRecovery = true;
+                    _log?.Invoke($"已丢弃 {duplicateTimestamps} 张时间戳重复的画面，并取得新画面。");
+                }
+                return snapshot;
             }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -136,7 +150,7 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
             // preserving source identity, frame sequence and unchanged viewport geometry.
             _recreate = true;
             var foreground = NativeMethods.GetForegroundWindow() == _window.Handle ? "是" : "否";
-            throw new TimeoutException($"{ReadTimeout.TotalSeconds:0} 秒内未取得新的游戏画面（阶段：{stage}，收到帧 {received}，过期帧 {stale}，几何不一致 {geometryChanges}，游戏前台：{foreground}）。");
+            throw new TimeoutException($"{ReadTimeout.TotalSeconds:0} 秒内未取得新的游戏画面（阶段：{stage}，收到帧 {received}，过期帧 {stale}，重复时间戳 {duplicateTimestamps}，几何不一致 {geometryChanges}，游戏前台：{foreground}）。");
         }
     }
 

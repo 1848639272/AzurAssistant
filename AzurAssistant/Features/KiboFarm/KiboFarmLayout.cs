@@ -85,10 +85,16 @@ public sealed record KiboFarmLayout(
             SlotIconRegion.Width, SlotIconRegion.Height);
     }
 
-    /// <summary>所有必需素材 id。</summary>
-    public IEnumerable<string> TemplateIds => RequiredTemplateKeys
-        .Select(key => Templates.TryGetValue(key, out var id) ? id : "")
-        .Where(id => id.Length > 0);
+    /// <summary>所有已配置的主素材和可选变体 id。</summary>
+    public IEnumerable<string> TemplateIds => Templates.Values.Distinct(StringComparer.Ordinal);
+
+    internal IEnumerable<string> TemplateVariants(string key)
+    {
+        yield return TemplateId(key);
+        var prefix = key + ".";
+        foreach (var (variant, id) in Templates)
+            if (variant.StartsWith(prefix, StringComparison.Ordinal)) yield return id;
+    }
 
     /// <summary>取某个页面键对应的素材 id。</summary>
     public string TemplateId(string key) => Templates.TryGetValue(key, out var id) && id.Length > 0

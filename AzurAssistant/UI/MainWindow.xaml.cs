@@ -46,7 +46,18 @@ public partial class MainWindow : Window
         InitializeComponent();
         DataContext = ViewModel = viewModel;
         ThemePalette.Apply(this, ViewModel.EffectiveDarkMode);
-        ViewModel.ThemeChanged += dark => ThemePalette.Apply(this, dark);
+        ViewModel.ThemeChanged += dark =>
+        {
+            ThemePalette.Apply(this, dark);
+            if (_routePointWindow is { } pane) ThemePalette.Apply(pane, dark);
+        };
+        InitializeRoutePointWindow();
+        QueueList.Reordered += (from, to) =>
+        {
+            if (!ViewModel.CanBeginRoute) return;
+            ViewModel.RouteQueue.Move(from, to);
+            QueueList.SelectedIndex = to;
+        };
         _showHotkeyMessage = showHotkeyMessage ?? (message => MessageBox.Show(this, message, "蔚蓝助手",
             MessageBoxButton.OK, MessageBoxImage.Information));
         Activated += (_, _) => UpdateHotkeyCapture();
@@ -122,6 +133,130 @@ public partial class MainWindow : Window
     }
     private void OnCombatCreate(object sender, RoutedEventArgs e) => EditCombat(null);
     private void OnCombatEdit(object sender, RoutedEventArgs e) => EditCombat(ViewModel.CombatTemplateName);
+    private void OnCombatDelete(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var names = CombatTemplates.CustomNames();
+            if (names.Length == 0)
+            {
+                MessageBox.Show(this, "当前没有自定义战斗模板。", "删除战斗模板");
+                return;
+            }
+
+            var page = new StackPanel { Width = 340, Margin = new Thickness(20) };
+            var dialog = new Window
+            {
+                Owner = this, Title = "删除战斗模板", Content = page, SizeToContent = SizeToContent.WidthAndHeight,
+                ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false
+            };
+            page.Children.Add(new TextBlock { Text = "选择要删除的自定义模板" });
+            var choices = new ComboBox { ItemsSource = names, Margin = new Thickness(0, 6, 0, 0) };
+            AutomationProperties.SetName(choices, "要删除的自定义模板");
+            page.Children.Add(choices);
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+            AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+            page.Children.Add(status);
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+            actions.Children.Add(new Button { Content = "取消", IsCancel = true, Margin = new Thickness(0, 0, 8, 0) });
+            var remove = new Button { Content = "删除", IsEnabled = false };
+            choices.SelectionChanged += (_, _) =>
+            {
+                remove.IsEnabled = choices.SelectedItem is string;
+                status.Visibility = Visibility.Collapsed;
+            };
+            remove.Click += (_, _) =>
+            {
+                if (choices.SelectedItem is not string name) return;
+                if (ViewModel.TryDeleteCombatTemplate(name, () => MessageBox.Show(dialog,
+                    $"确定删除自定义战斗模板「{name}」？此操作无法撤销。",
+                    dialog.Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes,
+                    out var message))
+                {
+                    dialog.DialogResult = true;
+                }
+                else if (message is not null)
+                {
+                    status.Text = message;
+                    status.Visibility = Visibility.Visible;
+                }
+            };
+            actions.Children.Add(remove);
+            page.Children.Add(actions);
+            ThemePalette.Apply(dialog, ViewModel.EffectiveDarkMode);
+            if (dialog.ShowDialog() == true) RefreshCombatList();
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "无法读取自定义战斗模板。" + ex.Message, "删除战斗模板");
+        }
+    }
+    private void OnRouteSwitchSettings(object sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.CanEnableDraftSwitch) return;
+        var interval = PromptRouteNumber("定时切换角色", $"切换间隔（1–{RouteDefinition.MaxCharacterSwitchSeconds} 秒）",
+            ViewModel.DraftSwitchSeconds, 4, text => int.TryParse(text, out var seconds) && seconds is >= 1 and <= RouteDefinition.MaxCharacterSwitchSeconds);
+        if (interval is not null) ViewModel.DraftSwitchSeconds = interval;
+    }
+
+    private string? PromptRouteNumber(string title, string label, string initial, int maxLength, Func<string, bool> valid)
+    {
+        var panel = new StackPanel { Margin = new Thickness(20), MinWidth = 230 };
+        var input = new TextBox { Text = initial, Width = 100, MaxLength = maxLength, HorizontalAlignment = HorizontalAlignment.Left };
+        AutomationProperties.SetName(input, label);
+        panel.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 0, 0, 6) });
+        panel.Children.Add(input);
+        var dialog = new Window
+        {
+            Owner = this, Title = title, Content = panel, SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            FontFamily = FontFamily, FontSize = FontSize
+        };
+        ThemePalette.Apply(dialog, ViewModel.EffectiveDarkMode);
+        dialog.SetResourceReference(BackgroundProperty, "WindowBackground");
+        dialog.SetResourceReference(ForegroundProperty, "Ink");
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+        buttons.Children.Add(new Button { Content = "取消", IsCancel = true, MinWidth = 64, Margin = new Thickness(0, 0, 8, 0) });
+        var save = new Button { Content = "确定", IsDefault = true, MinWidth = 64, IsEnabled = valid(input.Text) };
+        input.TextChanged += (_, _) => save.IsEnabled = valid(input.Text);
+        save.Click += (_, _) =>
+        {
+            if (valid(input.Text)) dialog.DialogResult = true;
+        };
+        buttons.Children.Add(save);
+        panel.Children.Add(buttons);
+        dialog.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
+        return dialog.ShowDialog() == true ? input.Text.Trim() : null;
+    }
+    private void OnSpecialKiboSettings(object sender, RoutedEventArgs e)
+    {
+        var screenshot = new CheckBox { Content = "识别到特殊奇波后截图", IsChecked = ViewModel.ScreenshotOnSpecialKibo, Margin = new Thickness(0, 0, 0, 12) };
+        var stop = new CheckBox { Content = "识别到特殊奇波后停止", IsChecked = ViewModel.StopOnSpecialKibo };
+        var panel = new StackPanel { Margin = new Thickness(20), MinWidth = 250 };
+        var dialog = new Window
+        {
+            Owner = this, Title = "特殊奇波设置", Content = panel, SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            FontFamily = FontFamily, FontSize = FontSize
+        };
+        ThemePalette.Apply(dialog, ViewModel.EffectiveDarkMode);
+        dialog.SetResourceReference(BackgroundProperty, "WindowBackground");
+        dialog.SetResourceReference(ForegroundProperty, "Ink");
+        panel.Children.Add(screenshot);
+        panel.Children.Add(stop);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
+        var cancel = new Button { Content = "取消", IsCancel = true, MinWidth = 64, Margin = new Thickness(0, 0, 8, 0) };
+        var save = new Button { Content = "保存", IsDefault = true, MinWidth = 64 };
+        save.Click += (_, _) =>
+        {
+            if (ViewModel.SaveSpecialKiboOptions(screenshot.IsChecked == true, stop.IsChecked == true)) dialog.DialogResult = true;
+            else MessageBox.Show(dialog, ViewModel.SettingsError ?? "设置保存失败。", dialog.Title);
+        };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(save);
+        panel.Children.Add(buttons);
+        dialog.ShowDialog();
+    }
     private void OnRouteCombatSettings(object sender, RoutedEventArgs e)
     {
         var choices = new ComboBox { MinWidth = 230, Margin = new Thickness(0, 6, 0, 16) };
@@ -219,6 +354,7 @@ public partial class MainWindow : Window
     }
     private async void OnRecordTeleport(object sender, RoutedEventArgs e)
     {
+        if (!ViewModel.CanRecordTeleport) return;
         var picker = new RouteTeleportWindow { Owner = this, DataContext = ViewModel };
         ThemePalette.Apply(picker, ViewModel.EffectiveDarkMode);
         if (picker.ShowDialog() != true || ViewModel.SelectedTeleport is null) return;
@@ -238,47 +374,45 @@ public partial class MainWindow : Window
     private void OnAddQueue(object sender, RoutedEventArgs e) { if (ViewModel.SelectedRoute is { } item) ViewModel.RouteQueue.Add(item); }
     private void OnRemoveQueue(object sender, RoutedEventArgs e) { if (QueueList.SelectedIndex is var i && i >= 0) ViewModel.RouteQueue.RemoveAt(i); }
     private void OnRunQueue(object sender, RoutedEventArgs e) => ViewModel.RunQueue();
-    private void OnMovePoint(object sender, RoutedEventArgs e)
-    { if (sender is FrameworkElement { DataContext: RoutePointDraft point, Tag: string dir }) ViewModel.MovePoint(point, dir == "up" ? -1 : 1); }
-    private void OnAddRouteCharacter(object sender, RoutedEventArgs e)
+    private void OnRouteMountChoiceClosed(object? sender, EventArgs e)
     {
-        if (sender is MenuItem { Tag: string text } && int.TryParse(text, out var slot) && slot is >= 1 and <= 3)
-            ViewModel.AddAction(new("switch", Slot: slot));
-    }
-    private void OnAddRouteAttack(object sender, RoutedEventArgs e) => ViewModel.AddAction(new("attack"));
-    private void OnAddRouteSkill(object sender, RoutedEventArgs e)
-    {
-        if (sender is MenuItem { Tag: string key }) ViewModel.AddAction(new("skill", Key: key));
-    }
-    private void OnAddRouteWait(object sender, RoutedEventArgs e)
-    {
-        var input = Microsoft.VisualBasic.Interaction.InputBox(
-            $"输入原地等待的秒数（1 至 {RouteDefinition.WaitLimitSeconds:g}）", "原地等待", "60");
-        if (!double.TryParse(input, out var seconds) || seconds is <= 0 or > RouteDefinition.WaitLimitSeconds)
-        {
-            if (!string.IsNullOrWhiteSpace(input))
-                MessageBox.Show(this, $"等待时长应为 1 至 {RouteDefinition.WaitLimitSeconds:g} 秒。", "原地等待");
-            return;
-        }
-        ViewModel.AddAction(new("wait", Seconds: Math.Round(seconds, 1)));
-    }
-    private void OnRouteAction(object sender, RoutedEventArgs e)
-    {
-        if (sender is not MenuItem { Tag: string kind }) return;
+        var kind = TakeRouteChoice(sender);
+        if (kind is null || !ViewModel.CanChangeDraft) return;
         if (kind is "flying" or "ground")
         {
-            var slot = Microsoft.VisualBasic.Interaction.InputBox("输入骑乘轮盘栏位（顶部为 1，顺时针至 8）", "骑乘奇波", "1");
-            if (int.TryParse(slot, out var index) && index is >= 1 and <= 8) ViewModel.AddAction(new("mount", kind, index));
+            var slot = PromptRouteNumber("骑乘奇波", "骑乘栏位（1–8，从轮盘顶部顺时针编号）", "1", 1,
+                text => int.TryParse(text, out var index) && index is >= 1 and <= 8);
+            if (slot is not null) ViewModel.AddAction(new("mount", kind, int.Parse(slot)));
         }
         else if (kind == "dismount") ViewModel.AddAction(new(kind));
-        else
-        {
-            var value = Microsoft.VisualBasic.Interaction.InputBox("输入持续秒数", "飞行升降", "1");
-            if (double.TryParse(value, out var seconds) && seconds is > 0 and <= 180) ViewModel.AddAction(new(kind, Seconds: seconds));
-        }
+        else if (kind is "ascend" or "descend") AddTimedRouteStep(kind, kind == "ascend" ? "飞行上升" : "飞行下降", 180, "1");
     }
-    private void OnActionMenu(object sender, RoutedEventArgs e)
-    { if (sender is Button { ContextMenu: { } menu } button) { menu.PlacementTarget = button; menu.IsOpen = true; } }
+    private void OnRouteCharacterChoiceClosed(object? sender, EventArgs e)
+    {
+        var kind = TakeRouteChoice(sender);
+        if (kind is null || !ViewModel.CanChangeDraft) return;
+        if (kind is "1" or "2" or "3") ViewModel.AddAction(new("switch", Slot: kind[0] - '0'));
+        else if (kind is "Q" or "E" or "R") ViewModel.AddAction(new("skill", Key: kind));
+        else if (kind == "attack") ViewModel.AddAction(new(kind));
+        else if (kind == RouteDefinition.SweepAction) ViewModel.AddAction(new(kind));
+        else if (kind == "wait") AddTimedRouteStep(kind, "原地等待", RouteDefinition.WaitLimitSeconds, "60");
+    }
+
+    private static string? TakeRouteChoice(object? sender)
+    {
+        if (sender is not ComboBox { SelectedItem: ComboBoxItem { Tag: string choice } } picker) return null;
+        picker.SelectedIndex = 0;
+        return choice;
+    }
+
+    private void AddTimedRouteStep(string kind, string title, double longest, string initial)
+    {
+        var value = PromptRouteNumber(title, $"持续秒数（大于 0，最多 {longest:g} 秒）", initial, 8,
+            text => double.TryParse(text, out var seconds) && seconds > 0 && seconds <= longest);
+        if (value is null) return;
+        var seconds = double.Parse(value);
+        ViewModel.AddAction(new(kind, Seconds: kind == "wait" ? Math.Max(.1, Math.Round(seconds, 1)) : seconds));
+    }
     private void OnRunKiboFarm(object sender, RoutedEventArgs e)
     {
         if (ViewModel.CanRunKiboFarm && new KiboFarmStartWindow(this, ViewModel.EffectiveDarkMode).ShowDialog() == true)
@@ -289,8 +423,6 @@ public partial class MainWindow : Window
         new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private async void OnTestRoutePoints(object sender, RoutedEventArgs e) => await ViewModel.TestDraftAsync(route =>
         new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
-    private void OnRemoveRoutePoint(object sender, RoutedEventArgs e)
-    { if (sender is FrameworkElement { DataContext: RoutePointDraft point }) ViewModel.RemoveRecordedPoint(point); }
     private Task? _routeImportOperation;
     private void OnRouteImportMenu(object sender, RoutedEventArgs e)
     {
@@ -584,6 +716,7 @@ public partial class MainWindow : Window
         if (_closing) return;
         ViewModel.CommitHotkeyEdit();
         _closing = true;
+        RefreshRoutePointWindow();
         ViewModel.CancelRouteImport();
         _updateCancellation?.Cancel();
         ClearDailyDragPreview();

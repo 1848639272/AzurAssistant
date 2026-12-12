@@ -4,7 +4,9 @@
 
 # 蔚蓝助手
 
-蓝色星原：旅谣自动化辅助 · v1.0.3
+蓝色星原：旅谣自动化辅助 · v1.0.4
+
+[项目官网](https://azurassistant.com/) · [使用说明](https://azurassistant.com/manual/)
 
 蔚蓝助手（AzurAssistant）是一款基于计算机视觉的《蓝色星原：旅谣》自动化辅助，通过图像识别、OCR 与模拟键鼠操作，处理日常领奖、副本挑战、剧情与采集交互，并提供地图定位和路线管理。
 
@@ -27,7 +29,8 @@
 - **一条龙**支持登录领奖、邮件、商城、家园餐桌、孵化桩、添种和制作、日常周常、通行证、委托副本及自定义路线。副本使用游戏内的自动战斗功能。
 - **实时辅助**支持剧情跳过、自动传送、大世界战斗模板、采集、挖矿、砍树和隐藏 UID。默认按高性能模式观察；开启低配模式后按普通频率观察。普通采集按白名单拾取，可按名称搜索、逐项关闭或添加自定义物品。
 - **小游戏辅助**可在实时辅助中分别开启祖赞卡之梯、花灵演奏、连连看和宝箱开锁，适用于本地游戏。
-- **路线管理**内置「【内置】夏露露村-采集测试」和「【内置】新芽山谷-特殊奇波扫图测试」。单独运行前会显示路线说明，运行队列和一条龙按顺序直接执行。内置路线可以编辑并另存为新路线。录制或编辑时勾选「开启自动采集」，保存后路线名称右侧会显示手形标记。手动运行和一条龙都按路线设置在坐标点停稳后采集。手动调试可以勾选点位，一条龙执行完整路线。支持定位坐标、前往传送点、导出路线，以及多选 JSON 或整文件夹导入。步行起步，编辑时可以插入骑乘、飞行升降、普攻和切换队伍角色步骤，也可给路线单独选择战斗模板。保存时可填写路线说明，鼠标悬停即可查看。普通路线同名时可选「保存并覆盖」，换用新名称可选「保存新路线」。
+- **路线管理**内置夏露露村采集测试、新芽山谷特殊奇波扫图测试和弗利斯城邦特殊奇波扫图测试。单独运行前会显示路线说明，运行队列和一条龙按顺序直接执行。内置路线可以编辑并另存为新路线。录制或编辑时勾选「开启自动采集」，保存后路线名称右侧会显示手形标记。手动运行和一条龙都按路线设置在坐标点停稳后采集。手动调试可以勾选点位，一条龙执行完整路线。支持定位坐标、前往传送点、导出路线，以及多选 JSON 或整文件夹导入。步行起步，编辑时可以插入骑乘、飞行升降、普攻和切换队伍角色步骤，也可按路线开启定时切换角色、选择战斗模板并插入「索敌清怪」。保存时可填写路线说明，鼠标悬停即可查看。普通路线同名时可选「保存并覆盖」，换用新名称可选「保存新路线」。
+- **奇波标记与轨迹** 可分别设置发现特殊奇波时截图和全局停止。路线运行可保存轨迹报告，队列也可统一开启。
 - **设置**可调整快捷键、性能模式、悬浮日志、状态边框和托盘行为。运行时显示蓝色，暂停时显示红色，故障时短暂显示黄色。 开启自动更新后，每日首次启动发现新版时会显示提醒；可稍后处理，一条龙继续执行。
 
 在「设置」检查更新后可查看下载进度，选择立即或稍后安装。设置页底部可查看「使用须知」和随安装包附带的「版本更新说明」。全新安装首次启动时会显示使用须知。
@@ -71,10 +74,10 @@ dotnet build AzurAssistant.sln -c Release
 完整发布使用 PowerShell 7：
 
 ```powershell
-pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.1
+pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.4
 ```
 
-Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.1`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
+Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.4`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
 
 ### 更新源
 
@@ -146,6 +149,7 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 | `AzurAssistant/assets/realtime/weave-interaction-icon.png` | 识别选中行的织补交互图标 |
 | `AzurAssistant/assets/routes/【内置】夏露露村-采集测试-816f2d3b.json` | 夏露露村采集路线，共 62 步 |
 | `AzurAssistant/assets/routes/【内置】新芽山谷-特殊奇波扫图测试-c3509736.json` | 新芽山谷特殊奇波扫图路线，共 113 步 |
+| `AzurAssistant/assets/routes/【内置】弗利斯城邦-特殊奇波扫图测试-7412284e.json` | 弗利斯城邦特殊奇波扫图路线，共 153 步 |
 | `AzurAssistant/Features/Routes/BuiltInRoutes.cs` | 内置路线标识、安装和旧文件名兼容 |
 | `AzurAssistant/UI/RouteRunWindow.xaml`、`RouteRunWindow.xaml.cs` | 单独运行内置路线时显示路线说明并确认 |
 | `AzurAssistant/assets/realtime/pickup-allowlist.json` | 游戏图鉴五类、特殊采集物及其交互名称 |
@@ -216,6 +220,13 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 - `Features/HomeCenter/HomeBuildingSession.cs` 管理家园建筑识别结果与详情页进出。
 - `Runtime/SpecialKiboArchive.cs` 读取特殊奇波记录，`UI/MainWindow.KiboArchive.cs` 显示记录和缩略图。
 
+- `Features/Routes/RouteEnemySweep.cs` 按角色朝向扫描四个方向，在清怪后继续索敌。`Vision/TargetLockMarker.cs` 识别锁定标记。
+- `Features/Routes/RouteSwitchGate.cs` 与 `RouteSwitchPulse.cs` 负责定时切换角色的互斥和计时。`Game/Navigation/MountHud.cs` 识别骑乘状态。
+- `UI/RoutePointList.xaml`、同名后台文件、`UI/MainWindow.RoutePoints.cs` 与 `UI/RouteDragList.cs` 负责路线点位选择、编辑和拖动。
+- `Features/KiboFarm/KiboFarmCells.cs` 定义星临图志速刷的小屋栏位与扫描结果。`assets/kibo/layout.sample.json` 提供识别布局示例。
+- `Features/Routes/RouteTraceRecording.cs` 收集已确认的导航坐标，`RouteTraceExporter.cs` 导出 PNG 与 JSON。
+- `assets/route-trace/valley.jpg` 和 `city.jpg` 分别对应新芽山谷与弗利斯城邦的轨迹底图。来源是游戏地图资源包 `3217420` 的对应 `tex_miniMap` 拼图。两图采用现有 `map-pixel-v1` 坐标，缩至 2048 × 2048，JPEG 质量 85，使用范围与现有导航地图资源相同。
+
 </details>
 
 ## 社区贡献
@@ -226,6 +237,10 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 - **CCND214** 为家园中枢增加了制作和补种功能，并改进了建筑识别。[#24](https://github.com/1848639272/AzurAssistant/pull/24)
 - **Rnbyil** 贡献了云游戏模式的初始实现，并修复了模型文件检出时的校验问题。[云游戏系列 PR](https://github.com/1848639272/AzurAssistant/pull/12) · [#11](https://github.com/1848639272/AzurAssistant/pull/11)
 - **pufeng-yi** 修复了日服简中界面的剧情跳过与梗概识别。[#33](https://github.com/1848639272/AzurAssistant/pull/33)
+- **MooRKeyun** 贡献了路线定时切换角色功能。[#39](https://github.com/1848639272/AzurAssistant/pull/39)
+- **NagiManaka** 补充星临图志速刷的繁体入口与开场横幅识别。[#40](https://github.com/1848639272/AzurAssistant/pull/40)
+- **Nero12-hs** 改进星临图志固定栏位、空栏顺延和云游戏恢复。[#41](https://github.com/1848639272/AzurAssistant/pull/41)
+- **kiloveice** 改进未购买豪华游记时的任务页识别。[#42](https://github.com/1848639272/AzurAssistant/pull/42)
 
 ## 许可
 

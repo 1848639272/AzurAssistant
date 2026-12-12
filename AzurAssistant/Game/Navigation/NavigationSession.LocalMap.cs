@@ -83,8 +83,10 @@ public sealed partial class NavigationSession
 
     /// <summary>Reads the player's marker on the local map, without selecting a destination or moving the character.</summary>
     public Task<LocalMapAnchor> RelocateOnLocalMapAsync(MapPosition origin, FrameSnapshot referenceFrame,
-        double maximumDistance, CancellationToken token, Action<FrameSnapshot>? onMapShown = null)
-        => ReadLocalAnchorAsync(origin, referenceFrame, maximumDistance, false, token, onMapShown: onMapShown);
+        double maximumDistance, CancellationToken token, Action<FrameSnapshot>? onMapShown = null,
+        TimeSpan mapShownSettle = default)
+        => ReadLocalAnchorAsync(origin, referenceFrame, maximumDistance, false, token, onMapShown: onMapShown,
+            mapShownSettle: mapShownSettle);
 
     internal async Task<LocalMapAnchor> LocateOnLocalMapAsync(string mapId, FrameSnapshot referenceFrame, CancellationToken token,
         bool requireHeading = false)
@@ -133,8 +135,10 @@ public sealed partial class NavigationSession
 
     private async Task<LocalMapAnchor> ReadLocalAnchorAsync(MapPosition? origin, FrameSnapshot referenceFrame,
         double maximumDistance, bool resumed, CancellationToken token, string? expectedMapId = null,
-        Action<FrameSnapshot>? onMapShown = null, bool requireHeading = false)
+        Action<FrameSnapshot>? onMapShown = null, bool requireHeading = false, TimeSpan mapShownSettle = default)
     {
+        using var suspended = SuspendAmbientInput is { } suspend ? await suspend(token) : null;
+        LocalizationInterrupted?.Invoke();
         var generation = context.Execution.Generation;
         token.ThrowIfCancellationRequested();
         if (!resumed) CheckMapEpoch(referenceFrame, generation);
@@ -170,15 +174,24 @@ public sealed partial class NavigationSession
             return o.DisplayedMapId == map.Id && o.Registration is { Inliers: >= 40, Coverage: >= .35 } match
                 && match.Inliers >= match.Matches * .6;
         }
+        TimeSpan? mapShownAt = null;
+        void CaptureShownMap(NavigationObservation o)
+        {
+            if (onMapShown is not { } notify) return;
+            CheckMapEpoch(referenceFrame, generation, o.Frame);
+            if (o.Page is not (NavigationPage.LocalMap or NavigationPage.TeleportDetail) || o.DisplayedMapId != map.Id)
+            {
+                mapShownAt = null;
+                return;
+            }
+            mapShownAt ??= o.Frame.SystemTimestamp;
+            if (o.Frame.SystemTimestamp - mapShownAt.Value < mapShownSettle) return;
+            onMapShown = null;
+            notify(o.Frame);
+        }
         bool Player(NavigationObservation o)
         {
-            var registered = Registered(o);
-            if (onMapShown is { } notify && o.Page is (NavigationPage.LocalMap or NavigationPage.TeleportDetail) && o.DisplayedMapId == map.Id)
-            {
-                onMapShown = null;
-                notify(o.Frame);
-            }
-            if (!registered || o.Position is not { } p)
+            if (!Registered(o) || o.Position is not { } p)
             { headingStart = null; stableHeading = null; return false; }
             if (!map.Contains(p) || !double.IsFinite(p.X) || !double.IsFinite(p.Y) || p.X < 0 || p.Y < 0
                 || p.X >= map.Width || p.Y >= map.Height || origin is not null && p.DistanceTo(origin) > maximumDistance)
@@ -193,7 +206,7 @@ public sealed partial class NavigationSession
                 stableHeading = facing;
             return true;
         }
-        bool AnchorReady(NavigationObservation o) => Player(o) && (!requireHeading || stableHeading is not null);
+        bool AnchorReady(NavigationObservation o) => Player(o) && onMapShown is null && (!requireHeading || stableHeading is not null);
         Task Press(NavigationObservation o, GameKey key, CancellationToken actionToken)
         {
             CheckMapEpoch(referenceFrame, generation, o.Frame);
@@ -309,7 +322,12 @@ public sealed partial class NavigationSession
             context.Log("已松开移动键，等待地区地图地形与角色箭头同时稳定");
             var anchor = await WaitAsync(AnchorReady, "确认同图地形与唯一角色箭头", ct, 7, requireHeading ? 0 : 450,
                 NavigationStability.MapPlayer, observationOnly: true, observe: recognizer.ObserveMapAnchorAsync,
-                acceptImmediately: o => ConfirmedAcrossGap(o) || Obscured(o));
+                acceptImmediately: o =>
+                {
+                    CaptureShownMap(o);
+                    var recovered = ConfirmedAcrossGap(o) || Obscured(o);
+                    return recovered && onMapShown is null;
+                });
             if (anchor.Position is null)
             {
                 budget.CancelAfter(TimeSpan.FromSeconds(22));

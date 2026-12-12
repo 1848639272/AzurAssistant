@@ -79,6 +79,25 @@
         "Height": 32
       }
     },
+    "quantity-1": {
+      "File": "quantity-1.png",
+      "Search": {
+        "X": 1473,
+        "Y": 905,
+        "Width": 38,
+        "Height": 21
+      },
+      "Sha256": "3A3064AEDD98F95BB4491D7AEC3BC41E076576BF2C5E8CEC91289F3B34B17434",
+      "Threshold": 0.88,
+      "Source": "蓝色星原：旅谣 · 家园小铺",
+      "Version": "1.1.0",
+      "SourceCrop": {
+        "X": 1473,
+        "Y": 905,
+        "Width": 38,
+        "Height": 21
+      }
+    },
     "quantity-max": {
       "File": "quantity-max.png",
       "Search": {

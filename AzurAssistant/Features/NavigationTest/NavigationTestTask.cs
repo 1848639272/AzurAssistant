@@ -35,8 +35,21 @@ public sealed class NavigationTestTask(INavigationRecognizer recognizer, Navigat
                     var map = recognizer.Maps.Single(m => m.Id == start.Position!.MapId);
                     if (request.MapId is not null && request.MapId != map.Id) return new(false, "角色所在地图已变化，请重新确认目标坐标所属地图。");
                     var target = map.Position(request.X, request.Y);
+                    if (MountHud.CanRead(start.Frame))
+                    {
+                        var mountHud = new MountHud();
+                        if (mountHud.IsFlying(start.Frame) ||
+                            mountHud.HasDismountHint(start.Frame) && !mountHud.IsGroundMount(start.Frame))
+                        {
+                            start = await session.WaitAsync(o => o.Page == NavigationPage.World &&
+                                o.Position is { } position && position.SameMap(target) && mountHud.IsFlying(o.Frame),
+                                "确认当前飞行坐骑", token, 3, 200, NavigationStability.Page, minimapOnly: true, observationOnly: true);
+                            session.SetMount(true, flying: true);
+                            context.Log("已确认当前飞行坐骑，使用飞行导航前往指定坐标。");
+                        }
+                    }
                     var mover = new CoordinateMover(context, session, start);
-                    await mover.MoveAsync(target, token);
+                    await mover.MoveAsync(target, token, maximumDistance: double.PositiveInfinity);
                     await mover.ConfirmArrivalAsync(target, token);
                     return new(true, "指定坐标已稳定到达");
                 default: throw new ArgumentOutOfRangeException(nameof(request));

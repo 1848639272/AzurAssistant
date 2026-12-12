@@ -46,6 +46,8 @@
     "teamIncomplete": "team-incomplete",
     "defeat": "defeat-title",
     "kiboPageTitle": "kibo-page-title",
-    "slotEmpty": "slot-empty"
+    "slotEmpty": "slot-empty",
+    "world.zh-TW": "commission-entry-zh-tw",
+    "levelIntro.zh-TW": "inlevel-intro-zh-tw"
   }
 }

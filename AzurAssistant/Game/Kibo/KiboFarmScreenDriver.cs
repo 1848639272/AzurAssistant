@@ -35,6 +35,7 @@ public sealed class KiboFarmScreenDriver(
     public const int MaxRecoveryEscapes = 2;
     /// <summary>认不出画面时的宽限时间（loading 与转场用）。</summary>
     public static readonly TimeSpan UnknownGrace = TimeSpan.FromSeconds(3);
+    private const int IntroDismissAttempts = 3;
     /// <summary>区域亮度标准差低于此值即认为是空的（空奇波栏位实测 2–3，有奇波 20 以上）。</summary>
     public const double EmptyMaxDeviation = 20;
     /// <summary>空栏位的平均饱和度上限（空底座 0.01–0.02，有奇波 0.10 以上）。</summary>
@@ -105,13 +106,16 @@ public sealed class KiboFarmScreenDriver(
     internal KiboFarmPage? DetectPage(FrameSnapshot frame)
     {
         foreach (var (page, key) in PageKeys)
-            if (templates.Match(frame, layout.TemplateId(key)) is not null) return page;
+            if (MatchesPageTemplate(frame, key)) return page;
         return null;
     }
 
-    /// <summary>开场横幅是否还在（局内刚进入时会有）。</summary>
+    private bool MatchesPageTemplate(FrameSnapshot frame, string key) =>
+        layout.TemplateVariants(key).Any(id => templates.Match(frame, id) is not null);
+
+    /// <summary>开场横幅可交互时优先处理，暂停页覆盖时仍由暂停页接管。</summary>
     internal bool IsLevelIntroVisible(FrameSnapshot frame) =>
-        templates.Match(frame, layout.TemplateId("levelIntro")) is not null;
+        MatchesPageTemplate(frame, "levelIntro") && !IsPaused(frame);
 
     /// <summary>暂停页是否已打开。</summary>
     internal bool IsPaused(FrameSnapshot frame) =>
@@ -153,11 +157,12 @@ public sealed class KiboFarmScreenDriver(
     /// <summary>在给定的时间窗内每 <see cref="UnknownPollInterval"/> 查一次，认出页面就返回，否则返回 null。</summary>
     private async Task<KiboFarmPage?> WaitForAnyPageAsync(TimeSpan window, CancellationToken token)
     {
-        var clock = Stopwatch.StartNew();
-        while (clock.Elapsed < window)
+        var started = context.Execution.Elapsed;
+        while (context.Execution.Elapsed - started < window)
         {
             await context.Execution.DelayAsync(UnknownPollInterval, token);
             var frame = await FrameAsync(token);
+            if (IsLevelIntroVisible(frame)) return KiboFarmPage.LevelInside;
             if (DetectPage(frame) is { } page) return page;
         }
         return null;
@@ -430,6 +435,12 @@ public sealed class KiboFarmScreenDriver(
             while (true)
             {
                 var frame = await FrameAsync(deadline.Token);
+                if (IsLevelIntroVisible(frame))
+                {
+                    _lastKnownPage = KiboFarmPage.LevelInside;
+                    await DismissLevelIntroAsync(deadline.Token);
+                    continue;
+                }
                 var page = DetectPage(frame);
                 // 替换页就是详情页的下一层：脚本从替换页起跑时应当直接继续，
                 // 而不是「退一步」——那样会什么都不做，最终空转到超时。
@@ -458,37 +469,32 @@ public sealed class KiboFarmScreenDriver(
                     continue;
                 }
 
-                // 认不出画面：可能是 loading 或转场。局内尤其常见，此时绝不能按 ESC
-                // （ESC 会打开暂停页打断关卡）。宽限期内每 0.5 秒重新确认一次，
-                // 一认出画面立刻继续，不要傻等满 3 秒。
-                if (_lastKnownPage == KiboFarmPage.LevelInside)
-                {
+                // 局内转场期间继续确认页面和横幅，避免按 ESC 打断。
+                var wasInLevel = _lastKnownPage == KiboFarmPage.LevelInside;
+                if (wasInLevel)
                     context.Log("画面未识别，但刚才在局内，先等待而不按 ESC");
-                    await context.Execution.DelayAsync(UnknownGrace, deadline.Token);
-                    continue;
-                }
-                // 局内刚进来时开场横幅还盖在画面上：点掉它再认，绝不能按 ESC。
-                if (IsLevelIntroVisible(frame))
+                else
                 {
-                    context.Log("画面未识别但开场横幅还在，先点掉横幅而不是按 ESC");
-                    await DismissLevelIntroAsync(deadline.Token);
-                    await context.Execution.DelayAsync(UnknownPollInterval, deadline.Token);
-                    continue;
+                    await DumpAsync($"unknown-grace-{escapes}", frame);
+                    context.Log($"画面未识别，等待 {UnknownGrace.TotalSeconds:0} 秒复查");
                 }
-                await DumpAsync($"unknown-grace-{escapes}", frame);
-                context.Log($"画面未识别，{UnknownGrace.TotalSeconds:0} 秒内每 {UnknownPollInterval.TotalMilliseconds:0} 毫秒复查");
                 if (await WaitForAnyPageAsync(UnknownGrace, deadline.Token) is { } recovered)
                 {
                     _lastKnownPage = recovered;
                     continue;
                 }
-                if (++escapes > MaxRecoveryEscapes)
-                    throw new InputUnavailableException(
-                        $"连续 {MaxRecoveryEscapes} 次 ESC 仍无法识别当前画面，请手动回到大世界后重试（画面已存到 logs）。");
-                await DumpAsync($"unknown-{escapes}", await FrameAsync(deadline.Token));
-                context.Log($"仍然认不出画面，按 ESC 收掉浮层（{escapes}/{MaxRecoveryEscapes}）");
-                await PressAsync(GameKey.Escape, deadline.Token);
-                await context.Execution.DelayAsync(ActionSettle, deadline.Token);
+                if (wasInLevel) continue;
+                await ActAsync("复核未识别页面", async current =>
+                {
+                    if (IsLevelIntroVisible(current) || DetectPage(current) is not null) return;
+                    if (escapes >= MaxRecoveryEscapes)
+                        throw new InputUnavailableException(
+                            $"连续 {MaxRecoveryEscapes} 次 ESC 仍无法识别当前页面，请手动回到大世界后重试。");
+                    await context.Input.PressKeyAsync(current, GameKey.Escape, deadline.Token);
+                    escapes++;
+                    context.Log($"尝试恢复页面（{escapes}/{MaxRecoveryEscapes}）");
+                    await context.Execution.DelayAsync(ActionSettle, deadline.Token);
+                }, deadline.Token);
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
@@ -769,25 +775,32 @@ public sealed class KiboFarmScreenDriver(
 
     public async Task DismissLevelIntroAsync(CancellationToken token)
     {
-        var frame = await FrameAsync(token);
-        if (!IsLevelIntroVisible(frame)) return;
-        await ActAsync("关闭开场横幅", async current =>
+        var arrivalStarted = context.Execution.Elapsed;
+        while (!IsLevelIntroVisible(await FrameAsync(token)))
         {
-            if (!IsLevelIntroVisible(current)) return;
-            var point = layout.IntroDismiss;
-            await context.Input.ClickAsync(current, new ClientPoint(point.X, point.Y), token);
-            await context.Execution.DelayAsync(ActionSettle, token);
-        }, token);
-        // 横幅消失只做尽力等待：它只是装饰，超时不能把整条流程卡死。
-        try
-        {
-            await WaitUntilAsync("等待开场横幅消失", current => !IsLevelIntroVisible(current),
-                UnknownGrace, token);
+            if (context.Execution.Elapsed - arrivalStarted >= UnknownGrace) return;
+            await context.Execution.DelayAsync(PollInterval, token);
         }
-        catch (InputUnavailableException)
+
+        for (var attempt = 0; attempt < IntroDismissAttempts; attempt++)
         {
-            context.Log("开场横幅仍未消失，继续执行后续步骤");
+            await ActAsync("关闭开场横幅", async current =>
+            {
+                if (!IsLevelIntroVisible(current)) return;
+                var point = layout.IntroDismiss;
+                await context.Input.ClickAsync(current, new ClientPoint(point.X, point.Y), token);
+                await context.Execution.DelayAsync(ActionSettle, token);
+            }, token);
+
+            TimeSpan? clearSince = null;
+            while (!IsLevelIntroVisible(await FrameAsync(token)))
+            {
+                clearSince ??= context.Execution.Elapsed;
+                if (context.Execution.Elapsed - clearSince.Value >= UnknownGrace) return;
+                await context.Execution.DelayAsync(PollInterval, token);
+            }
         }
+        throw new InputUnavailableException($"尝试关闭开场横幅 {IntroDismissAttempts} 次后仍未关闭。");
     }
 
     public async Task TapRestartAsync(CancellationToken token)

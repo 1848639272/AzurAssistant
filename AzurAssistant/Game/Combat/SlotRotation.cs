@@ -3,30 +3,33 @@ using AzurAssistant.Vision;
 
 namespace AzurAssistant.Game.Combat;
 
-/// <summary>Controls one encounter. Only confirmed on-field time starts a slot's turn.</summary>
+/// <summary>Uses the confirmed on-field slot until its ready skills have been handled.</summary>
 internal sealed class SlotRotation
 {
     private static readonly CombatAction[] Priority = [CombatAction.R, CombatAction.E, CombatAction.Q];
-    private static readonly TimeSpan Turn = TimeSpan.FromSeconds(10);
-    private int _target, _candidate, _used, _switchAttempts;
-    private TimeSpan _candidateSince, _next, _turnStart, _sent, _lastSample;
-    private bool _onField;
-    private CombatAction? _pending;
-    private CombatPanel _previous;
+    private static readonly CombatAction[] SwitchActions = [CombatAction.Slot1, CombatAction.Slot2, CombatAction.Slot3];
+    private static readonly TimeSpan AttackWindow = TimeSpan.FromMilliseconds(450);
+    private static readonly TimeSpan SwitchTimeout = TimeSpan.FromMilliseconds(1350);
+    private static readonly TimeSpan RecentlyLeft = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan StayAfterFailedSwitch = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan RetryFailedSlotAfter = TimeSpan.FromSeconds(8);
+    private readonly TimeSpan[] _canEnterAt = new TimeSpan[SwitchActions.Length];
 
-    public SlotRotation() => Reset();
+    private int _slot, _candidate, _switchTarget, _attempted;
+    private TimeSpan _candidateSince, _lastSample, _nextAction, _nextSwitch, _switchDeadline, _skillDeadline;
+    private CombatAction? _pendingSkill;
+    private CombatPanel _previous;
 
     public void Reset()
     {
-        _target = 1;
-        _candidate = _used = _switchAttempts = 0;
-        _onField = false;
-        _pending = null;
-        _next = _lastSample = TimeSpan.Zero;
+        Array.Clear(_canEnterAt);
+        _slot = _candidate = _switchTarget = _attempted = 0;
+        _lastSample = _nextAction = _nextSwitch = TimeSpan.Zero;
+        _pendingSkill = null;
         _previous = default;
     }
 
-    public CombatAction? Observe(CombatPanel panel, TimeSpan now)
+    public CombatAction? Observe(CombatPanel panel, TimeSpan now, Action<string>? report = null)
     {
         var previous = _previous;
         _previous = panel;
@@ -39,55 +42,74 @@ internal sealed class SlotRotation
         _lastSample = now;
         if (now - _candidateSince < TimeSpan.FromMilliseconds(120)) return null;
 
-        if (panel.Slot != _target)
+        if (panel.Slot != _slot) ConfirmSlot(panel.Slot, now);
+        if (_switchTarget != 0)
         {
-            _onField = false;
-            if (now < _next || _switchAttempts >= 3) return null;
-            _switchAttempts++;
-            _next = now + TimeSpan.FromMilliseconds(900);
-            return _target switch { 1 => CombatAction.Slot1, 2 => CombatAction.Slot2, _ => CombatAction.Slot3 };
+            if (now < _switchDeadline) return null;
+            report?.Invoke($"切换 {_switchTarget} 号位未确认，继续使用 {_slot} 号位。");
+            _canEnterAt[_switchTarget - 1] = now + RetryFailedSlotAfter;
+            _switchTarget = 0;
+            _nextSwitch = now + StayAfterFailedSwitch;
         }
 
-        if (!_onField)
+        // A skill can be used again once its icon has shown a stable unavailable state.
+        for (int i = 0; i < Priority.Length; i++)
+            if (panel.Available(Priority[i]) == false && previous.Available(Priority[i]) == false)
+                _attempted &= ~(1 << i);
+
+        if (now < _nextAction) return null;
+        if (_pendingSkill is { } cast)
         {
-            _onField = true;
-            _turnStart = now;
-            _used = _switchAttempts = 0;
-            _pending = null;
+            var consumed = panel.Available(cast) == false && previous.Available(cast) == false;
+            if (!consumed && now < _skillDeadline) return null;
+
+            // A multi-charge skill can stay lit after a cast. Leave it alone until it visibly re-arms.
+            _pendingSkill = null;
+            _nextSwitch = now + AttackWindow;
         }
-        if (now < _next) return null;
-        if (_pending is { } cast)
+
+        bool checkingReadiness = false;
+        for (int i = 0; i < Priority.Length; i++)
         {
-            // A changed indicator acknowledges the press. Wait through a hidden HUD and guard
-            // persistent charge indicators, which can stay lit after a successful cast.
-            if (panel.Available(cast) != previous.Available(cast) ||
-                (panel.Available(cast) != false && now - _sent < TimeSpan.FromSeconds(2.5))) return null;
-            _pending = null;
-        }
-        var age = now - _turnStart;
-        if (age >= Turn)
-        {
-            _target = _target % 3 + 1;
-            _onField = false;
-            _switchAttempts = 1;
-            _next = now + TimeSpan.FromMilliseconds(900);
-            return _target switch { 1 => CombatAction.Slot1, 2 => CombatAction.Slot2, _ => CombatAction.Slot3 };
-        }
-        if (age < Turn - TimeSpan.FromSeconds(1))
-        {
-            for (int i = 0; i < Priority.Length; i++)
+            var skill = Priority[i];
+            if ((_attempted & (1 << i)) != 0 || panel.Available(skill) != true) continue;
+            if (previous.Available(skill) != true)
             {
-                var skill = Priority[i];
-                if ((_used & (1 << i)) != 0 || panel.Available(skill) != true || previous.Available(skill) != true) continue;
-                _used |= 1 << i;
-                _sent = now;
-                _pending = skill;
-                _next = now + TimeSpan.FromMilliseconds(skill == CombatAction.R ? 1100 : 700);
-                return skill;
+                checkingReadiness = true;
+                continue;
             }
+            _attempted |= 1 << i;
+            _pendingSkill = skill;
+            _nextAction = now + TimeSpan.FromMilliseconds(skill == CombatAction.R ? 1100 : 700);
+            _skillDeadline = now + TimeSpan.FromSeconds(2.5);
+            return skill;
         }
-        _next = now + TimeSpan.FromMilliseconds(190);
+
+        if (!checkingReadiness && now >= _nextSwitch && TrySwitch(now) is { } action) return action;
+        _nextAction = now + TimeSpan.FromMilliseconds(190);
         return CombatAction.Attack;
     }
-}
 
+    private void ConfirmSlot(int slot, TimeSpan now)
+    {
+        if (_slot != 0) _canEnterAt[_slot - 1] = now + RecentlyLeft;
+        _slot = slot;
+        _attempted = _switchTarget = 0;
+        _pendingSkill = null;
+        _nextAction = now;
+        _nextSwitch = now + AttackWindow;
+    }
+
+    private CombatAction? TrySwitch(TimeSpan now)
+    {
+        for (int offset = 1; offset < SwitchActions.Length; offset++)
+        {
+            var index = (_slot - 1 + offset) % SwitchActions.Length;
+            if (now < _canEnterAt[index]) continue;
+            _switchTarget = index + 1;
+            _switchDeadline = now + SwitchTimeout;
+            return SwitchActions[index];
+        }
+        return null;
+    }
+}

@@ -11,7 +11,9 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
     private static readonly TimeSpan PressDuration = TimeSpan.FromMilliseconds(60);
     private readonly object _gate = new();
     private bool _leftHeld;
+    private bool _middleHeld;
     private (double X, double Y) _leftAt;
+    private (double X, double Y) _middleAt;
     private readonly HashSet<GameKey> _heldKeys = [];
 
     // IGameWindowFocus: the browser needs no foreground
@@ -141,6 +143,42 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         await PressLeftAsync(PointerInGameOr(centre), 0, duration, token, heldObservation: frame);
     }
 
+    public async Task ClickMiddleAsync(FrameSnapshot frame, CancellationToken token)
+    {
+        RequireDrivenByAssistant("鼠标中键");
+        token.ThrowIfCancellationRequested();
+        var at = PointerInGameOr(Map(frame, new ClientPoint(frame.Width / 2, frame.Height / 2), TimeSpan.FromSeconds(1)));
+        var registered = false;
+        try
+        {
+            Task press;
+            lock (_gate)
+            {
+                token.ThrowIfCancellationRequested();
+                RequireNoHeldInput();
+                _middleHeld = registered = true;
+                _middleAt = at;
+                press = host.MouseAsync("mousePressed", at.X, at.Y, "middle", 4, 1);
+            }
+            await press;
+            host.NoteInput();
+            await Task.Delay(PressDuration, token);
+            ValidateHeld(frame);
+        }
+        finally
+        {
+            Task? release = null;
+            lock (_gate)
+                if (registered && _middleHeld)
+                {
+                    _middleHeld = false;
+                    release = host.MouseAsync("mouseReleased", at.X, at.Y, "middle", 0, 1);
+                }
+            if (release is not null) await release;
+        }
+        await FluctuationSettleAsync(token);
+    }
+
     private (double X, double Y) PointerInGameOr((double X, double Y) centre)
     {
         var viewport = host.Viewport!;
@@ -243,9 +281,20 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         await FluctuationSettleAsync(token);
     }
 
-    public async Task PressKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
+    public Task PressKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
     {
         RequireNoHeldInput();
+        return TapKeyAsync(frame, key, token, settle: true);
+    }
+
+    public Task TapSlotKeyAsync(FrameSnapshot frame, int slot, CancellationToken token)
+    {
+        if (slot is < 1 or > 3) throw new ArgumentOutOfRangeException(nameof(slot));
+        return TapKeyAsync(frame, GameKey.Slot1 + (slot - 1), token, settle: false);
+    }
+
+    private async Task TapKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token, bool settle)
+    {
         token.ThrowIfCancellationRequested();
         var mapped = CloudKeyMap.For(key);
         Map(frame, new ClientPoint(0, 0), TimeSpan.FromSeconds(1));
@@ -253,7 +302,7 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         if (coexist) Coexist(CloudAssistAction.Key);
         // The page drops keys unless its input layer was just focused (see CloudGameHost.EnableKeyboardAsync). While the
         // user plays, the layer is never blurred (that would release the keys the user holds) and a text field keeps focus.
-        if (!await host.EnableKeyboardAsync(keepUserFocus: coexist))
+        if (!await host.EnableKeyboardAsync(keepUserFocus: coexist || !settle))
         {
             const string typing = "你正在输入文字（聊天框或输入法）";
             host.CountCoexistWait(typing);
@@ -277,11 +326,11 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         }
         finally
         {
-            lock (_gate) _heldKeys.Remove(key);
             // Key-up carries the user's modifiers too: a release saying "no Shift" while Shift is held makes the SDK release Shift.
             await host.KeyAsync("keyUp", mapped, modifiers: coexist ? host.PhysicalInput().CdpModifiers : null);
+            lock (_gate) _heldKeys.Remove(key);
         }
-        if (!coexist) await FluctuationSettleAsync(token);
+        if (settle && !coexist) await FluctuationSettleAsync(token);
     }
 
     // Short steps and relative turns: CloudGameInput.Navigation.cs. Holding W and its JumpAsync: CloudKeyHold.cs.
@@ -324,30 +373,33 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
     private void RequireNoHeldInput()
     {
         lock (_gate)
-            if (_leftHeld || _heldKeys.Count > 0) throw new InvalidOperationException("上一次云游戏输入尚未释放。");
+            if (_leftHeld || _middleHeld || _heldKeys.Count > 0) throw new InvalidOperationException("上一次云游戏输入尚未释放。");
     }
 
     public void ReleaseAll()
     {
-        bool left;
-        (double X, double Y) at;
+        bool left, middle;
+        (double X, double Y) at, middleAt;
         GameKey[] keys;
         lock (_gate)
         {
             left = _leftHeld;
             at = _leftAt;
+            middle = _middleHeld;
+            middleAt = _middleAt;
             keys = [.. _heldKeys];
-            _leftHeld = false;
+            _leftHeld = _middleHeld = false;
             _heldKeys.Clear();
             _continuous?.Stop();
             _continuous = null;
         }
         host.NavigationKeyHeld = false;
-        if (!left && keys.Length == 0) return;
+        if (!left && !middle && keys.Length == 0) return;
         host.DisarmKeyWatchdogs();
         host.PostRelease(calls =>
         {
             if (left) calls.Add(host.MouseReleaseCall(at.X, at.Y));
+            if (middle) calls.Add(host.MouseReleaseCall(middleAt.X, middleAt.Y, "middle"));
             foreach (var key in keys) calls.Add(CloudGameHost.KeyUpCall(CloudKeyMap.For(key)));
         });
     }

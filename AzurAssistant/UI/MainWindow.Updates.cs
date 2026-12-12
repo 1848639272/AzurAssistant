@@ -253,7 +253,10 @@ public partial class MainWindow
             finally { downloading = false; ViewModel.SetDownloadProgress(null); }
             token.ThrowIfCancellationRequested();
             ViewModel.SetUpdateStatus(true, $"v{update.Release.ProductVersion} 已下载，可随时安装。");
-            if (ConfirmUpdate($"v{update.Release.ProductVersion} 安装包已下载并校验通过。是否立即安装？\n\n安装会停止当前任务。选择“否”可稍后在设置中点击“安装更新”。", "下载完成"))
+            var installHint = AssistantInstaller.SupportsAutomaticInstall(_pending!.InstallerPath)
+                ? "安装会停止当前任务并显示安装进度，完成后自动重新打开助手。"
+                : "安装会停止当前任务并打开安装向导。";
+            if (ConfirmUpdate($"v{update.Release.ProductVersion} 安装包已下载并校验通过。是否立即安装？\n\n{installHint}\n选择“否”可稍后在设置中点击“安装更新”。", "下载完成"))
                 await InstallPendingAsync(token);
         }, reportDialog: !automatic, background: automatic);
     }

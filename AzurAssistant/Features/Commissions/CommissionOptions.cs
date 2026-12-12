@@ -208,8 +208,8 @@ public sealed class CommissionSettingsStore
                         ? loaded.CrisisSpecialEnabled : !string.IsNullOrWhiteSpace(loaded.CrisisSpecial)
                 };
             loaded = loaded with { SchemaVersion = sourceSchema };
+            CommissionOptions.ForGroup(null, loaded).Validate();
             Current = loaded;
-            CommissionOptions.ForGroup(null, loaded);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidDataException)
         { Error = "委托设置读取失败：" + ex.Message; }

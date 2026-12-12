@@ -11,6 +11,7 @@ public interface IGameTask
 public sealed record TaskResult(bool Success, string Message, bool FailureReported = false, bool RequestApplicationExit = false)
 {
     public bool AllowPageRecovery { get; init; } = true;
+    public bool Stopped { get; init; }
 }
 public sealed class ElevationRequiredException() : InvalidOperationException("游戏以管理员权限运行，请先以管理员身份重启助手，再运行功能。");
 /// <summary>An input precondition is unavailable. A continuing hold releases its owned key before this error propagates.</summary>
@@ -34,6 +35,8 @@ public sealed record TaskContext(IFrameFeed Frames, IGameInput Input, Action<str
     ITaskFailureReporter? Failures = null, TaskExecution? ExecutionControl = null)
 {
     public TaskExecution Execution => ExecutionControl ?? TaskExecution.Uncontrolled;
+    internal Func<string, Action?, bool>? StopRequest { get; init; }
+    internal bool RequestStop(string message, Action? afterStop = null) => StopRequest?.Invoke(message, afterStop) == true;
     public string? TaskPath { get; private init; }
     private Action<string>? LogSink { get; init; }
     private TaskLogBranch? Branch { get; init; }
@@ -141,10 +144,15 @@ public interface IGameInput
         => throw new NotSupportedException("当前输入后端不支持原位点击。");
     Task HoldCurrentMouseAsync(FrameSnapshot frame, TimeSpan duration, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持原位按住鼠标。");
+    Task ClickMiddleAsync(FrameSnapshot frame, CancellationToken token)
+        => throw new NotSupportedException("当前输入后端不支持鼠标中键。");
     Task PressKeyAsync(FrameSnapshot observation, GameKey key, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持键盘。");
     Task PressKeysAsync(FrameSnapshot observation, IReadOnlyList<GameKey> keys, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持组合按键。");
+    /// <summary>Taps a party slot without releasing active movement keys.</summary>
+    Task TapSlotKeyAsync(FrameSnapshot observation, int slot, CancellationToken token)
+        => throw new NotSupportedException("当前输入后端不支持独立角色切换。");
     /// <summary>Holds one movement key for at most 500ms, revalidating foreground/geometry and releasing on every exit.</summary>
     Task HoldKeyAsync(FrameSnapshot observation, GameKey key, TimeSpan duration, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持短步移动。");

@@ -125,8 +125,8 @@ public sealed partial class CloudGameHost
         });
     }
 
-    internal (string, string) MouseReleaseCall(double x, double y) => ("Input.dispatchMouseEvent", JsonSerializer.Serialize(new
-    { type = "mouseReleased", x = x * InputScale, y = y * InputScale, button = "left", buttons = 0, clickCount = 1, pointerType = "mouse" }));
+    internal (string, string) MouseReleaseCall(double x, double y, string button = "left") => ("Input.dispatchMouseEvent", JsonSerializer.Serialize(new
+    { type = "mouseReleased", x = x * InputScale, y = y * InputScale, button, buttons = 0, clickCount = 1, pointerType = "mouse" }));
     internal static (string, string) KeyUpCall(CloudKey key) => ("Input.dispatchKeyEvent", KeyJson("keyUp", key, false));
 
     internal Task PostToPageAsync(object message) => OnUi(() =>

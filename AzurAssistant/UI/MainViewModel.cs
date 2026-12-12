@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.IO;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -147,7 +148,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     private string MapName(string id) => NavigationMaps.FirstOrDefault(m => m.Id == id)?.Name ?? (id == "200000" ? "夏露露村" : id);
     public string NavigationMapText => automation?.NavigationStatus?.Position is { } p ? MapName(p.MapId) : "当前地图未确认";
     public string NavigationCoordinateText => automation?.NavigationStatus is { Position: { } p } state
-        ? $"X {p.X:F1}    Y {p.Y:F1}    角度 {(state.FacingDegrees is { } angle ? angle.ToString("F1", CultureInfo.CurrentCulture) + "°" : "—")}" : "—";
+        ? $"X {p.X:F1}  Y {p.Y:F1}  角度\u00a0{(state.FacingDegrees is { } angle ? angle.ToString("F1", CultureInfo.CurrentCulture) + "°" : "—")}" : "—";
     public string NavigationObservationText => IsPaused ? "已暂停，继续后重新定位"
         : automation?.NavigationStatus is not { } state ? "尚未定位"
         : DateTimeOffset.Now - state.ObservedAt > TimeSpan.FromSeconds(1.5) ? "上次观测，当前坐标待更新"
@@ -637,6 +638,57 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool AutoRhythm { get => Settings.AutoRhythm; set => SaveSettings(Settings with { AutoRhythm = value }); }
     public bool AutoCombat { get => Settings.AutoCombat; set => SaveSettings(Settings with { AutoCombat = value }); }
     public string CombatTemplateName { get => CombatTemplates.ResolveName(Settings.CombatTemplateName); set => SaveSettings(Settings with { CombatTemplateName = value }); }
+
+    internal bool TryDeleteCombatTemplate(string name, Func<bool> confirm, out string? message)
+    {
+        try
+        {
+            message = CombatTemplateDeletionBlock(name);
+            if (message is not null || !confirm()) return false;
+
+            message = CombatTemplateDeletionBlock(name);
+            if (message is not null) return false;
+
+            CombatTemplates.DeleteCustom(name);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            message = "无法删除模板。" + ex.Message;
+            return false;
+        }
+    }
+
+    private string? CombatTemplateDeletionBlock(string name)
+    {
+        if (!CombatTemplates.CustomNames().Contains(name, StringComparer.OrdinalIgnoreCase))
+            return "请选择已经保存的自定义战斗模板。";
+        if (UsesTemplate(CombatTemplateName))
+            return "实时辅助正在选用这个模板。请先切换到其他方案，再删除。";
+        if (IsRouteDraftOpen && UsesTemplate(DraftCombatTemplateName))
+            return "当前路线草稿正在选用这个模板。请先切换到其他方案，再删除。";
+
+        if (Directory.Exists(Routes.DirectoryPath))
+        {
+            foreach (var path in Directory.EnumerateFiles(Routes.DirectoryPath, "*.json"))
+            {
+                try
+                {
+                    var route = Routes.Read(path);
+                    if (UsesTemplate(route.CombatTemplateName))
+                        return $"路线「{route.Name}」正在选用这个模板。请先在路线里切换到其他方案，再删除。";
+                }
+                catch (Exception ex) when (ex is InvalidDataException or JsonException)
+                {
+                    // Only routes that can be loaded can select a template.
+                }
+            }
+        }
+        return CanConfigure ? null : "请先停止当前任务，再删除模板。";
+
+        bool UsesTemplate(string? selected) => selected is not null &&
+            string.Equals(CombatTemplates.ResolveName(selected), name, StringComparison.OrdinalIgnoreCase);
+    }
     public bool AutoMining { get => Settings.AutoMining; set => SaveSettings(Settings with { AutoMining = value }); }
     public bool HideUid { get => Settings.HideUid; set => SaveSettings(Settings with { HideUid = value }); }
     public int RealtimeModeIndex { get => Settings.RealtimeFastMode ? 1 : 0; set { if (value is 0 or 1) SaveSettings(Settings with { RealtimeFastMode = value == 1 }); } }

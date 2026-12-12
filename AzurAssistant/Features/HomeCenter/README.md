@@ -6,5 +6,5 @@
 - `Game/Navigation/HomeSceneReader.cs` 识别家园 HUD 和进入家园的确认弹窗。家园传送入口与家园场景确认由导航共用。
 - `Game/Navigation/HomeRoadNetwork.cs` 和 `assets/navigation/home-roads.json` 定义固定主路、喷泉绕行和桥梁。`home-walkability.bin` 用于排除连接道路时穿过水面及迷雾。
 - `assets/navigation/home-features.bin` 和 `home-terrain-detail.bin` 是家园 `701001` 的定位索引，来源为蓝色星原：旅谣公测资源 `3217420`，坐标单位为 8192 底图像素。文件校验及「家园」传送边界见 `assets/navigation/maps.json`。
-- `assets/home-seeds/recognition.json` 登记小铺、家园提示和局部小地图模板及校验值。
+- `assets/home-seeds/recognition.json` 登记小铺、家园提示和局部小地图模板及校验值。 `quantity-1.png` 用于选购数量栏的单字识别补充。
 - `UI/MainViewModel.HomeSeeds.cs` 编辑当前任务组的买种总开关和种子列表。
