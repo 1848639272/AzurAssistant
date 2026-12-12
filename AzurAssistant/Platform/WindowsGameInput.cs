@@ -869,6 +869,12 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                 var hold = new ContinuousHold(this, frame, key, token);
                 _continuous = hold;
                 hold.Start();
+                // W 已经按住、保持环也跑起来之后，再补按 Shift 才是跑步。
+                // 顺序不能反：在启动保持环之前插按键会把 W 的按住状态弄坏（踩过一次）。
+                // Shift 一起进 _heldScans，所以释放时和 W 一起被放掉。
+                if (key == GameKey.Forward && SprintScanFor(key) is { } sprintScan
+                    && SendInput(1, [KeyboardEvent(sprintScan, false)], Marshal.SizeOf<Input>()) == 1)
+                    _heldScans.Add(sprintScan);
                 return Task.FromResult<IContinuousKeyHold>(hold);
             }
             catch { ReleaseAll(); throw; }
