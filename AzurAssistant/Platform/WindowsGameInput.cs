@@ -920,6 +920,40 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             await TapJumpAsync(scan, observation, cancellation);
         }
 
+        /// <summary>按住 W 期间补按一下其它键（飞行坐骑的 Shift 加速就是这么按的）。</summary>
+        public async Task TapAsync(FrameSnapshot observation, GameKey key, CancellationToken cancellation)
+        {
+            var scan = checked((ushort)MapVirtualKey((uint)key, 0));
+            if (scan == 0) throw new InvalidOperationException($"无法映射按键 {key}。");
+            lock (owner._holdGate)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                if (_stopped || owner._continuous != this || !_frame.SameViewport(observation))
+                    throw new ObservationInvalidatedException();
+                owner.ValidateHoldFrame(observation);
+                if (owner._heldScans.Contains(scan) || SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
+                    throw new InvalidOperationException($"Windows 拒绝按键 {key}。");
+                owner._heldScans.Add(scan);
+            }
+            try { await Task.Delay(120, cancellation).ConfigureAwait(false); }
+            finally
+            {
+                lock (owner._holdGate)
+                {
+                    if (owner._continuous == this && owner._heldScans.Contains(scan))
+                    {
+                        if (SendInput(1, [KeyboardEvent(scan, true)], Marshal.SizeOf<Input>()) != 1)
+                        {
+                            owner.ReleaseAll();
+                            throw new InvalidOperationException("加速按键释放失败。");
+                        }
+                        owner._heldScans.Remove(scan);
+                    }
+                }
+            }
+        }
+
         private async Task<long> TapJumpAsync(ushort scan, FrameSnapshot observation, CancellationToken cancellation)
         {
             long pressedAt;

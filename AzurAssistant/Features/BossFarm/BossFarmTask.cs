@@ -184,9 +184,8 @@ public sealed class BossFarmTask(
     }
 
     /// <summary>
-    /// 定位 + 走到战位。CoordinateMover 只支持"起点 250 参考像素内的短距离移动"，
-    /// 而传送点到 Boss 往往有几百像素，所以这里把它拆成一段段 ≤200 像素的接力，
-    /// 每段都重新定位再走；整段失败才按 <see cref="WalkRetries"/> 重试。
+    /// 走到战位。现在是飞行坐骑走位（按用户定的时序），不再用地面那套速度启发式：
+    /// 上坐骑 → 起飞 → 对准方向 → 按住 W 直线飞（每 6.5 秒 Shift 加速）→ 到达后下坐骑。
     /// </summary>
     private async Task<TimeSpan> WalkToPointAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token)
     {
@@ -195,16 +194,13 @@ public sealed class BossFarmTask(
             token.ThrowIfCancellationRequested();
             try
             {
-                var position = await WalkInHopsAsync(fight, map, target, token);
-                var remaining = position.DistanceTo(target);
-                if (remaining > WalkArrivalRadius)
-                    fight.Log($"走位结束时还差 {remaining:0} 像素，先按到达处理");
+                await new BossFlyMover(fight, recognizer).FlyToAsync(map.Id, target, token);
                 return Now;
             }
             catch (Exception ex) when (attempt < WalkRetries && !token.IsCancellationRequested
                 && ex is NavigationException or InputUnavailableException or ObservationInvalidatedException)
             {
-                fight.Log($"走位失败（{attempt}/{WalkRetries}）：{ex.Message}，重新定位后再走");
+                fight.Log($"飞行走位失败（{attempt}/{WalkRetries}）：{ex.Message}，重新来一次");
                 await fight.Execution.DelayAsync(PollInterval, token);
             }
         }
