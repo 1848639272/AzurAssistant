@@ -292,11 +292,13 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 }
                 var bearing = CameraSteering.Bearing(current.Position, target);
                 var error = CameraSteering.Difference(bearing, motion.Heading);
-                // 已经知道"鼠标增量→转角"的换算关系、目标又还远时，不要在站定状态转镜头：
-                // 直接进 TravelAsync 边走边修（W 全程按住），避免"走一段、停下、大转、再起步"。
+                var approachDistance = current.Position!.DistanceTo(target);
                 var steerWhileMoving = _turnGain is not null && !session.Flying && !session.Mounted
-                    && current.Position!.DistanceTo(target) > 60;
-                if (!steerWhileMoving && NeedsCourseCorrection(error, current.Position!.DistanceTo(target), 12, session.ArrivalRadius))
+                    && approachDistance > 60;
+                // 快到目标（≤40 像素）时不再站定转镜头：这个距离上方位角噪声极大，
+                // 一"背对"就大转的话只会原地打转（日志里 dx=4238、转 5 次还在原地就是它）。
+                var tooCloseToTurn = approachDistance <= 40;
+                if (!steerWhileMoving && !tooCloseToTurn && NeedsCourseCorrection(error, approachDistance, 12, session.ArrivalRadius))
                 {
                     var turnMode = ApproachMode(current.Position!);
                     current = await SetModeAsync(turnMode, token);
@@ -310,8 +312,17 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                     if (!NeedsCourseCorrection(error, current.Position!.DistanceTo(target), 12, session.ArrivalRadius)) continue;
                     if (++turns > 32) throw new NavigationException("分段转向仍未对准目标，已停止。");
                     var turnError = homeTurnRecoveries > 0 && !session.Mounted ? Math.Clamp(error, -55, 55) : error;
-                    var dx = _turnGain is { } gain
-                        ? CameraSteering.MouseDelta(turnError, gain)
+                    // 转向增益有可能测得离谱（动画帧、变形、箭头读歪都会），算出来的 dx 会像 4238 这种，
+                    // 甩出去既没效果又会把后续判断带偏。计划值超过 600 就当没有增益，改用固定步长重测。
+                    var plannedDx = _turnGain is { } plannedGain ? CameraSteering.MouseDelta(turnError, plannedGain) : 0;
+                    var gainSane = _turnGain is not null && Math.Abs(plannedDx) <= 600;
+                    if (_turnGain is not null && !gainSane)
+                    {
+                        context.Log($"转向增益不可信（{_turnGain:F4}°/px 算出 dx={plannedDx}），丢掉它改用固定步长");
+                        _turnGain = null;
+                    }
+                    var dx = gainSane
+                        ? plannedDx
                         : (session.Flying ? (retryCalibration ? 256 : 160) : (retryCalibration ? 96 : 64)) * Math.Sign(error);
                     context.Log($"转向 {turns}：计划鼠标 dx={dx}，转前 {before:F1}°，目标 {bearing:F1}°，剩余 {error:F1}°");
                     var sent = 0;
@@ -643,8 +654,11 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
         var angle = Math.Abs(errorDegrees);
         if (!double.IsFinite(angle)) return true;
         if (angle <= angularTolerance) return false;
+        // 快到目标时方位角本来就抖（离得越近，一点位置噪声就能算出上百度的偏差），
+        // 这时候"背对着目标"也不该触发大转向——继续小步走过去就行。
+        if (angle >= 90) return distance > Math.Max(45, radius * 3);
         // Apply the arrival circle to the choice to steer, not the duration of an ongoing mount turn.
-        if (angle >= 90 || !double.IsFinite(distance) || distance <= 0) return true;
+        if (!double.IsFinite(distance) || distance <= 0) return true;
 
         var crossTrackDistance = distance * Math.Sin(angle * Math.PI / 180);
         return crossTrackDistance > radius;
@@ -1007,6 +1021,8 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             async Task<bool> SteerWhileMovingAsync(NavigationObservation observation, double degrees)
             {
                 if (session.Flying || gain is not { } response || observation.FacingDegrees is not { } arrow) return false;
+                // 30 像素内不要再修方向：最后这一段直接走过去，方位角噪声会让修正变成原地乱转。
+                if (observation.Position is not { } here || here.DistanceTo(target) <= 30) return false;
                 if (++movingSteers > 24) return false;
                 var dx = Math.Clamp((int)Math.Round(degrees / Math.Max(.05, response) * .7), -240, 240);
                 if (dx == 0) return false;
