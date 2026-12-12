@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using AzurAssistant.Game.Navigation;
 
@@ -47,6 +48,32 @@ public static class BossFarmPoints
             throw new InvalidDataException("Boss 点位 Id 有重复。");
         return list.Points;
     }
+
+    /// <summary>
+    /// 把一只 Boss 的地图坐标写回配置：只改这一个点位的 X/Y（配置里地图为空时补上），其余原样保留。
+    /// 逐只记录就靠它——录歪了重录会直接覆盖，不用整份重来。
+    /// </summary>
+    public static void SaveCoordinate(string id, string? mapId, double x, double y, string? path = null)
+    {
+        path ??= FilePath;
+        var all = Load(path);
+        var index = all.ToList().FindIndex(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) throw new InvalidDataException($"点位 {id} 不在配置里。");
+        var point = all[index];
+        var updated = point with
+        {
+            X = x,
+            Y = y,
+            MapId = string.IsNullOrWhiteSpace(point.MapId) && !string.IsNullOrWhiteSpace(mapId) ? mapId! : point.MapId,
+        };
+        var points = all.ToArray();
+        points[index] = updated;
+        var json = JsonSerializer.Serialize(new BossFarmPointList(CurrentSchema, points), WriteJson);
+        File.WriteAllText(path, json);
+    }
+
+    private static readonly JsonSerializerOptions WriteJson =
+        new(Json) { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>按设置里勾选的 Id 过滤（留空表示全选），并对照地图目录校验地图与传送点。</summary>
     public static IReadOnlyList<BossFarmPoint> Select(IReadOnlyList<BossFarmPoint> all,

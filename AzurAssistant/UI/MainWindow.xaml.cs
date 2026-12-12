@@ -421,8 +421,11 @@ public partial class MainWindow : Window
     private void OnStopKiboFarm(object sender, RoutedEventArgs e) => ViewModel.StopKiboFarm();
     private void OnRunBossFarm(object sender, RoutedEventArgs e) => ViewModel.RunBossFarm();
     private void OnStopBossFarm(object sender, RoutedEventArgs e) => ViewModel.StopBossFarm();
-    private void OnRecordBossSpot(object sender, RoutedEventArgs e) => ViewModel.RunBossRecorder(null);
-    private void OnRecordBossPoint(object sender, RoutedEventArgs e) => ViewModel.RunBossRecorder("map");
+    private void OnRecordBossSpot(object sender, RoutedEventArgs e) => ViewModel.RecordBossSpot();
+    private void OnRecordOneBoss(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.RecordBossPoint(id);
+    }
     private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute(route =>
         new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private async void OnTestRoutePoints(object sender, RoutedEventArgs e) => await ViewModel.TestDraftAsync(route =>

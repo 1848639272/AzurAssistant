@@ -1,21 +1,24 @@
 using System.Diagnostics;
+using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
 
 namespace AzurAssistant.Features.BossFarm;
 
 /// <summary>
-/// 「记录地图点位」：用户自己按 M 打开地区地图（默认缩放，不要缩放也不要平移），
-/// 把鼠标停在 Boss 图标上不动，程序按固定节奏读指针位置，稳定一会儿就换算出地图坐标并追加一行。
-/// 只读指针不点鼠标，所以不会打断用户的观察；图标之间的移动也不会被误记。
+/// 逐只录地图点位：指定一只 Boss，用户按 M 打开地区地图、把鼠标停在它的图标上不动，
+/// 程序按固定节奏读指针位置，停稳就反投影成地图坐标并**直接写回 points.json 的那一只**。
+/// 只录这一只，录完立刻结束——所以录歪了只要把这一只再录一遍，其它点位不受影响。
+/// 全程只读指针，不点鼠标。
 /// </summary>
-public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer) : IGameTask
+public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, string pointId) : IGameTask
 {
-    /// <summary>指针停住多久才算「要看这个图标」。</summary>
+    /// <summary>指针停住多久才算「就看这个图标」。</summary>
     private static readonly TimeSpan RestWindow = TimeSpan.FromMilliseconds(1200);
-    /// <summary>两个点位相距小于这个值视为同一个图标，不重复记。</summary>
-    private const double MinimumSeparation = 12;
-    private static readonly TimeSpan Duration = TimeSpan.FromMinutes(30);
+    /// <summary>等地图出来的最长时长。</summary>
+    private const double MapTimeoutSeconds = 60;
+    /// <summary>开始采集后最多等多久。</summary>
+    private static readonly TimeSpan CollectWindow = TimeSpan.FromMinutes(5);
 
     public string Id => "boss-map-record";
     public string Name => "记录 Boss 地图点位";
@@ -23,35 +26,37 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer) :
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        var point = BossFarmPoints.Load().FirstOrDefault(p => string.Equals(p.Id, pointId, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException($"点位 {pointId} 不在 assets/boss/points.json 里。");
+        var expectedMap = point.MapId;
+        context.Log($"正在记录「{point.Name}」（{point.Id}）。");
+        context.Log($"请按 M 打开地区地图（保持默认缩放、不要拖动画布），把鼠标停在「{point.Name}」的图标上别动。");
+
         var session = new NavigationSession(context, recognizer);
-        context.Log("请按 M 打开地区地图（保持默认缩放、不要拖动画布），然后把鼠标停在 Boss 图标上别动；每停稳一个图标会记一行。");
-        var observation = await session.WaitAsync(o => o.Page == NavigationPage.LocalMap && o.Registration is not null,
-            "等待地区地图定位完成", token);
-        context.Log($"地图定位成功：{observation.DisplayedMapId ?? observation.Position?.MapId ?? "未知"}，开始采集。");
+        // observationOnly：只读坐标不点鼠标，允许画面稍旧（地图配准本身就要几百毫秒）。
+        var observation = await session.WaitAsync(
+            o => o.Page == NavigationPage.LocalMap && o.Registration is not null,
+            "等待地区地图定位完成", token, timeoutSeconds: MapTimeoutSeconds,
+            stableMilliseconds: 0, observationOnly: true);
 
         var clock = Stopwatch.StartNew();
-        var recorded = new List<(string MapId, double X, double Y)>();
         double lastX = 0, lastY = 0;
         var restSince = TimeSpan.Zero;
         while (!token.IsCancellationRequested)
         {
-            if (clock.Elapsed > Duration)
-            {
-                context.Log("记录时段结束（30 分钟）。");
-                break;
-            }
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(200), token);
-            // 每轮取一帧最新观察：地图没变化时这次等待会立刻返回。
-            var current = await session.WaitAsync(o => o.Page == NavigationPage.LocalMap && o.Registration is not null,
-                "刷新地图视角", token);
+            if (clock.Elapsed > CollectWindow)
+                return new(false, $"5 分钟内没有把鼠标停在「{point.Name}」的图标上，本次未记录。");
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(150), token);
+            var current = await session.WaitAsync(
+                o => o.Page == NavigationPage.LocalMap && o.Registration is not null,
+                "刷新地图视角", token, timeoutSeconds: MapTimeoutSeconds,
+                stableMilliseconds: 0, observationOnly: true);
             if (current.Registration is not { } registration) continue;
             var frame = current.Frame;
             if (!context.Input.TryReadPointerState(out var pointer)) continue;
             // 指针是桌面物理像素，地图投影用的是归一化后的画面像素。
-            var scaleX = frame.Width / (double)frame.ContentWidth;
-            var scaleY = frame.Height / (double)frame.ContentHeight;
-            var screenX = (pointer.X - frame.ClientLeft) * scaleX;
-            var screenY = (pointer.Y - frame.ClientTop) * scaleY;
+            var screenX = (pointer.X - frame.ClientLeft) * (frame.Width / (double)frame.ContentWidth);
+            var screenY = (pointer.Y - frame.ClientTop) * (frame.Height / (double)frame.ContentHeight);
             if (screenX is < 0 or > 1920 || screenY is < 0 or > 1080)
             {
                 restSince = TimeSpan.Zero;
@@ -66,34 +71,36 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer) :
             }
             if (clock.Elapsed - restSince < RestWindow) continue;
             var projected = registration.Project(screenX, screenY);
-            var mapId = current.DisplayedMapId ?? current.Position?.MapId ?? "";
             var x = Math.Round(projected.X);
             var y = Math.Round(projected.Y);
-            if (recorded.Any(r => r.MapId == mapId && Math.Abs(r.X - x) < MinimumSeparation && Math.Abs(r.Y - y) < MinimumSeparation))
-                continue;
-            recorded.Add((mapId, x, y));
-            context.Log($"第 {recorded.Count} 个点位 → 地图 {mapId}  X={x:0}  Y={y:0}");
-            await AppendAsync(context, $"地图 {mapId}  X={x:0}  Y={y:0}\t\"MapId\": \"{mapId}\", \"X\": {x:0}, \"Y\": {y:0}", token);
-            // 记完这一处后必须挪开鼠标才会记下一处，避免同一图标反复记。
-            restSince = clock.Elapsed;
+            var mapId = current.DisplayedMapId ?? current.Position?.MapId ?? "";
+            if (!string.IsNullOrWhiteSpace(expectedMap) && mapId.Length > 0 && mapId != expectedMap)
+            {
+                var want = recognizer.Maps.FirstOrDefault(m => m.Id == expectedMap)?.Name ?? expectedMap;
+                var got = recognizer.Maps.FirstOrDefault(m => m.Id == mapId)?.Name ?? mapId;
+                return new(false, $"「{point.Name}」应该在「{want}」（{expectedMap}），但当前地图是「{got}」（{mapId}）。" +
+                                  "请用世界地图按钮切到正确的地图后重新录这一只。");
+            }
+            BossFarmPoints.SaveCoordinate(point.Id, mapId, x, y);
+            var text = $"「{point.Name}」已记录：地图 {mapId}  X={x:0}  Y={y:0}（已写回 points.json）";
+            context.Log(text);
+            await AppendAsync(context, text, token);
+            return new(true, text);
         }
-        return new(true, recorded.Count == 0
-            ? "这段期间没有记录到点位：请确认鼠标在游戏画面里、地图保持默认缩放。"
-            : $"共记录 {recorded.Count} 个地图点位，已写入 {BossFarmPoints.DirectoryPath}\\recorded.txt。");
+        return new(false, "已取消，本次未记录。");
     }
 
     private static async Task AppendAsync(TaskContext context, string text, CancellationToken token)
     {
         try
         {
-            System.IO.Directory.CreateDirectory(BossFarmPoints.DirectoryPath);
-            await System.IO.File.AppendAllTextAsync(
-                System.IO.Path.Combine(BossFarmPoints.DirectoryPath, "recorded.txt"),
+            Directory.CreateDirectory(BossFarmPoints.DirectoryPath);
+            await File.AppendAllTextAsync(Path.Combine(BossFarmPoints.DirectoryPath, "recorded.txt"),
                 $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}\t{text}{Environment.NewLine}", token);
         }
-        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            context.Log("写入记录文件失败（日志里的坐标仍然有效）：" + ex.Message);
+            context.Log("写入记录文件失败（坐标已写回 points.json，不影响使用）：" + ex.Message);
         }
     }
 }
