@@ -8,8 +8,18 @@ namespace AzurAssistant.Features.KiboFarm;
 /// <summary>屏幕上的一点，坐标基于 1920×1080 客户区。</summary>
 public sealed record KiboFarmPoint(int X, int Y);
 
-/// <summary>奇波格子网格：首格中心与行列间距，配合 <see cref="KiboFarmPlan.CellCenter"/> 换算每个栏位。</summary>
-public sealed record KiboFarmGrid(int FirstCellX, int FirstCellY, int ColumnStep, int RowStep);
+/// <summary>
+/// 奇波格子网格：首格中心与行列间距。<see cref="FirstCellY"/> 是「列表在顶部」时第一行的格子中心，
+/// <see cref="BottomLastCellY"/> 是「下滑一次到底」时最后一行的格子中心（实机 819）。
+/// 两种状态各显示 5 行、行距相同，所以底部第一行 = <see cref="BottomLastCellY"/> − 4 × <see cref="RowStep"/>。
+/// </summary>
+public sealed record KiboFarmGrid(int FirstCellX, int FirstCellY, int ColumnStep, int RowStep)
+{
+    /// <summary>底部状态最后一行的格子中心 y；来自实机点击记录（26–30 号栏位 y=819）。</summary>
+    public int BottomLastCellY { get; init; } = 819;
+    /// <summary>顶部与底部状态各自显示的完整行数。</summary>
+    public const int VisibleRows = 5;
+}
 
 /// <summary>以某点为基准的偏移区域，用于采样号位上的奇波图标。</summary>
 public sealed record KiboFarmOffsetRegion(int OffsetX, int OffsetY, int Width, int Height);
@@ -30,6 +40,7 @@ public sealed record KiboFarmLayout(
     KiboFarmPoint StartChallenge,
     KiboFarmPoint Restart,
     KiboFarmPoint ReturnFromLevel,
+    KiboFarmPoint ExitChallenge,
     KiboFarmPoint ReturnConfirm,
     KiboFarmPoint TeamIncompleteConfirm,
     KiboFarmPoint DefeatRetry,
@@ -51,7 +62,7 @@ public sealed record KiboFarmLayout(
     /// <summary>页面对应的素材 id；键名供任务代码引用。</summary>
     public static readonly string[] RequiredTemplateKeys =    [
         "world", "commission", "starMeeting", "duskShadow", "duskShadowHome", "plasticShadow",
-        "levelDetail", "kiboReplace", "levelInside", "levelIntro", "pause", "restartConfirm", "teamIncomplete", "defeat", "kiboPageTitle",
+        "levelDetail", "kiboReplace", "levelInside", "levelIntro", "pause", "restartConfirm", "teamIncomplete", "defeat", "kiboPageTitle", "slotEmpty",
     ];
 
     /// <summary>点击进入下一页所需的入口坐标键。</summary>
@@ -109,11 +120,12 @@ public sealed record KiboFarmLayout(
         if (PageCount is < 1 or > KiboFarmPlan.MaxPage) return $"小屋总页数应在 1 至 {KiboFarmPlan.MaxPage}。";
         if (Grid is null) return "缺少格子网格。";
         if (Grid.ColumnStep <= 0 || Grid.RowStep <= 0) return "格子行列间距必须为正数。";
+        if (Grid.BottomLastCellY <= Grid.FirstCellY) return "底部锚点的 y 必须大于顶部首行的 y。";
         if (SlotCenters is not { Length: KiboFarmPlan.GroupSize }) return "号位中心必须正好提供 3 个。";
         foreach (var (point, name) in new[]
         {
             (PreviousPageArrow, "上一面箭头"), (NextPageArrow, "下一面箭头"), (StartChallenge, "开始挑战"),
-            (Restart, "重新挑战本间"), (ReturnFromLevel, "编队调整"), (ReturnConfirm, "确认"), (TeamIncompleteConfirm, "编队未满确认"), (DefeatRetry, "挑战失败重试"),
+            (Restart, "重新挑战本间"), (ReturnFromLevel, "编队调整"), (ExitChallenge, "退出关卡按钮"), (ReturnConfirm, "确认"), (TeamIncompleteConfirm, "编队未满确认"), (DefeatRetry, "挑战失败重试"),
             (SwipeFrom, "滑动起点"), (SwipeTo, "滑动终点"), (CommissionEntry, "委托入口"),
             (IntroDismiss, "开场横幅关闭点"), (GridMargin, "奇波列表空白点"),
         })

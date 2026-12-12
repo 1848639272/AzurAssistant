@@ -36,7 +36,9 @@ public sealed class KiboFarmScreenDriver(
     /// <summary>认不出画面时的宽限时间（loading 与转场用）。</summary>
     public static readonly TimeSpan UnknownGrace = TimeSpan.FromSeconds(3);
     /// <summary>区域亮度标准差低于此值即认为是空的（空奇波栏位实测 2–3，有奇波 20 以上）。</summary>
-    public const double EmptyRegionDeviation = 8;
+    public const double EmptyMaxDeviation = 20;
+    /// <summary>空栏位的平均饱和度上限（空底座 0.01–0.02，有奇波 0.10 以上）。</summary>
+    public const double EmptyMaxSaturation = 0.06;
 
     /// <summary>宽限期内重新确认画面的间隔。</summary>
     public static readonly TimeSpan UnknownPollInterval = TimeSpan.FromMilliseconds(500);
@@ -48,6 +50,18 @@ public sealed class KiboFarmScreenDriver(
     public const int EscapeRetries = 3;
     /// <summary>画面多久没更新就提示一次。</summary>
     public static readonly TimeSpan FrameStallWarning = TimeSpan.FromSeconds(3);
+    /// <summary>判空时在号位中心附近找「空奇波占位图标」的搜索范围：横向 ±75，纵向 −25 至 +105。</summary>
+    public const int SlotBadgeSearchX = 75;
+    public const int SlotBadgeSearchTop = 25;
+    public const int SlotBadgeSearchBottom = 105;
+    /// <summary>判空复检的等待：云游戏单帧偏糊时容易把有奇波的格子判成空。</summary>
+    public static readonly TimeSpan EmptyRecheckDelay = TimeSpan.FromMilliseconds(300);
+    /// <summary>点「退出」后等回到关卡详情页的上限；云游戏读盘慢，30 秒才算稳。</summary>
+    public static readonly TimeSpan LevelExitTimeout = TimeSpan.FromSeconds(30);
+    /// <summary>等暂停页（ESC 之后）的上限：局内刚起跑或刚结算时转场可能要十几秒。</summary>
+    public static readonly TimeSpan PauseTimeout = TimeSpan.FromSeconds(30);
+    /// <summary>点「退出」后若这段时间还停在暂停页，就认为这个按钮没用，立刻走兜底路线。</summary>
+    public static readonly TimeSpan ExitProbeWindow = TimeSpan.FromSeconds(3);
     /// <summary>画面多久没有新帧就判定串流/采集中断；云游戏一次断流到恢复通常几秒，给足余量。</summary>
     public static readonly TimeSpan FrameStallTolerance = TimeSpan.FromSeconds(30);
     /// <summary>「画面过期」类失败后重新观察前的短暂等待，让串流把下一帧送过来。</summary>
@@ -56,7 +70,6 @@ public sealed class KiboFarmScreenDriver(
     public static readonly TimeSpan EscapeRetryInterval = TimeSpan.FromSeconds(4);
 
     /// <summary>最多尝试几轮滚动。</summary>
-    public const int ScrollAttempts = 6;
     /// <summary>判断栏位是否为空时采样的半径（跟实测的空栏位方块差不多大）。</summary>
     public const int CellSampleRadius = 40;
     /// <summary>上一帧认出的页面，用来判断「刚才在局内，不要按 ESC」。</summary>
@@ -75,6 +88,8 @@ public sealed class KiboFarmScreenDriver(
     /// <summary>页面 → 素材键；顺序即识别优先级。</summary>
     private static readonly (KiboFarmPage Page, string Key)[] PageKeys =
     [
+        // 暂停页盖在局内上面，标题「时序暂停」最好认，放在最前面优先判定。
+        (KiboFarmPage.Paused, "pause"),
         (KiboFarmPage.LevelInside, "levelInside"),
         (KiboFarmPage.KiboReplace, "kiboReplace"),
         (KiboFarmPage.LevelDetail, "levelDetail"),
@@ -148,32 +163,65 @@ public sealed class KiboFarmScreenDriver(
         return null;
     }
 
-    /// <summary>号位图标采样区几乎没结构时，认为该号位是空的（没有奇波）。</summary>
+    /// <summary>
+    /// 格子里是不是空的（只有淡色底座、没有奇波）。
+    /// 只看亮度标准差在云游戏画面里会失效：串流是 720p 放大再糊过的，空格子实测对比度 4–11，
+    /// 原来门槛 8，于是整页空也被判成有奇波。改成两个条件同时成立：
+    /// · 平均饱和度很低（空底座灰白：实测 0.01–0.02；有奇波 0.10–0.27）；
+    /// · 亮度标准差也低（空 2–11；有奇波 40 以上）。
+    /// 灰白色的奇波饱和度虽低，但轮廓会把标准差顶上去，不会被误判成空。
+    /// </summary>
     internal static bool RegionLooksEmpty(FrameSnapshot frame, KiboFarmRegion region)
+    {
+        var (deviation, saturation) = RegionMetrics(frame, region);
+        return saturation < EmptyMaxSaturation && deviation < EmptyMaxDeviation;
+    }
+
+    /// <summary>采样区的亮度标准差与平均饱和度。</summary>
+    internal static (double Deviation, double Saturation) RegionMetrics(FrameSnapshot frame, KiboFarmRegion region)
     {
         long sum = 0, sumSquares = 0;
         var count = 0;
+        var saturation = 0.0;
         var pixels = frame.Pixels.Span;
         for (var y = 0; y < region.Height; y++)
             for (var x = 0; x < region.Width; x++)
             {
                 var index = ((region.Y + y) * frame.Width + region.X + x) * 4;
-                var luminance = (pixels[index] * 114 + pixels[index + 1] * 587 + pixels[index + 2] * 299) / 1000;
+                int blue = pixels[index], green = pixels[index + 1], red = pixels[index + 2];
+                var luminance = (red * 299 + green * 587 + blue * 114) / 1000;
                 sum += luminance;
                 sumSquares += luminance * luminance;
+                var max = Math.Max(red, Math.Max(green, blue));
+                var min = Math.Min(red, Math.Min(green, blue));
+                if (max > 0) saturation += (max - min) / (double)max;
                 count++;
             }
-        if (count == 0) return true;
+        if (count == 0) return (0, 0);
         var mean = (double)sum / count;
         var variance = (double)sumSquares / count - mean * mean;
-        return Math.Sqrt(Math.Max(0, variance)) < EmptyRegionDeviation;
+        return (Math.Sqrt(Math.Max(0, variance)), saturation / count);
     }
 
+    /// <summary>
+    /// 号位上有没有奇波。判据是模板匹配「空奇波占位图标」（白色兔子 + 号）：
+    /// 上一版用采样区亮度标准差猜，但号位那块是角色立绘卡片，纹路本身就重，
+    /// 空号位和有奇波都测出 20–60，永远判不出空——于是「点空格子」被当成上阵成功，保险也失效。
+    /// </summary>
     public async Task<bool> IsSlotEmptyAsync(int slot, CancellationToken token)
     {
         var frame = await FrameAsync(token);
-        return RegionLooksEmpty(frame, layout.IconRegion(slot));
+        var center = layout.SlotCenter(slot);
+        var search = new KiboFarmRegion(center.X - SlotBadgeSearchX, center.Y - SlotBadgeSearchTop,
+            SlotBadgeSearchX * 2, SlotBadgeSearchTop + SlotBadgeSearchBottom);
+        var match = templates.Match(frame, layout.TemplateId("slotEmpty"),
+            new PixelRegion(search.X, search.Y, search.Width, search.Height));
+        SlotEmptyScore = match?.Score ?? 0;
+        return match is not null;
     }
+
+    /// <summary>最近一次号位空位判据的匹配得分，日志里带出来便于校门槛。</summary>
+    public double SlotEmptyScore { get; private set; }
 
     /// <summary>取一帧比上次更新、且仍是当前观测的画面。</summary>
     private async Task<FrameSnapshot> FrameAsync(CancellationToken token)
@@ -354,9 +402,11 @@ public sealed class KiboFarmScreenDriver(
     private async Task StepBackAsync(KiboFarmPage page, KiboFarmPage target, CancellationToken token)
     {
         if (page == KiboFarmPage.KiboReplace && target == KiboFarmPage.LevelDetail) return;
-        if (page == KiboFarmPage.LevelInside)
+        if (page is KiboFarmPage.LevelInside or KiboFarmPage.Paused)
         {
-            context.Log("当前在关卡内，先退出关卡");
+            context.Log(page == KiboFarmPage.Paused
+                ? "当前停在暂停页，点「退出」回到关卡详情页"
+                : "当前在关卡内，先退出关卡");
             await ReturnFromLevelAsync(token);
             return;
         }
@@ -415,6 +465,14 @@ public sealed class KiboFarmScreenDriver(
                 {
                     context.Log("画面未识别，但刚才在局内，先等待而不按 ESC");
                     await context.Execution.DelayAsync(UnknownGrace, deadline.Token);
+                    continue;
+                }
+                // 局内刚进来时开场横幅还盖在画面上：点掉它再认，绝不能按 ESC。
+                if (IsLevelIntroVisible(frame))
+                {
+                    context.Log("画面未识别但开场横幅还在，先点掉横幅而不是按 ESC");
+                    await DismissLevelIntroAsync(deadline.Token);
+                    await context.Execution.DelayAsync(UnknownPollInterval, deadline.Token);
                     continue;
                 }
                 await DumpAsync($"unknown-grace-{escapes}", frame);
@@ -484,125 +542,157 @@ public sealed class KiboFarmScreenDriver(
         return null;
     }
 
-    public async Task TurnKiboPageAsync(bool next, CancellationToken token) =>
+    public async Task TurnKiboPageAsync(bool next, CancellationToken token)
+    {
+        // 换面后列表重新渲染：记为未下滑、行数重新探，绝不主动上拉。
+        _listScrolledDown = false;
+        _pageRows = 0;
         await ClickAsync(next ? layout.NextPageArrow : layout.PreviousPageArrow,
             frame => DetectPage(frame) == KiboFarmPage.KiboReplace, token);
+    }
 
-    public Task TapReplaceSlotAsync(int slot, CancellationToken token) =>
-        ClickAsync(layout.SlotCenter(slot), IsTeamPage, token);
-
-    /// <summary>网格名字条的搜索带（比格子区域略宽一点，避开右侧角色面板）。</summary>
-    private KiboFarmRegion GridBand => new(Math.Max(0, layout.Grid.FirstCellX - 120), 140, 900, 900);
-
-    /// <summary>读当前网格的滚动状态。</summary>
-    internal KiboGridState GridState(FrameSnapshot frame) => KiboFarmGridReader.DetectState(frame, GridBand);
-
-    private static string Describe(KiboGridState state) => state switch
+    public async Task TapReplaceSlotAsync(int slot, CancellationToken token)
     {
-        KiboGridState.Top => "顶部（可点 1–20）",
-        KiboGridState.Bottom => "底部（可点 6–30）",
-        _ => "既不是顶部也不是底部",
-    };
+        // 点右侧奇波图标后左侧列表必定回到本页顶部（实机确认）。
+        _listScrolledDown = false;
+        _pageRows = 0;
+        await ClickAsync(layout.SlotCenter(slot), IsTeamPage, token);
+    }
 
     /// <summary>
-    /// 滚动奇波列表：在网格内两列之间的空隙起手拖动。
-    /// 实机口径——指针向上移动显示更靠后的奇波（11–30），向下移动显示更靠前的（1–20）；
-    /// 移动约四分之一个窗口高度，松手后等 1 秒再继续定位。
+    /// 列表是否已经下滑过。点右侧奇波图标后必定回到本页顶部（实机确认），所以这里只记「有没有下滑」。
+    /// 代码里**只有下滑这一个方向**：任何时候都不主动上滑——上滑那一下是多余动作，每个栏位白白多花两秒。
     /// </summary>
-    private async Task ScrollGridAsync(bool toLaterCells, CancellationToken token)
+    private bool _listScrolledDown;
+
+    /// <summary>本页奇波占了几行；0 表示还没探过。换页或重新选号位时清空。</summary>
+    private int _pageRows;
+
+    /// <summary>
+    /// 把奇波列表往下滑一次：在网格内两列之间的空隙起手拖动，一次拖三个行距，游戏会把它夹在底部。
+    /// 实机口径：指针向上移动显示更靠后的奇波。整个驱动里只有这一处会拖动奇波列表。
+    /// </summary>
+    private async Task ScrollListDownAsync(CancellationToken token)
     {
         var anchor = layout.GridMargin;
         var distance = layout.Grid.RowStep * 3;
-        var targetY = toLaterCells ? anchor.Y - distance : anchor.Y + distance;
-        var to = new ClientPoint(anchor.X, Math.Clamp(targetY, 10, KiboFarmLayout.ReferenceHeight - 10));
-        await ActAsync($"在奇波列表内拖动，显示{(toLaterCells ? "下方" : "上方")}奇波", async frame =>
+        var to = new ClientPoint(anchor.X, Math.Clamp(anchor.Y - distance, 10, KiboFarmLayout.ReferenceHeight - 10));
+        await ActAsync("在奇波列表内下滑一次，显示下方奇波", async frame =>
         {
-            RequirePage(frame, current => DetectPage(current) == KiboFarmPage.KiboReplace);
             await context.Input.DragAsync(frame, new ClientPoint(anchor.X, anchor.Y), to, token);
             await context.Execution.DelayAsync(ScrollSettle, token);
         }, token);
     }
 
     /// <summary>
-    /// 把列表滚到某一端并停住：连续朝同一方向拖动，直到名字条位置不再变化。
-    /// 只有两个「硬边界」是可锚定的——最顶上第一行必是 1–5 号，最底下最后一行必是 26–30 号。
+    /// 需要看 21 号以后的栏位时，下滑一次（游戏会夹在底部）。已经在底部就不用再拖。
     /// </summary>
-    private async Task<(IReadOnlyList<KiboGridRow> Rows, FrameSnapshot Frame)> ScrollToEdgeAsync(
-        bool toLater, CancellationToken token)
+    private async Task EnsureListBottomAsync(CancellationToken token)
     {
-        var frame = await FrameAsync(token);
-        var rows = KiboFarmGridReader.LabelRows(frame, GridBand);
-        var signature = KiboFarmGridReader.RowSignature(rows);
-        for (var attempt = 1; attempt <= ScrollAttempts; attempt++)
-        {
-            await ScrollGridAsync(toLater, token);
-            frame = await FrameAsync(token);
-            rows = KiboFarmGridReader.LabelRows(frame, GridBand);
-            var next = KiboFarmGridReader.RowSignature(rows);
-            if (next == signature)
-            {
-                context.Log($"奇波列表已滚到{(toLater ? "底" : "顶")}端（{rows.Count} 个完整行）");
-                return (rows, frame);
-            }
-            signature = next;
-        }
-        context.Log($"滚动 {ScrollAttempts} 次仍未到头，按当前位置继续");
-        return (rows, frame);
+        if (_listScrolledDown) return;
+        await ScrollListDownAsync(token);
+        _listScrolledDown = true;
     }
 
+    /// <summary>
+    /// 探明本页奇波占几行：把「顶部第 4 行（16–20 号）」和「下滑后倒数第二行」比指纹，
+    /// 同一批奇波说明这一页只有 5 行（最后一行就是 21–25 号）；不同说明满 6 行。
+    /// 只在需要点 21 号以后的栏位时探一次，结果按页缓存。
+    /// </summary>
+    private async Task<int> PageRowsAsync(CancellationToken token)
+    {
+        if (_pageRows > 0)
+        {
+            // 行数已经知道，只要确保列表在底部就行。
+            await EnsureListBottomAsync(token);
+            return _pageRows;
+        }
+        // 此时列表一定在顶部（点右侧奇波图标后的默认状态），先取顶部第 4 行，再下滑取倒数第二行。
+        var top = await FrameAsync(token);
+        var topRow = RowPrints(top, layout.Grid.FirstCellY + 3 * layout.Grid.RowStep);
+        await EnsureListBottomAsync(token);
+        var bottom = await FrameAsync(token);
+        var secondLastRow = RowPrints(bottom, KiboFarmCells.BottomSecondLastRowY(layout.Grid));
+        var same = topRow.Zip(secondLastRow).Count(pair => pair.First == pair.Second);
+        _pageRows = same >= 3 ? KiboFarmCells.FullPageRows - 1 : KiboFarmCells.FullPageRows;
+        context.Log($"本页奇波约 {_pageRows} 行（16–20 号那行与倒数第二行 {same}/5 相同）");
+        return _pageRows;
+    }
+
+    /// <summary>取一行 5 个栏位图标的粗指纹，用来判断两行是不是同一批奇波。</summary>
+    private string[] RowPrints(FrameSnapshot frame, int y) =>
+    [
+        .. Enumerable.Range(0, KiboFarmPlan.Columns).Select(column =>
+        {
+            var x = layout.Grid.FirstCellX + column * layout.Grid.ColumnStep;
+            return Fingerprint(frame, new KiboFarmRegion(x - CellSampleRadius, y - CellSampleRadius,
+                CellSampleRadius * 2, CellSampleRadius * 2));
+        }),
+    ];
+
+    /// <summary>
+    /// 点左侧奇波栏位。坐标按固定几何算（见 <see cref="KiboFarmCells"/>），不做顶/底识别：
+    /// 1–20 号在顶部状态，点右侧奇波图标后列表就在顶部，所以直接点、不拖；
+    /// 21–30 号才需要主动下滑一次，然后按底部状态点。
+    /// 返回 false 表示这一栏是空的（或本页没有这一栏），调用方顺延到下一个栏位。
+    /// </summary>
     public async Task<bool> TapCellAsync(int cell, CancellationToken token)
     {
-        // 先看当前是不是就在某一端：在端点就直接按该端的锚点换算，不浪费一次拖动。
-        var preferTop = cell <= KiboFarmGridReader.TopAnchorMaxCell;
-        for (var attempt = 1; attempt <= ScrollAttempts; attempt++)
+        if (cell is < 1 or > KiboFarmPlan.SlotsPerPage)
+            throw new ArgumentOutOfRangeException(nameof(cell), "栏位应在 1 至 30。");
+        // 1–20 号：列表默认就在顶部（点右侧奇波图标后如此），直接点，永远不上滑确认。
+        if (cell <= KiboFarmCells.TopAnchorLastCell)
         {
-            var frame = await FrameAsync(token);
-            var rows = KiboFarmGridReader.LabelRows(frame, GridBand);
-            var atTop = KiboFarmGridReader.IsAtTopEdge(rows);
-            var atBottom = KiboFarmGridReader.IsAtBottomEdge(rows);
-            var mapped = atTop
-                ? KiboFarmGridReader.TryMapFromTop(rows, layout.Grid, cell)
-                : atBottom
-                    ? KiboFarmGridReader.TryMapFromBottom(rows, layout.Grid, cell)
-                    : null;
-            if (mapped is { } point)
+            if (_listScrolledDown)
             {
-                var (x, y) = point;
-                // 空栏位是浅灰占位方块（亮度标准差 2 左右），先认出来直接跳过，省一次点击。
-                var region = new KiboFarmRegion(x - CellSampleRadius, y - CellSampleRadius,
-                    CellSampleRadius * 2, CellSampleRadius * 2);
-                if (region.X >= 0 && region.Y >= 0
-                    && region.X + region.Width <= frame.Width && region.Y + region.Height <= frame.Height
-                    && RegionLooksEmpty(frame, region))
-                {
-                    context.Log($"{cell} 号栏位是空栏位，跳过");
-                    await DumpAsync($"empty-cell-{cell}", frame);
-                    return false;
-                }
-                context.Log($"奇波列表在{(atTop ? "顶部" : "底部")}端点，点 {cell} 号栏位 ({x}, {y})");
-                await ClickAsync(new ClientPoint(x, y), current =>
-                {
-                    if (DetectPage(current) != KiboFarmPage.KiboReplace) return false;
-                    var currentRows = KiboFarmGridReader.LabelRows(current, GridBand);
-                    var currentPoint = atTop && KiboFarmGridReader.IsAtTopEdge(currentRows)
-                        ? KiboFarmGridReader.TryMapFromTop(currentRows, layout.Grid, cell)
-                        : !atTop && KiboFarmGridReader.IsAtBottomEdge(currentRows)
-                            ? KiboFarmGridReader.TryMapFromBottom(currentRows, layout.Grid, cell)
-                            : null;
-                    return currentPoint is { } target && Math.Abs(target.X - x) <= 4 && Math.Abs(target.Y - y) <= 4;
-                }, token);
-                return true;
+                // 正常流程走不到这里：换面或重新点奇波图标都会把标记清掉。
+                // 真发生了也不做上滑——宁可让随后的「号位没变化」判据把它当空格跳过，也不多做一次拖动。
+                context.Log($"注意：{cell} 号栏位在已下滑的状态下被要求点击，按约定不再上滑，直接按顶部坐标点");
             }
-            // 当前端点覆盖不到这个栏位，需要换到另一端；都不在端点时朝目标那一端拖。
-            var toLater = atTop || (!atBottom && !preferTop);
-            await DumpAsync($"grid-cell{cell}-attempt{attempt}", frame);
-            context.Log($"奇波列表不在{(preferTop ? "顶" : "底")}端或覆盖不到 {cell} 号栏位，" +
-                        $"向{(toLater ? "下" : "上")}拖动（{attempt}/{ScrollAttempts}）");
-            await ScrollGridAsync(toLater, token);
+            return await ClickCellAsync(cell, KiboFarmCells.TopAnchoredCell(layout.Grid, cell), token);
         }
-        throw new InputUnavailableException(
-            $"拖了 {ScrollAttempts} 次仍未把 {cell} 号栏位滚进可视区。请手动把奇波列表滚到顶或底后重试。");
+        var rows = await PageRowsAsync(token);
+        if (KiboFarmCells.CellPoint(layout.Grid, cell, rows) is not { } point)
+        {
+            context.Log($"本页奇波只有 {rows} 行，{cell} 号栏位不存在，跳过");
+            return false;
+        }
+        return await ClickCellAsync(cell, point, token);
     }
+
+    /// <summary>这一格有奇波就点它并返回 true；是空底座就返回 false，不点。</summary>
+    private async Task<bool> ClickCellAsync(int cell, (int X, int Y) point, CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        var region = new KiboFarmRegion(point.X - CellSampleRadius, point.Y - CellSampleRadius,
+            CellSampleRadius * 2, CellSampleRadius * 2);
+        if (region.X < 0 || region.Y < 0
+            || region.X + region.Width > frame.Width || region.Y + region.Height > frame.Height)
+        {
+            context.Log($"{cell} 号栏位算出的坐标 ({point.X}, {point.Y}) 超出画面，按空栏位处理");
+            return false;
+        }
+        var (deviation, saturation) = RegionMetrics(frame, region);
+        if (RegionLooksEmpty(frame, region))
+        {
+            // 云游戏一帧比一帧糊，单帧判空可能误判：等 300 毫秒用新帧再确认一次，两次都空才当空栏位。
+            await context.Execution.DelayAsync(EmptyRecheckDelay, token);
+            var fresh = await FrameAsync(token);
+            (deviation, saturation) = RegionMetrics(fresh, region);
+            if (RegionLooksEmpty(fresh, region))
+            {
+                await DumpAsync($"empty-cell-{cell}", fresh);
+                context.Log($"{cell} 号栏位是空栏位（对比度 {deviation:0.0}、饱和度 {saturation:0.00}），不点，跳过");
+                return false;
+            }
+            context.Log($"{cell} 号栏位复检后不像空栏位（对比度 {deviation:0.0}、饱和度 {saturation:0.00}），照常点击");
+        }
+        context.Log($"点 {cell} 号栏位 ({point.X}, {point.Y})，对比度 {deviation:0.0}、饱和度 {saturation:0.00}");
+        // 上游 1.0.3 给每次点击都带了「点完再确认一次目标页面」的校验，这里照样保留。
+        await ClickAsync(new ClientPoint(point.X, point.Y), frame => DetectPage(frame) == KiboFarmPage.KiboReplace, token);
+        return true;
+    }
+
     /// <summary>号位图标的粗指纹：把采样区降成 8×8 灰度并量化，够判断「有没有变」。</summary>
     public async Task<string> SampleSlotIconAsync(int slot, CancellationToken token)
     {
@@ -710,15 +800,93 @@ public sealed class KiboFarmScreenDriver(
             LoadTimeout, token);
     }
 
+    /// <summary>
+    /// 退出本间、回到关卡详情页，好继续换下一组。
+    /// 主路径就是暂停页的「编队调整」→ 确认框「确认」：实机长期验证过，确认后一两秒就回到详情页。
+    /// 暂停页最左边那个圆形「退出」按钮只是兜底——实测点它之后要读盘一分钟以上，不能当主路径。
+    /// </summary>
     public async Task ReturnFromLevelAsync(CancellationToken token)
     {
         var frame = await FrameAsync(token);
-        if (!IsPaused(frame)) await PressAsync(GameKey.Escape, token);
-        await WaitUntilAsync("等待暂停页", current => IsPaused(current), PageTimeout, token);
+        if (!IsPaused(frame))
+        {
+            await PressAsync(GameKey.Escape, token);
+            await WaitUntilAsync("等待暂停页", IsPaused, PauseTimeout, token);
+        }
+        context.Log("点「编队调整」放弃本间进度、回关卡详情页");
         await ClickAsync(layout.ReturnFromLevel, IsPaused, token);
-        // 编队调整会弹确认框（标题「编队调整」），确认后回到关卡详情页。
-        await WaitUntilAsync("等待编队调整确认框", IsReturnConfirmation, PageTimeout, token);
-        await ClickAsync(layout.ReturnConfirm, IsReturnConfirmation, token);
+        if (await TryConfirmReturnAsync(token))
+        {
+            await WaitForLevelDetailOrThrowAsync(token);
+            return;
+        }
+        // 没弹确认框：改用暂停页最左边的「退出」按钮兜底（它会读盘，所以等久一点）。
+        context.Log("点「编队调整」后没出现确认框，改用「退出」按钮回详情页");
+        if (!IsPaused(await FrameAsync(token)))
+            await WaitUntilAsync("等待暂停页", IsPaused, PauseTimeout, token);
+        await ClickAsync(layout.ExitChallenge, IsPaused, token);
+        if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
+        if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
+        await DumpAsync("exit-level-timeout", await FrameAsync(token));
+        throw new InputUnavailableException(
+            $"「编队调整」和「退出」都没能回到关卡详情页，请手动确认画面。");
+    }
+
+    /// <summary>点「编队调整」之后等确认框并点确认；没出现返回 false。</summary>
+    private async Task<bool> TryConfirmReturnAsync(CancellationToken token)
+    {
+        try
+        {
+            using var deadline = context.Execution.CreateDeadline(token);
+            deadline.CancelAfter(PageTimeout);
+            await WaitUntilAsync("等待编队调整确认框", IsReturnConfirmation, PageTimeout, deadline.Token);
+            await ClickAsync(layout.ReturnConfirm, IsReturnConfirmation, deadline.Token);
+            return true;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return false; }
+        catch (InputUnavailableException) { return false; }
+    }
+
+    /// <summary>确认退出后等回到关卡详情页；云游戏读盘慢，给足 30 秒。</summary>
+    private async Task WaitForLevelDetailOrThrowAsync(CancellationToken token)
+    {
+        if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
+        if (await TryWaitForLevelDetailAsync(LevelExitTimeout, token)) return;
+        await DumpAsync("return-level-timeout", await FrameAsync(token));
+        throw new InputUnavailableException(
+            $"确认退出后等待 {LevelExitTimeout.TotalSeconds * 2:0} 秒仍未回到关卡详情页，请手动确认画面。");
+    }
+
+    /// <summary>
+    /// 等回到关卡详情页；等不到返回 false（不抛异常，交给调用方兜底）。
+    /// 加载/转场画面认不出来时继续等，只有「还停在暂停页」才说明点出去没生效、可以提前返回。
+    /// </summary>
+    private async Task<bool> TryWaitForLevelDetailAsync(TimeSpan timeout, CancellationToken token)
+    {
+        using var deadline = context.Execution.CreateDeadline(token);
+        deadline.CancelAfter(timeout);
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            while (true)
+            {
+                var frame = await FrameAsync(deadline.Token);
+                var page = DetectPage(frame);
+                if (page == KiboFarmPage.LevelDetail) return true;
+                // 退出按钮也可能先弹一个确认框：认出来就点确认。
+                if (IsReturnConfirmation(frame))
+                {
+                    context.Log("点「退出」后弹出确认框，点确认");
+                    await ClickAsync(layout.ReturnConfirm, IsReturnConfirmation, deadline.Token);
+                    continue;
+                }
+                // 点了「退出」几秒后画面还停在暂停页：这个按钮没起作用，早点回去走「编队调整 + 确认」。
+                if (clock.Elapsed > ExitProbeWindow && page == KiboFarmPage.Paused) return false;
+                await context.Execution.DelayAsync(PollInterval, deadline.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return false; }
+        catch (InputUnavailableException) { return false; }
     }
 
     /// <summary>
@@ -816,7 +984,8 @@ public sealed class KiboFarmScreenDriver(
     private async Task<KiboRoundExit> WaitForPauseAsync(CancellationToken token)
     {
         using var deadline = context.Execution.CreateDeadline(token);
-        deadline.CancelAfter(LoadTimeout);
+        // 暂停页打不开多半是在转场/读盘：给 30 秒，别 12 秒就判死。
+        deadline.CancelAfter(PauseTimeout);
         var reopens = 0;
         var clock = Stopwatch.StartNew();
         var lastEscapeAt = TimeSpan.Zero;
@@ -853,7 +1022,7 @@ public sealed class KiboFarmScreenDriver(
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new InputUnavailableException($"等待暂停页：等待 {LoadTimeout.TotalSeconds:0} 秒仍未出现。");
+            throw new InputUnavailableException($"等待暂停页：等待 {PauseTimeout.TotalSeconds:0} 秒仍未出现。");
         }
     }
 

@@ -272,10 +272,12 @@ internal sealed class CloudRunSupervisor : IGameTask
     private bool IsNetworkFailure(Phase phase, string message)
     {
         var recent = RecentPause();
-        // 功能任务（星临图志速刷）没有「视口」概念，画面过期、串流中断都是网络侧的抖动，按可恢复中断处理，
-        // 由重建任务的工厂从最后一次上报的栏位接着跑，而不是把整趟判死。
+        // 功能任务（星临图志速刷）只在「网络真的抖动过」或「画面/串流本身出问题」时按可恢复中断处理，
+        // 由重建任务的工厂从最后一次上报的栏位接着跑。其它逻辑失败必须原样报出去——
+        // 之前这里连普通「画面」字样都算网络问题，于是「退出关卡后没回到详情页」也被自动续跑，
+        // 造成同一组反复重打的死循环。
         if (_kind == CloudRunKind.Feature)
-            return recent || Contains("帧") || Contains("画面") || Contains("串流") || Contains("云游戏");
+            return recent || Contains("串流") || Contains("观察帧") || Contains("云游戏画面") || Contains("画面区域");
         var routeRunning = _kind == CloudRunKind.Navigation || phase.RouteKey is not null
             || Progress.Current is { } current && current.StartsWith(CloudRunProgress.RoutePrefix, StringComparison.Ordinal);
         return routeRunning && (recent || message.Contains("视口", StringComparison.Ordinal) || message.Contains("画面区域", StringComparison.Ordinal));

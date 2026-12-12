@@ -1,7 +1,7 @@
 {
   "SchemaVersion": 2,
   "PageCount": 20,
-  "Grid": { "FirstCellX": 147, "FirstCellY": 330, "ColumnStep": 145, "RowStep": 146 },
+  "Grid": { "FirstCellX": 147, "FirstCellY": 330, "ColumnStep": 145, "RowStep": 146, "BottomLastCellY": 819 },
   "SlotCenters": [
     { "X": 1275, "Y": 550 },
     { "X": 1444, "Y": 550 },
@@ -12,6 +12,7 @@
   "StartChallenge": { "X": 1490, "Y": 909 },
   "Restart": { "X": 999, "Y": 734 },
   "ReturnFromLevel": { "X": 720, "Y": 734 },
+  "ExitChallenge": { "X": 531, "Y": 730 },
   "ReturnConfirm": { "X": 1238, "Y": 658 },
   "TeamIncompleteConfirm": { "X": 1255, "Y": 646 },
   "DefeatRetry": { "X": 1145, "Y": 805 },
@@ -44,6 +45,7 @@
     "restartConfirm": "restart-confirm",
     "teamIncomplete": "team-incomplete",
     "defeat": "defeat-title",
-    "kiboPageTitle": "kibo-page-title"
+    "kiboPageTitle": "kibo-page-title",
+    "slotEmpty": "slot-empty"
   }
 }
