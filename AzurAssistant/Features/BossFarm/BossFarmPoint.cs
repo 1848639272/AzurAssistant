@@ -8,9 +8,16 @@ namespace AzurAssistant.Features.BossFarm;
 /// 一个 Boss 刷取点位：开地图 → 传送到 <see cref="TeleportId"/> → 走到 (<see cref="X"/>,<see cref="Y"/>) 打 Boss。
 /// 坐标与导航、路线用的是同一套像素坐标系（<see cref="NavigationMap.Position"/> 会校验边界）。
 /// </summary>
-public sealed record BossFarmPoint(string Id, string Name, string MapId, string TeleportId, double X, double Y)
+public sealed record BossFarmPoint(string Id, string Name, string MapId, string TeleportId, double X, double Y, string? Kind = null)
 {
     public string Display => $"{Name}（{Id}）";
+    /// <summary>yellow=传传统节点再走最远一段；red/blue=本身的节点可直接传送，之后仍要走一小段。</summary>
+    public string Color => string.IsNullOrWhiteSpace(Kind) ? "yellow" : Kind.Trim().ToLowerInvariant();
+    /// <summary>刷取优先级：黄色最优先，其次红色，最后蓝色。</summary>
+    public int Priority => Color switch { "yellow" => 0, "red" => 1, "blue" => 2, _ => 3 };
+    /// <summary>红/蓝 Boss 传送后会先播入场动画，需要点 SKIP。</summary>
+    public bool HasEntrance => Color is "red" or "blue";
+    public bool HasCoordinates => X > 0 && Y > 0;
 }
 
 /// <summary>点位的落点坐标：传送点自身的落地位置由地图目录提供，这里只做展示与日志。</summary>
@@ -55,7 +62,8 @@ public static class BossFarmPoints
         if (unknown.Count > 0)
             throw new InvalidDataException($"点位 Id 不存在：{string.Join("、", unknown)}。");
         foreach (var point in picked) Validate(point, maps);
-        return picked;
+        // 刷取顺序：黄 → 红 → 蓝；同色内保持 JSON 里的顺序。
+        return picked.OrderBy(p => p.Priority).ToList();
     }
 
     /// <summary>单个点位的启动前校验：地图存在、传送点存在、坐标在地图范围内。</summary>
@@ -65,9 +73,16 @@ public static class BossFarmPoints
         if (string.IsNullOrWhiteSpace(point.Name)) throw new InvalidDataException($"点位 {point.Id} 缺少名称。");
         var map = maps.FirstOrDefault(m => m.Id == point.MapId)
             ?? throw new InvalidDataException($"点位 {point.Id} 的地图 {point.MapId} 不在导航目录里。");
-        if (map.Teleports.All(t => t.Id != point.TeleportId))
-            throw new InvalidDataException($"点位 {point.Id} 的传送点 {point.TeleportId} 不在「{map.Name}」里。" +
-                                           $"可用：{string.Join("、", map.Teleports.Select(t => t.Id))}。");
+        // 红色/蓝色 Boss 自己就是传送节点（还没录入），黄色必须指定一个传统传送点。
+        if (point.Color == "yellow")
+        {
+            if (string.IsNullOrWhiteSpace(point.TeleportId))
+                throw new InvalidDataException($"黄色点位 {point.Id} 必须指定一个传统传送点。");
+            if (map.Teleports.All(t => t.Id != point.TeleportId))
+                throw new InvalidDataException($"点位 {point.Id} 的传送点 {point.TeleportId} 不在「{map.Name}」里。" +
+                                               $"可用：{string.Join("、", map.Teleports.Select(t => t.Id))}。");
+        }
+        if (!point.HasCoordinates) return; // 坐标还没录：运行时跳过，不阻止启动
         map.Position(point.X, point.Y); // 越界会抛 ArgumentOutOfRangeException
     }
 }

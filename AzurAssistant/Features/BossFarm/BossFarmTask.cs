@@ -52,7 +52,13 @@ public sealed class BossFarmTask(
                 token.ThrowIfCancellationRequested();
                 await fight.Execution.WaitAsync(token);
                 var point = points[index];
-                context.Log($"Boss 点位 {index + 1}/{points.Count}：{point.Display}");
+                context.Log($"Boss 点位 {index + 1}/{points.Count}：{point.Display}（{point.Color}）");
+                if (!point.HasCoordinates)
+                {
+                    skipped.Add($"{point.Id}（坐标未录入）");
+                    context.Log($"点位 {point.Display} 的坐标还没录入，先跳过");
+                    continue;
+                }
                 Progress(index, point, 0, "开始");
                 try
                 {
@@ -93,6 +99,8 @@ public sealed class BossFarmTask(
         var target = map.Position(point.X, point.Y);
         await new MapTeleporter(fight, recognizer, new NavigationSession(fight, recognizer))
             .RunAsync(point.MapId, point.TeleportId, token);
+        // 红/蓝 Boss 传送后会播入场动画：点右上角 SKIP；第一次可能还会弹「本次登录不再提示 + 确认」。
+        if (point.HasEntrance) await SkipEntranceAsync(fight, assets, token);
         var progress = new BossPointProgress();
         var defeats = 0;
         while (true)
@@ -215,6 +223,34 @@ public sealed class BossFarmTask(
         {
             fight.Log("战斗未能确认脱战：" + ex.Message);
             return FightOutcome.Timeout;
+        }
+    }
+
+    /// <summary>跳过红/蓝 Boss 的入场动画：点 SKIP，必要时勾选「本次登录不再提示」再点确认。</summary>
+    private async Task SkipEntranceAsync(TaskContext fight, BossFarmAssets assets, CancellationToken token)
+    {
+        var skip = assets.SkipButton;
+        if (skip is null) return;
+        var frame = await ReadWorldAsync(fight, Now, token);
+        if (frame is { } current && recognizer.HasTravelHud(current)) return; // 已经在世界里，没有动画
+        fight.Log("跳过 Boss 入场动画");
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var shot = await ReadWorldAsync(fight, Now, token);
+            if (shot is { } screen && recognizer.HasTravelHud(screen)) return;
+            var target = shot ?? await fight.Frames.ReadForInputCheckAsync(Now, token);
+            if (target is null) break;
+            await fight.Input.ClickAsync(target, new ClientPoint(skip.X, skip.Y), token);
+            await fight.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+            if (assets.EntranceConfirm is { } confirm)
+            {
+                var again = await fight.Frames.ReadForInputCheckAsync(Now, token);
+                if (again is { } dialog && !recognizer.HasTravelHud(dialog))
+                {
+                    await fight.Input.ClickAsync(dialog, new ClientPoint(confirm.X, confirm.Y), token);
+                    await fight.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+                }
+            }
         }
     }
 

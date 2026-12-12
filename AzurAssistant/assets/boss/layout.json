@@ -2,5 +2,7 @@
   "SchemaVersion": 1,
   "ReviveButton": { "X": 960, "Y": 700 },
   "DefeatTemplate": "boss-defeat",
+  "SkipButton": { "X": 1832, "Y": 83 },
+  "EntranceConfirm": null,
   "Configured": false
 }
