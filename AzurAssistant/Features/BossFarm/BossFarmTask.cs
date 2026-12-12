@@ -196,7 +196,7 @@ public sealed class BossFarmTask(
             token.ThrowIfCancellationRequested();
             try
             {
-                await new BossKeyMover(fight, recognizer).WalkToAsync(map.Id, target, token);
+                await new BossWalkSimple(fight, recognizer).WalkToAsync(map.Id, target, token);
                 return Now;
             }
             catch (Exception ex) when (attempt < WalkRetries && !token.IsCancellationRequested
