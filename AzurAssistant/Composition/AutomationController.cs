@@ -24,6 +24,8 @@ public sealed class AutomationController(
     Func<Action<NavigationStatus>, IRouteRecordingTask>? createRouteRecording = null,
     Func<AssistantSettings, Action<int, int>?, IGameTask>? createKiboFarm = null,
     Func<IGameTask, Func<IGameTask>, IGameTask>? superviseKiboFarm = null,
+    Func<AssistantSettings, IGameTask>? createBossFarm = null,
+    Func<IGameTask, Func<IGameTask>, IGameTask>? superviseBossFarm = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
     Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null,
     Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, IGameTask>? createTrackedRoute = null)
@@ -299,6 +301,27 @@ public sealed class AutomationController(
         }
     }
 
+    /// <summary>每日 Boss 速刷的运行预算：每个点位按 12 分钟估（传送 + 走位 + 5 次击杀与复活等待）。</summary>
+    public static TimeSpan BossFarmBudget => TimeSpan.FromMinutes(240);
+
+    public bool StartBossFarm()
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createBossFarm is null) return RejectStart("每日 Boss 速刷未装配。");
+            if (ModeError("boss-farm") is { } modeError) return RejectStart(modeError);
+            var snapshot = Settings;
+            IGameTask first;
+            try { first = createBossFarm(snapshot); }
+            catch (System.IO.InvalidDataException ex) { return RejectStart(ex.Message); }
+            var task = superviseBossFarm is null ? first : superviseBossFarm(first, () => createBossFarm(snapshot));
+            return Start(() => task,
+                new TaskRunOptions(BossFarmBudget + (resumeBudget ?? TimeSpan.Zero),
+                    RecoverForeground: true,
+                    ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
+        }
+    }
     public bool StartRouteQueue(IReadOnlyList<RouteDefinition> routes, int rounds, bool saveTrace = false, IReadOnlySet<int>? traceRoutes = null)
     {
         lock (_completionGate)

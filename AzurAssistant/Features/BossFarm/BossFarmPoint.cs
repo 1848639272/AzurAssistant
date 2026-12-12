@@ -1,0 +1,73 @@
+using System.IO;
+using System.Text.Json;
+using AzurAssistant.Game.Navigation;
+
+namespace AzurAssistant.Features.BossFarm;
+
+/// <summary>
+/// 一个 Boss 刷取点位：开地图 → 传送到 <see cref="TeleportId"/> → 走到 (<see cref="X"/>,<see cref="Y"/>) 打 Boss。
+/// 坐标与导航、路线用的是同一套像素坐标系（<see cref="NavigationMap.Position"/> 会校验边界）。
+/// </summary>
+public sealed record BossFarmPoint(string Id, string Name, string MapId, string TeleportId, double X, double Y)
+{
+    public string Display => $"{Name}（{Id}）";
+}
+
+/// <summary>点位的落点坐标：传送点自身的落地位置由地图目录提供，这里只做展示与日志。</summary>
+public sealed record BossFarmPointList(int SchemaVersion, IReadOnlyList<BossFarmPoint> Points);
+
+/// <summary>读取 <c>assets/boss/points.json</c>，并对照地图目录做静态校验。</summary>
+public static class BossFarmPoints
+{
+    public const int CurrentSchema = 1;
+    private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true, ReadCommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
+
+    public static string DirectoryPath => Path.Combine(AppContext.BaseDirectory, "assets", "boss");
+    public static string FilePath => Path.Combine(DirectoryPath, "points.json");
+
+    public static IReadOnlyList<BossFarmPoint> Load(string? path = null)
+    {
+        path ??= FilePath;
+        if (!File.Exists(path)) throw new InvalidDataException($"缺少 Boss 点位配置：{path}");
+        BossFarmPointList? list;
+        try { list = JsonSerializer.Deserialize<BossFarmPointList>(File.ReadAllText(path), Json); }
+        catch (JsonException ex) { throw new InvalidDataException($"Boss 点位配置格式无效：{ex.Message}", ex); }
+        if (list is null) throw new InvalidDataException("Boss 点位配置为空。");
+        if (list.SchemaVersion != CurrentSchema)
+            throw new InvalidDataException($"不支持的 Boss 点位版本 {list.SchemaVersion}，当前为 {CurrentSchema}。");
+        if (list.Points is not { Count: > 0 }) throw new InvalidDataException("Boss 点位配置里没有任何点位。");
+        if (list.Points.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != list.Points.Count)
+            throw new InvalidDataException("Boss 点位 Id 有重复。");
+        return list.Points;
+    }
+
+    /// <summary>按设置里勾选的 Id 过滤（留空表示全选），并对照地图目录校验地图与传送点。</summary>
+    public static IReadOnlyList<BossFarmPoint> Select(IReadOnlyList<BossFarmPoint> all,
+        IReadOnlyList<NavigationMap> maps, string? wanted)
+    {
+        var ids = (wanted ?? "").Split([',', '，', ' ', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var picked = ids.Length == 0
+            ? all.ToList()
+            : all.Where(p => ids.Contains(p.Id, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (ids.Length > 0 && picked.Count == 0)
+            throw new InvalidDataException($"勾选的 Boss 点位都不存在：{wanted}。");
+        var unknown = ids.Except(picked.Select(p => p.Id), StringComparer.OrdinalIgnoreCase).ToList();
+        if (unknown.Count > 0)
+            throw new InvalidDataException($"点位 Id 不存在：{string.Join("、", unknown)}。");
+        foreach (var point in picked) Validate(point, maps);
+        return picked;
+    }
+
+    /// <summary>单个点位的启动前校验：地图存在、传送点存在、坐标在地图范围内。</summary>
+    public static void Validate(BossFarmPoint point, IReadOnlyList<NavigationMap> maps)
+    {
+        if (string.IsNullOrWhiteSpace(point.Id)) throw new InvalidDataException("Boss 点位缺少 Id。");
+        if (string.IsNullOrWhiteSpace(point.Name)) throw new InvalidDataException($"点位 {point.Id} 缺少名称。");
+        var map = maps.FirstOrDefault(m => m.Id == point.MapId)
+            ?? throw new InvalidDataException($"点位 {point.Id} 的地图 {point.MapId} 不在导航目录里。");
+        if (map.Teleports.All(t => t.Id != point.TeleportId))
+            throw new InvalidDataException($"点位 {point.Id} 的传送点 {point.TeleportId} 不在「{map.Name}」里。" +
+                                           $"可用：{string.Join("、", map.Teleports.Select(t => t.Id))}。");
+        map.Position(point.X, point.Y); // 越界会抛 ArgumentOutOfRangeException
+    }
+}

@@ -20,6 +20,7 @@ using AzurAssistant.Features.LinkGame;
 using AzurAssistant.Features.Lockpick;
 using AzurAssistant.Features.Rhythm;
 using AzurAssistant.Features.Routes;
+using AzurAssistant.Features.BossFarm;
 using AzurAssistant.Features.KiboFarm;
 using AzurAssistant.Game.Kibo;
 using AzurAssistant.Game.Interaction;
@@ -290,5 +291,18 @@ public sealed class FeatureCatalog : IDisposable
             context => new KiboFarmScreenDriver(context, templates, layout, _ocr),
             settings.KiboStartPage, settings.KiboStartSlot, settings.KiboEndPage, settings.KiboEndSlot,
             settings.KiboRounds, onBatchDone, pageCount: layout.PageCount);
+    }
+
+    /// <summary>
+    /// 每日 Boss 速刷：按设置里勾选的点位，逐个「开地图传送 → 走到战位 → 打到今天刷满」。
+    /// 点位数据来自 <c>assets/boss/points.json</c>，与导航共用同一套地图与像素坐标系。
+    /// </summary>
+    public IGameTask CreateBossFarm(AssistantSettings settings)
+    {
+        var points = BossFarmPoints.Select(BossFarmPoints.Load(), Navigation.Maps, settings.BossPointIds);
+        var combat = string.IsNullOrWhiteSpace(settings.BossCombatTemplate)
+            ? CombatTemplates.Default
+            : CombatTemplates.Load(settings.BossCombatTemplate!);
+        return new BossFarmTask(Navigation, points, combat);
     }
 }

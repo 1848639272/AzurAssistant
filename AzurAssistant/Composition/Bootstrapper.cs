@@ -128,6 +128,8 @@ public static class Bootstrapper
             createKiboFarm: (snapshot, onBatchDone) => features.CreateKiboFarm(snapshot, onBatchDone),
 
             superviseKiboFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
+            createBossFarm: snapshot => features.CreateBossFarm(snapshot),
+            superviseBossFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>
             {

@@ -1,0 +1,236 @@
+using System.Diagnostics;
+using AzurAssistant.Contracts;
+using AzurAssistant.Features.Routes;
+using AzurAssistant.Game.Combat;
+using AzurAssistant.Game.Navigation;
+using AzurAssistant.Runtime;
+using AzurAssistant.Vision;
+
+namespace AzurAssistant.Features.BossFarm;
+
+/// <summary>给界面/日志的进度回调。</summary>
+public sealed record BossFarmStatus(int Index, int Count, string PointName, int Kills, string Message);
+
+/// <summary>
+/// 每日 Boss 速刷：每个点位「开地图传送 → 走到战位 → 打完今天剩下的次数」，再换下一个点位。
+/// 战斗直接复用路线那套（<see cref="RouteCombat"/> + <see cref="FieldCombat"/>）；
+/// 「这个点位今天是否刷完」由 <see cref="BossPointProgress"/> 判定。
+/// </summary>
+public sealed class BossFarmTask(
+    INavigationRecognizer recognizer,
+    IReadOnlyList<BossFarmPoint> points,
+    CombatTemplate? combat = null,
+    Action<BossFarmStatus>? report = null) : IGameTask
+{
+    /// <summary>单场战斗上限；超过按「判负」处理（不点复苏，直接回战位）。</summary>
+    public static readonly TimeSpan FightLimit = TimeSpan.FromMinutes(5);
+    /// <summary>连续多少次判负就跳过这个点位。</summary>
+    public const int MaxConsecutiveDefeats = 2;
+    /// <summary>走到战位失败时最多重试几次，再失败就跳过这个点位。</summary>
+    public const int WalkRetries = 2;
+    /// <summary>观察 Boss 血条 / 等复活的轮询间隔。</summary>
+    public static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
+    private static TimeSpan Now => Stopwatch.GetElapsedTime(0);
+
+    public string Id => "boss-farm";
+    public string Name => "每日 Boss 速刷";
+
+    public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
+    {
+        if (points.Count == 0) return new(false, "没有勾选任何 Boss 点位。");
+        // 战斗监视器只在「打一场」时使用；走位期间不接管，免得路过小怪就停下来。
+        var watch = new RouteCombat(context, combat ?? CombatTemplates.Default, recognizer.HasTravelHud);
+        var fight = context with { Frames = watch };
+        var assets = new BossFarmAssets(BossFarmPoints.DirectoryPath);
+        assets.LogOnce(context.Log);
+        var skipped = new List<string>();
+        var finished = 0;
+        try
+        {
+            for (var index = 0; index < points.Count; index++)
+            {
+                token.ThrowIfCancellationRequested();
+                await fight.Execution.WaitAsync(token);
+                var point = points[index];
+                context.Log($"Boss 点位 {index + 1}/{points.Count}：{point.Display}");
+                Progress(index, point, 0, "开始");
+                try
+                {
+                    var result = await RunPointAsync(index, point, fight, watch, assets, token);
+                    finished++;
+                    context.Log($"点位 {point.Display} 结束：{result.Message}");
+                    Progress(index, point, result.Kills, result.Message);
+                }
+                catch (Exception ex) when (ex is NavigationException or InputUnavailableException && !token.IsCancellationRequested)
+                {
+                    skipped.Add($"{point.Id}（{ex.Message}）");
+                    context.Log($"点位 {point.Display} 跳过：{ex.Message}");
+                    Progress(index, point, 0, "跳过：" + ex.Message);
+                }
+            }
+            var note = skipped.Count == 0 ? "" : $"；跳过 {skipped.Count} 个点位：{string.Join("、", skipped)}";
+            return new(true, $"每日 Boss 速刷完成：{finished}/{points.Count} 个点位{note}");
+        }
+        catch (RouteCombatException ex) { return new(false, ex.Message); }
+        finally { context.Input.ReleaseAll(); }
+    }
+
+    private void Progress(int index, BossFarmPoint point, int kills, string message) =>
+        report?.Invoke(new BossFarmStatus(index + 1, points.Count, point.Display, kills, message));
+
+    private sealed record PointResult(int Kills, string Message);
+
+    private enum FightOutcome { Killed, Defeated, Timeout }
+
+    /// <summary>
+    /// 跑完一个点位：传送 → 走到战位 → 循环「观察 / 开打 / 等复活」，直到 <see cref="BossPointProgress"/> 判定今天刷完。
+    /// 每次脱战、判负、团灭之后都重新走回战位（应对被击退、掉到别处、回出生点）。
+    /// </summary>
+    private async Task<PointResult> RunPointAsync(int index, BossFarmPoint point, TaskContext fight,
+        RouteCombat watch, BossFarmAssets assets, CancellationToken token)
+    {
+        var map = recognizer.Maps.Single(m => m.Id == point.MapId);
+        var target = map.Position(point.X, point.Y);
+        await new MapTeleporter(fight, recognizer, new NavigationSession(fight, recognizer))
+            .RunAsync(point.MapId, point.TeleportId, token);
+        var progress = new BossPointProgress();
+        var defeats = 0;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            var arrivedAt = await WalkToPointAsync(fight, map, target, token);
+            Progress(index, point, progress.Kills, "已到达战位");
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                await fight.Execution.WaitAsync(token);
+                var now = Now;
+                var frame = await ReadWorldAsync(fight, now, token);
+                var visible = frame is { } current && EnemyHealthBars.Visible(current);
+                var verdict = progress.Observe(visible, now, arrivedAt);
+                if (verdict == BossWaitVerdict.Done)
+                    return new PointResult(progress.Kills, progress.Reason);
+                if (verdict == BossWaitVerdict.Wait)
+                {
+                    await fight.Execution.DelayAsync(PollInterval, token);
+                    continue;
+                }
+                var outcome = await FightAsync(frame!, fight, watch, assets, token);
+                if (outcome == FightOutcome.Killed)
+                {
+                    progress.Kill();
+                    defeats = 0;
+                    fight.Log($"已击杀 {progress.Kills}/{BossPointProgress.DailyKills} 次，等待复活");
+                    Progress(index, point, progress.Kills, $"已击杀 {progress.Kills} 次");
+                    continue; // 留在战位等 Boss 复活
+                }
+                defeats++;
+                var reason = outcome == FightOutcome.Defeated ? "战败" : "战斗超时";
+                fight.Log($"{reason}（第 {defeats}/{MaxConsecutiveDefeats} 次），这一场不计入进度");
+                if (defeats >= MaxConsecutiveDefeats)
+                    return new PointResult(progress.Kills, $"连续 {defeats} 次{reason}，跳过这个点位");
+                break; // 回到外层：重新走到战位再观察
+            }
+        }
+    }
+
+    /// <summary>定位 + 走到战位；失败重试一次（新建会话重新定位），再失败就抛出去跳过点位。</summary>
+    private async Task<TimeSpan> WalkToPointAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var session = new NavigationSession(fight, recognizer);
+                var location = await session.PrepareRouteAsync(token, map.Id);
+                if (location.Position is { } from)
+                {
+                    var distance = from.DistanceTo(target);
+                    fight.Log(distance <= 2
+                        ? "落地即在战位附近"
+                        : $"从 ({from.X:0}, {from.Y:0}) 走向战位，直线距离 {distance:0}");
+                }
+                var mover = new CoordinateMover(fight, session, location);
+                await mover.MoveAsync(target, token, maximumDistance: 400);
+                return Now;
+            }
+            catch (Exception ex) when (attempt < WalkRetries && !token.IsCancellationRequested
+                && ex is NavigationException or InputUnavailableException or ObservationInvalidatedException)
+            {
+                fight.Log($"走位失败（{attempt}/{WalkRetries}）：{ex.Message}，重新定位后再走");
+                await fight.Execution.DelayAsync(PollInterval, token);
+            }
+        }
+    }
+
+    /// <summary>取一帧「大世界 HUD」可见的画面；取不到返回 null。</summary>
+    private async Task<FrameSnapshot?> ReadWorldAsync(TaskContext fight, TimeSpan after, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            var frame = await fight.Frames.ReadForInputCheckAsync(after, token);
+            if (frame is { } fresh)
+            {
+                after = fresh.SystemTimestamp;
+                if (recognizer.HasTravelHud(fresh) && NavigationSession.Fresh(fresh)) return fresh;
+            }
+            await fight.Execution.DelayAsync(PollInterval, token);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 打一场：交给路线战斗模板，直到「脱战确认」；期间识别到战败窗口就点「复苏」并按判负处理。
+    /// </summary>
+    private async Task<FightOutcome> FightAsync(FrameSnapshot initial, TaskContext fight, RouteCombat watch,
+        BossFarmAssets assets, CancellationToken token)
+    {
+        using var deadline = fight.Execution.CreateDeadline(token);
+        deadline.CancelAfter(FightLimit);
+        var fighting = watch.FightAsync(initial, deadline.Token);
+        try
+        {
+            while (true)
+            {
+                if (fighting.IsCompleted) break;
+                var frame = await ReadWorldAsync(fight, Now, deadline.Token);
+                if (frame is { } current && assets.IsDefeat(current))
+                {
+                    await RecoverFromDefeatAsync(fight, assets, token);
+                    try { await fighting; } catch (Exception) { /* 已被打断，忽略 */ }
+                    return FightOutcome.Defeated;
+                }
+                await fight.Execution.DelayAsync(PollInterval, deadline.Token);
+            }
+            await fighting;
+            return FightOutcome.Killed;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            return FightOutcome.Timeout;
+        }
+        catch (RouteCombatException ex)
+        {
+            fight.Log("战斗未能确认脱战：" + ex.Message);
+            return FightOutcome.Timeout;
+        }
+    }
+
+    /// <summary>团灭后点「复苏」回到出生点；没校准按钮就只记录一笔。</summary>
+    private async Task RecoverFromDefeatAsync(TaskContext fight, BossFarmAssets assets, CancellationToken token)
+    {
+        var revive = assets.ReviveButton;
+        if (revive is null)
+        {
+            fight.Log("检测到战败窗口，但「复苏」按钮尚未校准，请手动处理");
+            return;
+        }
+        fight.Log("检测到战败窗口，点「复苏」回到出生点");
+        var frame = await ReadWorldAsync(fight, Now, token);
+        if (frame is { } current)
+            await fight.Input.ClickAsync(current, new ClientPoint(revive.X, revive.Y), token);
+        await fight.Execution.DelayAsync(TimeSpan.FromSeconds(3), token);
+    }
+}

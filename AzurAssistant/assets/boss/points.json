@@ -1,0 +1,13 @@
+{
+  "SchemaVersion": 1,
+  "Points": [
+    {
+      "Id": "example-city-last-battle",
+      "Name": "示例·终战之痕 Boss",
+      "MapId": "101000",
+      "TeleportId": "city-last-battle",
+      "X": 1024,
+      "Y": 1024
+    }
+  ]
+}

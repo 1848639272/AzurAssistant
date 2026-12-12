@@ -175,6 +175,13 @@ public sealed record AssistantSettings : DailyTaskSettings
     public int KiboResumePage { get; init; }
     public int KiboResumeSlot { get; init; }
 
+    /// <summary>每日 Boss 速刷：勾选的点位 Id（逗号分隔；留空表示全部点位）。</summary>
+    public string BossPointIds { get; init; } = "";
+    /// <summary>每日 Boss 速刷：整轮重复次数。</summary>
+    public int BossCycles { get; init; } = 1;
+    /// <summary>每日 Boss 速刷：使用的战斗模板名（留空=内置默认方案）。</summary>
+    public string? BossCombatTemplate { get; init; }
+
     /// <summary>"Local" or "Cloud" (official web cloud game); applied on the next start.</summary>
     public string GameMode { get; init; } = GameModes.Local;
     /// <summary>A fixed 1920×1080 page viewport keeps the stream at the recognition reference size.</summary>

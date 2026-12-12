@@ -1,0 +1,6 @@
+{
+  "SchemaVersion": 1,
+  "ReviveButton": { "X": 960, "Y": 700 },
+  "DefeatTemplate": "boss-defeat",
+  "Configured": false
+}
