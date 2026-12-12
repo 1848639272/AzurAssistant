@@ -184,8 +184,10 @@ public sealed class BossFarmTask(
     }
 
     /// <summary>
-    /// 走到战位。现在是飞行坐骑走位（按用户定的时序），不再用地面那套速度启发式：
-    /// 上坐骑 → 起飞 → 对准方向 → 按住 W 直线飞（每 6.5 秒 Shift 加速）→ 到达后下坐骑。
+    /// 走到战位：按键组合走位（WASD 八方向，全程不用鼠标）。
+    /// 之前用鼠标转向 + 飞行坐骑都没跑通——日志证明相对鼠标输入常常发不出效果，
+    /// 所以改成每 400ms 按住一个方向组合、实测真实前进方向、挑最接近目标方位的组合继续走。
+    /// 上坐骑只是借用坐骑速度，上不去也能按步行速度走。
     /// </summary>
     private async Task<TimeSpan> WalkToPointAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token)
     {
@@ -194,7 +196,7 @@ public sealed class BossFarmTask(
             token.ThrowIfCancellationRequested();
             try
             {
-                await new BossFlyMover(fight, recognizer).FlyToAsync(map.Id, target, token);
+                await new BossKeyMover(fight, recognizer).WalkToAsync(map.Id, target, token);
                 return Now;
             }
             catch (Exception ex) when (attempt < WalkRetries && !token.IsCancellationRequested

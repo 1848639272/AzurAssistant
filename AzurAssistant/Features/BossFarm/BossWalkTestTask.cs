@@ -24,7 +24,7 @@ public sealed class BossWalkTestTask(INavigationRecognizer recognizer, string po
         context.Log($"走位测试：目标「{point.Name}」 ({point.X:0}, {point.Y:0})");
         try
         {
-            await new BossFlyMover(context, recognizer).FlyToAsync(map.Id, target, token);
+            await new BossKeyMover(context, recognizer).WalkToAsync(map.Id, target, token);
         }
         catch (NavigationException ex)
         {

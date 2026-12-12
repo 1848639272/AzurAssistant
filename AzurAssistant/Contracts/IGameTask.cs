@@ -102,7 +102,7 @@ public interface IContinuousKeyHold : IDisposable
     /// <summary>Taps Space once during the forward hold, or twice 50 ms apart for a confirmed retry.</summary>
     Task JumpAsync(FrameSnapshot observation, CancellationToken token, bool doubleJump = false) => throw new NotSupportedException("当前输入不支持向前跳跃。");
     /// <summary>在按住前进键期间补按一下其它键（例如飞行坐骑的 Shift 加速），不松开前进键。</summary>
-    Task TapAsync(FrameSnapshot observation, GameKey key, CancellationToken token) => throw new NotSupportedException("当前输入不支持长按期间补按其它键。");
+    Task TapAsync(FrameSnapshot observation, GameKey key, CancellationToken token, TimeSpan? hold = null) => throw new NotSupportedException("当前输入不支持长按期间补按其它键。");
 }
 
 /// <summary>One simultaneous A/D hold for a rhythm note; release is explicit and disposal is always safe.

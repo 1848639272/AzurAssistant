@@ -920,8 +920,8 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             await TapJumpAsync(scan, observation, cancellation);
         }
 
-        /// <summary>按住 W 期间补按一下其它键（飞行坐骑的 Shift 加速就是这么按的）。</summary>
-        public async Task TapAsync(FrameSnapshot observation, GameKey key, CancellationToken cancellation)
+        /// <summary>按住 W 期间补按一下其它键（飞行坐骑的 Shift 加速、组合方向键都是这么按的）。</summary>
+        public async Task TapAsync(FrameSnapshot observation, GameKey key, CancellationToken cancellation, TimeSpan? hold = null)
         {
             var scan = checked((ushort)MapVirtualKey((uint)key, 0));
             if (scan == 0) throw new InvalidOperationException($"无法映射按键 {key}。");
@@ -936,7 +936,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                     throw new InvalidOperationException($"Windows 拒绝按键 {key}。");
                 owner._heldScans.Add(scan);
             }
-            try { await Task.Delay(120, cancellation).ConfigureAwait(false); }
+            try { await Task.Delay((int)(hold ?? TimeSpan.FromMilliseconds(120)).TotalMilliseconds, cancellation).ConfigureAwait(false); }
             finally
             {
                 lock (owner._holdGate)
