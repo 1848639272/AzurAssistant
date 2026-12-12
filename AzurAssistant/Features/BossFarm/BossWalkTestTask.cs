@@ -24,7 +24,15 @@ public sealed class BossWalkTestTask(INavigationRecognizer recognizer, string po
         context.Log($"走位测试：目标「{point.Name}」 ({point.X:0}, {point.Y:0})");
         try
         {
-            // 走位测试复用正式流程的步行实现（CoordinateMover 分段接力，不骑坐骑）。
+            // 走位测试要按真实流程来：先传送到这个点位的传统节点，再走最后一段。
+            // 实测长距离横穿城镇地形走不动（代码库没有寻路，只有"直线走 + 撞墙跳"），
+            // 真实流程里这一段只有几十到几百像素。
+            if (!string.IsNullOrWhiteSpace(point.TeleportId))
+            {
+                context.Log($"先传送到 {point.TeleportId}，再走最后一段");
+                await new MapTeleporter(context, recognizer, new NavigationSession(context, recognizer))
+                    .RunAsync(point.MapId, point.TeleportId, token);
+            }
             await new BossFarmTask(recognizer, [point]).WalkOnlyAsync(map, target, context, token);
         }
         catch (NavigationException ex)

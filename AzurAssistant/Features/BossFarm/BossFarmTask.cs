@@ -191,8 +191,9 @@ public sealed class BossFarmTask(
     }
 
     /// <summary>
-    /// 走到战位：回到经过验证的步行实现——CoordinateMover 分段接力（每段 ≤200 参考像素，每段重新定位）。
-    /// **不骑坐骑**：实测骑乘会引入不确定状态，而"步行 + W + 鼠标转镜头"这条路你确认过陆地是好的。
+    /// 走到战位：用带逃生的直接走位（<see cref="BossWalkSimple"/>）。
+    /// 为什么不用 CoordinateMover：它没有绕障能力（自述"远距离及绕障尚未接入"），
+    /// 实测被花坛挡住时会一直对着墙走，位置一动不动。
     /// </summary>
     private async Task<TimeSpan> WalkToPointAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token)
     {
@@ -201,16 +202,13 @@ public sealed class BossFarmTask(
             token.ThrowIfCancellationRequested();
             try
             {
-                var position = await WalkInHopsAsync(fight, map, target, token);
-                var remaining = position.DistanceTo(target);
-                if (remaining > WalkArrivalRadius)
-                    fight.Log($"走位结束时还差 {remaining:0} 像素，先按到达处理");
+                await new BossWalkSimple(fight, recognizer).WalkToAsync(map.Id, target, token);
                 return Now;
             }
             catch (Exception ex) when (attempt < WalkRetries && !token.IsCancellationRequested
                 && ex is NavigationException or InputUnavailableException or ObservationInvalidatedException)
             {
-                fight.Log($"走位失败（{attempt}/{WalkRetries}）：{ex.Message}，重新定位后再走");
+                fight.Log($"走位失败（{attempt}/{WalkRetries}）：{ex.Message}，重新来一次");
                 await fight.Execution.DelayAsync(PollInterval, token);
             }
         }

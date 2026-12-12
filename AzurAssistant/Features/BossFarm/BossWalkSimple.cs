@@ -5,36 +5,25 @@ using AzurAssistant.Game.Navigation;
 namespace AzurAssistant.Features.BossFarm;
 
 /// <summary>
-/// 最简走位（草履虫版，刻意保持笨）：
-/// 上坐骑 → **一直按住 W 不放** → 每 300ms 看一眼坐标 →
-/// 有在靠近就什么也不做；连续 3 秒没靠近就长按空格 1 秒抬升 →
-/// 到了就松开 W、短按 T 下坐骑。
-/// <para>
-/// 方向修正只用一种手段：按**实测位移方向**算偏差，发一个很小的鼠标增量（上限 120 像素），
-/// 灵敏度用实测的 0.37°/像素（日志里 240 像素 ≈ 88°）。
-/// 如果连续两次修正后"实际运动方向"没变化，就判定鼠标转向在当前状态下无效，
-/// 之后**不再发任何鼠标**，只按 W 直线走——宁可走歪也不乱甩。
-/// </para>
+/// 走位：**短步循环 + 逃生绕障**，不用长按（长按要求每 800ms 内续期，而定位一次就要 600ms，很容易被判超时松键）。
+/// <list type="number">
+/// <item>每步按住 W 400ms（这是 <c>CoordinateMover</c> 用的同一个已验证原语），然后定位一次；</item>
+/// <item>有靠近就继续朝原方向走；</item>
+/// <item>连续 1.2 秒没靠近 → 依次偏转 500/1000/1500/2000 像素（左右交替）再走一步，
+///       哪个方向有进展就用哪个——不猜角度，只用"有没有靠近"这一个判据；</item>
+/// <item>离目标 ≤12 就停。</item>
+/// </list>
 /// </summary>
 public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer recognizer)
 {
-    /// <summary>读坐标的间隔。</summary>
-    private static readonly TimeSpan SampleInterval = TimeSpan.FromMilliseconds(300);
-    /// <summary>连续多久没靠近算卡住。</summary>
-    private static readonly TimeSpan StuckWindow = TimeSpan.FromSeconds(3);
-    /// <summary>抬升时长。</summary>
-    private static readonly TimeSpan ClimbHold = TimeSpan.FromSeconds(1);
-    /// <summary>两次方向修正的最小间隔。</summary>
-    private static readonly TimeSpan SteerInterval = TimeSpan.FromMilliseconds(700);
-    /// <summary>实测灵敏度：240 像素 ≈ 88°。</summary>
-    private double _gain = .37;
-    /// <summary>鼠标方向符号，按实测结果翻转。</summary>
-    private int _sign = 1;
-    /// <summary>鼠标转向在当前状态下是否有效（连续两次修正都没反应就关掉）。</summary>
-    private bool _steeringUseful = true;
-    private int _steerMisses;
-
-    private readonly MountHud _hud = new();
+    /// <summary>一步按住 W 多久。</summary>
+    private static readonly TimeSpan StepHold = TimeSpan.FromMilliseconds(400);
+    /// <summary>多久没靠近算卡住。</summary>
+    private static readonly TimeSpan StuckWindow = TimeSpan.FromMilliseconds(1200);
+    /// <summary>卡住后偏转尝试的鼠标量（像素），左右交替。</summary>
+    private static readonly int[] Escapes = [500, 1000, 1500, 2000];
+    /// <summary>离目标多近算到了。</summary>
+    public const double ArrivalRadius = 12;
 
     public async Task WalkToAsync(string mapId, MapPosition target, CancellationToken token)
     {
@@ -42,178 +31,65 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
         var world = await session.PrepareRouteAsync(token, mapId);
         if (world.Position is not { } start) throw new NavigationException("没能读出当前位置，无法开始走位。");
         context.Log($"走位开始：从 ({start.X:0}, {start.Y:0}) 到 ({target.X:0}, {target.Y:0})，直线 {start.DistanceTo(target):0}");
-        await TryMountAsync(session, mapId, token);
 
-        var clock = Stopwatch.StartNew();
         var position = start;
         var best = position.DistanceTo(target);
+        var clock = Stopwatch.StartNew();
         var lastGainAt = clock.Elapsed;
-        var lastSteer = TimeSpan.Zero;
-        var speed = 0d;
-        var motionHeading = double.NaN;
-        (int Dx, double Heading)? pendingSteer = null;
-        var frame = (await session.WorldForInputAsync((await LocateAsync(session, mapId, token)).Frame, token)).Frame;
-        var hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Forward, token);
-        var renewed = frame;
-        try
+        var escapeIndex = 0;
+        var escapeSign = 1;
+        var stuckSteps = 0;
+        for (var step = 1; ; step++)
         {
-            while (true)
+            token.ThrowIfCancellationRequested();
+            if (clock.Elapsed > TimeSpan.FromMinutes(6))
+                throw new NavigationException($"走位 6 分钟仍未到达（最后 ({position.X:0}, {position.Y:0})，剩 {best:F0}），已停止。");
+            // 卡住时先偏转方向，再走这一步。
+            if (stuckSteps >= 1 && clock.Elapsed - lastGainAt >= StuckWindow)
             {
-                token.ThrowIfCancellationRequested();
-                await context.Execution.DelayAsync(SampleInterval, token);
-                var next = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
-                if (next is not null && next.Id > renewed.Id && next.SameViewport(renewed))
+                var turn = Escapes[escapeIndex % Escapes.Length] * escapeSign;
+                escapeSign = -escapeSign;
+                escapeIndex++;
+                context.Log($"卡住了（剩 {best:F0}，位置没怎么变），偏转鼠标 {turn} 像素再试");
+                var frame = (await session.WorldForInputAsync((await LocateAsync(session, mapId, token)).Frame, token)).Frame;
+                var sent = 0;
+                while (sent != turn)
                 {
-                    await hold.RefreshAsync(next, token);
-                    renewed = next;
+                    var packet = Math.Clamp(turn - sent, -240, 240);
+                    try { await context.Input.MovePointerRelativeAsync(frame, packet, 0, token); }
+                    catch (ObservationInvalidatedException) { break; }
+                    sent += packet;
+                    await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(20), token);
                 }
-                var world2 = await LocateAsync(session, mapId, token, quiet: true);
-                if (world2.Position is not { } moved) continue;
-                var travelled = position.DistanceTo(moved);
-                var distance = moved.DistanceTo(target);
-                if (travelled >= .8)
-                {
-                    var nowHeading = CameraSteering.Bearing(position, moved);
-                    speed = travelled / Math.Max(.05, SampleInterval.TotalSeconds + .1);
-                    // 上一次转向到底有没有用：运动方向变了才算有用。
-                    if (pendingSteer is { } steer)
-                    {
-                        var change = Math.Abs(CameraSteering.Difference(nowHeading, steer.Heading));
-                        if (change >= 5)
-                        {
-                            _steerMisses = 0;
-                            pendingSteer = null;
-                        }
-                        else if (++_steerMisses >= 2 && _steeringUseful)
-                        {
-                            _steeringUseful = false;
-                            pendingSteer = null;
-                            context.Log("连续两次修正鼠标后实际运动方向没变化 → 判定鼠标转向无效，接下来只按 W 直线走，不再发鼠标");
-                        }
-                    }
-                    motionHeading = nowHeading;
-                }
-                position = moved;
-                if (distance <= Math.Max(12, speed * .6))
-                {
-                    context.Log($"到达目标（剩 {distance:F1}），松开 W 落地");
-                    break;
-                }
-                if (distance > best + 10 && best < Math.Max(80, speed * 2))
-                {
-                    context.Log($"已经走过目标（最近 {best:F1}，现在 {distance:F1}），按到达处理");
-                    break;
-                }
-                if (distance < best - .8)
-                {
-                    best = distance;
-                    lastGainAt = clock.Elapsed;
-                    if (Math.Round(clock.Elapsed.TotalSeconds) % 3 == 0)
-                        context.Log($"前进中：({position.X:0}, {position.Y:0})，距目标 {distance:F0}");
-                }
-                // 方向修正：只有"实测运动方向"能算出来、并且鼠标还有效时才发。
-                if (_steeringUseful && !double.IsNaN(motionHeading) && clock.Elapsed - lastSteer >= SteerInterval)
-                {
-                    var error = CameraSteering.Difference(CameraSteering.Bearing(position, target), motionHeading);
-                    if (Math.Abs(error) > 15)
-                    {
-                        var dx = Math.Clamp((int)Math.Round(error / Math.Max(.05, _gain) * .7) * _sign, -120, 120);
-                        if (dx != 0)
-                        {
-                            try
-                            {
-                                await context.Input.MovePointerRelativeAsync(renewed, dx, 0, token);
-                                context.Log($"修正方向：偏差 {error:F0}°，鼠标 dx={dx}（灵敏度 {_gain:F2}°/px）");
-                                lastSteer = clock.Elapsed;
-                                pendingSteer = (dx, motionHeading);
-                            }
-                            catch (ObservationInvalidatedException) { }
-                        }
-                    }
-                }
-                // 卡住：3 秒没靠近就抬升一次。
-                if (clock.Elapsed - lastGainAt >= StuckWindow)
-                {
-                    context.Log($"连续 {StuckWindow.TotalSeconds:0} 秒没靠近目标（在 {position.X:0}, {position.Y:0}），长按空格 {ClimbHold.TotalSeconds:0} 秒抬升");
-                    try
-                    {
-                        await hold.RefreshAsync(renewed, token);
-                    }
-                    catch (Exception ex) when (ex is ObservationInvalidatedException) { }
-                    await ClimbAsync(session, mapId, token);
-                    lastGainAt = clock.Elapsed;
-                }
-                if (clock.Elapsed > TimeSpan.FromMinutes(4))
-                    throw new NavigationException("走位超过 4 分钟仍未到达，已停止。");
+                lastGainAt = clock.Elapsed;
             }
-        }
-        finally
-        {
-            try { hold.Dispose(); } catch (InvalidOperationException) { }
-        }
-        await DismountAsync(session, mapId, token);
-    }
-
-    private async Task TryMountAsync(NavigationSession session, string mapId, CancellationToken token)
-    {
-        try
-        {
-            var world = await LocateAsync(session, mapId, token);
-            if (_hud.IsRiding(world.Frame))
+            var before = (await LocateAsync(session, mapId, token)).Frame;
+            await context.Input.HoldKeyAsync((await session.WorldForInputAsync(before, token)).Frame, GameKey.Forward, StepHold, token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(120), token);
+            var after = await LocateAsync(session, mapId, token, quiet: true);
+            if (after.Position is not { } moved) continue;
+            var travelled = position.DistanceTo(moved);
+            var distance = moved.DistanceTo(target);
+            position = moved;
+            if (distance <= ArrivalRadius)
             {
-                context.Log("已在骑乘状态，直接走");
+                context.Log($"到达目标（剩 {distance:F1}），共 {step} 步");
                 return;
             }
-            context.Log("短按一次 T 上坐骑（上不去也照样走）");
-            await context.Input.PressKeyAsync((await session.WorldForInputAsync(world.Frame, token)).Frame, GameKey.Mount, token);
-            await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
-            var after = await LocateAsync(session, mapId, token);
-            if (_hud.IsRiding(after.Frame)) context.Log("已确认骑乘状态");
-            else context.Log("没确认到骑乘状态，按步行速度走");
-        }
-        catch (Exception ex) when (ex is NavigationException or ObservationInvalidatedException or InputUnavailableException)
-        {
-            context.Log("上坐骑没成功（不影响走位）：" + ex.Message);
-        }
-    }
-
-    private async Task DismountAsync(NavigationSession session, string mapId, CancellationToken token)
-    {
-        try
-        {
-            var world = await LocateAsync(session, mapId, token);
-            if (!_hud.IsRiding(world.Frame)) return;
-            context.Log("短按一次 T 下坐骑");
-            await context.Input.PressKeyAsync((await session.WorldForInputAsync(world.Frame, token)).Frame, GameKey.Mount, token);
-            await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
-        }
-        catch (Exception ex) when (ex is NavigationException or ObservationInvalidatedException or InputUnavailableException)
-        {
-            context.Log("下坐骑没成功：" + ex.Message);
-        }
-    }
-
-    private async Task ClimbAsync(NavigationSession session, string mapId, CancellationToken token)
-    {
-        try
-        {
-            var world = await LocateAsync(session, mapId, token);
-            using var lift = await context.Input.BeginKeyHoldAsync(
-                (await session.WorldForInputAsync(world.Frame, token)).Frame, GameKey.Jump, token);
-            var clock = Stopwatch.StartNew();
-            var last = world.Frame;
-            while (clock.Elapsed < ClimbHold)
+            if (distance < best - .8)
             {
-                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(90), token);
-                var sample = await context.Frames.ReadForInputCheckAsync(last.SystemTimestamp, token);
-                if (sample is null || sample.Id <= last.Id || !sample.SameViewport(last)) continue;
-                await lift.RefreshAsync(sample, token);
-                last = sample;
+                best = distance;
+                lastGainAt = clock.Elapsed;
+                escapeIndex = 0;
+                escapeSign = 1;
+                stuckSteps = 0;
+                if (step % 5 == 0) context.Log($"第 {step} 步：({position.X:0}, {position.Y:0})，距目标 {distance:F0}");
             }
-        }
-        catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException)
-        {
-            context.Log("抬升时输入失效：" + ex.Message);
+            else
+            {
+                stuckSteps++;
+                if (travelled < .5) context.Log($"第 {step} 步几乎没动（{travelled:F2}），剩 {distance:F0}");
+            }
         }
     }
 
