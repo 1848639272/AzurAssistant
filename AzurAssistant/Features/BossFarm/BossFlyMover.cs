@@ -5,19 +5,18 @@ using AzurAssistant.Game.Navigation;
 namespace AzurAssistant.Features.BossFarm;
 
 /// <summary>
-/// 飞行坐骑走位（按用户定的时序实现，不再用地面那套速度/受阻启发式）：
-/// <list type="number">
-/// <item>按 T（2 秒）上坐骑 → 按一次空格 → 0.6 秒后再按一次空格起飞；</item>
-/// <item>先只对准方向（这一步转镜头、不推进），对准了再按 W 前进；</item>
-/// <item>前进期间每 6.5 秒补按一次 Shift 加速，离目标 30 以内就不再加速；</item>
-/// <item>卡住不动 → 长按空格 1 秒抬升再走，仍不动就再抬一次；</item>
-/// <item>到达后松开 W，再按一次 T 下坐骑。</item>
-/// </list>
-/// 方向修正一律用鼠标，且只在"对准阶段"或"偏得不多"时进行，全程不为了转向松开 W。
+/// 飞行坐骑走位（按用户定的时序）：
+/// 短按 T 上坐骑 → 空格 → 0.6 秒 → 空格起飞 → 先对准再前进 → 每 6.5 秒 Shift 加速
+/// → 接近时减速 → 离目标 ≤10 松开 W → 短按 T 下坐骑。
+/// <para>
+/// 关键设计：**方向一律以"实际位移方向"为准，不信画面上的朝向箭头**。
+/// 上一次就是拿箭头当方向，箭头和实际前进方向差了 180°，结果一起飞就朝反方向跑。
+/// 现在每一步都先按一小段 W、量出真实位移方向，再算偏差、再修镜头，所以符号错了也能自己纠回来。
+/// </para>
 /// </summary>
 public sealed class BossFlyMover(TaskContext context, INavigationRecognizer recognizer)
 {
-    /// <summary>按 T 起飞之后等多久再补空格（短按 T 上坐骑，不按住）。</summary>
+    /// <summary>短按 T 之后等多久再补空格。</summary>
     private static readonly TimeSpan MountSettle = TimeSpan.FromSeconds(2);
     /// <summary>两次空格之间的间隔（起飞）。</summary>
     private static readonly TimeSpan TakeOffGap = TimeSpan.FromMilliseconds(600);
@@ -25,20 +24,26 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static readonly TimeSpan BoostInterval = TimeSpan.FromSeconds(6.5);
     /// <summary>离目标多近就不再加速。</summary>
     private const double BoostStopDistance = 30;
-    /// <summary>算"对准了"的角度容差。</summary>
-    private const double AlignTolerance = 8;
-    /// <summary>对准阶段最多转几次。</summary>
-    private const int AlignAttempts = 14;
     /// <summary>到多近算到了：≤10 就松 W 落地。</summary>
     public const double ArrivalRadius = 10;
+    /// <summary>进入这个距离开始减速接近（不再长按 W，改成一小段一小段点按）。</summary>
+    private const double BrakeDistance = 70;
+    /// <summary>位移方向与目标方位差多少度算对准了。</summary>
+    private const double AlignTolerance = 15;
+    /// <summary>对准阶段最多试几次。</summary>
+    private const int AlignAttempts = 12;
+    /// <summary>探测方向用的短步时长。</summary>
+    private static readonly TimeSpan ProbeHold = TimeSpan.FromMilliseconds(260);
     /// <summary>连续多久没靠近就算卡住。</summary>
     private static readonly TimeSpan StuckWindow = TimeSpan.FromSeconds(3);
     /// <summary>卡住时抬升多久。</summary>
     private static readonly TimeSpan ClimbHold = TimeSpan.FromSeconds(1);
-    /// <summary>鼠标灵敏度（度/像素）的初值，之后按实测自动修正。</summary>
-    private double _gain = .07;
 
     private readonly MountHud _hud = new();
+    /// <summary>鼠标灵敏度（度/像素，绝对值）。</summary>
+    private double _gain = .07;
+    /// <summary>鼠标方向符号：实测正 dx 让朝向角度变大就是 +1，反之 -1。</summary>
+    private double _steerSign = 1;
 
     public async Task FlyToAsync(string mapId, MapPosition target, CancellationToken token)
     {
@@ -47,169 +52,170 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         if (world.Position is not { } start) throw new NavigationException("没能读出当前位置，无法开始飞行走位。");
         context.Log($"飞行走位：从 ({start.X:0}, {start.Y:0}) 到 ({target.X:0}, {target.Y:0})，直线 {start.DistanceTo(target):0}");
 
-        await MountAsync(session, world, token);
-        world = await LocateAsync(session, mapId, token);
-        // 先对准方向：这一步只转镜头，不推进。
-        await AlignAsync(session, world, target, token);
-        await FlyForwardAsync(session, mapId, target, token);
-        await DismountAsync(session, token);
+        await MountAsync(session, mapId, pos: world, token);
+        await AlignByMotionAsync(session, mapId, target, token);
+        await CruiseAsync(session, mapId, target, token);
+        await DismountAsync(session, mapId, token);
     }
 
-    /// <summary>上飞行坐骑：按住 T 两秒，之后两次空格起飞。</summary>
-    private async Task MountAsync(NavigationSession session, NavigationObservation world, CancellationToken token)
+    // ───────────────────────── 上坐骑 / 起飞 / 下坐骑 ─────────────────────────
+
+    private async Task MountAsync(NavigationSession session, string mapId, NavigationObservation pos, CancellationToken token)
     {
-        if (_hud.IsRiding(world.Frame) && _hud.IsFlying(world.Frame))
-        {
-            context.Log("已经是飞行坐骑状态，跳过上坐骑");
-            session.SetMount(true, true);
-            return;
-        }
-        if (_hud.IsRiding(world.Frame))
-        {
-            context.Log("已经在骑乘（非飞行），先下坐骑再重新上飞行坐骑");
-            await DismountAsync(session, token);
-            world = await LocateAsync(session, world.Position?.MapId ?? recognizer.Layout.MapId, token);
-        }
-        var frame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
+        var frame = (await session.WorldForInputAsync(pos.Frame, token)).Frame;
         context.Log("短按一次 T 上坐骑（不按住）");
         await context.Input.PressKeyAsync(frame, GameKey.Mount, token);
         await context.Execution.DelayAsync(MountSettle, token);
-        var afterMount = await LocateAsync(session, world.Position?.MapId ?? recognizer.Layout.MapId, token);
+        var afterMount = await LocateAsync(session, mapId, token);
         if (!_hud.IsRiding(afterMount.Frame)) context.Log("没确认到骑乘状态，仍然继续按流程起飞");
-        else session.SetMount(true, _hud.IsFlying(afterMount.Frame));
+        session.SetMount(true, _hud.IsFlying(afterMount.Frame));
         if (_hud.IsFlying(afterMount.Frame))
         {
             context.Log("按 T 后已经直接进入飞行状态，跳过两次空格");
             return;
         }
-        // 起飞：一次空格，0.6 秒后再一次。
-        var liftFrame = (await session.WorldForInputAsync(afterMount.Frame, token)).Frame;
         context.Log("按一次空格起跳");
-        await context.Input.PressKeyAsync(liftFrame, GameKey.Jump, token);
+        await context.Input.PressKeyAsync((await session.WorldForInputAsync(afterMount.Frame, token)).Frame, GameKey.Jump, token);
         await context.Execution.DelayAsync(TakeOffGap, token);
-        var second = (await session.WorldForInputAsync(afterMount.Frame, token)).Frame;
         context.Log("0.6 秒后再按一次空格起飞");
-        await context.Input.PressKeyAsync(second, GameKey.Jump, token);
+        await context.Input.PressKeyAsync((await session.WorldForInputAsync(afterMount.Frame, token)).Frame, GameKey.Jump, token);
         await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.2), token);
-        var flying = await LocateAsync(session, world.Position?.MapId ?? recognizer.Layout.MapId, token);
+        var flying = await LocateAsync(session, mapId, token);
         session.SetMount(true, _hud.IsFlying(flying.Frame));
-        context.Log(_hud.IsFlying(flying.Frame) ? "已进入飞行状态" : "没读到飞行状态，仍然按飞行方式走（按 W 前进 + Shift 加速）");
+        context.Log(_hud.IsFlying(flying.Frame) ? "已进入飞行状态" : "没读到飞行状态，仍按飞行方式走");
     }
 
-    /// <summary>对准阶段：只转镜头，直到朝向箭头指向目标。</summary>
-    private async Task AlignAsync(NavigationSession session, NavigationObservation world, MapPosition target, CancellationToken token)
+    private async Task DismountAsync(NavigationSession session, string mapId, CancellationToken token)
+    {
+        var world = await LocateAsync(session, mapId, token);
+        if (!_hud.IsRiding(world.Frame))
+        {
+            context.Log("当前不在骑乘状态，跳过下坐骑");
+            session.SetMount(false);
+            return;
+        }
+        context.Log("短按一次 T 下坐骑");
+        await context.Input.PressKeyAsync((await session.WorldForInputAsync(world.Frame, token)).Frame, GameKey.Mount, token);
+        await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+        session.SetMount(false);
+    }
+
+    // ───────────────────────── 对准：靠位移判方向 ─────────────────────────
+
+    /// <summary>
+    /// 先按一小段 W 量出真实前进方向，再按偏差修镜头，直到"实际前进方向"指向目标。
+    /// 不使用画面上的朝向箭头——骑乘飞行时它和真实前进方向可能相差 180°。
+    /// </summary>
+    private async Task AlignByMotionAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
     {
         for (var attempt = 1; attempt <= AlignAttempts; attempt++)
         {
-            if (world.Position is not { } position) throw new NavigationException("飞行对准时位置无效。");
-            if (world.FacingDegrees is not { } facing)
+            var before = await LocateAsync(session, mapId, token);
+            if (before.Position is not { } from) continue;
+            var distance = from.DistanceTo(target);
+            if (distance <= ArrivalRadius) return;
+            var probe = Math.Min(ProbeHold.TotalMilliseconds, Math.Max(120, distance / Math.Max(.02, _gain) * 4));
+            await context.Input.HoldKeyAsync((await session.WorldForInputAsync(before.Frame, token)).Frame,
+                GameKey.Forward, TimeSpan.FromMilliseconds(probe), token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(160), token);
+            var after = await LocateAsync(session, mapId, token);
+            if (after.Position is not { } to) continue;
+            var moved = to.DistanceTo(from);
+            if (moved < .6)
             {
-                context.Log("还没读到朝向箭头，等一下再对准");
-                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token);
-                world = await LocateAsync(session, target.MapId, token);
+                context.Log($"对准第 {attempt} 次：这一小步几乎没动（{moved:F2}），先抬升一下");
+                await ClimbAsync(session, mapId, token);
                 continue;
             }
-            var desired = CameraSteering.Bearing(position, target);
-            var error = CameraSteering.Difference(desired, CameraSteering.Difference(facing - 90, 0));
-            if (Math.Abs(error) <= AlignTolerance)
-            {
-                context.Log($"已对准目标方向（剩余偏差 {error:F1}°）");
-                return;
-            }
-            var before = CameraSteering.Difference(facing - 90, 0);
-            var dx = Math.Clamp((int)Math.Round(error / Math.Max(.02, _gain)), -240, 240);
-            if (dx == 0) dx = Math.Sign(error) * 24;
-            context.Log($"对准第 {attempt} 次：偏差 {error:F1}°，鼠标 dx={dx}");
-            var frame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
+            var actual = CameraSteering.Bearing(from, to);
+            var wanted = CameraSteering.Bearing(to, target);
+            var error = CameraSteering.Difference(wanted, actual);
+            context.Log($"对准第 {attempt} 次：实测前进方向 {actual:F1}°，目标方位 {wanted:F1}°，偏差 {error:F1}°");
+            if (Math.Abs(error) <= AlignTolerance) return;
+            var dx = SteerDx(error);
+            if (dx == 0) return;
+            var frame = (await session.WorldForInputAsync(after.Frame, token)).Frame;
             await context.Input.MovePointerRelativeAsync(frame, dx, 0, token);
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(260), token);
-            world = await LocateAsync(session, target.MapId, token);
-            if (world.FacingDegrees is { } after)
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(220), token);
+            // 用"转之后下一小步"的位移来标定鼠标灵敏度与方向符号。
+            var verify0 = await LocateAsync(session, mapId, token);
+            await context.Input.HoldKeyAsync((await session.WorldForInputAsync(verify0.Frame, token)).Frame,
+                GameKey.Forward, ProbeHold, token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(160), token);
+            var verify1 = await LocateAsync(session, mapId, token);
+            if (verify0.Position is { } a && verify1.Position is { } b && a.DistanceTo(b) >= .6)
             {
-                var turned = CameraSteering.Difference(CameraSteering.Difference(after - 90, 0), before);
-                MeasureGain(dx, turned);
+                var nextActual = CameraSteering.Bearing(a, b);
+                MeasureSteering(dx, CameraSteering.Difference(nextActual, actual));
             }
         }
-        context.Log("对准尝试次数用完，按当前方向先飞一段再修");
+        context.Log("对准尝试次数用完，按当前方向继续（巡航中还会继续修）");
     }
 
-    /// <summary>前进：按住 W，每 6.5 秒补按一次 Shift，偏了就小幅修，卡住就抬升。</summary>
-    private async Task FlyForwardAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
+    // ───────────────────────── 巡航 + 减速接近 ─────────────────────────
+
+    private async Task CruiseAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
     {
-        var world = await LocateAsync(session, mapId, token);
         var clock = Stopwatch.StartNew();
         var lastBoost = TimeSpan.Zero;
-        var bestVerified = world.Position is { } p0 ? p0.DistanceTo(target) : double.MaxValue;
+        var best = double.MaxValue;
         var lastGainAt = clock.Elapsed;
         var climbs = 0;
+        var world = await LocateAsync(session, mapId, token);
         var frame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
         var hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Forward, token);
         var renewed = frame;
-        async Task<FrameSnapshot> RenewAsync2(FrameSnapshot sample, CancellationToken ct)
-        {
-            if (sample.Id == renewed.Id) return renewed;
-            await hold.RefreshAsync(sample, ct);
-            renewed = sample;
-            return renewed;
-        }
+        var braking = false;
         try
         {
             while (true)
             {
                 token.ThrowIfCancellationRequested();
-                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(180), token);
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(160), token);
                 var next = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
                 if (next is not null && next.Id > renewed.Id && next.SameViewport(renewed))
-                    await RenewAsync2(next, token);
-                world = await LocateAsync(session, mapId, token);
-                if (world.Position is not { } position) continue;
+                {
+                    await hold.RefreshAsync(next, token);
+                    renewed = next;
+                }
+                var now = await LocateAsync(session, mapId, token);
+                if (now.Position is not { } position)
+                {
+                    if (clock.Elapsed > TimeSpan.FromMinutes(4)) throw new NavigationException("飞行走位超过 4 分钟仍未到达，已停止。");
+                    continue;
+                }
                 var distance = position.DistanceTo(target);
                 if (distance <= ArrivalRadius)
                 {
-                    context.Log($"飞到目标附近（剩 {distance:F1}），松开 W 准备落地");
+                    context.Log($"已到达目标（剩 {distance:F1}），松开 W 准备落地");
                     return;
                 }
-                if (distance < bestVerified - 1.2)
+                if (distance < best - 1.2)
                 {
-                    bestVerified = distance;
+                    best = distance;
                     lastGainAt = clock.Elapsed;
                 }
-                // 方向：偏得多就停下来对准一次，偏得少就边走边小幅修。
-                if (world.FacingDegrees is { } facing)
+                if (distance > best + 12 && best < BrakeDistance)
                 {
-                    var error = CameraSteering.Difference(CameraSteering.Bearing(position, target),
-                        CameraSteering.Difference(facing - 90, 0));
-                    if (Math.Abs(error) > 45)
-                    {
-                        context.Log($"飞行方向偏了 {error:F1}°，先对准再继续");
-                        hold.Dispose();
-                        await AlignAsync(session, world, target, token);
-                        world = await LocateAsync(session, mapId, token);
-                        frame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
-                        hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Forward, token);
-                        renewed = frame;
-                        continue;
-                    }
-                    if (Math.Abs(error) > AlignTolerance && clock.Elapsed - lastBoost > TimeSpan.FromMilliseconds(400))
-                    {
-                        var before = CameraSteering.Difference(facing - 90, 0);
-                        var dx = Math.Clamp((int)Math.Round(error / Math.Max(.02, _gain) * .6), -120, 120);
-                        if (dx != 0)
-                        {
-                            try
-                            {
-                                await context.Input.MovePointerRelativeAsync(renewed, dx, 0, token);
-                                context.Log($"飞行中小幅修方向：鼠标 dx={dx}（偏差 {error:F1}°）");
-                                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(200), token);
-                                var after = await LocateAsync(session, mapId, token);
-                                if (after.FacingDegrees is { } now)
-                                    MeasureGain(dx, CameraSteering.Difference(CameraSteering.Difference(now - 90, 0), before));
-                            }
-                            catch (ObservationInvalidatedException) { }
-                        }
-                    }
+                    context.Log($"已经飞过目标（最近 {best:F1}，现在 {distance:F1}），重新对准再来一次");
+                    hold.Dispose();
+                    await AlignByMotionAsync(session, mapId, target, token);
+                    frame = (await session.WorldForInputAsync((await LocateAsync(session, mapId, token)).Frame, token)).Frame;
+                    hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Forward, token);
+                    renewed = frame;
+                    best = double.MaxValue;
+                    lastGainAt = clock.Elapsed;
+                    continue;
                 }
-                // Shift 加速：离目标 30 以内不再加速。
+                // 接近目标：先松开 W，改成一小段一小段点按，避免冲过头。
+                if (!braking && distance <= BrakeDistance)
+                {
+                    braking = true;
+                    context.Log($"距目标 {distance:F0}，松开 W 改为减速接近");
+                    hold.Dispose();
+                    await ApproachAsync(session, mapId, target, token);
+                    return;
+                }
                 if (distance > BoostStopDistance && clock.Elapsed - lastBoost >= BoostInterval)
                 {
                     lastBoost = clock.Elapsed;
@@ -223,29 +229,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         context.Log("这次 Shift 没按下去：" + ex.Message);
                     }
                 }
-                // 卡住：连续 3 秒没靠近 → 长按空格 1 秒抬升。
                 if (clock.Elapsed - lastGainAt >= StuckWindow)
                 {
                     climbs++;
                     context.Log($"连续 {StuckWindow.TotalSeconds:0} 秒没靠近目标，第 {climbs} 次长按空格 {ClimbHold.TotalSeconds:0} 秒抬升");
-                    try
-                    {
-                        using var lift = await context.Input.BeginKeyHoldAsync(renewed, GameKey.Jump, token);
-                        var until = clock.Elapsed + ClimbHold;
-                        while (clock.Elapsed < until)
-                        {
-                            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(100), token);
-                            var sample = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
-                            if (sample is not null && sample.Id > renewed.Id && sample.SameViewport(renewed)) await lift.RefreshAsync(sample, token);
-                        }
-                    }
-                    catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException)
-                    {
-                        context.Log("抬升时输入失效：" + ex.Message);
-                    }
+                    await ClimbAsync(session, mapId, token);
                     lastGainAt = clock.Elapsed;
-                    if (climbs % 4 == 0)
-                        context.Log($"已经抬升 {climbs} 次仍然没有靠近，改用直接对准一次再试");
                 }
                 if (clock.Elapsed > TimeSpan.FromMinutes(4))
                     throw new NavigationException("飞行走位超过 4 分钟仍未到达，已停止。");
@@ -254,42 +243,98 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         finally { try { hold.Dispose(); } catch (InvalidOperationException) { } }
     }
 
-    /// <summary>下坐骑：按一次 T。</summary>
-    private async Task DismountAsync(NavigationSession session, CancellationToken token)
+    /// <summary>减速接近：一小段一小段点按 W，每次量完再决定，避免高速冲过目标。</summary>
+    private async Task ApproachAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
     {
-        var world = await LocateAsync(session, recognizer.Layout.MapId, token);
-        if (!_hud.IsRiding(world.Frame))
+        for (var step = 0; step < 40; step++)
         {
-            context.Log("当前不在骑乘状态，跳过下坐骑");
-            session.SetMount(false);
-            return;
+            token.ThrowIfCancellationRequested();
+            var before = await LocateAsync(session, mapId, token);
+            if (before.Position is not { } from) continue;
+            var distance = from.DistanceTo(target);
+            if (distance <= ArrivalRadius)
+            {
+                context.Log($"已到达目标（剩 {distance:F1}）");
+                return;
+            }
+            // 方向：先按一小段量出真实前进方向，偏了就修镜头。
+            var probe = (int)Math.Clamp(distance * 12, 120, 400);
+            await context.Input.HoldKeyAsync((await session.WorldForInputAsync(before.Frame, token)).Frame,
+                GameKey.Forward, TimeSpan.FromMilliseconds(probe), token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(180), token);
+            var after = await LocateAsync(session, mapId, token);
+            if (after.Position is not { } to) continue;
+            var nowDistance = to.DistanceTo(target);
+            if (nowDistance <= ArrivalRadius)
+            {
+                context.Log($"已到达目标（剩 {nowDistance:F1}）");
+                return;
+            }
+            if (to.DistanceTo(from) < .5)
+            {
+                context.Log("减速接近时没动，抬升一下再试");
+                await ClimbAsync(session, mapId, token);
+                continue;
+            }
+            var wanted = CameraSteering.Bearing(to, target);
+            var actual = CameraSteering.Bearing(from, to);
+            var error = CameraSteering.Difference(wanted, actual);
+            if (Math.Abs(error) > AlignTolerance)
+            {
+                var dx = SteerDx(error);
+                if (dx != 0)
+                {
+                    context.Log($"减速接近：偏差 {error:F1}°，鼠标 dx={dx}");
+                    await context.Input.MovePointerRelativeAsync((await session.WorldForInputAsync(after.Frame, token)).Frame, dx, 0, token);
+                    await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(200), token);
+                }
+            }
         }
-        context.Log("按一次 T 下坐骑");
-        var frame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
-        await context.Input.PressKeyAsync(frame, GameKey.Mount, token);
-        await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
-        session.SetMount(false);
+        context.Log("减速接近步数用完，按当前状态结束");
+    }
+
+    /// <summary>长按空格 1 秒抬升。</summary>
+    private async Task ClimbAsync(NavigationSession session, string mapId, CancellationToken token)
+    {
+        try
+        {
+            var world = await LocateAsync(session, mapId, token);
+            using var lift = await context.Input.BeginKeyHoldAsync(
+                (await session.WorldForInputAsync(world.Frame, token)).Frame, GameKey.Jump, token);
+            var clock = Stopwatch.StartNew();
+            var last = world.Frame;
+            while (clock.Elapsed < ClimbHold)
+            {
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(80), token);
+                var sample = await context.Frames.ReadForInputCheckAsync(last.SystemTimestamp, token);
+                if (sample is null || sample.Id <= last.Id || !sample.SameViewport(last)) continue;
+                await lift.RefreshAsync(sample, token);
+                last = sample;
+            }
+        }
+        catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException)
+        {
+            context.Log("抬升时输入失效：" + ex.Message);
+        }
+    }
+
+    // ───────────────────────── 小工具 ─────────────────────────
+
+    private int SteerDx(double errorDegrees) =>
+        Math.Clamp((int)Math.Round(errorDegrees / Math.Max(.02, _gain) * .7 * _steerSign), -240, 240);
+
+    /// <summary>按实测转向结果修正灵敏度与方向符号。</summary>
+    private void MeasureSteering(int dx, double turned)
+    {
+        if (dx == 0 || Math.Abs(turned) < 2) return;
+        var measured = turned / dx;
+        if (Math.Abs(measured) is < .01 or > .6) return;
+        _gain = _gain * .5 + Math.Abs(measured) * .5;
+        _steerSign = Math.Sign(measured);
+        context.Log($"镜头标定更新：灵敏度 {_gain:F3}°/px，鼠标方向 {(_steerSign > 0 ? "正值增大角度" : "正值减小角度")}");
     }
 
     private Task<NavigationObservation> LocateAsync(NavigationSession session, string mapId, CancellationToken token) =>
         session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is not null,
             "飞行中定位", token, 3, 0, NavigationStability.Position, minimapOnly: true, requestFreshFrame: true);
-
-    private async Task<FrameSnapshot> RenewAsync(IContinuousKeyHold hold, FrameSnapshot previous, CancellationToken token)
-    {
-        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(60), token);
-        var next = await context.Frames.ReadForInputCheckAsync(previous.SystemTimestamp, token);
-        if (next is null || next.Id <= previous.Id || !previous.SameViewport(next)) throw new ObservationInvalidatedException();
-        await hold.RefreshAsync(next, token);
-        return next;
-    }
-
-    /// <summary>按实测结果修正鼠标灵敏度（度/像素）。</summary>
-    private void MeasureGain(int dx, double turned)
-    {
-        if (dx == 0 || Math.Abs(turned) < 1.5) return;
-        var measured = Math.Abs(turned / dx);
-        if (measured is < .01 or > .6) return;
-        _gain = _gain * .5 + measured * .5;
-    }
 }
