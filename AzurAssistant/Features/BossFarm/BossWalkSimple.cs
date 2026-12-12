@@ -81,9 +81,11 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
                 return;
             }
             // 已经很近了却怎么都过不去（水里落差、窄岸、Boss 在深水/台子上）：按到达处理，直接开打。
-            if (distance <= CloseEnoughRadius && escapeIndex >= GiveUpEscapes)
+            // 判据用"一段时间内没有实际进展"，而不是逃生次数——慢慢挪动会把次数清零，拖很久。
+            if (distance <= CloseEnoughRadius
+                && (escapeIndex >= GiveUpEscapes || clock.Elapsed - lastGainAt >= TimeSpan.FromSeconds(18)))
             {
-                context.Log($"距目标只剩 {distance:F0} 但连续 {escapeIndex} 次都过不去，按到达处理（Boss 就在旁边）");
+                context.Log($"距目标只剩 {distance:F0} 但已经 {clock.Elapsed - lastGainAt:F0} 秒没有进展，按到达处理（Boss 就在旁边）");
                 return;
             }
             if (distance < best - .8)
