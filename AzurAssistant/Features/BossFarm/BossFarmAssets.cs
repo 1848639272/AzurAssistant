@@ -7,7 +7,8 @@ namespace AzurAssistant.Features.BossFarm;
 
 /// <summary>战败（团灭）窗口的素材与「复苏」按钮位置，来自 <c>assets/boss/layout.json</c>。</summary>
 public sealed record BossFarmLayout(int SchemaVersion, BossFarmPoint2? ReviveButton, string? DefeatTemplate, bool Configured,
-    BossFarmPoint2? SkipButton = null, BossFarmPoint2? EntranceConfirm = null, BossFarmPoint2? EntranceCheckbox = null)
+    BossFarmPoint2? SkipButton = null, BossFarmPoint2? EntranceConfirm = null, BossFarmPoint2? EntranceCheckbox = null,
+    BossFarmPoint2? TeleportButton = null, BossFarmPoint2? TrackButton = null, BossFarmRect? CountRegion = null)
 {
     public const int CurrentSchema = 1;
     public static BossFarmLayout Load(string directory)
@@ -24,6 +25,9 @@ public sealed record BossFarmLayout(int SchemaVersion, BossFarmPoint2? ReviveBut
 
 /// <summary>按钮坐标（与 1920×1080 客户区一致）。</summary>
 public sealed record BossFarmPoint2(int X, int Y);
+
+/// <summary>屏幕区域（与 1920×1080 客户区一致）。</summary>
+public sealed record BossFarmRect(int X, int Y, int Width, int Height);
 
 /// <summary>
 /// 团灭识别：只有 layout.json 里标了 <c>Configured=true</c> 且素材齐全时才生效。
@@ -44,6 +48,15 @@ public sealed class BossFarmAssets
             return File.Exists(Path.Combine(directory, "recognition.json")) ? new TemplateCatalog(directory) : null;
         });
     }
+
+    /// <summary>地图详情面板右下角的「传送」按钮（红/蓝 Boss）。</summary>
+    public BossFarmPoint2? TeleportButton => _layout.TeleportButton;
+
+    /// <summary>地图详情面板右下角的「追踪」按钮（黄色 Boss）。</summary>
+    public BossFarmPoint2? TrackButton => _layout.TrackButton;
+
+    /// <summary>「本日剩余挑战次数 N/5」的 OCR 区域。</summary>
+    public BossFarmRect? CountRegion => _layout.CountRegion;
 
     /// <summary>红/蓝 Boss 入场动画的 SKIP 按钮位置。</summary>
     public BossFarmPoint2? SkipButton => _layout.SkipButton;
