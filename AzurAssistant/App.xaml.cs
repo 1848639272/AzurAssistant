@@ -61,7 +61,7 @@ public partial class App : Application
             }
             MainWindow = Bootstrapper.CreateWindow(options.RunDaily, enableStartupActions: !options.SkipStartupActions,
                 exitAfterDaily: options.ExitAfterDaily, startupLog: _log, startupTaskGroup: options.TaskGroup,
-                startupWalkTest: options.BossWalkTest);
+                startupWalkTest: options.BossWalkTest, startupFarmTest: options.BossFarmTest);
             if (splash != null)
             {
                 var intro = splash;

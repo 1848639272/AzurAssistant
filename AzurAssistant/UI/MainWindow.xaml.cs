@@ -75,6 +75,9 @@ public partial class MainWindow : Window
     /// <summary>命令行 --boss-walk-test=&lt;点位Id&gt;：启动后自动跑一次「只测走位」，方便无人值守验证。</summary>
     public string? StartupWalkTestPointId { get; set; }
 
+    /// <summary>命令行 --boss-farm-test=&lt;点位Id&gt;：启动后自动完整跑这一个点位（面板/追踪 → 走位 → 开打）。</summary>
+    public string? StartupFarmTestPointId { get; set; }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (_startupHandled) return;
@@ -90,6 +93,12 @@ public partial class MainWindow : Window
             // 给自动连接留出时间，再触发走位测试。
             await Task.Delay(TimeSpan.FromSeconds(10));
             ViewModel.TestBossWalk(walkId);
+        }
+        else if (StartupFarmTestPointId is { Length: > 0 } farmId)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10));
+            ViewModel.BossPointIds = farmId;
+            ViewModel.RunBossFarm();
         }
         await RestoreDownloadedUpdateAsync();
         if (!firstInstall && !_closing && !ViewModel.RestartRequested) await CheckUpdatesAsync(automatic: true);

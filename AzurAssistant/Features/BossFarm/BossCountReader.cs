@@ -1,27 +1,78 @@
+using System.IO;
 using System.Text.RegularExpressions;
 using AzurAssistant.Contracts;
 using AzurAssistant.Vision;
+using OpenCvSharp;
 
 namespace AzurAssistant.Features.BossFarm;
 
 /// <summary>
 /// 读地图右侧详情面板里的「· 本日剩余挑战次数 N/5」。
 /// 读到 N 就能直接决定这个点位今天还要打几次（N=0 直接跳过），不用再靠 10 秒/75 秒的兜底规则猜。
+/// <para>
+/// 之前读不到有两个原因：一是原来的取样框从 x=1310 开始，把「· 本日剩余挑战次数」那串字也框进去了，
+/// OCR 容易整行糊掉；二是只认半角斜杠。现在先读"只框数字"的窄框，失败再退回整行宽框。
+/// </para>
 /// </summary>
 public static partial class BossCountReader
 {
-    [GeneratedRegex(@"(\d{1,2})\s*/\s*(\d{1,2})")]
+    [GeneratedRegex(@"(\d{1,2})\s*[/／|lI]\s*(\d{1,2})")]
     private static partial Regex CountPattern();
+
+    /// <summary>只框住 "N/5" 的框（实测：数字在面板中下部，纵向比我一开始估的低一些）。</summary>
+    public static readonly BossFarmRect TightRegion = new(1600, 460, 300, 110);
+    /// <summary>整行宽框，窄框读不到时兜底（放宽到 140 像素高，避免行位置随面板内容浮动导致切掉）。</summary>
+    public static readonly BossFarmRect WideRegion = new(1380, 430, 520, 150);
 
     /// <summary>返回剩余次数；读不到返回 null（调用方退回兜底规则）。</summary>
     public static async Task<int?> ReadRemainingAsync(PpOcrReader ocr, FrameSnapshot frame, BossFarmRect region,
-        CancellationToken token)
+        CancellationToken token, Action<string>? log = null)
     {
-        if (frame.Width != 1920 || frame.Height != 1080) return null;
+        if (frame.Width != 1920 || frame.Height != 1080)
+        {
+            log?.Invoke($"次数 OCR 跳过：画面尺寸不是 1920×1080 而是 {frame.Width}×{frame.Height}");
+            return null;
+        }
+        foreach (var candidate in new[] { TightRegion, region, WideRegion })
+        {
+            if (await ReadAsync(ocr, frame, candidate, token, log) is { } value) return value;
+        }
+        // 连续几种框都读不到：把宽框和窄框都存成图片，方便事后看 OCR 到底看到什么。
+        SaveDebug(frame, TightRegion, "debug-count-tight.png", log);
+        SaveDebug(frame, WideRegion, "debug-count-wide.png", log);
+        return null;
+    }
+
+    private static void SaveDebug(FrameSnapshot frame, BossFarmRect region, string name, Action<string>? log)
+    {
+        try
+        {
+            var area = new KiboFarmRegion2(region.X, region.Y, region.Width, region.Height);
+            using var mat = MapImageMatcher.ReadRegion(frame, area.ToPixelRegion());
+            var path = Path.Combine(BossFarmPoints.DirectoryPath, name);
+            Directory.CreateDirectory(BossFarmPoints.DirectoryPath);
+            Cv2.ImWrite(path, mat);
+            log?.Invoke($"次数 OCR 取样已保存：{path}");
+        }
+        catch (Exception ex) when (ex is OpenCVException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            log?.Invoke("保存次数取样失败：" + ex.Message);
+        }
+    }
+
+    private static async Task<int?> ReadAsync(PpOcrReader ocr, FrameSnapshot frame, BossFarmRect region,
+        CancellationToken token, Action<string>? log)
+    {
         var area = new KiboFarmRegion2(region.X, region.Y, region.Width, region.Height);
         IReadOnlyList<TextRegion> texts;
         try { texts = await ocr.ReadAsync(frame, token, area.ToPixelRegion()); }
-        catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log?.Invoke($"次数 OCR 抛异常：{ex.GetType().Name}: {ex.Message}");
+            return null;
+        }
+        if (log is not null && texts.Count > 0)
+            log($"次数 OCR 在 ({region.X},{region.Y},{region.Width},{region.Height}) 读到：{string.Join(" | ", texts.Select(t => (t.Text ?? "").Trim()))}");
         foreach (var text in texts)
         {
             var match = CountPattern().Match(text.Text ?? "");

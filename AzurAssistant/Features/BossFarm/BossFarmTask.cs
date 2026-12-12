@@ -155,6 +155,8 @@ public sealed class BossFarmTask(
         {
             token.ThrowIfCancellationRequested();
             var arrivedAt = await WalkToPointAsync(fight, map, target, token);
+            // 走位本身要几十秒，这段时间不算"看不到血条"的等待窗口，否则会被误判成今天刷完了。
+            progress.Rearmed();
             Progress(index, point, progress.Kills, "已到达战位");
             while (true)
             {
@@ -176,9 +178,10 @@ public sealed class BossFarmTask(
                 {
                     progress.Kill();
                     defeats = 0;
-                    fight.Log($"已击杀 {progress.Kills}/{progress.Target} 次，等待复活");
+                    fight.Log($"已击杀 {progress.Kills}/{progress.Target} 次，走回场地中心再等复活");
                     Progress(index, point, progress.Kills, $"已击杀 {progress.Kills} 次");
-                    continue; // 留在战位等 Boss 复活
+                    // 打完会离场地中心很远（被击退、追着打），所以每杀一次都走回战位再等。
+                    break;
                 }
                 defeats++;
                 var reason = outcome == FightOutcome.Defeated ? "战败" : "战斗超时";

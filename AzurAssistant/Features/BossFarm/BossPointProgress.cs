@@ -51,6 +51,9 @@ public sealed class BossPointProgress
         _absentSince = null;
     }
 
+    /// <summary>每次（重新）走到战位时调用：重新开始"看不到血条"的计时。</summary>
+    public void Rearmed() => _absentSince = null;
+
     /// <param name="bossVisible">当前帧是否识别到 Boss 血条。</param>
     /// <param name="now">单调时间（<c>context.Execution.Elapsed</c>）。</param>
     /// <param name="arrivedAt">精确到达战位的时刻。</param>

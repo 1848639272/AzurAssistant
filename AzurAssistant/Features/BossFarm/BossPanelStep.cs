@@ -188,7 +188,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
             {
                 var observation = await WaitAsync(session, o => o.Page != NavigationPage.Unknown, "读取 Boss 面板",
                     token, stableMilliseconds: 0, observationOnly: true);
-                if (await BossCountReader.ReadRemainingAsync(ocr, observation.Frame, region, token) is { } counted)
+                if (await BossCountReader.ReadRemainingAsync(ocr, observation.Frame, region, token, context.Log) is { } counted)
                 {
                     context.Log($"面板读到「本日剩余挑战次数 {counted}/5」");
                     return counted;
