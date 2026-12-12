@@ -788,10 +788,10 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             var syncDuration = session.Flying ? FlightTurnDuration(angle) : session.Mounted
                 ? (int)Math.Clamp((current.Position!.DistanceTo(target) - 3) / Math.Max(.035, previousMotion?.PixelsPerMillisecond ?? .035), 55, 1000)
                 : previousMotion is not null && current.Position!.DistanceTo(target) > 16
-                    ? (int)Math.Clamp((current.Position.DistanceTo(target) - 4) / Math.Max(.06, previousMotion.PixelsPerMillisecond), 120, 500)
-                    : 120;
+                    ? (int)Math.Clamp((current.Position.DistanceTo(target) - 4) / Math.Max(.06, previousMotion.PixelsPerMillisecond), 200, 500)
+                    : 300;
             if (gentleCalibration)
-                syncDuration = Math.Min(syncDuration, current.Position!.DistanceTo(target) <= Math.Max(16, session.ArrivalRadius + 6) ? 60 : 100);
+                syncDuration = Math.Min(syncDuration, current.Position!.DistanceTo(target) <= Math.Max(16, session.ArrivalRadius + 6) ? 120 : 250);
             if (session.Flying)
             {
                 current = await FlyTurnStepAsync(context, session, current, target, bearing, angle, token) ?? current;
@@ -822,6 +822,16 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             }
             if (session.Flying && current.Position!.DistanceTo(target) <= session.ArrivalRadius)
                 return (current, previousMotion ?? new ForwardMotion(bearing, .035));
+            // 这一小步已经挪出足够距离时，直接用位移方向当朝向，不必再等最长 2.6 秒的朝向确认——
+            // 水里/大世界那种"划一下、浮着张望、再划一下"就是这个等待造成的。
+            var stepDisplacement = origin.Position!.DistanceTo(current.Position!);
+            if (stepDisplacement > (session.Mounted ? 160 : 35)) throw new NavigationException("短步期间坐标发生不可信跳变，已停止。");
+            if (!session.Flying && !session.Mounted && stepDisplacement >= 2.5)
+            {
+                var measuredStep = ForwardMotion.Measure(origin.Position!, current.Position!, syncDuration);
+                context.Log($"短步位移确认：{stepDisplacement:F2}px，前进方向 {measuredStep.Heading:F1}°");
+                return (current, measuredStep);
+            }
             NavigationObservation? facing = null;
             using (var deadline = context.Execution.CreateDeadline(token))
             {
@@ -953,6 +963,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
         var lastTurn = current.Frame.SystemTimestamp;
         (int Dx, double Heading)? pendingTurn = null;
         int pendingFlightDirection = 0;
+        var largeSteers = 0;
         void LogTravelTurn(NavigationObservation result)
         {
             if (pendingTurn is not { } turn || result.Frame.SystemTimestamp - lastTurn < TimeSpan.FromMilliseconds(150)
@@ -1100,10 +1111,30 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 await RenewAsync(current.Frame, moveToken);
                 var error = CameraSteering.Difference(CameraSteering.Bearing(current.Position, target), motion.Heading);
                 if (session.Flying ? FlightTrackNeedsCorrection(error, headingError, distance, session.ArrivalRadius,
-                    newDisplacement, ref pendingFlightDirection) : NeedsCourseCorrection(error, distance, 40, session.ArrivalRadius)) break;
-                if (!session.Flying && pendingTurn is null && current.FacingDegrees is { } facing && gain is { } response && NeedsCourseCorrection(error, distance, 5, session.ArrivalRadius) && current.Frame.SystemTimestamp - lastTurn >= TimeSpan.FromMilliseconds(400))
+                    newDisplacement, ref pendingFlightDirection) : NeedsCourseCorrection(error, distance, 90, session.ArrivalRadius))
                 {
-                    var dx = Math.Clamp((int)Math.Round(Math.Clamp(error, -15, 15) / response * .5), -120, 120);
+                    // 大角度偏航也别松 W：直接甩鼠标把镜头带过去，键盘一直按着。
+                    // 这样过弯/换向时人始终在动，不会出现"停一下、四处张望、再起步"。
+                    if (!session.Flying && largeSteers < 6 && gain is { } bigResponse && current.FacingDegrees is { } bigFacing)
+                    {
+                        largeSteers++;
+                        var bigDx = Math.Clamp((int)Math.Round(error / Math.Max(.05, bigResponse) * .7), -240, 240);
+                        if (bigDx != 0)
+                        {
+                            context.Log($"行进大角度修正：鼠标 dx={bigDx}（偏差 {error:F1}°），W 保持按住");
+                            await context.Input.MovePointerRelativeAsync(current.Frame, bigDx, 0, moveToken);
+                            inputAt = lastTurn = current.Frame.SystemTimestamp + NavigationSession.Age(current.Frame);
+                            pendingTurn = (bigDx, CameraSteering.Difference(bigFacing - 90, 0));
+                            checkpoint = current;
+                            previous = current;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                if (!session.Flying && pendingTurn is null && current.FacingDegrees is { } facing && gain is { } response && NeedsCourseCorrection(error, distance, 8, session.ArrivalRadius) && current.Frame.SystemTimestamp - lastTurn >= TimeSpan.FromMilliseconds(250))
+                {
+                    var dx = Math.Clamp((int)Math.Round(Math.Clamp(error, -25, 25) / response * .6), -200, 200);
                     if (dx != 0)
                     {
                         var before = CameraSteering.Difference(facing - 90, 0);

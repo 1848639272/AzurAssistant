@@ -20,7 +20,8 @@ public sealed class BossFarmTask(
     INavigationRecognizer recognizer,
     IReadOnlyList<BossFarmPoint> points,
     CombatTemplate? combat = null,
-    Action<BossFarmStatus>? report = null) : IGameTask
+    Action<BossFarmStatus>? report = null,
+    PpOcrReader? ocr = null) : IGameTask
 {
     /// <summary>单场战斗上限；超过按「判负」处理（不点复苏，直接回战位）。</summary>
     public static readonly TimeSpan FightLimit = TimeSpan.FromMinutes(5);
@@ -91,6 +92,17 @@ public sealed class BossFarmTask(
     private void Progress(int index, BossFarmPoint point, int kills, string message) =>
         report?.Invoke(new BossFarmStatus(index + 1, points.Count, point.Display, kills, message));
 
+    /// <summary>回退路径：直接传送到这个点位登记的传统传送点（老实现，已验证可用）。</summary>
+    private async Task<int?> FallbackTeleportAsync(TaskContext fight, BossFarmPoint point, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(point.TeleportId))
+            throw new NavigationException("这个点位没有可回退的传统传送点（红/蓝 Boss 需要靠地图面板传送）。");
+        fight.Log($"改用直接传送到 {point.TeleportId}");
+        await new MapTeleporter(fight, recognizer, new NavigationSession(fight, recognizer))
+            .RunAsync(point.MapId, point.TeleportId, token);
+        return null;
+    }
+
     private sealed record PointResult(int Kills, string Message);
 
     private enum FightOutcome { Killed, Defeated, Timeout }
@@ -104,11 +116,33 @@ public sealed class BossFarmTask(
     {
         var map = recognizer.Maps.Single(m => m.Id == point.MapId);
         var target = map.Position(point.X, point.Y);
-        await new MapTeleporter(fight, recognizer, new NavigationSession(fight, recognizer))
-            .RunAsync(point.MapId, point.TeleportId, token);
+        // 首选正确路径：开地图 → 点这只 Boss 的图标 → 读面板剩余次数 → 黄色点「追踪」、红蓝点「传送」。
+        // 这条路没走通（layout 没校准、面板没弹、OCR 没读到又能点空……）就退回"直接传送到传统节点"。
+        int? remaining = null;
+        if (ocr is not null)
+        {
+            try
+            {
+                remaining = await new BossPanelStep(fight, recognizer, assets, ocr).OpenAndTravelAsync(point, token);
+                fight.Log(remaining is { } count
+                    ? $"面板读到今日剩余 {count} 次，这个点位按它来"
+                    : "面板次数没读到（不影响打，按每天 5 次兜底）");
+            }
+            catch (Exception ex) when (ex is NavigationException or InputUnavailableException or InvalidOperationException
+                && !token.IsCancellationRequested)
+            {
+                fight.Log($"地图面板那条路没走通（{ex.Message}）");
+                remaining = await FallbackTeleportAsync(fight, point, token);
+            }
+        }
+        else
+        {
+            remaining = await FallbackTeleportAsync(fight, point, token);
+        }
+        if (remaining == 0) return new PointResult(0, "面板显示本日剩余次数为 0，跳过这个点位");
         // 红/蓝 Boss 传送后会播入场动画：点右上角 SKIP；第一次可能还会弹「本次登录不再提示 + 确认」。
         if (point.HasEntrance) await SkipEntranceAsync(fight, assets, token);
-        var progress = new BossPointProgress();
+        var progress = new BossPointProgress(remaining);
         var defeats = 0;
         while (true)
         {

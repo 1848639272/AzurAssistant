@@ -16,11 +16,12 @@ namespace AzurAssistant.Features.BossFarm;
 public sealed class BossPanelStep(TaskContext context, INavigationRecognizer recognizer, BossFarmAssets assets, PpOcrReader ocr)
 {
     /// <summary>目标图标必须在识别器也认可的可点击范围内（与 <c>NavigationRecognizer</c> 里的判断一致）。</summary>
-    private const double ClickLeft = 95, ClickRight = 1730, ClickTop = 160, ClickBottom = 915;
+    // 右侧从 x≈1420 起是详情面板，点上去会落到 UI 上而不是地图，所以可点击区右界收到 1400。
+    private const double ClickLeft = 95, ClickRight = 1400, ClickTop = 160, ClickBottom = 915;
     /// <summary>图标在视口外时最多拖动几次地图。</summary>
     private const int MaxDrags = 8;
     /// <summary>点完图标后最多等多久读面板次数。</summary>
-    private static readonly TimeSpan PanelReadWindow = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan PanelReadWindow = TimeSpan.FromSeconds(16);
     /// <summary>读次数的重试间隔。</summary>
     private static readonly TimeSpan PanelPollInterval = TimeSpan.FromMilliseconds(300);
 
