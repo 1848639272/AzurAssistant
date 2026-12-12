@@ -295,13 +295,19 @@ public sealed class FeatureCatalog : IDisposable
 
     /// <summary>「记录战位」：定位一次并输出当前坐标，供把点位填进 points.json。</summary>
     /// <summary>
-    /// 记录工具：<paramref name="label"/> 是一只 Boss 的 Id 时逐只录地图点位，
-    /// 为 <c>spot</c>（或空）时记战位（站在要开打的位置定位一次）。
+    /// 记录与标定工具：
+    /// <c>calibrate</c> = 走位标定；<c>walk:&lt;点位Id&gt;</c> = 只测走位；
+    /// <c>spot</c>/空 = 记战位；其余当作点位 Id 逐只录地图坐标。
     /// </summary>
-    public IGameTask CreateBossRecorder(string? label) =>
-        string.IsNullOrWhiteSpace(label) || label == "spot"
+    public IGameTask CreateBossRecorder(string? label)
+    {
+        if (label == "calibrate") return new BossWalkCalibrationTask(Navigation);
+        if (label is not null && label.StartsWith("walk:", StringComparison.Ordinal))
+            return new BossWalkTestTask(Navigation, label[5..]);
+        return string.IsNullOrWhiteSpace(label) || label == "spot"
             ? new BossPointRecorderTask(Navigation, null)
             : new BossMapPointRecorderTask(Navigation, label);
+    }
 
     /// <summary>
     /// 每日 Boss 速刷：按设置里勾选的点位，逐个「开地图传送 → 走到战位 → 打到今天刷满」。

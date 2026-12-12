@@ -172,6 +172,41 @@ public sealed partial class MainViewModel
             ? "已开始记录战位：站在要开打的位置不要移动，稍等日志出现「记录成功」。"
             : "无法启动记录，请先停止其它任务。");
 
+    /// <summary>走位标定：站大世界里点一次，30~60 秒量出鼠标灵敏度、飞行速度等常量。</summary>
+    public void RunBossCalibration()
+    {
+        SetBossMessage(automation?.StartBossRecorder("calibrate") == true
+            ? "走位标定中：请不要动键盘鼠标，程序会自动按几次 W / 空格 / T。"
+            : "无法启动走位标定，请先停止其它任务。");
+    }
+
+    /// <summary>只测走位：上坐骑 → 飞到这只 Boss 的坐标 → 下坐骑，不传送不打怪。</summary>
+    public void TestBossWalk(string pointId)
+    {
+        var point = _bossPoints.FirstOrDefault(p => p.Id == pointId);
+        var name = point?.Name ?? pointId;
+        if (point is not { HasCoordinates: true })
+        {
+            SetBossMessage($"「{name}」还没录坐标，先录一次再测走位。");
+            return;
+        }
+        SetBossMessage(automation?.StartBossRecorder("walk:" + pointId) == true
+            ? $"走位测试中：目标是「{name}」，请站到大世界的开阔处，全程不要动键盘鼠标。"
+            : "无法启动走位测试，请先停止其它任务。");
+    }
+
+    /// <summary>标定状态，显示在卡片上。</summary>
+    public string BossCalibrationSummary
+    {
+        get
+        {
+            var profile = BossWalkProfile.Load();
+            return profile.IsCalibrated
+                ? $"已标定：鼠标 {profile.MouseDegreesPerPixel:F3}°/px、飞行 {profile.FlightSpeedPixelsPerSecond:F0}px/s"
+                : "未标定（先用默认值，建议点「走位标定」）";
+        }
+    }
+
     /// <summary>启动速刷：先拦下"没勾选"和"坐标没录"两种必然失败的情况。</summary>
     public void RunBossFarm()
     {
