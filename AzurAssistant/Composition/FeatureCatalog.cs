@@ -293,6 +293,9 @@ public sealed class FeatureCatalog : IDisposable
             settings.KiboRounds, onBatchDone, pageCount: layout.PageCount);
     }
 
+    /// <summary>「记录战位」：定位一次并输出当前坐标，供把点位填进 points.json。</summary>
+    public IGameTask CreateBossRecorder(string? label) => new BossPointRecorderTask(Navigation, label);
+
     /// <summary>
     /// 每日 Boss 速刷：按设置里勾选的点位，逐个「开地图传送 → 走到战位 → 打到今天刷满」。
     /// 点位数据来自 <c>assets/boss/points.json</c>，与导航共用同一套地图与像素坐标系。

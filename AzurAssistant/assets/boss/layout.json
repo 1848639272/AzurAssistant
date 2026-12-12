@@ -3,6 +3,7 @@
   "ReviveButton": { "X": 960, "Y": 700 },
   "DefeatTemplate": "boss-defeat",
   "SkipButton": { "X": 1832, "Y": 83 },
-  "EntranceConfirm": null,
+  "EntranceCheckbox": { "X": 850, "Y": 552 },
+  "EntranceConfirm": { "X": 1245, "Y": 657 },
   "Configured": false
 }

@@ -129,6 +129,7 @@ public static class Bootstrapper
 
             superviseKiboFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
             createBossFarm: snapshot => features.CreateBossFarm(snapshot),
+            createBossRecorder: label => features.CreateBossRecorder(label),
             superviseBossFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>

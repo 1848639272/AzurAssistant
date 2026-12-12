@@ -242,10 +242,16 @@ public sealed class BossFarmTask(
             if (target is null) break;
             await fight.Input.ClickAsync(target, new ClientPoint(skip.X, skip.Y), token);
             await fight.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
-            if (assets.EntranceConfirm is { } confirm)
+            // 「本次登录不再提示 + 确认」：先勾选（只勾一次，之后就不会再弹），再点确认。
+            var again = await fight.Frames.ReadForInputCheckAsync(Now, token);
+            if (again is { } dialog && !recognizer.HasTravelHud(dialog))
             {
-                var again = await fight.Frames.ReadForInputCheckAsync(Now, token);
-                if (again is { } dialog && !recognizer.HasTravelHud(dialog))
+                if (assets.EntranceCheckbox is { } box)
+                {
+                    await fight.Input.ClickAsync(dialog, new ClientPoint(box.X, box.Y), token);
+                    await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
+                }
+                if (assets.EntranceConfirm is { } confirm)
                 {
                     await fight.Input.ClickAsync(dialog, new ClientPoint(confirm.X, confirm.Y), token);
                     await fight.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);

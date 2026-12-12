@@ -26,6 +26,7 @@ public sealed class AutomationController(
     Func<IGameTask, Func<IGameTask>, IGameTask>? superviseKiboFarm = null,
     Func<AssistantSettings, IGameTask>? createBossFarm = null,
     Func<IGameTask, Func<IGameTask>, IGameTask>? superviseBossFarm = null,
+    Func<string?, IGameTask>? createBossRecorder = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
     Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null,
     Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, IGameTask>? createTrackedRoute = null)
@@ -322,6 +323,19 @@ public sealed class AutomationController(
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
         }
     }
+    /// <summary>记录当前战位坐标（不跳转、不战斗）。</summary>
+    public bool StartBossRecorder(string? label)
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createBossRecorder is null) return RejectStart("记录战位工具未装配。");
+            var task = createBossRecorder(label);
+            return Start(() => task, new TaskRunOptions(null, RecoverForeground: true,
+                ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
+        }
+    }
+
     public bool StartRouteQueue(IReadOnlyList<RouteDefinition> routes, int rounds, bool saveTrace = false, IReadOnlySet<int>? traceRoutes = null)
     {
         lock (_completionGate)

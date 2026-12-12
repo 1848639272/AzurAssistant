@@ -7,7 +7,7 @@ namespace AzurAssistant.Features.BossFarm;
 
 /// <summary>战败（团灭）窗口的素材与「复苏」按钮位置，来自 <c>assets/boss/layout.json</c>。</summary>
 public sealed record BossFarmLayout(int SchemaVersion, BossFarmPoint2? ReviveButton, string? DefeatTemplate, bool Configured,
-    BossFarmPoint2? SkipButton = null, BossFarmPoint2? EntranceConfirm = null)
+    BossFarmPoint2? SkipButton = null, BossFarmPoint2? EntranceConfirm = null, BossFarmPoint2? EntranceCheckbox = null)
 {
     public const int CurrentSchema = 1;
     public static BossFarmLayout Load(string directory)
@@ -48,8 +48,11 @@ public sealed class BossFarmAssets
     /// <summary>红/蓝 Boss 入场动画的 SKIP 按钮位置。</summary>
     public BossFarmPoint2? SkipButton => _layout.SkipButton;
 
-    /// <summary>入场动画「本次登录不再提示 + 确认」窗口里确认按钮的位置（可选）。</summary>
-    public BossFarmPoint2? EntranceConfirm => _layout.Configured ? _layout.EntranceConfirm : null;
+    /// <summary>入场动画「本次登录不再提示 + 确认」窗口里确认按钮的位置（已按实机截图量好）。</summary>
+    public BossFarmPoint2? EntranceConfirm => _layout.EntranceConfirm;
+
+    /// <summary>同一窗口里「本次登录不再提示」的勾选框位置。</summary>
+    public BossFarmPoint2? EntranceCheckbox => _layout.EntranceCheckbox;
 
     /// <summary>「复苏」按钮位置；未配置返回 null。</summary>
     public BossFarmPoint2? ReviveButton => _layout.Configured ? _layout.ReviveButton : null;
