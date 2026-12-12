@@ -43,6 +43,9 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, s
         var clock = Stopwatch.StartNew();
         double lastX = 0, lastY = 0;
         var restSince = TimeSpan.Zero;
+        // 必须先挪开鼠标再停下才算数：否则刚点完「录制」就把指针当前位置记进去了。
+        var armed = false;
+        double? startX = null, startY = null;
         while (!token.IsCancellationRequested)
         {
             if (clock.Elapsed > CollectWindow)
@@ -61,6 +64,26 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, s
             if (screenX is < 0 or > 1920 || screenY is < 0 or > 1080)
             {
                 restSince = TimeSpan.Zero;
+                continue;
+            }
+            if (!armed)
+            {
+                if (startX is not { } origin)
+                {
+                    startX = screenX;
+                    startY = screenY;
+                    restSince = clock.Elapsed;
+                    continue;
+                }
+                if (Math.Abs(screenX - origin) < 40 && Math.Abs(screenY - startY.GetValueOrDefault(origin)) < 40)
+                {
+                    restSince = clock.Elapsed;
+                    continue;
+                }
+                armed = true;
+                lastX = screenX;
+                lastY = screenY;
+                restSince = clock.Elapsed;
                 continue;
             }
             if (Math.Abs(screenX - lastX) > 3 || Math.Abs(screenY - lastY) > 3)

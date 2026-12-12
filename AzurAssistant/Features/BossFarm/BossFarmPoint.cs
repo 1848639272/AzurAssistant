@@ -33,8 +33,15 @@ public static class BossFarmPoints
     public static string DirectoryPath => Path.Combine(AppContext.BaseDirectory, "assets", "boss");
     public static string FilePath => Path.Combine(DirectoryPath, "points.json");
 
+    /// <summary>
+    /// 录到的坐标单独存这里，和随包发的 points.json 分开：
+    /// points.json 是程序默认值（整包升级会被覆盖），本文件是用户数据（升级不会碰它）。
+    /// </summary>
+    public static string LocalPath => Path.Combine(DirectoryPath, "points.local.json");
+
     public static IReadOnlyList<BossFarmPoint> Load(string? path = null)
     {
+        var useLocal = path is null;
         path ??= FilePath;
         if (!File.Exists(path)) throw new InvalidDataException($"缺少 Boss 点位配置：{path}");
         BossFarmPointList? list;
@@ -46,30 +53,58 @@ public static class BossFarmPoints
         if (list.Points is not { Count: > 0 }) throw new InvalidDataException("Boss 点位配置里没有任何点位。");
         if (list.Points.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != list.Points.Count)
             throw new InvalidDataException("Boss 点位 Id 有重复。");
-        return list.Points;
+        return useLocal ? ApplyLocal(list.Points) : list.Points;
     }
 
-    /// <summary>
-    /// 把一只 Boss 的地图坐标写回配置：只改这一个点位的 X/Y（配置里地图为空时补上），其余原样保留。
-    /// 逐只记录就靠它——录歪了重录会直接覆盖，不用整份重来。
-    /// </summary>
-    public static void SaveCoordinate(string id, string? mapId, double x, double y, string? path = null)
+    /// <summary>把用户录到的坐标盖到默认点位上；本地文件损坏就当没录过，不影响启动。</summary>
+    private static IReadOnlyList<BossFarmPoint> ApplyLocal(IReadOnlyList<BossFarmPoint> points)
     {
-        path ??= FilePath;
-        var all = Load(path);
-        var index = all.ToList().FindIndex(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
-        if (index < 0) throw new InvalidDataException($"点位 {id} 不在配置里。");
-        var point = all[index];
-        var updated = point with
+        var local = ReadLocal();
+        if (local.Count == 0) return points;
+        var byId = new Dictionary<string, LocalEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in local) byId[entry.Id] = entry;
+        return points.Select(p => byId.TryGetValue(p.Id, out var recorded) && (recorded.X > 0 || recorded.Y > 0)
+            ? p with
+            {
+                X = recorded.X,
+                Y = recorded.Y,
+                MapId = string.IsNullOrWhiteSpace(recorded.MapId) ? p.MapId : recorded.MapId,
+            }
+            : p).ToList();
+    }
+
+    private static List<LocalEntry> ReadLocal()
+    {
+        if (!File.Exists(LocalPath)) return [];
+        try
         {
-            X = x,
-            Y = y,
-            MapId = string.IsNullOrWhiteSpace(point.MapId) && !string.IsNullOrWhiteSpace(mapId) ? mapId! : point.MapId,
-        };
-        var points = all.ToArray();
-        points[index] = updated;
-        var json = JsonSerializer.Serialize(new BossFarmPointList(CurrentSchema, points), WriteJson);
-        File.WriteAllText(path, json);
+            var file = JsonSerializer.Deserialize<LocalFile>(File.ReadAllText(LocalPath), Json);
+            return file?.Points is { Count: > 0 } points ? points.ToList() : [];
+        }
+        catch (JsonException) { return []; }
+    }
+
+    /// <summary>本地覆盖文件里的条目：只有配置里真有的字段，不写算出来的属性。</summary>
+    private sealed record LocalEntry(string Id, string Name, string MapId, string TeleportId, double X, double Y, string? Kind = null);
+
+    private sealed record LocalFile(int SchemaVersion, IReadOnlyList<LocalEntry> Points);
+
+
+    /// <summary>
+    /// 把一只 Boss 的地图坐标写进 <see cref="LocalPath"/>：只动这一只，其它点位原样保留，
+    /// 随包发的 <see cref="FilePath"/> 一个字节都不改，所以整包升级不会丢已录的坐标。
+    /// </summary>
+    public static void SaveCoordinate(string id, string? mapId, double x, double y)
+    {
+        var defaults = Load();
+        var point = defaults.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException($"点位 {id} 不在配置里。");
+        var local = ReadLocal();
+        local.RemoveAll(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+        local.Add(new LocalEntry(point.Id, point.Name,
+            string.IsNullOrWhiteSpace(mapId) ? point.MapId : mapId, point.TeleportId, x, y, point.Kind));
+        Directory.CreateDirectory(DirectoryPath);
+        File.WriteAllText(LocalPath, JsonSerializer.Serialize(new LocalFile(CurrentSchema, local), WriteJson));
     }
 
     private static readonly JsonSerializerOptions WriteJson =

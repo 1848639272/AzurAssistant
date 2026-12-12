@@ -1,22 +1,45 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
 using System.Windows.Threading;
 using AzurAssistant.Features.BossFarm;
 
 namespace AzurAssistant.UI;
 
-/// <summary>卡片里的一行：一只 Boss 的名字、颜色和坐标状态。</summary>
-public sealed record BossPointRow(string Id, string Label, string Status, bool Recorded);
+/// <summary>卡片里的一行：一只 Boss 的名字和坐标状态。<see cref="Status"/> 原地更新，不重建列表。</summary>
+public sealed class BossPointRow(string id, string label, string status) : INotifyPropertyChanged
+{
+    private string _status = status;
+
+    public string Id { get; } = id;
+    public string Label { get; } = label;
+
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            if (_status == value) return;
+            _status = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Status)));
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+}
 
 /// <summary>
 /// 每日 Boss 速刷的界面入口：逐只录地图点位、录战位、启动与停止。
-/// 点位清单每 2 秒对照一次 points.json，所以录完一只那张行会自己变成「已录」。
+/// 录到的坐标存在 <c>assets/boss/points.local.json</c>（用户数据，跟包走升级不会覆盖），
+/// 列表每 2 秒对照一次，但只在点位集合变化时重建，坐标变化一律原地刷新——
+/// 重建会把滚动条弹回顶部，用户会点错行。
 /// </summary>
 public sealed partial class MainViewModel
 {
     private readonly ObservableCollection<BossPointRow> _bossRows = [];
+    private readonly Dictionary<string, (double X, double Y)> _bossValues = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<BossFarmPoint> _bossPoints = [];
-    private string _bossSignature = "";
+    private string _bossIdSignature = "";
     private string _bossPointsError = "";
     private bool _bossRowsLoaded;
     private DispatcherTimer? _bossTimer;
@@ -43,9 +66,6 @@ public sealed partial class MainViewModel
 
     public bool CanRunBossFarm => automation is not null;
 
-    /// <summary>没有坐标的点位数量，给提示用。</summary>
-    public int BossUnrecordedCount => _bossPoints.Count(p => !p.HasCoordinates);
-
     /// <summary>点位录制进度，例如「已录 3/27」。</summary>
     public string BossRecordSummary => _bossPoints.Count == 0
         ? "点位配置读取失败"
@@ -70,7 +90,7 @@ public sealed partial class MainViewModel
         Notify(nameof(BossMessage));
     }
 
-    /// <summary>重读 points.json；只有坐标真的变了才重建列表，避免每 2 秒闪一下。</summary>
+    /// <summary>重读点位；只有点位集合/顺序变了才重建行，坐标变化只原地改状态文字。</summary>
     private void RefreshBossRows()
     {
         IReadOnlyList<BossFarmPoint> points;
@@ -80,26 +100,40 @@ public sealed partial class MainViewModel
             if (_bossPointsError.Length > 0) return;
             _bossPointsError = "Boss 点位配置读取失败：" + ex.Message;
             _bossRows.Clear();
-            _bossRows.Add(new BossPointRow("", "配置读取失败", _bossPointsError, false));
+            _bossRows.Add(new BossPointRow("", "配置读取失败", _bossPointsError));
             Notify(nameof(BossRecordSummary));
             return;
         }
         _bossPointsError = "";
         var ordered = points.OrderBy(p => p.Priority).ThenBy(p => p.Id, StringComparer.Ordinal).ToList();
-        var signature = string.Join("|", ordered.Select(p => $"{p.Id}:{p.X:0}:{p.Y:0}"));
-        if (signature == _bossSignature) return;
-        _bossSignature = signature;
         _bossPoints = ordered;
-        _bossRows.Clear();
-        for (var i = 0; i < ordered.Count; i++)
+        var signature = string.Join("|", ordered.Select(p => p.Id));
+        if (signature != _bossIdSignature)
         {
-            var point = ordered[i];
-            _bossRows.Add(new BossPointRow(point.Id, $"{i + 1}. {ColorLabel(point.Color)} {point.Name}",
-                point.HasCoordinates ? $"已录 X={point.X:0} Y={point.Y:0}" : "未录", point.HasCoordinates));
+            // 点位集合变了（首次、升级换了配置）：这时候才重建列表。
+            _bossIdSignature = signature;
+            _bossRows.Clear();
+            for (var i = 0; i < ordered.Count; i++)
+                _bossRows.Add(new BossPointRow(ordered[i].Id, $"{i + 1}. {ColorLabel(ordered[i].Color)} {ordered[i].Name}", StatusOf(ordered[i])));
+            _bossValues.Clear();
+            foreach (var point in ordered.Where(p => p.HasCoordinates)) _bossValues[point.Id] = (point.X, point.Y);
+            Notify(nameof(BossRecordSummary));
+            return;
+        }
+        // 原地更新状态：绝不动集合，避免滚动位置跳动导致点错行。
+        for (var i = 0; i < ordered.Count; i++) _bossRows[i].Status = StatusOf(ordered[i]);
+        foreach (var point in ordered.Where(p => p.HasCoordinates))
+        {
+            if (_bossValues.TryGetValue(point.Id, out var known)
+                && Math.Abs(known.X - point.X) < 0.5 && Math.Abs(known.Y - point.Y) < 0.5) continue;
+            _bossValues[point.Id] = (point.X, point.Y);
+            SetBossMessage($"✅ 已记录「{point.Name}」：地图 {point.MapId}  X={point.X:0}  Y={point.Y:0}");
         }
         Notify(nameof(BossRecordSummary));
-        Notify(nameof(BossUnrecordedCount));
     }
+
+    private static string StatusOf(BossFarmPoint point) =>
+        point.HasCoordinates ? $"已录 X={point.X:0} Y={point.Y:0}" : "未录";
 
     private static string ColorLabel(string color) => color switch
     {
@@ -112,10 +146,24 @@ public sealed partial class MainViewModel
     /// <summary>逐只录地图点位：<paramref name="pointId"/> 就是那只 Boss 的 Id。</summary>
     public void RecordBossPoint(string pointId)
     {
-        var point = _bossPoints.FirstOrDefault(p => p.Id == pointId);
+        var name = _bossPoints.FirstOrDefault(p => p.Id == pointId)?.Name ?? pointId;
+        if (automation is null)
+        {
+            SetBossMessage("还没有连接游戏画面，先连上再录。");
+            return;
+        }
+        SetBossMessage($"正在等「{name}」：请按 M 打开地图，把鼠标停在它的图标上别动（可拖动画布，缩放别动）。");
+        if (automation.StartBossRecorder(pointId)) return;
+        // 上一条记录可能还在收尾：等一下再试一次，避免"点了没反应"。
+        _ = RetryRecordAsync(pointId, name);
+    }
+
+    private async Task RetryRecordAsync(string pointId, string name)
+    {
+        await Task.Delay(900);
         SetBossMessage(automation?.StartBossRecorder(pointId) == true
-            ? $"正在等「{point?.Name ?? pointId}」：请按 M 打开地图，把鼠标停在它的图标上别动，停稳就自动写回配置。"
-            : "无法启动记录，请先停止其它任务。");
+            ? $"正在等「{name}」：请把鼠标停在它的地图图标上别动。"
+            : $"「{name}」没启动成功：上一条记录还没结束或另有任务在跑，等几秒再点一次。");
     }
 
     /// <summary>录战位：站在要开打的位置启动，记下当前所在坐标。</summary>
@@ -143,14 +191,16 @@ public sealed partial class MainViewModel
             SetBossMessage("没有勾选任何 Boss 点位，请先勾选至少一个。");
             return;
         }
-        var unrecorded = picked.Where(p => !p.HasCoordinates).Select(p => p.Name).ToList();
-        if (unrecorded.Count > 0)
+        var unrecorded = picked.Where(p => !p.HasCoordinates).ToList();
+        picked = picked.Where(p => p.HasCoordinates).ToList();
+        if (picked.Count == 0)
         {
-            SetBossMessage($"这些点位还没录地图坐标：{string.Join("、", unrecorded)}。请在列表里挨个点「录制」。");
+            SetBossMessage($"这些点位还没录地图坐标：{string.Join("、", unrecorded.Select(p => p.Name))}。请在列表里挨个点「录制」。");
             return;
         }
+        var note = unrecorded.Count == 0 ? "" : $"（另有 {unrecorded.Count} 个点位还没录坐标，本次跳过）";
         SetBossMessage(automation?.StartBossFarm() == true
-            ? $"正在运行每日 Boss 速刷，共 {picked.Count} 个点位。"
+            ? $"正在运行每日 Boss 速刷：本次跑 {picked.Count} 个已录点位{note}。"
             : "无法启动速刷，请先停止其它任务。");
     }
 
