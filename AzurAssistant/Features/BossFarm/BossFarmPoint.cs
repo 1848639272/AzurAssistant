@@ -5,11 +5,16 @@ using AzurAssistant.Game.Navigation;
 
 namespace AzurAssistant.Features.BossFarm;
 
+/// <summary>中转点：从传送落点到 Boss 之间的一站，用来把"直线走"拆成一段段能绕开地形的折线。</summary>
+public sealed record BossFarmWaypoint(double X, double Y);
+
 /// <summary>
-/// 一个 Boss 刷取点位：开地图 → 传送到 <see cref="TeleportId"/> → 走到 (<see cref="X"/>,<see cref="Y"/>) 打 Boss。
+/// 一个 Boss 刷取点位：开地图 → 传送到 <see cref="TeleportId"/> → 依次走过 <see cref="Route"/> 里的中转点 →
+/// 走到 (<see cref="X"/>,<see cref="Y"/>) 打 Boss。
 /// 坐标与导航、路线用的是同一套像素坐标系（<see cref="NavigationMap.Position"/> 会校验边界）。
 /// </summary>
-public sealed record BossFarmPoint(string Id, string Name, string MapId, string TeleportId, double X, double Y, string? Kind = null)
+public sealed record BossFarmPoint(string Id, string Name, string MapId, string TeleportId, double X, double Y,
+    string? Kind = null, IReadOnlyList<BossFarmWaypoint>? Route = null)
 {
     public string Display => $"{Name}（{Id}）";
     /// <summary>yellow=传传统节点再走最远一段；red/blue=本身的节点可直接传送，之后仍要走一小段。</summary>
@@ -19,6 +24,11 @@ public sealed record BossFarmPoint(string Id, string Name, string MapId, string 
     /// <summary>红/蓝 Boss 传送后会先播入场动画，需要点 SKIP。</summary>
     public bool HasEntrance => Color is "red" or "blue";
     public bool HasCoordinates => X > 0 && Y > 0;
+    /// <summary>录到的中转点（按顺序走）。</summary>
+    public IReadOnlyList<BossFarmWaypoint> Waypoints => Route ?? [];
+    /// <summary>走位要经过的点位序列：中转点在前，Boss 坐标在最后。</summary>
+    public IReadOnlyList<(double X, double Y)> RouteToBoss =>
+        [.. Waypoints.Select(w => (w.X, w.Y)), (X, Y)];
 }
 
 /// <summary>点位的落点坐标：传送点自身的落地位置由地图目录提供，这里只做展示与日志。</summary>
@@ -63,12 +73,13 @@ public static class BossFarmPoints
         if (local.Count == 0) return points;
         var byId = new Dictionary<string, LocalEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in local) byId[entry.Id] = entry;
-        return points.Select(p => byId.TryGetValue(p.Id, out var recorded) && (recorded.X > 0 || recorded.Y > 0)
+        return points.Select(p => byId.TryGetValue(p.Id, out var recorded)
             ? p with
             {
-                X = recorded.X,
-                Y = recorded.Y,
+                X = recorded.X > 0 || recorded.Y > 0 ? recorded.X : p.X,
+                Y = recorded.X > 0 || recorded.Y > 0 ? recorded.Y : p.Y,
                 MapId = string.IsNullOrWhiteSpace(recorded.MapId) ? p.MapId : recorded.MapId,
+                Route = recorded.Route is { Count: > 0 } route ? route : p.Route,
             }
             : p).ToList();
     }
@@ -85,7 +96,8 @@ public static class BossFarmPoints
     }
 
     /// <summary>本地覆盖文件里的条目：只有配置里真有的字段，不写算出来的属性。</summary>
-    private sealed record LocalEntry(string Id, string Name, string MapId, string TeleportId, double X, double Y, string? Kind = null);
+    private sealed record LocalEntry(string Id, string Name, string MapId, string TeleportId, double X, double Y,
+        string? Kind = null, IReadOnlyList<BossFarmWaypoint>? Route = null);
 
     private sealed record LocalFile(int SchemaVersion, IReadOnlyList<LocalEntry> Points);
 
@@ -100,9 +112,44 @@ public static class BossFarmPoints
         var point = defaults.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidDataException($"点位 {id} 不在配置里。");
         var local = ReadLocal();
+        var previous = local.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
         local.RemoveAll(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
         local.Add(new LocalEntry(point.Id, point.Name,
-            string.IsNullOrWhiteSpace(mapId) ? point.MapId : mapId, point.TeleportId, x, y, point.Kind));
+            string.IsNullOrWhiteSpace(mapId) ? point.MapId : mapId, point.TeleportId, x, y, point.Kind,
+            previous?.Route ?? point.Route));
+        Directory.CreateDirectory(DirectoryPath);
+        File.WriteAllText(LocalPath, JsonSerializer.Serialize(new LocalFile(CurrentSchema, local), WriteJson));
+    }
+
+    /// <summary>给一只 Boss 追加一个中转点（按拖动/悬停顺序记录，走位时依次经过）。</summary>
+    public static int AppendWaypoint(string id, double x, double y)
+    {
+        var defaults = Load();
+        var point = defaults.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException($"点位 {id} 不在配置里。");
+        var local = ReadLocal();
+        var previous = local.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+        local.RemoveAll(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+        var waypoints = (previous?.Route ?? point.Waypoints).ToList();
+        waypoints.Add(new BossFarmWaypoint(x, y));
+        local.Add(new LocalEntry(point.Id, point.Name, previous?.MapId is { Length: > 0 } map ? map : point.MapId,
+            point.TeleportId, previous?.X ?? point.X, previous?.Y ?? point.Y, point.Kind, waypoints));
+        Directory.CreateDirectory(DirectoryPath);
+        File.WriteAllText(LocalPath, JsonSerializer.Serialize(new LocalFile(CurrentSchema, local), WriteJson));
+        return waypoints.Count;
+    }
+
+    /// <summary>清空一只 Boss 的中转点。</summary>
+    public static void ClearWaypoints(string id)
+    {
+        var defaults = Load();
+        var point = defaults.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException($"点位 {id} 不在配置里。");
+        var local = ReadLocal();
+        var previous = local.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+        local.RemoveAll(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+        local.Add(new LocalEntry(point.Id, point.Name, previous?.MapId is { Length: > 0 } map ? map : point.MapId,
+            point.TeleportId, previous?.X ?? point.X, previous?.Y ?? point.Y, point.Kind, []));
         Directory.CreateDirectory(DirectoryPath);
         File.WriteAllText(LocalPath, JsonSerializer.Serialize(new LocalFile(CurrentSchema, local), WriteJson));
     }

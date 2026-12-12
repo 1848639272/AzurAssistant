@@ -154,7 +154,7 @@ public sealed class BossFarmTask(
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            var arrivedAt = await WalkToPointAsync(fight, map, target, token);
+            var arrivedAt = await WalkToPointAsync(fight, map, target, token, point);
             // 走位本身要几十秒，这段时间不算"看不到血条"的等待窗口，否则会被误判成今天刷完了。
             progress.Rearmed();
             Progress(index, point, progress.Kills, "已到达战位");
@@ -198,14 +198,18 @@ public sealed class BossFarmTask(
     /// 为什么不用 CoordinateMover：它没有绕障能力（自述"远距离及绕障尚未接入"），
     /// 实测被花坛挡住时会一直对着墙走，位置一动不动。
     /// </summary>
-    private async Task<TimeSpan> WalkToPointAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token)
+    private async Task<TimeSpan> WalkToPointAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token,
+        BossFarmPoint? point = null)
     {
         for (var attempt = 1; ; attempt++)
         {
             token.ThrowIfCancellationRequested();
             try
             {
-                await new BossWalkSimple(fight, recognizer).WalkToAsync(map.Id, target, token);
+                // 中转点（如果录了）+ Boss 坐标，按顺序走；没有中转点就是原来的一条直线。
+                var route = (point?.RouteToBoss ?? [(target.X, target.Y)])
+                    .Select(step => map.Position(step.X, step.Y)).ToList();
+                await new BossWalkSimple(fight, recognizer).WalkRouteAsync(map.Id, route, token);
                 return Now;
             }
             catch (Exception ex) when (attempt < WalkRetries && !token.IsCancellationRequested

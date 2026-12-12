@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
 using AzurAssistant.Vision;
@@ -37,16 +37,29 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
     private const int SmoothPacket = 80;
     private static readonly TimeSpan SmoothGap = TimeSpan.FromMilliseconds(25);
 
-    public async Task WalkToAsync(string mapId, MapPosition target, CancellationToken token)
+    public async Task WalkToAsync(string mapId, MapPosition target, CancellationToken token) =>
+        await WalkRouteAsync(mapId, [target], token);
+
+    /// <summary>按顺序走过一串点位（中转点 → Boss）。每一站都是"先平滑对准，再按住 W 走直线"。</summary>
+    public async Task WalkRouteAsync(string mapId, IReadOnlyList<MapPosition> targets, CancellationToken token)
     {
+        if (targets.Count == 0) return;
         var session = new NavigationSession(context, recognizer);
         var world = await session.PrepareRouteAsync(token, mapId);
         if (world.Position is not { } start) throw new NavigationException("没能读出当前位置，无法开始走位。");
-        context.Log($"走位开始：从 ({start.X:0}, {start.Y:0}) 到 ({target.X:0}, {target.Y:0})，直线 {start.DistanceTo(target):0}");
-
-        var aligned = await AlignAsync(session, mapId, target, token);
-        context.Log(aligned ? "已对准目标方向，开始按住 W 走直线" : "没能完全对准（读不到亮光朝向），边走边纠正");
-        await WalkStraightAsync(session, mapId, target, token, keepCorrecting: !aligned);
+        context.Log(targets.Count > 1
+            ? $"走位开始（{targets.Count} 站，含 {targets.Count - 1} 个中转点）：从 ({start.X:0}, {start.Y:0}) 到 ({targets[^1].X:0}, {targets[^1].Y:0})，直线 {start.DistanceTo(targets[^1]):0}"
+            : $"走位开始：从 ({start.X:0}, {start.Y:0}) 到 ({targets[0].X:0}, {targets[0].Y:0})，直线 {start.DistanceTo(targets[0]):0}");
+        for (var index = 0; index < targets.Count; index++)
+        {
+            var target = targets[index];
+            var last = index == targets.Count - 1;
+            if (targets.Count > 1)
+                context.Log(last ? "走向最后一段：Boss 所在位置" : $"走向第 {index + 1}/{targets.Count} 站中转点 ({target.X:0}, {target.Y:0})");
+            var aligned = await AlignAsync(session, mapId, target, token);
+            context.Log(aligned ? "已对准目标方向，开始按住 W 走直线" : "没能完全对准（读不到亮光朝向），边走边纠正");
+            await WalkStraightAsync(session, mapId, target, token, keepCorrecting: !aligned, finalStation: last);
+        }
     }
 
     // ───────────────────────── 对准：亮光朝向 vs 目标方位 ─────────────────────────
@@ -92,7 +105,7 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
     // ───────────────────────── 直线前行：W 全程按住 ─────────────────────────
 
     private async Task WalkStraightAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token,
-        bool keepCorrecting)
+        bool keepCorrecting, bool finalStation = true)
     {
         var clock = Stopwatch.StartNew();
         var world = await LocateAsync(session, mapId, token);
@@ -124,7 +137,7 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
                 var now = await LocateAsync(session, mapId, token, quiet: true);
                 await RenewAsync();
                 // 血条一亮就说明 Boss 已经进战斗了：立刻停止赶路，交给战斗逻辑。
-                if (await BossVisibleAsync(token))
+                if (finalStation && await BossVisibleAsync(token))
                 {
                     context.Log("Boss 血条已亮 → 停止赶路，进入战斗");
                     return;

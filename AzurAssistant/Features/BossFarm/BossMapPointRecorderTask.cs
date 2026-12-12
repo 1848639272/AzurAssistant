@@ -11,7 +11,7 @@ namespace AzurAssistant.Features.BossFarm;
 /// 只录这一只，录完立刻结束——所以录歪了只要把这一只再录一遍，其它点位不受影响。
 /// 全程只读指针，不点鼠标。
 /// </summary>
-public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, string pointId) : IGameTask
+public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, string pointId, bool waypoints = false) : IGameTask
 {
     /// <summary>指针停住多久才算「就看这个图标」。</summary>
     private static readonly TimeSpan RestWindow = TimeSpan.FromMilliseconds(1200);
@@ -30,8 +30,10 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, s
             ?? throw new InvalidDataException($"点位 {pointId} 不在 assets/boss/points.json 里。");
         var expectedMap = point.MapId;
         context.Log($"正在记录「{point.Name}」（{point.Id}）。");
-        context.Log($"请按 M 打开地区地图，把鼠标停在「{point.Name}」的图标上别动，停稳 1.2 秒就记下。" +
-                    "图标不在画面里可以拖动画布（松手等画面停住再停鼠标），缩放保持默认、不要滚轮。");
+        context.Log(waypoints
+            ? $"中转点模式：按 M 打开地图，把鼠标停在路线要经过的位置别动，每停稳 1.2 秒记一站；挪开再停可以继续加，加完点「停止」。"
+            : $"请按 M 打开地区地图，把鼠标停在「{point.Name}」的图标上别动，停稳 1.2 秒就记下。" +
+              "图标不在画面里可以拖动画布（松手等画面停住再停鼠标），缩放保持默认、不要滚轮。");
 
         var session = new NavigationSession(context, recognizer);
         // observationOnly：只读坐标不点鼠标，允许画面稍旧（地图配准本身就要几百毫秒）。
@@ -42,6 +44,7 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, s
 
         var clock = Stopwatch.StartNew();
         double lastX = 0, lastY = 0;
+        double lastWaypointX = double.MinValue, lastWaypointY = double.MinValue;
         var restSince = TimeSpan.Zero;
         // 必须先挪开鼠标再停下才算数：否则刚点完「录制」就把指针当前位置记进去了。
         var armed = false;
@@ -104,6 +107,19 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, s
                 var got = recognizer.Maps.FirstOrDefault(m => m.Id == mapId)?.Name ?? mapId;
                 return new(false, $"「{point.Name}」应该在「{want}」（{expectedMap}），但当前地图是「{got}」（{mapId}）。" +
                                   "请用世界地图按钮切到正确的地图后重新录这一只。");
+            }
+            if (waypoints)
+            {
+                // 中转点模式：停一个点就记一站，记完继续等下一个，直到用户点「停止」。
+                if (Math.Abs(x - lastWaypointX) < 20 && Math.Abs(y - lastWaypointY) < 20) continue;
+                var count = BossFarmPoints.AppendWaypoint(point.Id, x, y);
+                lastWaypointX = x;
+                lastWaypointY = y;
+                var note = $"「{point.Name}」第 {count} 个中转点：地图 {mapId}  X={x:0}  Y={y:0}（挪开鼠标再停，可以继续加）";
+                context.Log(note);
+                await AppendAsync(context, note, token);
+                restSince = clock.Elapsed;
+                continue;
             }
             BossFarmPoints.SaveCoordinate(point.Id, mapId, x, y);
             var text = $"「{point.Name}」已记录：地图 {mapId}  X={x:0}  Y={y:0}（已写回 points.json）";

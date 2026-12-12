@@ -304,6 +304,10 @@ public sealed class FeatureCatalog : IDisposable
         if (label == "calibrate") return new BossWalkCalibrationTask(Navigation);
         if (label is not null && label.StartsWith("walk:", StringComparison.Ordinal))
             return new BossWalkTestTask(Navigation, label[5..]);
+        if (label is not null && label.StartsWith("route:", StringComparison.Ordinal))
+            return new BossMapPointRecorderTask(Navigation, label[6..], waypoints: true);
+        if (label is not null && label.StartsWith("clearrow:", StringComparison.Ordinal))
+            return new BossRouteClearTask(label[9..]);
         return string.IsNullOrWhiteSpace(label) || label == "spot"
             ? new BossPointRecorderTask(Navigation, null)
             : new BossMapPointRecorderTask(Navigation, label);

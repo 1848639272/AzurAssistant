@@ -195,6 +195,26 @@ public sealed partial class MainViewModel
             : "无法启动走位测试，请先停止其它任务。");
     }
 
+    /// <summary>中转点模式：连续记录若干路线经过点，直到点「停止」。</summary>
+    public void RecordBossWaypoints(string pointId)
+    {
+        var point = _bossPoints.FirstOrDefault(p => p.Id == pointId);
+        var name = point?.Name ?? pointId;
+        SetBossMessage(automation?.StartBossRecorder("route:" + pointId) == true
+            ? $"中转点模式（{name}）：按 M 打开地图，把鼠标停在路线要经过的位置别动，每停稳 1.2 秒加一站；" +
+              "挪开再停可以继续加，加完点「停止」。"
+            : "无法启动中转点录制，请先停止其它任务。");
+    }
+
+    /// <summary>清空某只 Boss 的中转点。</summary>
+    public void ClearBossRoute(string pointId)
+    {
+        var name = _bossPoints.FirstOrDefault(p => p.Id == pointId)?.Name ?? pointId;
+        SetBossMessage(automation?.StartBossRecorder("clearrow:" + pointId) == true
+            ? $"已请求清空「{name}」的中转点。"
+            : "无法启动清空操作，请先停止其它任务。");
+    }
+
     /// <summary>兜底入口：测第一只已录坐标的 Boss，避免行内按钮不便点。</summary>
     public void TestFirstBossWalk()
     {
