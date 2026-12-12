@@ -598,15 +598,19 @@
             <ItemsControl ItemsSource="{Binding BossPointRows}">
              <ItemsControl.ItemTemplate>
               <DataTemplate>
-               <DockPanel Margin="0,2">
-                <Button DockPanel.Dock="Right" Content="测走位" Tag="{Binding Id}" Click="OnTestBossWalk" MinWidth="60" Height="26" Margin="4,0,0,0"
-                        ToolTip="只做 上坐骑→飞到这只 Boss 的坐标→下坐骑，不传送不打怪，一分钟就能看出方向对不对" />
-                <Button DockPanel.Dock="Right" Content="录制" Tag="{Binding Id}" Click="OnRecordOneBoss" MinWidth="52" Height="26"
-                        ToolTip="按 M 打开地图，把鼠标停在这只 Boss 的图标上别动；图标不在画面里可以拖动画布，缩放保持默认" />
-                <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" FontSize="11" Foreground="{DynamicResource Muted}"
-                           VerticalAlignment="Center" Margin="8,0" />
-                <TextBlock Text="{Binding Label}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-               </DockPanel>
+               <StackPanel Margin="0,3">
+                <DockPanel>
+                 <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" FontSize="11" Foreground="{DynamicResource Muted}"
+                            VerticalAlignment="Center" Margin="8,0,0,0" />
+                 <TextBlock Text="{Binding Label}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                 <Button Content="录制" Tag="{Binding Id}" Click="OnRecordOneBoss" MinWidth="48" Height="24" FontSize="11"
+                         ToolTip="按 M 打开地图，把鼠标停在这只 Boss 的图标上别动；图标不在画面里可以拖动画布，缩放保持默认" />
+                 <Button Content="测走位" Tag="{Binding Id}" Click="OnTestBossWalk" MinWidth="60" Height="24" FontSize="11" Margin="6,0,0,0"
+                         ToolTip="只做 上坐骑→走到这只 Boss 的坐标→下坐骑，不传送不打怪，一分钟就能看出方向对不对" />
+                </StackPanel>
+               </StackPanel>
               </DataTemplate>
              </ItemsControl.ItemTemplate>
             </ItemsControl>
@@ -614,7 +618,9 @@
            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
             <Button Content="记录战位" Click="OnRecordBossSpot" MinWidth="88" ToolTip="站在要开打的位置点这里，记下当前坐标" />
             <Button Content="走位标定" Click="OnCalibrateBossWalk" MinWidth="88" Margin="8,0,0,0"
-                    ToolTip="站在大世界空旷处点一次：自动量出鼠标灵敏度、飞行速度、方向偏移，写进 walk.json。之后走位就按实测数据走" />
+                    ToolTip="站在大世界点一次：自动量出鼠标灵敏度、飞行/坐骑速度、方向偏移，写进 walk.json" />
+            <Button Content="测走位" Click="OnTestFirstBossWalk" MinWidth="72" Margin="8,0,0,0"
+                    ToolTip="用第一只已录坐标的 Boss 只测走位：上坐骑 → 走到坐标 → 下坐骑，不传送不打怪" />
            </StackPanel>
            <TextBlock Text="{Binding BossCalibrationSummary}" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0,6,0,0" TextWrapping="Wrap" />
            <TextBlock Text="要刷的 Boss 点位 Id（逗号分隔，留空表示全部）" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,10,0,0" />

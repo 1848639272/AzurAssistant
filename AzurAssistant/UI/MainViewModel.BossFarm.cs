@@ -195,6 +195,18 @@ public sealed partial class MainViewModel
             : "无法启动走位测试，请先停止其它任务。");
     }
 
+    /// <summary>兜底入口：测第一只已录坐标的 Boss，避免行内按钮不便点。</summary>
+    public void TestFirstBossWalk()
+    {
+        var point = _bossPoints.FirstOrDefault(p => p.HasCoordinates);
+        if (point is null)
+        {
+            SetBossMessage("还没有任何已录坐标的 Boss，请先录一只（列表里的「录制」）。");
+            return;
+        }
+        TestBossWalk(point.Id);
+    }
+
     /// <summary>标定状态，显示在卡片上。</summary>
     public string BossCalibrationSummary
     {
