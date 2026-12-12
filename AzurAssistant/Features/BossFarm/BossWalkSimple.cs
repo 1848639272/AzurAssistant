@@ -23,7 +23,11 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
     /// <summary>卡住后偏转尝试的鼠标量（像素），左右交替。</summary>
     private static readonly int[] Escapes = [500, 1000, 1500, 2000];
     /// <summary>离目标多近算到了。</summary>
-    public const double ArrivalRadius = 12;
+    public const double ArrivalRadius = 25;
+    /// <summary>已经很接近（这个距离内）但连续几次都过不去时，也按到达处理——Boss 就在旁边，直接开打。</summary>
+    public const double CloseEnoughRadius = 55;
+    /// <summary>连续几次逃生都没进展就算"过不去"。</summary>
+    private const int GiveUpEscapes = 4;
 
     public async Task WalkToAsync(string mapId, MapPosition target, CancellationToken token)
     {
@@ -74,6 +78,12 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
             if (distance <= ArrivalRadius)
             {
                 context.Log($"到达目标（剩 {distance:F1}），共 {step} 步");
+                return;
+            }
+            // 已经很近了却怎么都过不去（水里落差、窄岸、Boss 在深水/台子上）：按到达处理，直接开打。
+            if (distance <= CloseEnoughRadius && escapeIndex >= GiveUpEscapes)
+            {
+                context.Log($"距目标只剩 {distance:F0} 但连续 {escapeIndex} 次都过不去，按到达处理（Boss 就在旁边）");
                 return;
             }
             if (distance < best - .8)

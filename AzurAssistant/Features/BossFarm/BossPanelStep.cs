@@ -208,12 +208,22 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     /// <summary>黄色点「追踪」再确认；红/蓝直接点「传送」。</summary>
     private async Task TrackOrTeleportAsync(NavigationSession session, BossFarmPoint point, int? remaining, CancellationToken token)
     {
+        if (remaining == 0)
+        {
+            // 今天次数已经用完：直接关面板走人，别再白传一次。
+            context.Log("面板显示今日次数已用完，按 ESC 关掉面板，跳过这个点位（不传送）");
+            var world = await WaitAsync(session, o => o.Page != NavigationPage.Unknown, "准备关闭面板", token,
+                stableMilliseconds: 0, observationOnly: true);
+            await session.ActAsync(world, o => o.Page != NavigationPage.Unknown,
+                (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Escape, ct), "关闭地图面板", token,
+                stability: NavigationStability.Page, stableMilliseconds: 0);
+            await context.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
+            return;
+        }
         if (point.Color == "yellow")
         {
             var track = assets.TrackButton ?? throw new NavigationException("layout.json 缺少黄色 Boss 的「追踪」按钮坐标。");
             var confirm = assets.TrackConfirm ?? throw new NavigationException("layout.json 缺少「是否传送至目标附近？」的确认按钮坐标。");
-            if (remaining == 0)
-                context.Log("面板显示今日次数已用完，仍然点一次「追踪」把角色送到附近（调用方会跳过这个点位）");
             await ClickPanelAsync(session, track, "追踪", token);
             // 二次确认窗口什么时候弹出来不定；而且如果这只 Boss 已经在追踪中，按钮这时是「取消追踪」，
             // 点它只会取消、不弹窗。所以：点一次等一等，没等到窗口就再点一次（这时按钮已变回「追踪」）。
