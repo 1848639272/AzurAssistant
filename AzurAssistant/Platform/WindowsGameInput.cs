@@ -1112,7 +1112,8 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         var releases = new List<Input>();
         if (_leftHeld) releases.Add(MouseEvent(0x0004));
         if (_middleHeld) releases.Add(MouseEvent(0x0040));
-        releases.AddRange(_heldScans.Select(scan => KeyboardEvent(scan, true)));
+        // 反过来释放：先松 Shift 再松 W（游戏里是"按住 W 再按 Shift 才跑"，反过来松更稳）。
+        releases.AddRange(_heldScans.AsEnumerable().Reverse().Select(scan => KeyboardEvent(scan, true)));
         if (releases.Count == 0) return;
         if (SendInput((uint)releases.Count, releases.ToArray(), Marshal.SizeOf<Input>()) != releases.Count)
             throw new InvalidOperationException("键鼠释放失败，请手动松开按键并停止功能。");
