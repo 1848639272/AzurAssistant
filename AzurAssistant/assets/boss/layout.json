@@ -7,6 +7,7 @@
   "EntranceConfirm": { "X": 1245, "Y": 657 },
   "TeleportButton": { "X": 1642, "Y": 1000 },
   "TrackButton": { "X": 1642, "Y": 1000 },
+  "TrackConfirm": { "X": 1245, "Y": 657 },
   "CountRegion": { "X": 1310, "Y": 450, "Width": 590, "Height": 45 },
   "Configured": false
 }

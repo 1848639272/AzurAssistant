@@ -8,7 +8,8 @@ namespace AzurAssistant.Features.BossFarm;
 /// <summary>战败（团灭）窗口的素材与「复苏」按钮位置，来自 <c>assets/boss/layout.json</c>。</summary>
 public sealed record BossFarmLayout(int SchemaVersion, BossFarmPoint2? ReviveButton, string? DefeatTemplate, bool Configured,
     BossFarmPoint2? SkipButton = null, BossFarmPoint2? EntranceConfirm = null, BossFarmPoint2? EntranceCheckbox = null,
-    BossFarmPoint2? TeleportButton = null, BossFarmPoint2? TrackButton = null, BossFarmRect? CountRegion = null)
+    BossFarmPoint2? TeleportButton = null, BossFarmPoint2? TrackButton = null, BossFarmPoint2? TrackConfirm = null,
+    BossFarmRect? CountRegion = null)
 {
     public const int CurrentSchema = 1;
     public static BossFarmLayout Load(string directory)
@@ -54,6 +55,9 @@ public sealed class BossFarmAssets
 
     /// <summary>地图详情面板右下角的「追踪」按钮（黄色 Boss）。</summary>
     public BossFarmPoint2? TrackButton => _layout.TrackButton;
+
+    /// <summary>黄色 Boss 点「追踪」后「是否传送至目标附近？」的确认按钮（此窗口没有勾选框）。</summary>
+    public BossFarmPoint2? TrackConfirm => _layout.TrackConfirm;
 
     /// <summary>「本日剩余挑战次数 N/5」的 OCR 区域。</summary>
     public BossFarmRect? CountRegion => _layout.CountRegion;
