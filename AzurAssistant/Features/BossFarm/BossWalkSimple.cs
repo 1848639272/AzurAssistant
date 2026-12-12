@@ -5,29 +5,36 @@ using AzurAssistant.Game.Navigation;
 namespace AzurAssistant.Features.BossFarm;
 
 /// <summary>
-/// 走位：**短步循环 + 逃生绕障**，不用长按（长按要求每 800ms 内续期，而定位一次就要 600ms，很容易被判超时松键）。
+/// 走位：**先用小地图上的朝向亮光平滑对准目标，对准之后才按住 W 走直线**。
 /// <list type="number">
-/// <item>每步按住 W 400ms（这是 <c>CoordinateMover</c> 用的同一个已验证原语），然后定位一次；</item>
-/// <item>有靠近就继续朝原方向走；</item>
-/// <item>连续 1.2 秒没靠近 → 依次偏转 500/1000/1500/2000 像素（左右交替）再走一步，
-///       哪个方向有进展就用哪个——不猜角度，只用"有没有靠近"这一个判据；</item>
-/// <item>离目标 ≤12 就停。</item>
+/// <item>对准阶段：读箭头朝向（<c>FacingDegrees</c> 就是小地图上那束亮光），和目标方位比较，
+///       差多少就用鼠标**分成小包平滑地**转过去（每包 ≤80 像素、间隔 25ms，镜头是滑过去的，不是猛甩），
+///       然后短按一下 W 让角色真的转过去，反复几次直到偏差 ≤6°；</item>
+/// <item>前行阶段：**按住 W 不松**，每轮定位前后各续期一次长按（避开 800ms 续期上限），全程几乎不停；</item>
+/// <item>只有「最近 3 秒几乎没有靠近」才算真卡住，而且一次只偏转约 45°（以前动辄 500~2000 像素，
+///       方向甩得太狠，于是"明明在靠近却被判卡住"，然后开始乱窜）；</item>
+/// <item>离目标 ≤25 算到达；接近到 60 以内却 18 秒没进展就按到达处理（水里落差、窄岸够不到的情况）。</item>
 /// </list>
 /// </summary>
 public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer recognizer)
 {
-    /// <summary>一步按住 W 多久。</summary>
-    private static readonly TimeSpan StepHold = TimeSpan.FromMilliseconds(400);
-    /// <summary>多久没靠近算卡住。</summary>
-    private static readonly TimeSpan StuckWindow = TimeSpan.FromMilliseconds(1200);
-    /// <summary>卡住后偏转尝试的鼠标量（像素），左右交替。</summary>
-    private static readonly int[] Escapes = [500, 1000, 1500, 2000];
     /// <summary>离目标多近算到了。</summary>
     public const double ArrivalRadius = 25;
-    /// <summary>已经很接近（这个距离内）但连续几次都过不去时，也按到达处理——Boss 就在旁边，直接开打。</summary>
-    public const double CloseEnoughRadius = 55;
-    /// <summary>连续几次逃生都没进展就算"过不去"。</summary>
-    private const int GiveUpEscapes = 4;
+    /// <summary>接近到这么近仍过不去时，允许"按到达处理"。</summary>
+    public const double CloseEnoughRadius = 60;
+    /// <summary>对准容差（度）。</summary>
+    private const double AlignTolerance = 6;
+    /// <summary>鼠标灵敏度（度/像素）：实测约 300 像素 ≈ 11°。</summary>
+    private double _gain = .037;
+    /// <summary>判定"真卡住"的观察窗口。</summary>
+    private static readonly TimeSpan StallWindow = TimeSpan.FromSeconds(3);
+    /// <summary>卡住时单次偏转角度（度），左右交替。</summary>
+    private const int EscapeDegrees = 45;
+    /// <summary>让角色转身用的短按 W 时长。</summary>
+    private static readonly TimeSpan ProbeTap = TimeSpan.FromMilliseconds(220);
+    /// <summary>平滑旋转：单个鼠标包的最大像素与包间隔。</summary>
+    private const int SmoothPacket = 80;
+    private static readonly TimeSpan SmoothGap = TimeSpan.FromMilliseconds(25);
 
     public async Task WalkToAsync(string mapId, MapPosition target, CancellationToken token)
     {
@@ -36,72 +43,155 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
         if (world.Position is not { } start) throw new NavigationException("没能读出当前位置，无法开始走位。");
         context.Log($"走位开始：从 ({start.X:0}, {start.Y:0}) 到 ({target.X:0}, {target.Y:0})，直线 {start.DistanceTo(target):0}");
 
-        var position = start;
-        var best = position.DistanceTo(target);
-        var clock = Stopwatch.StartNew();
-        var lastGainAt = clock.Elapsed;
-        var escapeIndex = 0;
-        var escapeSign = 1;
-        var stuckSteps = 0;
-        for (var step = 1; ; step++)
+        var aligned = await AlignAsync(session, mapId, target, token);
+        context.Log(aligned ? "已对准目标方向，开始按住 W 走直线" : "没能完全对准（读不到亮光朝向），边走边纠正");
+        await WalkStraightAsync(session, mapId, target, token, keepCorrecting: !aligned);
+    }
+
+    // ───────────────────────── 对准：亮光朝向 vs 目标方位 ─────────────────────────
+
+    private async Task<bool> AlignAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
+    {
+        for (var attempt = 1; attempt <= 14; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            if (clock.Elapsed > TimeSpan.FromMinutes(6))
-                throw new NavigationException($"走位 6 分钟仍未到达（最后 ({position.X:0}, {position.Y:0})，剩 {best:F0}），已停止。");
-            // 卡住时先偏转方向，再走这一步。
-            if (stuckSteps >= 1 && clock.Elapsed - lastGainAt >= StuckWindow)
+            var world = await LocateAsync(session, mapId, token);
+            if (world.Position is not { } position) continue;
+            if (position.DistanceTo(target) <= ArrivalRadius) return true;
+            var wanted = CameraSteering.Bearing(position, target);
+            if (world.FacingDegrees is not { } arrow)
             {
-                var turn = Escapes[escapeIndex % Escapes.Length] * escapeSign;
-                escapeSign = -escapeSign;
-                escapeIndex++;
-                context.Log($"卡住了（剩 {best:F0}，位置没怎么变），偏转鼠标 {turn} 像素再试");
-                var frame = (await session.WorldForInputAsync((await LocateAsync(session, mapId, token)).Frame, token)).Frame;
-                var sent = 0;
-                while (sent != turn)
+                await TapForwardAsync(session, world.Frame, token);
+                continue;
+            }
+            var heading = CameraSteering.Difference(arrow - 90, 0);
+            var error = CameraSteering.Difference(wanted, heading);
+            if (Math.Abs(error) <= AlignTolerance)
+            {
+                context.Log($"已对准：朝向 {heading:F0}°，目标方位 {wanted:F0}°");
+                return true;
+            }
+            var dx = Math.Clamp((int)Math.Round(error / _gain), -480, 480);
+            context.Log($"对准第 {attempt} 次：朝向 {heading:F0}°，目标 {wanted:F0}°，偏差 {error:F0}°，鼠标共 {dx} 像素（分 {Math.Max(1, Math.Abs(dx) / SmoothPacket)} 包平滑转）");
+            await RotateAsync(session, world.Frame, dx, token);
+            // 站着转镜头角色不会转身，必须动一下才真正生效。
+            var probe = await LocateAsync(session, mapId, token, quiet: true);
+            await TapForwardAsync(session, probe.Frame, token);
+        }
+        return false;
+    }
+
+    private async Task TapForwardAsync(NavigationSession session, FrameSnapshot basis, CancellationToken token)
+    {
+        await context.Input.HoldKeyAsync((await session.WorldForInputAsync(basis, token)).Frame,
+            GameKey.Forward, ProbeTap, token);
+        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(180), token);
+    }
+
+    // ───────────────────────── 直线前行：W 全程按住 ─────────────────────────
+
+    private async Task WalkStraightAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token,
+        bool keepCorrecting)
+    {
+        var clock = Stopwatch.StartNew();
+        var world = await LocateAsync(session, mapId, token);
+        if (world.Position is not { } begin) throw new NavigationException("没能读出当前位置。");
+        var frame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
+        var hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Forward, token);
+        var renewed = frame;
+        // 长按要求 800ms 内必须有新帧续期，所以每次定位前后各续一次。
+        async Task RenewAsync()
+        {
+            var next = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
+            if (next is null || next.Id <= renewed.Id || !renewed.SameViewport(next)) return;
+            await hold.RefreshAsync(next, token);
+            renewed = next;
+        }
+        var history = new Queue<(TimeSpan At, double Distance)>();
+        var position = begin;
+        var best = begin.DistanceTo(target);
+        var lastProgressAt = clock.Elapsed;
+        var escapes = 0;
+        var escapeSign = 1;
+        try
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                if (clock.Elapsed > TimeSpan.FromMinutes(6))
+                    throw new NavigationException($"走位 6 分钟仍未到达（最后 ({position.X:0}, {position.Y:0})，剩 {best:F0}）。");
+                await RenewAsync();
+                var now = await LocateAsync(session, mapId, token, quiet: true);
+                await RenewAsync();
+                if (now.Position is not { } moved) continue;
+                var distance = moved.DistanceTo(target);
+                position = moved;
+                history.Enqueue((clock.Elapsed, distance));
+                while (history.Count > 0 && clock.Elapsed - history.Peek().At > StallWindow) history.Dequeue();
+                if (distance <= ArrivalRadius)
                 {
-                    var packet = Math.Clamp(turn - sent, -240, 240);
-                    try { await context.Input.MovePointerRelativeAsync(frame, packet, 0, token); }
-                    catch (ObservationInvalidatedException) { break; }
-                    sent += packet;
-                    await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(20), token);
+                    context.Log($"到达目标（剩 {distance:F1}）");
+                    return;
                 }
-                lastGainAt = clock.Elapsed;
+                if (distance < best - 1.5)
+                {
+                    best = distance;
+                    lastProgressAt = clock.Elapsed;
+                    escapes = 0;
+                    escapeSign = 1;
+                    if (Math.Round(clock.Elapsed.TotalSeconds) % 5 == 0)
+                        context.Log($"前行中：({position.X:0}, {position.Y:0})，距目标 {distance:F0}");
+                }
+                if (distance <= CloseEnoughRadius && clock.Elapsed - lastProgressAt >= TimeSpan.FromSeconds(18))
+                {
+                    context.Log($"距目标只剩 {distance:F0} 但 {clock.Elapsed - lastProgressAt:F0} 秒没进展，按到达处理（Boss 就在旁边）");
+                    return;
+                }
+                // 真卡住：3 秒窗口里几乎没靠近，才平滑转一个小角度（约 45°）再试。
+                if (history.Count >= 2 && clock.Elapsed - lastProgressAt >= StallWindow)
+                {
+                    var turn = (int)Math.Round(EscapeDegrees * escapeSign / _gain);
+                    escapeSign = -escapeSign;
+                    escapes++;
+                    context.Log($"3 秒内几乎没靠近（剩 {distance:F0}），平滑偏转约 {EscapeDegrees}°（鼠标 {turn} 像素）再试（第 {escapes} 次）");
+                    try { await RotateAsync(session, renewed, turn, token); }
+                    catch (ObservationInvalidatedException) { }
+                    lastProgressAt = clock.Elapsed;
+                    continue;
+                }
+                if (keepCorrecting && now.FacingDegrees is { } facing)
+                {
+                    var error = CameraSteering.Difference(CameraSteering.Bearing(position, target),
+                        CameraSteering.Difference(facing - 90, 0));
+                    if (Math.Abs(error) > 25)
+                    {
+                        try { await RotateAsync(session, renewed, Math.Clamp((int)Math.Round(error / _gain * .5), -160, 160), token); }
+                        catch (ObservationInvalidatedException) { }
+                    }
+                }
             }
-            var before = (await LocateAsync(session, mapId, token)).Frame;
-            await context.Input.HoldKeyAsync((await session.WorldForInputAsync(before, token)).Frame, GameKey.Forward, StepHold, token);
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(120), token);
-            var after = await LocateAsync(session, mapId, token, quiet: true);
-            if (after.Position is not { } moved) continue;
-            var travelled = position.DistanceTo(moved);
-            var distance = moved.DistanceTo(target);
-            position = moved;
-            if (distance <= ArrivalRadius)
-            {
-                context.Log($"到达目标（剩 {distance:F1}），共 {step} 步");
-                return;
-            }
-            // 已经很近了却怎么都过不去（水里落差、窄岸、Boss 在深水/台子上）：按到达处理，直接开打。
-            // 判据用"一段时间内没有实际进展"，而不是逃生次数——慢慢挪动会把次数清零，拖很久。
-            if (distance <= CloseEnoughRadius
-                && (escapeIndex >= GiveUpEscapes || clock.Elapsed - lastGainAt >= TimeSpan.FromSeconds(18)))
-            {
-                context.Log($"距目标只剩 {distance:F0} 但已经 {clock.Elapsed - lastGainAt:F0} 秒没有进展，按到达处理（Boss 就在旁边）");
-                return;
-            }
-            if (distance < best - .8)
-            {
-                best = distance;
-                lastGainAt = clock.Elapsed;
-                escapeIndex = 0;
-                escapeSign = 1;
-                stuckSteps = 0;
-                if (step % 5 == 0) context.Log($"第 {step} 步：({position.X:0}, {position.Y:0})，距目标 {distance:F0}");
-            }
-            else
-            {
-                stuckSteps++;
-                if (travelled < .5) context.Log($"第 {step} 步几乎没动（{travelled:F2}），剩 {distance:F0}");
-            }
+        }
+        finally
+        {
+            try { hold.Dispose(); } catch (InvalidOperationException) { }
+        }
+    }
+
+    // ───────────────────────── 小工具 ─────────────────────────
+
+    /// <summary>平滑旋转：拆成 ≤80 像素的小包、包间 25ms，镜头是滑过去的。</summary>
+    private async Task RotateAsync(NavigationSession session, FrameSnapshot basis, int dx, CancellationToken token)
+    {
+        if (dx == 0) return;
+        var frame = (await session.WorldForInputAsync(basis, token)).Frame;
+        var sent = 0;
+        while (sent != dx)
+        {
+            var packet = Math.Clamp(dx - sent, -SmoothPacket, SmoothPacket);
+            try { await context.Input.MovePointerRelativeAsync(frame, packet, 0, token); }
+            catch (ObservationInvalidatedException) { break; }
+            sent += packet;
+            await context.Execution.DelayAsync(SmoothGap, token);
         }
     }
 
