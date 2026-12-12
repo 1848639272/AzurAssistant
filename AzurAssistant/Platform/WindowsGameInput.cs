@@ -811,8 +811,6 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             if (SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
                 throw new InvalidOperationException("Windows 拒绝移动按键。");
             _heldScans.Add(scan);
-            if (SprintScanFor(key) is { } sprintScan && SendInput(1, [KeyboardEvent(sprintScan, false)], Marshal.SizeOf<Input>()) == 1)
-                _heldScans.Add(sprintScan);
             var clock = Stopwatch.StartNew();
             while (clock.Elapsed < duration)
             {
@@ -866,9 +864,6 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             if (scan == 0 || SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
                 throw new InvalidOperationException("Windows拒绝持续移动按键。");
             _heldScans.Add(scan);
-            // 向前移动时同时按住 Shift 才是跑步；Ctrl 只是切走路，不用它。
-            if (SprintScanFor(key) is { } sprintScan && SendInput(1, [KeyboardEvent(sprintScan, false)], Marshal.SizeOf<Input>()) == 1)
-                _heldScans.Add(sprintScan);
             try
             {
                 var hold = new ContinuousHold(this, frame, key, token);
