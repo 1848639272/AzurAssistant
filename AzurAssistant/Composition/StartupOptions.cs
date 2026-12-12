@@ -1,10 +1,11 @@
 namespace AzurAssistant.Composition;
 
 public sealed record StartupOptions(bool RunDaily = false, int? WaitForProcess = null, bool ExitAfterDaily = false,
-    bool SkipStartupActions = false, string? TaskGroup = null)
+    bool SkipStartupActions = false, string? TaskGroup = null, string? BossWalkTest = null)
 {
     public static StartupOptions Parse(string[] args)
     {
+        string? bossWalkTest = null;
         var runDaily = false;
         var exitAfterDaily = false;
         var skipStartupActions = false;
@@ -23,6 +24,9 @@ public sealed record StartupOptions(bool RunDaily = false, int? WaitForProcess =
                     if (taskGroup.Length == 0) throw new ArgumentException("任务组名称不能为空。");
                     break;
                 case "--exit-after-daily": exitAfterDaily = true; break;
+                case string option when option.StartsWith("--boss-walk-test=", StringComparison.Ordinal):
+                    bossWalkTest = option["--boss-walk-test=".Length..].Trim();
+                    break;
                 case "--skip-startup-actions": skipStartupActions = true; break;
                 case "--wait-for-process" when i + 1 < args.Length && int.TryParse(args[i + 1], out var pid) && pid > 0:
                     previous = pid; i++; break;
@@ -32,6 +36,6 @@ public sealed record StartupOptions(bool RunDaily = false, int? WaitForProcess =
         if (taskGroup is not null && !runDaily) throw new ArgumentException("--task-group 必须与 --run-daily 一起使用。");
         if (exitAfterDaily && !runDaily) throw new ArgumentException("--exit-after-daily 必须与 --run-daily 一起使用。");
         if (skipStartupActions && runDaily) throw new ArgumentException("更新后启动不能同时自动运行一条龙。");
-        return new(runDaily, previous, exitAfterDaily, skipStartupActions, taskGroup);
+        return new(runDaily, previous, exitAfterDaily, skipStartupActions, taskGroup, bossWalkTest);
     }
 }

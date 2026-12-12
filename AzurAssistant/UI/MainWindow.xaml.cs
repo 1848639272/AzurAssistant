@@ -72,6 +72,9 @@ public partial class MainWindow : Window
         _gameStatus?.Refresh(DateTimeOffset.UtcNow);
     }
 
+    /// <summary>命令行 --boss-walk-test=&lt;点位Id&gt;：启动后自动跑一次「只测走位」，方便无人值守验证。</summary>
+    public string? StartupWalkTestPointId { get; set; }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (_startupHandled) return;
@@ -82,6 +85,12 @@ public partial class MainWindow : Window
         if (_closing || _closedCleanly) return;
         if (_updateLaunched || ViewModel.RestartRequested) return;
         ViewModel.Initialize();
+        if (StartupWalkTestPointId is { Length: > 0 } walkId)
+        {
+            // 给自动连接留出时间，再触发走位测试。
+            await Task.Delay(TimeSpan.FromSeconds(10));
+            ViewModel.TestBossWalk(walkId);
+        }
         await RestoreDownloadedUpdateAsync();
         if (!firstInstall && !_closing && !ViewModel.RestartRequested) await CheckUpdatesAsync(automatic: true);
     }
