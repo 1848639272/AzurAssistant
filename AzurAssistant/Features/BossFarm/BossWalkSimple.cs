@@ -112,7 +112,6 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
         var best = begin.DistanceTo(target);
         var lastProgressAt = clock.Elapsed;
         var escapes = 0;
-        var escapeSign = 1;
         try
         {
             while (true)
@@ -138,7 +137,6 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
                     best = distance;
                     lastProgressAt = clock.Elapsed;
                     escapes = 0;
-                    escapeSign = 1;
                     if (Math.Round(clock.Elapsed.TotalSeconds) % 5 == 0)
                         context.Log($"前行中：({position.X:0}, {position.Y:0})，距目标 {distance:F0}");
                 }
@@ -147,15 +145,24 @@ public sealed class BossWalkSimple(TaskContext context, INavigationRecognizer re
                     context.Log($"距目标只剩 {distance:F0} 但 {clock.Elapsed - lastProgressAt:F0} 秒没进展，按到达处理（Boss 就在旁边）");
                     return;
                 }
-                // 真卡住：3 秒窗口里几乎没靠近，才平滑转一个小角度（约 45°）再试。
+                // 真卡住：**先松开 W，重新用亮光对准，再继续走**。
+                // 以前是盲转 45° 就走，结果越走越远（左右交替还会互相抵消）。
                 if (history.Count >= 2 && clock.Elapsed - lastProgressAt >= StallWindow)
                 {
-                    var turn = (int)Math.Round(EscapeDegrees * escapeSign / _gain);
-                    escapeSign = -escapeSign;
                     escapes++;
-                    context.Log($"3 秒内几乎没靠近（剩 {distance:F0}），平滑偏转约 {EscapeDegrees}°（鼠标 {turn} 像素）再试（第 {escapes} 次）");
-                    try { await RotateAsync(session, renewed, turn, token); }
-                    catch (ObservationInvalidatedException) { }
+                    context.Log($"3 秒内几乎没靠近（剩 {distance:F0}），停下重新对准（第 {escapes} 次）");
+                    try { hold.Dispose(); } catch (InvalidOperationException) { }
+                    var realigned = await AlignAsync(session, mapId, target, token);
+                    if (!realigned) context.Log("这次没对准（读不到亮光），按当前朝向继续");
+                    if (escapes >= 3 && distance <= CloseEnoughRadius)
+                    {
+                        context.Log($"已经重新对准 {escapes} 次仍停在 {distance:F0} 附近，按到达处理（Boss 就在旁边）");
+                        return;
+                    }
+                    if (escapes >= 6) throw new NavigationException($"反复对准 {escapes} 次仍无法靠近（剩 {distance:F0}），放弃这个点位。");
+                    var reframe = (await session.WorldForInputAsync((await LocateAsync(session, mapId, token)).Frame, token)).Frame;
+                    hold = await context.Input.BeginKeyHoldAsync(reframe, GameKey.Forward, token);
+                    renewed = reframe;
                     lastProgressAt = clock.Elapsed;
                     continue;
                 }
