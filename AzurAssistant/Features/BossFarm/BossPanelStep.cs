@@ -211,9 +211,19 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
             if (remaining == 0)
                 context.Log("面板显示今日次数已用完，仍然点一次「追踪」把角色送到附近（调用方会跳过这个点位）");
             await ClickPanelAsync(session, track, "追踪", token);
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(600), token);
-            context.Log($"点「确认」({confirm.X}, {confirm.Y})：确认传送至目标附近");
-            await ClickPanelAsync(session, confirm, "确认传送", token);
+            // 确认框什么时候弹出来是不定的，所以不硬等一个固定时长：
+            // 每次先看一眼是否已经离开地图页（说明已经在传送），没离开就补点一次「确认」，最多 3 次。
+            for (var attempt = 1; attempt <= 3; attempt++)
+            {
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(attempt == 1 ? 700 : 1200), token);
+                if (await LeftMapAsync(session, token))
+                {
+                    context.Log("确认框已处理，传送已开始");
+                    break;
+                }
+                context.Log($"点「确认」({confirm.X}, {confirm.Y})：确认传送至目标附近（第 {attempt} 次）");
+                await ClickPanelAsync(session, confirm, "确认传送", token);
+            }
         }
         else
         {
@@ -231,6 +241,18 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         await session.ActAsync(observation, o => o.Page != NavigationPage.Unknown,
             (o, ct) => context.Input.ClickAsync(o.Frame, new ClientPoint(button.X, button.Y), ct), "点「" + step + "」", token,
             stability: NavigationStability.Page, stableMilliseconds: 0);
+    }
+
+    /// <summary>看一眼是否已经离开地图页（说明确认框被点掉、传送已经开始）。读不到就当"还没走"。</summary>
+    private async Task<bool> LeftMapAsync(NavigationSession session, CancellationToken token)
+    {
+        try
+        {
+            await session.WaitAsync(o => o.Page is not (NavigationPage.LocalMap or NavigationPage.TeleportDetail or NavigationPage.OtherMap),
+                "等待传送开始", token, 0.9, 0, observationOnly: true);
+            return true;
+        }
+        catch (NavigationWaitTimeoutException) { return false; }
     }
 
     /// <summary>观察封装：这一路只读画面，不点传送点，所以允许画面稍旧（地图配准本身要几百毫秒）。</summary>
