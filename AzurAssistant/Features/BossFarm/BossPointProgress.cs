@@ -29,6 +29,16 @@ public sealed class BossPointProgress
 
     private TimeSpan? _absentSince;
     private bool _barSeen;
+    private readonly int _target = DailyKills;
+
+    /// <param name="remaining">面板上读到的当日剩余次数；读到就按它来，读不到按 <see cref="DailyKills"/> 兜底。</param>
+    public BossPointProgress(int? remaining = null)
+    {
+        if (remaining is > 0 and var value && value <= DailyKills) _target = value;
+    }
+
+    /// <summary>这个点位本次要打到几次（面板读到的剩余次数，或每天 5 次）。</summary>
+    public int Target => _target;
 
     /// <summary>本次运行在这个点位上的击杀次数。</summary>
     public int Kills { get; private set; }
@@ -53,9 +63,9 @@ public sealed class BossPointProgress
             return BossWaitVerdict.Fight;
         }
         _absentSince ??= now;
-        if (Kills >= DailyKills)
+        if (Kills >= _target)
         {
-            Reason = $"已击杀 {Kills} 次";
+            Reason = $"已击杀 {Kills}/{_target} 次";
             return BossWaitVerdict.Done;
         }
         if (Kills == 0 && !_barSeen && now - arrivedAt >= ArrivalWindow)

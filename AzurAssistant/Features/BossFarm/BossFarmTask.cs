@@ -128,7 +128,7 @@ public sealed class BossFarmTask(
                 {
                     progress.Kill();
                     defeats = 0;
-                    fight.Log($"已击杀 {progress.Kills}/{BossPointProgress.DailyKills} 次，等待复活");
+                    fight.Log($"已击杀 {progress.Kills}/{progress.Target} 次，等待复活");
                     Progress(index, point, progress.Kills, $"已击杀 {progress.Kills} 次");
                     continue; // 留在战位等 Boss 复活
                 }
