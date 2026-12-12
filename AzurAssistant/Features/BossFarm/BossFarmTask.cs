@@ -43,6 +43,13 @@ public sealed class BossFarmTask(
     public string Id => "boss-farm";
     public string Name => "每日 Boss 速刷";
 
+    /// <summary>只做走位（给「测走位」用）：不传送、不打怪、不下坐骑。</summary>
+    public async Task WalkOnlyAsync(NavigationMap map, MapPosition target, TaskContext context, CancellationToken token)
+    {
+        try { await WalkToPointAsync(context, map, target, token); }
+        finally { context.Input.ReleaseAll(); }
+    }
+
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
         if (points.Count == 0) return new(false, "没有勾选任何 Boss 点位。");
@@ -184,10 +191,8 @@ public sealed class BossFarmTask(
     }
 
     /// <summary>
-    /// 走到战位：按键组合走位（WASD 八方向，全程不用鼠标）。
-    /// 之前用鼠标转向 + 飞行坐骑都没跑通——日志证明相对鼠标输入常常发不出效果，
-    /// 所以改成每 400ms 按住一个方向组合、实测真实前进方向、挑最接近目标方位的组合继续走。
-    /// 上坐骑只是借用坐骑速度，上不去也能按步行速度走。
+    /// 走到战位：回到经过验证的步行实现——CoordinateMover 分段接力（每段 ≤200 参考像素，每段重新定位）。
+    /// **不骑坐骑**：实测骑乘会引入不确定状态，而"步行 + W + 鼠标转镜头"这条路你确认过陆地是好的。
     /// </summary>
     private async Task<TimeSpan> WalkToPointAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token)
     {
@@ -196,19 +201,21 @@ public sealed class BossFarmTask(
             token.ThrowIfCancellationRequested();
             try
             {
-                await new BossWalkSimple(fight, recognizer).WalkToAsync(map.Id, target, token);
+                var position = await WalkInHopsAsync(fight, map, target, token);
+                var remaining = position.DistanceTo(target);
+                if (remaining > WalkArrivalRadius)
+                    fight.Log($"走位结束时还差 {remaining:0} 像素，先按到达处理");
                 return Now;
             }
             catch (Exception ex) when (attempt < WalkRetries && !token.IsCancellationRequested
                 && ex is NavigationException or InputUnavailableException or ObservationInvalidatedException)
             {
-                fight.Log($"飞行走位失败（{attempt}/{WalkRetries}）：{ex.Message}，重新来一次");
+                fight.Log($"走位失败（{attempt}/{WalkRetries}）：{ex.Message}，重新定位后再走");
                 await fight.Execution.DelayAsync(PollInterval, token);
             }
         }
     }
 
-    /// <summary>一段一段地往战位走，返回最后确认到的位置。</summary>
     private async Task<MapPosition> WalkInHopsAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token)
     {
         var first = await new NavigationSession(fight, recognizer).PrepareRouteAsync(token, map.Id);

@@ -24,7 +24,8 @@ public sealed class BossWalkTestTask(INavigationRecognizer recognizer, string po
         context.Log($"走位测试：目标「{point.Name}」 ({point.X:0}, {point.Y:0})");
         try
         {
-            await new BossWalkSimple(context, recognizer).WalkToAsync(map.Id, target, token);
+            // 走位测试复用正式流程的步行实现（CoordinateMover 分段接力，不骑坐骑）。
+            await new BossFarmTask(recognizer, [point]).WalkOnlyAsync(map, target, context, token);
         }
         catch (NavigationException ex)
         {
