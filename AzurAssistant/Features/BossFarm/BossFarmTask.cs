@@ -30,6 +30,13 @@ public sealed class BossFarmTask(
     public const int WalkRetries = 2;
     /// <summary>观察 Boss 血条 / 等复活的轮询间隔。</summary>
     public static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>单段接力走的距离：CoordinateMover 只吃 250 参考像素内的短距离，留足余量。</summary>
+    public const double WalkHopDistance = 200;
+    /// <summary>离战位多近算走到了。</summary>
+    public const double WalkArrivalRadius = 30;
+    /// <summary>最多接几段（200 × 16 = 3200 像素，覆盖全部已知点位）。</summary>
+    public const int WalkHopLimit = 16;
     private static TimeSpan Now => Stopwatch.GetElapsedTime(0);
 
     public string Id => "boss-farm";
@@ -142,7 +149,11 @@ public sealed class BossFarmTask(
         }
     }
 
-    /// <summary>定位 + 走到战位；失败重试一次（新建会话重新定位），再失败就抛出去跳过点位。</summary>
+    /// <summary>
+    /// 定位 + 走到战位。CoordinateMover 只支持"起点 250 参考像素内的短距离移动"，
+    /// 而传送点到 Boss 往往有几百像素，所以这里把它拆成一段段 ≤200 像素的接力，
+    /// 每段都重新定位再走；整段失败才按 <see cref="WalkRetries"/> 重试。
+    /// </summary>
     private async Task<TimeSpan> WalkToPointAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token)
     {
         for (var attempt = 1; ; attempt++)
@@ -150,17 +161,10 @@ public sealed class BossFarmTask(
             token.ThrowIfCancellationRequested();
             try
             {
-                var session = new NavigationSession(fight, recognizer);
-                var location = await session.PrepareRouteAsync(token, map.Id);
-                if (location.Position is { } from)
-                {
-                    var distance = from.DistanceTo(target);
-                    fight.Log(distance <= 2
-                        ? "落地即在战位附近"
-                        : $"从 ({from.X:0}, {from.Y:0}) 走向战位，直线距离 {distance:0}");
-                }
-                var mover = new CoordinateMover(fight, session, location);
-                await mover.MoveAsync(target, token, maximumDistance: 400);
+                var position = await WalkInHopsAsync(fight, map, target, token);
+                var remaining = position.DistanceTo(target);
+                if (remaining > WalkArrivalRadius)
+                    fight.Log($"走位结束时还差 {remaining:0} 像素，先按到达处理");
                 return Now;
             }
             catch (Exception ex) when (attempt < WalkRetries && !token.IsCancellationRequested
@@ -170,6 +174,39 @@ public sealed class BossFarmTask(
                 await fight.Execution.DelayAsync(PollInterval, token);
             }
         }
+    }
+
+    /// <summary>一段一段地往战位走，返回最后确认到的位置。</summary>
+    private async Task<MapPosition> WalkInHopsAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token)
+    {
+        var first = await new NavigationSession(fight, recognizer).PrepareRouteAsync(token, map.Id);
+        var position = first.Position ?? throw new NavigationException("没能读出当前坐标");
+        var startDistance = position.DistanceTo(target);
+        fight.Log(startDistance <= 2
+            ? "落地即在战位附近"
+            : $"从 ({position.X:0}, {position.Y:0}) 走向战位，直线距离 {startDistance:0}");
+        for (var hop = 0; hop < WalkHopLimit; hop++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (position.DistanceTo(target) <= WalkArrivalRadius) return position;
+            var step = HopTarget(map, position, target, WalkHopDistance);
+            var session = new NavigationSession(fight, recognizer);
+            var observation = await session.PrepareRouteAsync(token, map.Id);
+            if (observation.Position is { } current) position = current;
+            var mover = new CoordinateMover(fight, session, observation);
+            position = await mover.MoveAsync(step, token);
+            fight.Log($"第 {hop + 1} 段走到 ({position.X:0}, {position.Y:0})，还差 {position.DistanceTo(target):0}");
+        }
+        return position;
+    }
+
+    /// <summary>沿当前位置到战位的直线取一个不超过 <paramref name="step"/> 的落点。</summary>
+    private static MapPosition HopTarget(NavigationMap map, MapPosition from, MapPosition target, double step)
+    {
+        var distance = from.DistanceTo(target);
+        if (distance <= step) return target;
+        var ratio = step / distance;
+        return map.Position(from.X + (target.X - from.X) * ratio, from.Y + (target.Y - from.Y) * ratio);
     }
 
     /// <summary>取一帧「大世界 HUD」可见的画面；取不到返回 null。</summary>

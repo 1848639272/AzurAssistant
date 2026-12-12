@@ -124,8 +124,9 @@ public static class BossFarmPoints
         if (unknown.Count > 0)
             throw new InvalidDataException($"点位 Id 不存在：{string.Join("、", unknown)}。");
         foreach (var point in picked) Validate(point, maps);
-        // 刷取顺序：黄 → 红 → 蓝；同色内保持 JSON 里的顺序。
-        return picked.OrderBy(p => p.Priority).ToList();
+        // 刷取顺序：黄 → 红 → 蓝，同色内按 Id 排——必须和界面上显示的编号完全一致，
+        // 否则用户看到的第 1 只和真正先跑的不是同一只（之前就是这么错的）。
+        return picked.OrderBy(p => p.Priority).ThenBy(p => p.Id, StringComparer.Ordinal).ToList();
     }
 
     /// <summary>单个点位的启动前校验：地图存在、传送点存在、坐标在地图范围内。</summary>

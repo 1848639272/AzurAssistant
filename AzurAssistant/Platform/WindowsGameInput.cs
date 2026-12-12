@@ -811,6 +811,8 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             if (SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
                 throw new InvalidOperationException("Windows 拒绝移动按键。");
             _heldScans.Add(scan);
+            if (SprintScanFor(key) is { } sprintScan && SendInput(1, [KeyboardEvent(sprintScan, false)], Marshal.SizeOf<Input>()) == 1)
+                _heldScans.Add(sprintScan);
             var clock = Stopwatch.StartNew();
             while (clock.Elapsed < duration)
             {
@@ -864,6 +866,9 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             if (scan == 0 || SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
                 throw new InvalidOperationException("Windows拒绝持续移动按键。");
             _heldScans.Add(scan);
+            // 向前移动时同时按住 Shift 才是跑步；Ctrl 只是切走路，不用它。
+            if (SprintScanFor(key) is { } sprintScan && SendInput(1, [KeyboardEvent(sprintScan, false)], Marshal.SizeOf<Input>()) == 1)
+                _heldScans.Add(sprintScan);
             try
             {
                 var hold = new ContinuousHold(this, frame, key, token);
@@ -873,6 +878,13 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             }
             catch { ReleaseAll(); throw; }
         }
+    }
+    /// <summary>向前移动时同时按住的那个键：游戏里 Shift 长按才是跑步，Ctrl 只是切走路。</summary>
+    private static ushort? SprintScanFor(GameKey key)
+    {
+        if (key != GameKey.Forward) return null;
+        var scan = checked((ushort)MapVirtualKey((uint)GameKey.Sprint, 0));
+        return scan == 0 ? null : scan;
     }
     private void ValidateHoldFrame(FrameSnapshot frame)
     {
