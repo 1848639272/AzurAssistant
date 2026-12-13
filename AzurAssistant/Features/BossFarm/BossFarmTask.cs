@@ -150,13 +150,28 @@ public sealed class BossFarmTask(
         if (remaining == 0) return new PointResult(0, "面板显示本日剩余次数为 0，跳过这个点位");
         // 红/蓝 Boss 传送后会播入场动画：点右上角 SKIP；第一次可能还会弹「本次登录不再提示 + 确认」。
         if (point.HasEntrance) await SkipEntranceAsync(fight, assets, token);
-        // 纯跑图模式：走到战位就收工、换下一个点位。战斗逻辑保留在下面，把 walkOnly 改回 false 就恢复。
+        // 纯跑图模式（只为检验走位）：走到战位 / 看到 Boss 血条就换下一个点位，不开打。
+        // 正式版本走下面的战斗循环，所以这段是纯测试用的逻辑。
         if (walkOnly)
         {
             await WalkToPointAsync(fight, map, target, token, point);
-            fight.Log($"纯跑图模式：「{point.Name}」已走到战位，不战斗，换下一个点位");
-            Progress(index, point, 0, "跑图完成");
-            return new PointResult(0, "纯跑图模式：到达即完成");
+            // 到达后再盯 4 秒血条：看到血条说明"跑图已经把 Boss 送到眼前"，立刻收工换下一个点。
+            var sawBoss = false;
+            var deadline = Now + TimeSpan.FromSeconds(4);
+            while (Now < deadline && !token.IsCancellationRequested)
+            {
+                if (await ReadWorldAsync(fight, Now, token) is { } shot && EnemyHealthBars.Visible(shot))
+                {
+                    sawBoss = true;
+                    break;
+                }
+                await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(200), token);
+            }
+            fight.Log(sawBoss
+                ? $"纯跑图模式：「{point.Name}」识别到 Boss 血条 → 跑图完成，换下一个点位"
+                : $"纯跑图模式：「{point.Name}」已走到战位（没看到血条）→ 换下一个点位");
+            Progress(index, point, 0, sawBoss ? "跑图完成（见到血条）" : "跑图完成（未见到血条）");
+            return new PointResult(0, sawBoss ? "纯跑图模式：见到血条即完成" : "纯跑图模式：到达即完成");
         }
         var progress = new BossPointProgress(remaining);
         var defeats = 0;

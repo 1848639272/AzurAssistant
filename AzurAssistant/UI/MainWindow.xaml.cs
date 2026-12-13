@@ -103,8 +103,12 @@ public partial class MainWindow : Window
         else if (StartupFarmTestPointId is { Length: > 0 } farmId)
         {
             await Task.Delay(TimeSpan.FromSeconds(10));
+            // 只在本次启动内临时过滤点位，跑起来后立刻恢复设置，
+            // 避免把测试用的点位写进 settings.json（之前就是这么把正式跑的过滤条件弄脏的）。
+            var previousIds = ViewModel.BossPointIds;
             ViewModel.BossPointIds = farmId;
             ViewModel.RunBossFarm();
+            ViewModel.BossPointIds = previousIds;
         }
         else if (StartupRecordPointId is { Length: > 0 } recordId)
         {
