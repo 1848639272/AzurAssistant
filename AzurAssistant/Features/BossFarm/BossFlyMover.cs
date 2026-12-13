@@ -77,8 +77,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static readonly TimeSpan LongClimbHold = TimeSpan.FromSeconds(8);
     /// <summary>连抬 3 次没进展时的后退时长（按住 S）。</summary>
     private static readonly TimeSpan RetreatHold = TimeSpan.FromSeconds(5);
-    /// <summary>下坐骑前降低高度的时长（飞行中 Ctrl = 降低高度）。</summary>
-    private static readonly TimeSpan DescendHold = TimeSpan.FromMilliseconds(1500);
+    /// <summary>下坐骑前原地悬停的时长（按用户要求：不降高度，停 1 秒直接下）。</summary>
+    private static readonly TimeSpan HoverBeforeDismount = TimeSpan.FromMilliseconds(1000);
+    /// <summary>定位黑掉时，按推算距离落地的放宽倍数（推算有误差，宁可早落靠走路补）。</summary>
+    private const double BlindLandFactor = 1.5;
     /// <summary>降落时按 T 的时长：**0.1 秒**。长按会开骑乘轮盘（下不来），太短游戏又读不到。</summary>
     private static readonly TimeSpan MountPressHold = TimeSpan.FromMilliseconds(100);
     /// <summary>降落时按 S 抵消前进的时长。</summary>
@@ -516,11 +518,17 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                             context.Log("存诊断截图时没拿到画面：" + ex.Message);
                         }
                     }
-                    // 推算已经到点位附近：一样落地走过去（宁可稍微早落，也不飞过头）。
-                    var deadBrake = Math.Max(DismountDistance, speed * BrakeLeadSeconds);
-                    if (estimate <= deadBrake && blind >= 2)
+                    // 推算已经到点位附近：**立刻落地**（不再等 blind>=2）。
+                    // 实测菇噜噜就是这样飞过去的：定位黑掉时推算已经剩 0，但当时要求"连续 2 次"，
+                    // 于是又按住 W 飞了十几秒，直接飞过点位。
+                    // 阈值放宽到正常收工距离的 1.5 倍（约 90 米）：推算有误差，宁可早落一点靠走路补，
+                    // 也绝不再盲飞过头——**这条只影响"定位黑掉"的分支，正常有定位时仍按 60 米收工，不动别的点位**。
+                    var deadBrake = Math.Max(DismountDistance, speed * BrakeLeadSeconds) * BlindLandFactor;
+                    if (estimate <= deadBrake)
                     {
-                        context.Log($"按推算已经到点位附近（约剩 {estimate:F0}）→ 落地走过去");
+                        context.Log($"按推算已经到点位附近（约剩 {estimate:F0}，连续第 {blind} 次认不出地形）→ 松手落地，剩下的走路");
+                        try { hold.Dispose(); } catch (InvalidOperationException) { }
+                        await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                         return;
                     }
                     continue;
@@ -711,18 +719,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         context.Input.ReleaseAll();
         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
         // **先按 S 刹住前进**：松开 W 之后坐骑还会往前飘（实测松手时剩 25 米，
-        // 降高度+下坐骑这一两秒又飘出去 100 多米，落地一看剩 133 米）。
+        // 下坐骑这一两秒又飘出去 100 多米，落地一看剩 133 米）。
         await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
-        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token);
-        // 再降高度：飞得高直接按 T 会落在树顶/岩石上（实测落到树上后走不动）。
-        // 飞行中 Ctrl = 降低高度，按 1.5 秒降到贴地再退。
-        var preState = await MountStateAsync((await LocateAsync(session, mapId, token)).Frame, token);
-        if (preState is MountState.Flying)
-        {
-            context.Log($"先降低高度 {DescendHold.TotalSeconds:0.#} 秒再下坐骑（避免落在树顶）");
-            await PressForAsync(session, mapId, GameKey.MovementMode, DescendHold, token);
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token);
-        }
+        // 按用户要求：**不降高度，原地停 1 秒直接下坐骑**（Ctrl 降高度的 3 次步骤删掉）。
+        context.Log($"原地停 {HoverBeforeDismount.TotalSeconds:0.#} 秒，然后直接下坐骑");
+        await context.Execution.DelayAsync(HoverBeforeDismount, token);
         for (var attempt = 1; attempt <= 3; attempt++)
         {
             token.ThrowIfCancellationRequested();
