@@ -33,6 +33,8 @@ public sealed class BossFarmTask(
     /// <summary>面板剩余次数低于等于它就换下一个点位（正式应为 0，测试期设为 3）。</summary>
     public const int StopRemaining = 3;
     public const int PointRetries = 3;
+    /// <summary>整点重来的额外轮数（焦点被抢/画面失效这类外部原因，云端常见）。</summary>
+    public const int OutsideRetries = 2;
     /// <summary>走到战位失败时最多重试几次，再失败就跳过这个点位。</summary>
     public const int WalkRetries = 2;
     /// <summary>观察 Boss 血条 / 等复活的轮询间隔。</summary>
@@ -94,6 +96,7 @@ public sealed class BossFarmTask(
                 }
                 Progress(index, point, 0, "开始");
                 // 先不做放弃：同一点位出错就重来（最多 3 次），别因为一次异常把整只 Boss 跳过。
+                var outsideRetries = 0;
                 for (var attempt = 1; ; attempt++)
                 {
                     try
@@ -111,6 +114,16 @@ public sealed class BossFarmTask(
                             context.Log($"点位 {point.Display} 第 {attempt} 次没走通（{ex.Message}），重来一遍");
                             Progress(index, point, 0, $"重试（{attempt}/{PointRetries}）");
                             await fight.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+                            continue;
+                        }
+                        // 焦点被抢（云端常见）不该直接丢点位：多等一会儿再整点重来一轮。
+                        if (outsideRetries < OutsideRetries)
+                        {
+                            outsideRetries++;
+                            context.Log($"点位 {point.Display} 连续 {PointRetries} 次没走通（{ex.Message}），等 5 秒后整点重来（{outsideRetries}/{OutsideRetries}）");
+                            Progress(index, point, 0, $"等待重试（{outsideRetries}/{OutsideRetries}）");
+                            await fight.Execution.DelayAsync(TimeSpan.FromSeconds(5), token);
+                            attempt = 0;
                             continue;
                         }
                         skipped.Add($"{point.Id}（{ex.Message}）");
