@@ -30,11 +30,13 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
 
     private static readonly TimeSpan MountSettle = TimeSpan.FromMilliseconds(2500);
     private static readonly TimeSpan SpaceGap = TimeSpan.FromMilliseconds(400);
-    private static readonly TimeSpan ClimbAfterTakeOff = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan ClimbAfterTakeOff = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan ProbeStep = TimeSpan.FromMilliseconds(1200);
+    /// <summary>巡航时每段前进时长：700ms（仍低于长按 800ms 上限，但比 400ms 少 40% 的抓帧/识别次数）。</summary>
+    private static readonly TimeSpan ForwardSegment = TimeSpan.FromMilliseconds(700);
     private static readonly TimeSpan BoostInterval = TimeSpan.FromSeconds(6.5);
     private static readonly TimeSpan BoostHold = TimeSpan.FromMilliseconds(900);
-    private static readonly TimeSpan ClimbHold = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan ClimbHold = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan StuckWindow = TimeSpan.FromSeconds(3);
     private const int SmoothPacket = 80;
     private static readonly TimeSpan SmoothGap = TimeSpan.FromMilliseconds(25);
@@ -171,7 +173,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             if (clock.Elapsed > TimeSpan.FromMinutes(5))
                 throw new NavigationException($"飞行 5 分钟仍未到达（剩 {best:F0}），已停止。");
             // 前进：拆成 400ms 的小段（不用长按，避免云游戏下续期失败被强制松键）。
-            await PressForAsync(session, mapId, GameKey.Forward, TimeSpan.FromMilliseconds(400), token);
+            await PressForAsync(session, mapId, GameKey.Forward, ForwardSegment, token);
             var now = await LocateAsync(session, mapId, token, quiet: true);
             if (now.Position is not { } moved) continue;
             var travelled = position.DistanceTo(moved);
@@ -290,8 +292,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         }
     }
 
+    /// <summary>
+    /// 定位。安静模式（巡航中的采样）**不强制抓新帧**，直接用最新画面，
+    /// 省掉一次抓帧 + 识别——这是降低游戏卡顿最直接的一环。
+    /// </summary>
     private Task<NavigationObservation> LocateAsync(NavigationSession session, string mapId, CancellationToken token, bool quiet = false) =>
         session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is not null,
-            quiet ? "飞行中定位" : "飞行前定位", token, 3, 0, NavigationStability.Position,
-            minimapOnly: true, requestFreshFrame: true);
+            quiet ? "飞行中定位" : "飞行前定位", token, quiet ? 1.5 : 3, 0, NavigationStability.Position,
+            minimapOnly: true, requestFreshFrame: !quiet);
 }

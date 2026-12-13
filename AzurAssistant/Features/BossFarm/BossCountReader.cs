@@ -45,8 +45,12 @@ public static partial class BossCountReader
         return null;
     }
 
+    private static DateTime _lastDebugSave = DateTime.MinValue;
     private static void SaveDebug(FrameSnapshot frame, BossFarmRect region, string name, Action<string>? log)
     {
+        // 每 30 秒最多落盘一次：PNG 编码跑在识别线程上，频繁写盘会拖出明显顿挫。
+        if ((DateTime.UtcNow - _lastDebugSave).TotalSeconds < 30) return;
+        _lastDebugSave = DateTime.UtcNow;
         try
         {
             var area = new KiboFarmRegion2(region.X, region.Y, region.Width, region.Height);
