@@ -84,7 +84,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// <summary>连续认不出地形超过这个秒数就落地（后面靠走路），绝不盲飞更久。</summary>
     private const double BlindMaxSeconds = 10;
     /// <summary>用大地图定位的冷却时间（开图/关图各一次，约 6~8 秒，别反复开）。</summary>
-    private static readonly TimeSpan MapFixCooldown = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan MapFixCooldown = TimeSpan.FromSeconds(5);
     /// <summary>降落时按 T 的时长：**0.1 秒**。长按会开骑乘轮盘（下不来），太短游戏又读不到。</summary>
     private static readonly TimeSpan MountPressHold = TimeSpan.FromMilliseconds(100);
     /// <summary>降落时按 S 抵消前进的时长。</summary>
@@ -111,6 +111,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private const int MaxBlindWalkSteps = 10;
     /// <summary>离目标这么近就不允许再起飞重找落点（否则会绕着点位飞走）。</summary>
     private const double NoRemountRadius = 40;
+    /// <summary>大地图确认的真实距离小于它就落地（用户定 30 米，避免落在水面/死角）。</summary>
+    private const double MapLandRadius = 25;
     /// <summary>最后一段离目标超过这个距离时，走不动才跳一下（近处平坦不跳）。</summary>
     private const double JumpWalkRadius = 30;
     private static readonly TimeSpan FinalApproachLimit = TimeSpan.FromSeconds(45);
@@ -643,7 +645,16 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                                 renewed = resumeFrame;
                                 wSince = clock.Elapsed;
                                 lastGainAt = clock.Elapsed;
-                                context.Log($"地图定位成功，距目标 {best:F0}，继续按住 W 飞");
+                                context.Log($"地图定位成功，距目标 {best:F0}");
+                                if (best <= MapLandRadius)
+                                {
+                                    // **真实坐标确认已到 30 米内才落地**（防掉海里/犄角旮旯）。
+                                    context.Log($"真实坐标显示只剩 {best:F0} 米 → 松手落地");
+                                    try { hold.Dispose(); } catch (InvalidOperationException) { }
+                                    await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
+                                    return;
+                                }
+                                context.Log("继续按住 W 飞");
                                 continue;
                             }
                             catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException
@@ -664,7 +675,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     // 万一估得太小，光靠"推算到位"会一直盲飞下去（实测有过连续 40 秒认不出地形还在飞）。
                     // 只有在"最后一次可信距离还不算远"时才允许因为黑太久而落地：
                     // 否则人可能在湖/海面上空，落下去就掉进水里（实测云端飞越湖面时就是这么掉海里的）。
-                    if (estimate <= deadBrake || since >= BlindMaxSeconds && lastFixDistance <= 400)
+                    // **没确认位置就不落地**：只有"刚黑掉第 1 次、推算还在刹车范围内"才允许落地；
+                    // 之后就靠大地图定位恢复（真实坐标换算距离），确认已到 60 米内才落地。
+                    // 这样不会再在湖/海面上空把马停掉（400 米那种门槛没有区分力）。
+                    if (estimate <= deadBrake && blind <= 1)
                     {
                         context.Log($"定位黑掉 {since:F0} 秒（推算约剩 {estimate:F0}）→ 松手落地，剩下的走路");
                         try { hold.Dispose(); } catch (InvalidOperationException) { }
