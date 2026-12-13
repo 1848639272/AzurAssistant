@@ -161,7 +161,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var clock = Stopwatch.StartNew();
         var blocked = 0;
         var walkBlindRounds = 0;
-        var lastMapFix = TimeSpan.MinValue;
+        var lastMapFix = TimeSpan.FromSeconds(-120);
         for (var round = 1; round <= FinalApproachRounds; round++)
         {
             token.ThrowIfCancellationRequested();
@@ -443,7 +443,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var focusLosses = 0;
         // 推算用的锚点：最后一次可信坐标的时间，和最近一次有效的实际前进方向。
         var lastFixAt = clock.Elapsed;
-        var lastMapFixAt = TimeSpan.MinValue;
+        var lastMapFixAt = TimeSpan.FromSeconds(-120);
         var flyingHeading = double.NaN;
         var lastFixDistance = best;
         // 精细靠近模式已取消（见下方"到位就落地"的注释）；保留字段只为兼容旧的续期分支判断。
@@ -559,7 +559,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     }
                     // **一黑掉就用大地图定位**（不再先猜推算：推算不准就会"落早了走不到/落晚了飞过头"，
                     // 而且用户明确要求走地图这条路）。离目标还远时才值得开图，冷却 12 秒避免反复开图。
-                    if (blind >= 1 && lastFixDistance > 100 && clock.Elapsed - lastMapFixAt >= MapFixCooldown)
+                    if (blind >= 1 && clock.Elapsed - lastMapFixAt >= MapFixCooldown)
                     {
                         // 血条都出来了就别折腾定位了，直接落地。
                         if (await BossBarShowingAsync(session, token))
