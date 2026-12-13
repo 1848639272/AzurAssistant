@@ -47,6 +47,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static readonly TimeSpan ClimbHold = TimeSpan.FromSeconds(3);
     /// <summary>连抬 3 次没进展时的后退时长（按住 S）。</summary>
     private static readonly TimeSpan RetreatHold = TimeSpan.FromSeconds(5);
+    /// <summary>降落时按住 T 的时长（短按容易读不到）。</summary>
+    private static readonly TimeSpan MountPressHold = TimeSpan.FromMilliseconds(300);
+    /// <summary>降落时按 S 抵消前进的时长。</summary>
+    private static readonly TimeSpan ReverseTap = TimeSpan.FromMilliseconds(500);
     /// <summary>后退后再爬升的时长。</summary>
     private static readonly TimeSpan RetreatClimb = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan StuckWindow = TimeSpan.FromSeconds(3);
@@ -350,36 +354,45 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     }
 
     /// <summary>
-    /// 降落：先确保没有任何按键残留（否则坐骑会一直往前飘），再最多按 3 次 T 并**每次确认状态**。
-    /// 之前只按一次 T、失败就不管了，于是表现为"停在半空一直飘"。
+    /// 降落。按用户实测经验处理两件事：
+    /// <list type="number">
+    /// <item>短按 T 系统常常读不到 → **按住 T 0.3 秒**再松；</item>
+    /// <item>松手后游戏可能还在"前进状态" → 按完 T 等 0.5 秒再**按 S 0.5 秒**把前进抵消掉；</item>
+    /// <item>每次都读一遍骑乘状态，最多试 3 轮。</item>
+    /// </list>
     /// </summary>
     private async Task DismountAsync(NavigationSession session, string mapId, CancellationToken token)
     {
         context.Input.ReleaseAll();
-        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(600), token);
+        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
         for (var attempt = 1; attempt <= 3; attempt++)
         {
             token.ThrowIfCancellationRequested();
             var world = await LocateAsync(session, mapId, token, quiet: attempt > 1);
-            if (!_hud.IsRiding(world.Frame))
+            var riding = _hud.IsRiding(world.Frame) || _hud.IsFlying(world.Frame);
+            if (!riding)
             {
                 context.Log("已不在骑乘状态，降落完成");
                 session.SetMount(false);
                 return;
             }
-            context.Log($"短按 T 降落（第 {attempt} 次）");
-            try
+            context.Log($"按住 T 0.3 秒降落（第 {attempt} 次）");
+            await PressForAsync(session, mapId, GameKey.Mount, MountPressHold, token);
+            // T 之后等 0.5 秒，再按 0.5 秒 S：把可能残留的"前进状态"抵消掉，人不会继续往前飘。
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(500), token);
+            context.Log("按 0.5 秒 S 抵消前进");
+            await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1000), token);
+            var after = await LocateAsync(session, mapId, token, quiet: true);
+            if (!_hud.IsRiding(after.Frame) && !_hud.IsFlying(after.Frame))
             {
-                await context.Input.PressKeyAsync((await session.WorldForInputAsync(world.Frame, token)).Frame, GameKey.Mount, token);
+                context.Log("降落完成（已确认不在骑乘/飞行状态）");
+                session.SetMount(false);
+                return;
             }
-            catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException or InvalidOperationException)
-            {
-                context.Log("这次 T 没按出去：" + ex.Message);
-            }
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1500), token);
+            context.Log("还在骑乘/飞行，再来一轮");
         }
-        var check = await LocateAsync(session, mapId, token, quiet: true);
-        if (_hud.IsRiding(check.Frame)) context.Log("按了 3 次 T 仍显示在骑乘状态，继续后面的流程（可能是识别误判）");
+        context.Log("按了 3 轮 T 仍显示在骑乘状态，继续后面的流程（可能是识别误判）");
         session.SetMount(false);
     }
 
@@ -400,10 +413,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             var slice = TimeSpan.FromMilliseconds(Math.Clamp((duration - clock.Elapsed).TotalMilliseconds, 120, 400));
             var world = await LocateAsync(session, mapId, token, quiet: true);
             var frame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
-            if (key == GameKey.Forward)
+            // WASD 一律走已验证的短步原语（自带新鲜帧校验与释放）；空格 / T 这类用短长按。
+            if (key is GameKey.Forward or GameKey.Backward or GameKey.Left or GameKey.Right)
             {
-                // 前进用项目里已验证的短步原语（自带新鲜帧校验与释放）。
-                await context.Input.HoldKeyAsync(frame, GameKey.Forward, slice, token);
+                await context.Input.HoldKeyAsync(frame, key, slice, token);
             }
             else
             {
