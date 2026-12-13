@@ -43,6 +43,11 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
         }
         if (compactEscFallback && secondary.Point is not null && esc.Point is null)
             esc = await hudReader.RetryCompactEscAsync(frame, esc, token);
+        // Esc 那一小块在作物/灌木、雨雪、亮背景上会 OCR 不出来，但 Enter/Tab 明明读到了。
+        // 这时候再按紧凑区域重读一次 Esc，能读出来就还是大世界（否则整条大世界判定就废了，
+        // 表现是"卡在确认当前页面 12 秒未确认 Unknown"，菇噜噜这次就是这么卡的）。
+        if (!compactEscFallback && secondary.Point is not null && esc.Point is null)
+            esc = await hudReader.RetryCompactEscAsync(frame, esc, token);
         token.ThrowIfCancellationRequested();
         return observed with
         {
