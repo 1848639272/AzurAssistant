@@ -227,8 +227,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 // 落到树上/卡在石头边：**不能就停在这里认输**。先跳一下（矮坎、树杈都能跳过），
                 // 再左右换个方向重试；实在不行就重新骑上飞一段再落。
                 blocked++;
-                context.Log($"最后一段走不动（剩 {distance:F0}，第 {blocked} 次）：跳一下换个方向再试");
-                await PressForAsync(session, mapId, GameKey.Jump, FootJump, token);
+                // Boss 场景附近很平坦，**不需要跳**（用户要求）：只换个方向重试。
+                context.Log($"最后一段走不动（剩 {distance:F0}，第 {blocked} 次）：换个方向再试");
                 var turn = (blocked % 2 == 0 ? 1 : -1) * (int)Math.Round(50 / _gain);
                 try { await RotateAsync(session, after.Frame, Math.Clamp(turn, -CorrectionMaxPixels, CorrectionMaxPixels), token); }
                 catch (ObservationInvalidatedException) { }
