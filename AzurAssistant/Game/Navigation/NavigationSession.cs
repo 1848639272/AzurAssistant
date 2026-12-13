@@ -75,7 +75,9 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 await context.Execution.WaitAsync(deadline.Token);
                 if (generation != context.Execution.Generation || !context.Execution.IsObservationCurrent(frame))
                 { diagnostic = "识别期间任务或视口已变化"; previous = null; continue; }
-                if (!(observationOnly ? Fresh(frame, 2000) : Fresh(frame)))
+                // 读取类等待（observationOnly，例如地图页配准）放宽到 4 秒：地图配准本身要 1~3 秒，
+                // 按输入级的 600ms 卡会把有效结果全丢掉（红/蓝 Boss 就是这样 12 秒确认不了）。按键仍走新的帧。
+                if (!(observationOnly ? Fresh(frame, 4000) : Fresh(frame)))
                 {
                     diagnostic = $"识别后画面过期，帧龄 {Age(frame).TotalMilliseconds:F0}ms；{observation.Diagnostic}；位置{(observation.Position is null ? "未知" : "有效")}";
                     previous = null;

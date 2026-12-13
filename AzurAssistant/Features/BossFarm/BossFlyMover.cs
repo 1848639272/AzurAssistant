@@ -111,6 +111,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private const int MaxBlindWalkSteps = 10;
     /// <summary>离目标这么近就不允许再起飞重找落点（否则会绕着点位飞走）。</summary>
     private const double NoRemountRadius = 40;
+    /// <summary>最后一段离目标超过这个距离时，走不动才跳一下（近处平坦不跳）。</summary>
+    private const double JumpWalkRadius = 30;
     private static readonly TimeSpan FinalApproachLimit = TimeSpan.FromSeconds(45);
     private const int FinalApproachRounds = 24;
     private const int SmoothPacket = 80;
@@ -227,8 +229,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 // 落到树上/卡在石头边：**不能就停在这里认输**。先跳一下（矮坎、树杈都能跳过），
                 // 再左右换个方向重试；实在不行就重新骑上飞一段再落。
                 blocked++;
-                // Boss 场景附近很平坦，**不需要跳**（用户要求）：只换个方向重试。
-                context.Log($"最后一段走不动（剩 {distance:F0}，第 {blocked} 次）：换个方向再试");
+                context.Log($"最后一段走不动（剩 {distance:F0}，第 {blocked} 次）：换方向重试");
+                // 离点位还远(>30米)时按原来那样跳一下（树根/矮坎能跳过去）；
+                // **已经到 Boss 脚下(≤30米)就不跳**——Boss 场景地面平坦，跳只会浪费时间。
+                if (distance > JumpWalkRadius) await PressForAsync(session, mapId, GameKey.Jump, FootJump, token);
                 var turn = (blocked % 2 == 0 ? 1 : -1) * (int)Math.Round(50 / _gain);
                 try { await RotateAsync(session, after.Frame, Math.Clamp(turn, -CorrectionMaxPixels, CorrectionMaxPixels), token); }
                 catch (ObservationInvalidatedException) { }
