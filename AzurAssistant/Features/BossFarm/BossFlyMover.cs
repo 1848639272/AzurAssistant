@@ -161,6 +161,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var clock = Stopwatch.StartNew();
         var blocked = 0;
         var walkBlindRounds = 0;
+        var lastMapFix = TimeSpan.MinValue;
         for (var round = 1; round <= FinalApproachRounds; round++)
         {
             token.ThrowIfCancellationRequested();
@@ -174,9 +175,17 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             var now = await TryLocateAsync(session, mapId, token);
             if (now?.Position is not { } here)
             {
-                // 认不出自己位置：**朝当前朝向盲走一小步**，别原地干等。
-                // 实测菇噜噜落点还差 190 米时定位全黑，之前就在这儿白等到超时，一步都没走。
                 walkBlindRounds++;
+                // 走路阶段认不出位置也一样：**开大地图读一次自己的位置**（冷却 12 秒）。
+                if (clock.Elapsed - lastMapFix >= MapFixCooldown)
+                {
+                    lastMapFix = clock.Elapsed;
+                    if (await LocateViaMapAsync(session, token) is { } walkFix)
+                    {
+                        context.Log($"走位阶段地图读到位置 ({walkFix.X:0}, {walkFix.Y:0})，距目标 {walkFix.DistanceTo(target):F0}");
+                        continue;
+                    }
+                }
                 context.Log($"最后一段第 {walkBlindRounds} 次认不出位置：朝目标方向盲走一小步");
                 await PressForAsync(session, mapId, GameKey.Forward, BlindWalkStep, token);
                 if (walkBlindRounds >= MaxBlindWalkSteps)
