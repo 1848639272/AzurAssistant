@@ -17,7 +17,7 @@ public static class Bootstrapper
 {
     public static MainWindow CreateWindow(bool runDailyFromCommandLine = false, bool enableStartupActions = true, string? settingsPath = null,
         bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true, string? startupTaskGroup = null,
-        string? startupWalkTest = null, string? startupFarmTest = null)
+        string? startupWalkTest = null, string? startupFarmTest = null, string? startupRecord = null, string? startupRoute = null)
     {        var log = startupLog ?? new DailyLogStore(Path.Combine(DataRoot(), "logs"));
         log.Write("蔚蓝助手 v1.0.4 已就绪");
         var settings = new SettingsStore(settingsPath ?? Path.Combine(DataRoot(), "settings.json"),
@@ -153,6 +153,8 @@ public static class Bootstrapper
             enableStartupActions && !runDailyFromCommandLine);
         window.StartupWalkTestPointId = startupWalkTest;
         window.StartupFarmTestPointId = startupFarmTest;
+        window.StartupRecordPointId = startupRecord;
+        window.StartupRoutePointId = startupRoute;
         window.AttachCloudGame(cloud, log.DirectoryPath, log.Write, preview);
         try
         {

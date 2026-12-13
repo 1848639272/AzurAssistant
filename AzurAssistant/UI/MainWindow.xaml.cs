@@ -78,6 +78,12 @@ public partial class MainWindow : Window
     /// <summary>命令行 --boss-farm-test=&lt;点位Id&gt;：启动后自动完整跑这一个点位（面板/追踪 → 走位 → 开打）。</summary>
     public string? StartupFarmTestPointId { get; set; }
 
+    /// <summary>命令行 --boss-record=&lt;点位Id&gt;：启动后自动开始录制这一只的地图坐标。</summary>
+    public string? StartupRecordPointId { get; set; }
+
+    /// <summary>命令行 --boss-route=&lt;点位Id&gt;：启动后自动进入中转点录制模式。</summary>
+    public string? StartupRoutePointId { get; set; }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (_startupHandled) return;
@@ -99,6 +105,16 @@ public partial class MainWindow : Window
             await Task.Delay(TimeSpan.FromSeconds(10));
             ViewModel.BossPointIds = farmId;
             ViewModel.RunBossFarm();
+        }
+        else if (StartupRecordPointId is { Length: > 0 } recordId)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8));
+            ViewModel.RecordBossPoint(recordId);
+        }
+        else if (StartupRoutePointId is { Length: > 0 } routeId)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8));
+            ViewModel.RecordBossWaypoints(routeId);
         }
         await RestoreDownloadedUpdateAsync();
         if (!firstInstall && !_closing && !ViewModel.RestartRequested) await CheckUpdatesAsync(automatic: true);

@@ -1,12 +1,14 @@
 namespace AzurAssistant.Composition;
 
 public sealed record StartupOptions(bool RunDaily = false, int? WaitForProcess = null, bool ExitAfterDaily = false,
-    bool SkipStartupActions = false, string? TaskGroup = null, string? BossWalkTest = null, string? BossFarmTest = null)
+    bool SkipStartupActions = false, string? TaskGroup = null, string? BossWalkTest = null, string? BossFarmTest = null, string? BossRecord = null, string? BossRoute = null)
 {
     public static StartupOptions Parse(string[] args)
     {
         string? bossWalkTest = null;
         string? bossFarmTest = null;
+        string? bossRecord = null;
+        string? bossRoute = null;
         var runDaily = false;
         var exitAfterDaily = false;
         var skipStartupActions = false;
@@ -31,6 +33,12 @@ public sealed record StartupOptions(bool RunDaily = false, int? WaitForProcess =
                 case string option when option.StartsWith("--boss-farm-test=", StringComparison.Ordinal):
                     bossFarmTest = option["--boss-farm-test=".Length..].Trim();
                     break;
+                case string option when option.StartsWith("--boss-record=", StringComparison.Ordinal):
+                    bossRecord = option["--boss-record=".Length..].Trim();
+                    break;
+                case string option when option.StartsWith("--boss-route=", StringComparison.Ordinal):
+                    bossRoute = option["--boss-route=".Length..].Trim();
+                    break;
                 case "--skip-startup-actions": skipStartupActions = true; break;
                 case "--wait-for-process" when i + 1 < args.Length && int.TryParse(args[i + 1], out var pid) && pid > 0:
                     previous = pid; i++; break;
@@ -40,6 +48,6 @@ public sealed record StartupOptions(bool RunDaily = false, int? WaitForProcess =
         if (taskGroup is not null && !runDaily) throw new ArgumentException("--task-group 必须与 --run-daily 一起使用。");
         if (exitAfterDaily && !runDaily) throw new ArgumentException("--exit-after-daily 必须与 --run-daily 一起使用。");
         if (skipStartupActions && runDaily) throw new ArgumentException("更新后启动不能同时自动运行一条龙。");
-        return new(runDaily, previous, exitAfterDaily, skipStartupActions, taskGroup, bossWalkTest, bossFarmTest);
+        return new(runDaily, previous, exitAfterDaily, skipStartupActions, taskGroup, bossWalkTest, bossFarmTest, bossRecord, bossRoute);
     }
 }

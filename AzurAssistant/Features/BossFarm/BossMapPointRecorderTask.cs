@@ -131,8 +131,8 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, s
             {
                 var want = recognizer.Maps.FirstOrDefault(m => m.Id == expectedMap)?.Name ?? expectedMap;
                 var got = recognizer.Maps.FirstOrDefault(m => m.Id == mapId)?.Name ?? mapId;
-                return new(false, $"「{point.Name}」应该在「{want}」（{expectedMap}），但当前地图是「{got}」（{mapId}）。" +
-                                  "请用世界地图按钮切到正确的地图后重新录这一只。");
+                // 只提醒不拦截：由操作者自己确认当前地图对不对，录下的坐标会按当前地图保存。
+                context.Log($"注意：「{point.Name}」配置里在「{want}」（{expectedMap}），当前显示的是「{got}」（{mapId}），按当前地图记录。");
             }
             if (waypoints)
             {
