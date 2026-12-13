@@ -29,6 +29,8 @@ public sealed class BossFarmTask(
     public static readonly TimeSpan FightLimit = TimeSpan.FromMinutes(5);
     /// <summary>连续多少次判负就跳过这个点位。</summary>
     public const int MaxConsecutiveDefeats = 2;
+    /// <summary>同一个点位出错后最多重来几次（先不做放弃：一次异常不跳过整只 Boss）。</summary>
+    public const int PointRetries = 3;
     /// <summary>走到战位失败时最多重试几次，再失败就跳过这个点位。</summary>
     public const int WalkRetries = 2;
     /// <summary>观察 Boss 血条 / 等复活的轮询间隔。</summary>
@@ -89,18 +91,31 @@ public sealed class BossFarmTask(
                     continue;
                 }
                 Progress(index, point, 0, "开始");
-                try
+                // 先不做放弃：同一点位出错就重来（最多 3 次），别因为一次异常把整只 Boss 跳过。
+                for (var attempt = 1; ; attempt++)
                 {
-                    var result = await RunPointAsync(index, point, fight, watch, assets, token);
-                    finished++;
-                    context.Log($"点位 {point.Display} 结束：{result.Message}");
-                    Progress(index, point, result.Kills, result.Message);
-                }
-                catch (Exception ex) when (ex is NavigationException or InputUnavailableException && !token.IsCancellationRequested)
-                {
-                    skipped.Add($"{point.Id}（{ex.Message}）");
-                    context.Log($"点位 {point.Display} 跳过：{ex.Message}");
-                    Progress(index, point, 0, "跳过：" + ex.Message);
+                    try
+                    {
+                        var result = await RunPointAsync(index, point, fight, watch, assets, token);
+                        finished++;
+                        context.Log($"点位 {point.Display} 结束：{result.Message}");
+                        Progress(index, point, result.Kills, result.Message);
+                        break;
+                    }
+                    catch (Exception ex) when (ex is NavigationException or InputUnavailableException && !token.IsCancellationRequested)
+                    {
+                        if (attempt < PointRetries)
+                        {
+                            context.Log($"点位 {point.Display} 第 {attempt} 次没走通（{ex.Message}），重来一遍");
+                            Progress(index, point, 0, $"重试（{attempt}/{PointRetries}）");
+                            await fight.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+                            continue;
+                        }
+                        skipped.Add($"{point.Id}（{ex.Message}）");
+                        context.Log($"点位 {point.Display} 连续 {PointRetries} 次没走通，先跳过：{ex.Message}");
+                        Progress(index, point, 0, "跳过：" + ex.Message);
+                        break;
+                    }
                 }
             }
             var note = skipped.Count == 0 ? "" : $"；跳过 {skipped.Count} 个点位：{string.Join("、", skipped)}";

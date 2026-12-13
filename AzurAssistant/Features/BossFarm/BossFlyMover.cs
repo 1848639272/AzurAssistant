@@ -76,6 +76,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private const int WiggleTaps = 6;
     /// <summary>摆头期间一直按住空格的时长（覆盖一整轮摆头）。</summary>
     private static readonly TimeSpan WiggleClimbHold = TimeSpan.FromMilliseconds(2000);
+    /// <summary>对准最多试多少次（到上限不放弃点位，只按当前朝向起飞，巡航里继续修）。</summary>
+    private const int AlignMaxAttempts = 24;
+    /// <summary>单段飞行的时长上限：到了就地降落按当前位置处理，**不放弃点位**。</summary>
+    private static readonly TimeSpan CruiseLimit = TimeSpan.FromMinutes(12);
     /// <summary>降落之后走最后一段：目标半径、单步探测时长、总时限。</summary>
     public const double FinalRadius = 12;
     private static readonly TimeSpan FootProbe = TimeSpan.FromMilliseconds(600);
@@ -257,7 +261,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     {
         double? lastError = null;
         int? lastTurn = null;
-        for (var attempt = 1; attempt <= 12; attempt++)
+        var gainUpdates = 0;
+        for (var attempt = 1; attempt <= AlignMaxAttempts; attempt++)
         {
             token.ThrowIfCancellationRequested();
             var before = await LocateAsync(session, mapId, token);
@@ -294,16 +299,21 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             var wanted = CameraSteering.Bearing(to, target);
             var error = CameraSteering.Difference(wanted, actualHeading);
             context.Log($"对准第 {attempt} 次：位移 {moved:F1}px，实测前进方向 {actualHeading:F0}°，目标方位 {wanted:F0}°，偏差 {error:F0}°");
-            // 用「上一轮转了多少、偏差实际降了多少」在线标定鼠标灵敏度：
-            // 0.09°/px 只是个估计值，实测这一台机器上差得挺多，不标定就会一直过冲/欠冲。
-            if (lastError is { } lastErr && lastTurn is { } lastPixels && Math.Abs(lastPixels) >= 100
-                && Math.Abs(lastErr) >= 20 && Math.Sign(lastErr) == Math.Sign(error))
+            // 用「上一轮转了多少、偏差实际降了多少」在线标定鼠标灵敏度，
+            // 但只在**信号明显大于噪声**时才学：位移只有 8~19px、角度噪声就 ±10°，
+            // 拿噪声去学最会把灵敏度越学越小（实测掉到 0.028°/px，于是每次都转过量、来回摆）。
+            if (gainUpdates < 2 && lastError is { } lastErr && lastTurn is { } lastPixels
+                && Math.Abs(lastPixels) >= 150 && Math.Abs(lastErr) >= 30 && Math.Sign(lastErr) == Math.Sign(error))
             {
                 var achieved = Math.Abs(lastErr) - Math.Abs(error);
-                if (achieved > 0)
+                if (achieved >= 15)
                 {
                     var measured = _gain * achieved / Math.Abs(lastErr);
-                    if (measured is > .02 and < .25) _gain = .5 * _gain + .5 * measured;
+                    if (measured is > .04 and < .16)
+                    {
+                        _gain = .5 * _gain + .5 * measured;
+                        gainUpdates++;
+                    }
                 }
             }
             if (Math.Abs(error) <= AlignTolerance)
@@ -326,7 +336,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             await RotateAsync(session, after.Frame, dx, token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(180), token);
         }
-        throw new NavigationException("对准 12 次仍未把前进方向修到目标方位，放弃这个点位（不带着错误方向乱飞）。");
+        // **不再因为"没对准"放弃点位**：走到这一步说明方向已经大致对了，
+        // 后面巡航里的位移采样会继续修（实测 12 次卡在 ±10° 就整只 Boss 被跳过）。
+        context.Log($"对准 {AlignMaxAttempts} 次仍在 ±{AlignTolerance:0}° 边界徘徊（最后偏差 {lastError:F0}°），先按当前朝向起飞，巡航中继续修方向");
     }
 
     // ───────────── 前进：按住 W + 每 6.5 秒 Shift + 卡住抬升 ─────────────
@@ -391,8 +403,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             while (true)
             {
                 token.ThrowIfCancellationRequested();
-                if (clock.Elapsed > TimeSpan.FromMinutes(5))
-                    throw new NavigationException($"飞行 5 分钟仍未到达（剩 {best:F0}），已停止。");
+                // 飞太久也不放弃点位（先跑通：宁可慢也不要跳过），只是放开手脚按当前位置降落。
+                if (clock.Elapsed > CruiseLimit)
+                {
+                    context.Log($"这一段飞了 {CruiseLimit.TotalMinutes:0} 分钟仍没到（剩 {best:F0}），先就地降落按当前位置处理");
+                    return;
+                }
                 // ① 廉价续期：只读画面，不做识别。
                 var next = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
                 if (next is not null && next.Id > renewed.Id && renewed.SameViewport(next))
@@ -425,8 +441,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     await context.Execution.DelayAsync(
                         TimeSpan.FromMilliseconds(blind >= 3 ? 1200 : 500), token);
                     if (blind >= 3) await PressForAsync(session, mapId, GameKey.Jump, MidClimbHold, token);
-                    if (blind >= 10)
-                        throw new NavigationException($"连续 {blind} 次读不到飞行坐标，已停下（不会盲飞）。");
+                    if (blind >= 10 && blind % 10 == 0)
+                        context.Log($"已经连续 {blind} 次读不到坐标，继续等画面恢复（不放弃这个点位）");
                     // **不等定位就先按住 W 接着飞**：卡顿大概率方向还是对的，
                     // 定位恢复后正常的位移采样会把方向修回来（比原地干等定位快得多）。
                     FrameSnapshot resume;
