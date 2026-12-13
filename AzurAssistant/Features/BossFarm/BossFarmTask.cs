@@ -229,11 +229,15 @@ public sealed class BossFarmTask(
         }
         var progress = new BossPointProgress(remaining);
         var defeats = 0;
+        // 第一次走位用点位配置的爬升秒数；**只有打完 Boss 回中心那次**才用 0.1 秒。
+        var walks = 0;
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            // 打完一场回中心：只起飞 0.1 秒，别爬升到天上绕圈。
-            var arrivedAt = await WalkToPointAsync(fight, map, target, token, point, backToCentre: true);
+            // walks==0：首次从传送点走到 Boss（按点位配置的爬升秒数）；
+            // walks>0 ：打完一场回中心（只起飞 0.1 秒，别爬到天上绕圈）。
+            var arrivedAt = await WalkToPointAsync(fight, map, target, token, point, backToCentre: walks > 0);
+            walks++;
             // 走位本身要几十秒，这段时间不算"看不到血条"的等待窗口，否则会被误判成今天刷完了。
             progress.Rearmed();
             Progress(index, point, progress.Kills, "已到达战位");
