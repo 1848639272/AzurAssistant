@@ -142,7 +142,18 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             ? $"飞行开始（{targets.Count} 站，含 {targets.Count - 1} 个中转点）：从 ({start.X:0}, {start.Y:0}) 到 ({targets[^1].X:0}, {targets[^1].Y:0})，直线 {start.DistanceTo(targets[^1]):0}"
             : $"飞行开始：从 ({start.X:0}, {start.Y:0}) 到 ({targets[0].X:0}, {targets[0].Y:0})，直线 {start.DistanceTo(targets[0]):0}");
 
-        await MountAndTakeOffAsync(session, mapId, token);
+        // 云端画面偶尔"观察帧已过期/窗口状态变化"，别把这个当成点位失败（否则整轮重开：开地图→追踪→传送）。
+        // 这里在原地等画面恢复后重试起飞，最多 6 次；仍失败才往上抛。
+        for (var attempt = 1; ; attempt++)
+        {
+            try { await MountAndTakeOffAsync(session, mapId, token); break; }
+            catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException
+                && attempt < 6)
+            {
+                context.Log($"起飞时画面失效（第 {attempt} 次）：{ex.Message}；等 2 秒重试");
+                await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+            }
+        }
         for (var index = 0; index < targets.Count; index++)
         {
             var target = targets[index];
@@ -150,8 +161,22 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 context.Log(index == targets.Count - 1
                     ? "飞向最后一段：Boss 所在位置"
                     : $"飞向第 {index + 1}/{targets.Count} 站中转点 ({target.X:0}, {target.Y:0})");
-            await AlignByMotionAsync(session, mapId, target, token);
-            await CruiseAsync(session, mapId, target, token);
+            // 对准/巡航阶段同样：画面短暂失效就地重试，不把整段作废。
+            for (var leg = 1; ; leg++)
+            {
+                try
+                {
+                    await AlignByMotionAsync(session, mapId, target, token);
+                    await CruiseAsync(session, mapId, target, token);
+                    break;
+                }
+                catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException
+                    or NavigationWaitTimeoutException && leg < 8)
+                {
+                    context.Log($"飞行中画面失效（第 {leg} 次）：{ex.Message}；等 2 秒后从当前位置重新对准");
+                    await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+                }
+            }
         }
         await DismountAsync(session, mapId, token);
         // 飞行落点总会差 20~40 单位，而 Boss 血条要贴近才出现（实测落在 27~35 时屏幕上看不到血条，
@@ -247,7 +272,18 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     }
                     blocked = 0;
                     context.Log("连续被挡：重新骑上飞一小段，换个落点");
-                    await MountAndTakeOffAsync(session, mapId, token);
+                    // 云端画面偶尔"观察帧已过期/窗口状态变化"，别把这个当成点位失败（否则整轮重开：开地图→追踪→传送）。
+        // 这里在原地等画面恢复后重试起飞，最多 6 次；仍失败才往上抛。
+        for (var attempt = 1; ; attempt++)
+        {
+            try { await MountAndTakeOffAsync(session, mapId, token); break; }
+            catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException
+                && attempt < 6)
+            {
+                context.Log($"起飞时画面失效（第 {attempt} 次）：{ex.Message}；等 2 秒重试");
+                await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+            }
+        }
                     await AlignByMotionAsync(session, mapId, target, token);
                     await CruiseAsync(session, mapId, target, token);
                     await DismountAsync(session, mapId, token);
