@@ -90,7 +90,11 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                 context.Log("先打开世界地图，准备切到目标地区");
                 await session.ActAsync(current, o => o.WorldMapButton is not null,
                     (o, ct) => context.Input.ClickAsync(o.Frame, o.WorldMapButton!.Value, ct), "打开世界地图", token,
-                    stability: NavigationStability.Target);
+                    stability: NavigationStability.Page, stableMilliseconds: 0,
+                    // 这一页只要认得"世界地图按钮"就够，**不要做地形配准**：
+                    // 弗利斯城邦这张图配准一次要 2 秒以上，配准完画面就过期了（日志帧龄 2020ms），
+                    // 于是 12 秒确认不了、连切世界地图的动作都发不出去。
+                    observeForInput: recognizer.ObserveWorldPageAsync);
             }
             else if (current.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices)
             {
