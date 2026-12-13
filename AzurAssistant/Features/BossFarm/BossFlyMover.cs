@@ -363,6 +363,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var lastSpeedAt = TimeSpan.Zero;
         var speed = 0d;
         var blind = 0;
+        var focusLosses = 0;
         double? pendingError = null;
         var stallAnchor = position;
         var renewed = (await session.WorldForInputAsync(world.Frame, token)).Frame;
@@ -403,6 +404,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             while (true)
             {
                 token.ThrowIfCancellationRequested();
+                try
+                {
                 // 飞太久也不放弃点位（先跑通：宁可慢也不要跳过），只是放开手脚按当前位置降落。
                 if (clock.Elapsed > CruiseLimit)
                 {
@@ -587,6 +590,33 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     else if (progressed) climbs = 0;
                     else lastGainAt = clock.Elapsed;
                 }
+                }
+                catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException)
+                {
+                    // 游戏窗口被别的程序抢了前台（实测浏览器/QQ 一抢，输入层就拒绝按键），
+                    // **不能因此把这一段飞行作废**：松开 W，等游戏回到前台，再接着飞。
+                    focusLosses++;
+                    context.Log($"飞行中输入被拒（游戏窗口被切走，第 {focusLosses} 次）：{ex.Message}");
+                    try { hold.Dispose(); } catch (InvalidOperationException) { }
+                    await WaitForegroundAsync("巡航", token);
+                    try
+                    {
+                        var resume = await context.Frames.ReadForInputCheckAsync(
+                            Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token);
+                        if (resume is not null)
+                        {
+                            hold = await context.Input.BeginKeyHoldAsync(resume, GameKey.Forward, token);
+                            renewed = resume;
+                            wSince = clock.Elapsed;
+                            lastGainAt = clock.Elapsed;
+                            context.Log("已重新按住 W 继续飞");
+                        }
+                    }
+                    catch (Exception again) when (again is InputUnavailableException or ObservationInvalidatedException)
+                    {
+                        context.Log("还没恢复到可输入状态，下一轮再试：" + again.Message);
+                    }
+                }
             }
         }
         finally
@@ -708,6 +738,29 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             // 小地图识别偶尔要 1 秒以上，按"输入级新鲜度"（600ms）卡会把有效结果全丢掉，
             // 表现就是飞着飞着突然「1.5 秒内未确认」，整个点位被跳过。
             minimapOnly: true, observationOnly: quiet, requestFreshFrame: !quiet);
+
+    /// <summary>游戏窗口被别人抢前台时，等它回到前台（输入层只对前台窗口发按键）。</summary>
+    private async Task WaitForegroundAsync(string where, CancellationToken token)
+    {
+        for (var i = 1; i <= 20; i++)
+        {
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(700), token);
+            try
+            {
+                if (await context.Frames.ReadForInputCheckAsync(
+                        Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token) is not null)
+                {
+                    context.Log($"{where}：游戏窗口已回到前台（等了 {i * 0.7:0.0} 秒），继续");
+                    return;
+                }
+            }
+            catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException)
+            {
+                // 还在失焦，继续等。
+            }
+        }
+        context.Log($"{where}：等了 14 秒游戏还不在前台，继续尝试（不放弃这个点位）");
+    }
 
     /// <summary>飞行中定位：读不到就返回 null（不抛异常），由调用方按"丢一次定位"处理。</summary>
     private async Task<NavigationObservation?> TryLocateAsync(NavigationSession session, string mapId, CancellationToken token)
