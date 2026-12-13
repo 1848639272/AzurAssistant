@@ -556,8 +556,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 if (!crawling && distance <= CrawlFrom)
                 {
                     crawling = true;
-                    context.Log($"进入精细靠近（剩 {distance:F0}）：改短脉冲前进，避免冲过头");
+                    context.Log($"进入精细靠近（剩 {distance:F0}）：先刹一下速度，改短脉冲前进");
                     try { hold.Dispose(); } catch (InvalidOperationException) { }
+                    // 松手后坐骑还带着 40~60px/s 的速度，先按 S 把速度压下来，否则脉冲一加就更冲了。
+                    await PressForAsync(session, mapId, GameKey.Backward, CrawlBackPulse, token);
+                    continue;
                 }
                 if (crawling)
                 {
@@ -613,11 +616,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         wSince = clock.Elapsed;
                         continue;
                     }
-                    // 一个脉冲只挪十几米：按一下 → 立刻定位 → 判断。
-                    // 距离远一点就给长一点的脉冲（近处 300ms、150 米处最多 700ms），不然挪得太慢。
+                    // 一个脉冲只挪十几米：**按当前速度算时长**（想走 12 米 / 速度），
+                    // 速度越快脉冲越短；每次脉冲后立刻定位判断。
                     crawlPulses++;
-                    var pulseMs = Math.Clamp(distance * 5, 300, 700);
-                    context.Log($"精细靠近：剩 {distance:F0}，第 {crawlPulses} 次脉冲 {pulseMs:F0}ms");
+                    if (travelled >= 1.2) speed = Math.Min(140, travelled / dt);
+                    var pulseMs = Math.Clamp(12 / Math.Max(12, speed) * 1000, 200, 500);
+                    context.Log($"精细靠近：剩 {distance:F0}，第 {crawlPulses} 次脉冲 {pulseMs:F0}ms（速度 {speed:F0}）");
                     await PressForAsync(session, mapId, GameKey.Forward,
                         TimeSpan.FromMilliseconds(pulseMs), token);
                     if (crawlPulses >= MaxCrawlPulses)
