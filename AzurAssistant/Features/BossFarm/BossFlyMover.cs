@@ -416,10 +416,33 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 var now = await TryLocateAsync(session, mapId, token);
                 if (now?.Position is not { } moved)
                 {
-                    // 读不到坐标时绝不能继续盲飞：连着几次读不到就先松手，避免"一直飞不停"。
+                    // 读不到坐标时绝不盲飞：**松手停一下等画面恢复**，然后再试着接着飞。
+                    // 不能像以前那样 3 次就判死点位——实测游戏卡顿一下（小地图地形证据不足）
+                    // 就连续 3 次读不到，整只 Boss 被跳过（黄羽阿尔比就是这么丢的）。
                     blind++;
-                    context.Log($"飞行中读不到坐标（第 {blind} 次）");
-                    if (blind >= 3) throw new NavigationException("连续 3 次读不到飞行坐标，已停下（不会盲飞）。");
+                    context.Log($"飞行中读不到坐标（第 {blind} 次），先松开 W 等画面恢复");
+                    try { hold.Dispose(); } catch (InvalidOperationException) { }
+                    await context.Execution.DelayAsync(
+                        TimeSpan.FromMilliseconds(blind >= 3 ? 1200 : 500), token);
+                    if (blind >= 3) await PressForAsync(session, mapId, GameKey.Jump, MidClimbHold, token);
+                    if (blind >= 10)
+                        throw new NavigationException($"连续 {blind} 次读不到飞行坐标，已停下（不会盲飞）。");
+                    var recover = await TryLocateAsync(session, mapId, token);
+                    if (recover?.Position is not { } back) continue;
+                    blind = 0;
+                    position = back;
+                    lastGainAt = clock.Elapsed;
+                    stallAnchor = back;
+                    FrameSnapshot resume;
+                    try { resume = (await session.WorldForInputAsync(recover.Frame, token)).Frame; }
+                    catch (Exception ex) when (ex is ObservationInvalidatedException or NavigationWaitTimeoutException)
+                    {
+                        context.Log("恢复飞行时没拿到可输入画面：" + ex.Message);
+                        continue;
+                    }
+                    hold = await context.Input.BeginKeyHoldAsync(resume, GameKey.Forward, token);
+                    renewed = resume;
+                    wSince = clock.Elapsed;
                     continue;
                 }
                 blind = 0;
@@ -675,7 +698,17 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         catch (NavigationWaitTimeoutException ex)
         {
             context.Log("飞行中定位超时：" + ex.Message);
-            return null;
+            // 小地图认不出地形（贴墙、跑出地形边缘、游戏卡顿掉帧）时，退回完整识别再试一次。
+            try
+            {
+                return await session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is not null,
+                    "飞行中定位（完整识别）", token, 3, 0, NavigationStability.Position, observationOnly: true);
+            }
+            catch (NavigationWaitTimeoutException again)
+            {
+                context.Log("完整识别也没拿到坐标：" + again.Message);
+                return null;
+            }
         }
     }
 }
