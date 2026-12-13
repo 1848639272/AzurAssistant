@@ -70,6 +70,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// <summary>后退后再爬升的时长。</summary>
     private static readonly TimeSpan RetreatClimb = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan StuckWindow = TimeSpan.FromSeconds(3);
+    /// <summary>卡住时左右摆头：每次 A/D 按住时长、两次之间的间隔、一共几下。</summary>
+    private static readonly TimeSpan WiggleTap = TimeSpan.FromMilliseconds(130);
+    private static readonly TimeSpan WiggleGap = TimeSpan.FromMilliseconds(60);
+    private const int WiggleTaps = 6;
     /// <summary>降落之后走最后一段：目标半径、单步探测时长、总时限。</summary>
     public const double FinalRadius = 12;
     private static readonly TimeSpan FootProbe = TimeSpan.FromMilliseconds(600);
@@ -353,6 +357,33 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         // 一上来就 Shift 加速会把镜头冲歪，方向跟着废掉）。每次重建长按都重新计时。
         var wSince = clock.Elapsed;
         context.Log("开始按住 W 连续飞行");
+
+        /// 卡住时的「左右摆头」：**不松 W**，快速交替补按 A / D，靠来回蹭把负角度的墙面爬上去。
+        /// 不动鼠标 → 镜头方向不变，所以不会把已经对准的方向搞废。
+        async Task WiggleAsync(int taps)
+        {
+            for (var i = 0; i < taps; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var key = i % 2 == 0 ? GameKey.Left : GameKey.Right;
+                var fresh = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
+                if (fresh is not null && fresh.Id > renewed.Id && renewed.SameViewport(fresh))
+                {
+                    try { await hold.RefreshAsync(fresh, token); renewed = fresh; }
+                    catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException)
+                    {
+                        context.Log("摆头续期失败：" + ex.Message);
+                        return;
+                    }
+                }
+                try { await hold.TapAsync(renewed, key, token, WiggleTap); }
+                catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException or NotSupportedException)
+                {
+                    context.Log($"摆头按 {key} 没成功：{ex.Message}");
+                }
+                await context.Execution.DelayAsync(WiggleGap, token);
+            }
+        }
         try
         {
             while (true)
@@ -454,41 +485,50 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         motionHeading = double.NaN;
                     }
                 }
-                // 连续 3 秒没靠近：先抬升；**抬升 3 次坐标还是没变** → 按 S 后退 5 秒、空格 3 秒，再继续飞。
+                // 连续 3 秒没靠近：**按住 W 快速交替点 A/D 左右摆头**（用户要求）——
+                // 这样负角度的墙面也能蹭上去，而且不用动鼠标，镜头方向不会变。
+                // 摆头还没进展时才额外长按空格抬升（撞的是一整片山壁时只摆头上不去）。
                 if (clock.Elapsed - lastGainAt >= StuckWindow)
                 {
                     climbs++;
-                    try { hold.Dispose(); } catch (InvalidOperationException) { }
-                    if (climbs >= 5 && position.DistanceTo(stallAnchor) < 5)
+                    if (climbs == 1) stallAnchor = position;
+                    context.Log($"连续 {StuckWindow.TotalSeconds:0} 秒没靠近（剩 {distance:F0}），按住 W 快速左右摆头蹭（第 {climbs} 次）");
+                    await WiggleAsync(WiggleTaps);
+                    var afterWiggle = await TryLocateAsync(session, mapId, token);
+                    var progressed = afterWiggle?.Position is { } moved2 && moved2.DistanceTo(target) < distance - 3;
+                    if (!progressed && climbs >= 2)
                     {
-                        context.Log($"抬升 {climbs} 次坐标几乎没变（卡在房顶/头顶障碍），按 S 后退 5 秒 + 空格 3 秒，然后继续飞");
-                        await PressForAsync(session, mapId, GameKey.Backward, RetreatHold, token);
-                        await PressForAsync(session, mapId, GameKey.Jump, RetreatClimb, token);
-                        climbs = 0;
-                        stallAnchor = (await TryLocateAsync(session, mapId, token))?.Position ?? position;
+                        try { hold.Dispose(); } catch (InvalidOperationException) { }
+                        if (climbs >= 5 && position.DistanceTo(stallAnchor) < 5)
+                        {
+                            context.Log($"摆头 {climbs} 次坐标几乎没变（卡死），按 S 后退 5 秒 + 空格 3 秒，然后继续飞");
+                            await PressForAsync(session, mapId, GameKey.Backward, RetreatHold, token);
+                            await PressForAsync(session, mapId, GameKey.Jump, RetreatClimb, token);
+                            climbs = 0;
+                            stallAnchor = (await TryLocateAsync(session, mapId, token))?.Position ?? position;
+                        }
+                        else
+                        {
+                            // 撞山多半是高度不够：连着撞就一次爬高一点（3 秒 → 5 秒 → 8 秒）。
+                            var climbFor = climbs >= 4 ? LongClimbHold : climbs == 3 ? MidClimbHold : ClimbHold;
+                            context.Log($"摆头没进展，再抬升 {climbFor.TotalSeconds:0} 秒（第 {climbs} 次）");
+                            await PressForAsync(session, mapId, GameKey.Jump, climbFor, token);
+                        }
+                        var settled = await TryLocateAsync(session, mapId, token);
+                        FrameSnapshot again;
+                        try { again = (await session.WorldForInputAsync(settled?.Frame ?? renewed, token)).Frame; }
+                        catch (Exception ex) when (ex is ObservationInvalidatedException or NavigationWaitTimeoutException)
+                        {
+                            // 抬升后拿不到可输入画面：下一轮循环会重新续期，别在这里把点位判死。
+                            context.Log("抬升后没拿到可输入画面，继续飞：" + ex.Message);
+                            continue;
+                        }
+                        hold = await context.Input.BeginKeyHoldAsync(again, GameKey.Forward, token);
+                        renewed = again;
+                        wSince = clock.Elapsed;
                     }
-                    else
-                    {
-                        if (climbs == 1) stallAnchor = position;
-                        // 撞山多半是高度不够：连着撞就一次爬高一点（3 秒 → 5 秒 → 8 秒），
-                        // 一直 3 秒 3 秒地蹭只会在山脚原地打转。
-                        var climbFor = climbs >= 3 ? LongClimbHold : climbs == 2 ? MidClimbHold : ClimbHold;
-                        context.Log($"连续 {StuckWindow.TotalSeconds:0} 秒没靠近（剩 {distance:F0}），抬升 {climbFor.TotalSeconds:0} 秒（第 {climbs} 次）");
-                        await PressForAsync(session, mapId, GameKey.Jump, climbFor, token);
-                    }
-                    var settled = await TryLocateAsync(session, mapId, token);
-                    FrameSnapshot again;
-                    try { again = (await session.WorldForInputAsync(settled?.Frame ?? renewed, token)).Frame; }
-                    catch (Exception ex) when (ex is ObservationInvalidatedException or NavigationWaitTimeoutException)
-                    {
-                        // 抬升后拿不到可输入画面：下一轮循环会重新续期，别在这里把点位判死。
-                        context.Log("抬升后没拿到可输入画面，继续飞：" + ex.Message);
-                        continue;
-                    }
-                    hold = await context.Input.BeginKeyHoldAsync(again, GameKey.Forward, token);
-                    renewed = again;
-                    wSince = clock.Elapsed;
-                    lastGainAt = clock.Elapsed;
+                    else if (progressed) climbs = 0;
+                    else lastGainAt = clock.Elapsed;
                 }
             }
         }

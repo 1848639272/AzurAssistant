@@ -482,6 +482,19 @@ public partial class MainWindow : Window
     {
         if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.ToggleBossRow(id);
     }
+    /// <summary>「起飞 X 秒」输入框：失焦就保存（为空/乱写就回到默认 6 秒）。</summary>
+    private void OnBossTakeOffChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is TextBox { Tag: string id } box && id.Length > 0) ViewModel.SaveBossTakeOff(id, box.Text);
+    }
+    /// <summary>回车立刻生效，免得以为没保存。</summary>
+    private void OnBossTakeOffKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Enter || sender is not TextBox { Tag: string id } box || id.Length == 0) return;
+        e.Handled = true;
+        ViewModel.SaveBossTakeOff(id, box.Text);
+        System.Windows.Input.Keyboard.ClearFocus();
+    }
     private void OnRecordBossWaypoint(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.RecordBossWaypoints(id);

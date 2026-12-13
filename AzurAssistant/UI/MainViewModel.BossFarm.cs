@@ -7,13 +7,26 @@ using AzurAssistant.Features.BossFarm;
 namespace AzurAssistant.UI;
 
 /// <summary>卡片里的一行：一只 Boss 的名字、坐标状态，以及"是否展开更多操作"。</summary>
-public sealed class BossPointRow(string id, string label, string status) : INotifyPropertyChanged
+public sealed class BossPointRow(string id, string label, string status, double takeOff) : INotifyPropertyChanged
 {
     private string _status = status;
     private bool _expanded;
+    private string _takeOffText = takeOff.ToString("0.#");
 
     public string Id { get; } = id;
     public string Label { get; } = label;
+
+    /// <summary>「起飞后长按空格几秒」的可编辑文本；回车或失去焦点时写进 points.local.json。</summary>
+    public string TakeOffText
+    {
+        get => _takeOffText;
+        set
+        {
+            if (_takeOffText == value) return;
+            _takeOffText = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TakeOffText)));
+        }
+    }
 
     public string Status
     {
@@ -117,7 +130,7 @@ public sealed partial class MainViewModel
             if (_bossPointsError.Length > 0) return;
             _bossPointsError = "Boss 点位配置读取失败：" + ex.Message;
             _bossRows.Clear();
-            _bossRows.Add(new BossPointRow("", "配置读取失败", _bossPointsError));
+            _bossRows.Add(new BossPointRow("", "配置读取失败", _bossPointsError, 6));
             Notify(nameof(BossRecordSummary));
             return;
         }
@@ -131,7 +144,8 @@ public sealed partial class MainViewModel
             _bossIdSignature = signature;
             _bossRows.Clear();
             for (var i = 0; i < ordered.Count; i++)
-                _bossRows.Add(new BossPointRow(ordered[i].Id, $"{i + 1}. {ColorLabel(ordered[i].Color)} {ordered[i].Name}", StatusOf(ordered[i])));
+                _bossRows.Add(new BossPointRow(ordered[i].Id,
+                    $"{i + 1}. {ColorLabel(ordered[i].Color)} {ordered[i].Name}", StatusOf(ordered[i]), ordered[i].TakeOff));
             _bossValues.Clear();
             foreach (var point in ordered.Where(p => p.HasCoordinates)) _bossValues[point.Id] = (point.X, point.Y);
             Notify(nameof(BossRecordSummary));
@@ -159,6 +173,27 @@ public sealed partial class MainViewModel
         "blue" => "蓝",
         _ => "？",
     };
+
+    /// <summary>改「起飞后长按空格几秒」：写进 points.local.json（跟包走，升级不丢）。</summary>
+    public void SaveBossTakeOff(string pointId, string text)
+    {
+        var row = _bossRows.FirstOrDefault(r => r.Id == pointId);
+        var point = _bossPoints.FirstOrDefault(p => p.Id == pointId);
+        if (point is null) return;
+        double? seconds = double.TryParse(text?.Trim(), out var parsed) ? parsed : null;
+        try
+        {
+            var applied = BossFarmPoints.SaveTakeOffSeconds(pointId, seconds);
+            if (row is not null) row.TakeOffText = applied.ToString("0.#");
+            RefreshBossRows();
+            SetBossMessage($"✅「{point.Name}」起飞爬升 {applied:0.#} 秒（默认 {BossFarmPoint.DefaultTakeOffSeconds:0.#} 秒）");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            if (row is not null) row.TakeOffText = point.TakeOff.ToString("0.#");
+            SetBossMessage("保存起飞时长失败：" + ex.Message);
+        }
+    }
 
     /// <summary>逐只录地图点位：<paramref name="pointId"/> 就是那只 Boss 的 Id。</summary>
     public void RecordBossPoint(string pointId)

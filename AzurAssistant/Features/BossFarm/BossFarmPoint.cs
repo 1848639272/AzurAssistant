@@ -24,8 +24,10 @@ public sealed record BossFarmPoint(string Id, string Name, string MapId, string 
     /// <summary>红/蓝 Boss 传送后会先播入场动画，需要点 SKIP。</summary>
     public bool HasEntrance => Color is "red" or "blue";
     public bool HasCoordinates => X > 0 && Y > 0;
-    /// <summary>起飞后按空格爬升的秒数：默认 6 秒，可在 points.local.json 里给单个点位单独调。</summary>
-    public double TakeOff => TakeOffSeconds is > 0 and var v ? v : 6;
+    /// <summary>起飞后按空格爬升的默认秒数（可在界面或 points.local.json 里给单个点位单独调）。</summary>
+    public const double DefaultTakeOffSeconds = 6;
+    /// <summary>起飞后按空格爬升的秒数：默认 6 秒。</summary>
+    public double TakeOff => TakeOffSeconds is > 0 and var v ? v : DefaultTakeOffSeconds;
     /// <summary>录到的中转点（按顺序走）。</summary>
     public IReadOnlyList<BossFarmWaypoint> Waypoints => Route ?? [];
     /// <summary>走位要经过的点位序列：中转点在前，Boss 坐标在最后。</summary>
@@ -133,6 +135,25 @@ public static class BossFarmPoints
             previous?.Route ?? point.Route, previous?.TakeOffSeconds ?? point.TakeOffSeconds));
         Directory.CreateDirectory(DirectoryPath);
         File.WriteAllText(LocalPath, JsonSerializer.Serialize(new LocalFile(CurrentSchema, local), WriteJson));
+    }
+
+    /// <summary>给一只 Boss 设置「起飞后长按空格爬升几秒」；<paramref name="seconds"/> 为空表示回到默认 6 秒。</summary>
+    public static double SaveTakeOffSeconds(string id, double? seconds)
+    {
+        var defaults = Load();
+        var point = defaults.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException($"点位 {id} 不在配置里。");
+        var value = seconds is > 0 and var given ? given : BossFarmPoint.DefaultTakeOffSeconds;
+        var local = ReadLocal();
+        var previous = local.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+        local.RemoveAll(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
+        local.Add(new LocalEntry(point.Id, point.Name,
+            previous?.MapId is { Length: > 0 } map ? map : point.MapId, point.TeleportId,
+            previous?.X ?? point.X, previous?.Y ?? point.Y, point.Kind,
+            previous?.Route ?? point.Route, Math.Abs(value - BossFarmPoint.DefaultTakeOffSeconds) < .001 ? null : value));
+        Directory.CreateDirectory(DirectoryPath);
+        File.WriteAllText(LocalPath, JsonSerializer.Serialize(new LocalFile(CurrentSchema, local), WriteJson));
+        return value;
     }
 
     /// <summary>给一只 Boss 追加一个中转点（按拖动/悬停顺序记录，走位时依次经过）。</summary>
