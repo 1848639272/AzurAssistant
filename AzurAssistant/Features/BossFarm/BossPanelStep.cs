@@ -264,9 +264,12 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         {
             try
             {
-                var observation = await WaitAsync(session, o => o.Page != NavigationPage.Unknown, "读取 Boss 面板",
-                    token, stableMilliseconds: 0, observationOnly: true);
-                if (await BossCountReader.ReadRemainingAsync(ocr, observation.Frame, region, token, context.Log) is { } counted)
+                // **读次数不需要页面识别**：Boss 面板盖在地图上时页面就是 Unknown，
+                // 以前要求"页面能认出来"才读，结果每次白等 12 秒、两次就吃掉 16 秒窗口（实测晶晶萤点完图标卡 16 秒）。
+                var shotFrame = await context.Frames.ReadForInputCheckAsync(
+                    Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token);
+                if (shotFrame is not null
+                    && await BossCountReader.ReadRemainingAsync(ocr, shotFrame, region, token, context.Log) is { } counted)
                 {
                     context.Log($"面板读到「本日剩余挑战次数 {counted}/5」");
                     return counted;
