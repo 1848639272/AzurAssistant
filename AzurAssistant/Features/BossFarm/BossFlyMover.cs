@@ -427,14 +427,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     if (blind >= 3) await PressForAsync(session, mapId, GameKey.Jump, MidClimbHold, token);
                     if (blind >= 10)
                         throw new NavigationException($"连续 {blind} 次读不到飞行坐标，已停下（不会盲飞）。");
-                    var recover = await TryLocateAsync(session, mapId, token);
-                    if (recover?.Position is not { } back) continue;
-                    blind = 0;
-                    position = back;
-                    lastGainAt = clock.Elapsed;
-                    stallAnchor = back;
+                    // **不等定位就先按住 W 接着飞**：卡顿大概率方向还是对的，
+                    // 定位恢复后正常的位移采样会把方向修回来（比原地干等定位快得多）。
                     FrameSnapshot resume;
-                    try { resume = (await session.WorldForInputAsync(recover.Frame, token)).Frame; }
+                    try
+                    {
+                        resume = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token)
+                            ?? (await session.WorldForInputAsync(renewed, token)).Frame;
+                    }
                     catch (Exception ex) when (ex is ObservationInvalidatedException or NavigationWaitTimeoutException)
                     {
                         context.Log("恢复飞行时没拿到可输入画面：" + ex.Message);
@@ -443,6 +443,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     hold = await context.Input.BeginKeyHoldAsync(resume, GameKey.Forward, token);
                     renewed = resume;
                     wSince = clock.Elapsed;
+                    lastGainAt = clock.Elapsed;
+                    context.Log("已重新按住 W 继续飞，方向交给后面的采样校正");
                     continue;
                 }
                 blind = 0;
