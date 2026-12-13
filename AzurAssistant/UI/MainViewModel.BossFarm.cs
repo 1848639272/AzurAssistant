@@ -122,7 +122,7 @@ public sealed partial class MainViewModel
             return;
         }
         _bossPointsError = "";
-        var ordered = points.OrderBy(p => p.Priority).ThenBy(p => p.Id, StringComparer.Ordinal).ToList();
+        var ordered = points.OrderBy(p => p.Priority).ThenBy(p => BossFarmPoints.RegionRank(p.MapId)).ToList();
         _bossPoints = ordered;
         var signature = string.Join("|", ordered.Select(p => p.Id));
         if (signature != _bossIdSignature)
