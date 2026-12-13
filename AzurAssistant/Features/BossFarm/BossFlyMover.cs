@@ -162,6 +162,13 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         for (var round = 1; round <= FinalApproachRounds; round++)
         {
             token.ThrowIfCancellationRequested();
+            // **先看 Boss 血条**：屏幕上出现正上方那条 Boss 血条，就说明人已经在点位上，
+            // 比认位置更直接（实测血条都出来了，日志还在死磕"读不到位置"）。
+            if (await BossBarShowingAsync(session, token))
+            {
+                context.Log("屏幕上已经出现 Boss 血条 → 到点位了");
+                return;
+            }
             var now = await TryLocateAsync(session, mapId, token);
             if (now?.Position is not { } here)
             {
@@ -542,6 +549,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     // 读到了就用真实坐标继续飞；读不到才走"推算到位就落地"。
                     if (blind == 2)
                     {
+                        // 血条都出来了就别折腾定位了，直接落地。
+                        if (await BossBarShowingAsync(session, token))
+                        {
+                            context.Log("屏幕上已经出现 Boss 血条 → 直接落地");
+                            try { hold.Dispose(); } catch (InvalidOperationException) { }
+                            await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
+                            return;
+                        }
                         try { hold.Dispose(); } catch (InvalidOperationException) { }
                         if (await LocateViaMapAsync(session, token) is { } fix)
                         {
@@ -824,6 +839,21 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     }
 
     // ───────────── 小工具 ─────────────
+
+    /// <summary>看一眼屏幕正上方有没有 Boss 血条（有就等于"已经在点位上"）。</summary>
+    private async Task<bool> BossBarShowingAsync(NavigationSession session, CancellationToken token)
+    {
+        try
+        {
+            var frame = await FreshFrameAsync(session, token);
+            return EnemyHealthBars.BossFrameOnly(frame);
+        }
+        catch (Exception ex) when (ex is NavigationException or InputUnavailableException
+            or ObservationInvalidatedException or NavigationWaitTimeoutException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>取一帧"可以发按键"的新鲜画面（**不做坐标识别**，定位黑掉时也能用）。</summary>
     private async Task<FrameSnapshot> FreshFrameAsync(NavigationSession session, CancellationToken token)
