@@ -309,7 +309,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
 
     private async Task MountAndTakeOffAsync(NavigationSession session, string mapId, CancellationToken token)
     {
-        var world = await LocateAsync(session, mapId, token);
+        var world = await TryLocateAsync(session, mapId, token);
         var state = await MountStateAsync(world.Frame, token);
         var alreadyFlying = state is MountState.Flying;
         if (alreadyFlying)
@@ -328,7 +328,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             context.Log("短按一次 T 上坐骑");
             await context.Input.PressKeyAsync((await session.WorldForInputAsync(world.Frame, token)).Frame, GameKey.Mount, token);
             await context.Execution.DelayAsync(MountSettle, token);
-            var after = await LocateAsync(session, mapId, token);
+            var after = await TryLocateAsync(session, mapId, token);
             var afterState = await MountStateAsync(after.Frame, token);
             var riding = afterState is MountState.Mounted or MountState.Flying || _hud.IsRiding(after.Frame);
             session.SetMount(riding, _hud.IsFlying(after.Frame));
@@ -336,7 +336,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         }
         if (!alreadyFlying)
         {
-            var now = await LocateAsync(session, mapId, token);
+            var now = await TryLocateAsync(session, mapId, token);
             context.Log("按一次空格");
             await context.Input.PressKeyAsync((await session.WorldForInputAsync(now.Frame, token)).Frame, GameKey.Jump, token);
             await context.Execution.DelayAsync(SpaceGap, token);
@@ -346,14 +346,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         }
         // **空格在飞行里是"提升高度"，不是开关**：飞起来了照样要长按空格爬升，
         // 否则贴地飞行撞山（实测新芽山谷去钻山蜥一路撞山，剩 340 就再也靠近不了）。
-        var check = await LocateAsync(session, mapId, token);
+        var check = await TryLocateAsync(session, mapId, token);
         var flyingNow = alreadyFlying || _hud.IsFlying(check.Frame) || await MountStateAsync(check.Frame, token) is MountState.Flying;
         context.Log(flyingNow
             ? $"已进入飞行状态，长按空格 {takeOffSeconds:0.#} 秒爬升"
             : $"还没起飞：长按空格 {takeOffSeconds:0.#} 秒爬升");
         await PressForAsync(session, mapId, GameKey.Jump, TimeSpan.FromSeconds(takeOffSeconds), token);
         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(800), token);
-        var flying = await LocateAsync(session, mapId, token);
+        var flying = await TryLocateAsync(session, mapId, token);
         var flyingState = await MountStateAsync(flying.Frame, token);
         session.SetMount(true, _hud.IsFlying(flying.Frame));
         context.Log(flyingState is MountState.Flying || _hud.IsFlying(flying.Frame)
@@ -402,7 +402,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         for (var attempt = 1; attempt <= AlignMaxAttempts; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            var before = await LocateAsync(session, mapId, token);
+            var before = await TryLocateAsync(session, mapId, token);
             if (before.Position is not { } from) continue;
             if (from.DistanceTo(target) <= ArrivalRadius) return;
 
@@ -411,7 +411,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             // 拿这种方向去修镜头只会来回甩（实测偏差 110°→147°→-135° 这么跳）。
             await PressForAsync(session, mapId, GameKey.Forward, ProbeStep, token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(150), token);
-            var after = await LocateAsync(session, mapId, token);
+            var after = await TryLocateAsync(session, mapId, token);
             if (after.Position is not { } to) continue;
             var moved = from.DistanceTo(to);
             if (moved < 6)
@@ -419,7 +419,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 context.Log($"对准第 {attempt} 次：短按只移动 {moved:F1}px，用长一点的探测再量");
                 await PressForAsync(session, mapId, GameKey.Forward, ProbeStepLong, token);
                 await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(150), token);
-                var after2 = await LocateAsync(session, mapId, token);
+                var after2 = await TryLocateAsync(session, mapId, token);
                 if (after2.Position is not { } to2) continue;
                 moved = to.DistanceTo(to2);
                 if (moved < 6)
@@ -488,7 +488,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private async Task CruiseAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
     {
         var clock = Stopwatch.StartNew();
-        var world = await LocateAsync(session, mapId, token);
+        var world = await TryLocateAsync(session, mapId, token);
         var position = world.Position ?? target;
         var motionHeading = double.NaN;
         var best = position.DistanceTo(target);
