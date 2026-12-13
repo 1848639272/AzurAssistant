@@ -607,11 +607,17 @@
                 <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
                  <Button Content="录制" Tag="{Binding Id}" Click="OnRecordOneBoss" MinWidth="44" Height="24" FontSize="11"
                          ToolTip="按 M 打开地图，把鼠标停在这只 Boss 的图标上别动；图标不在画面里可以拖动画布，缩放保持默认" />
+                 <Button Content="＋" Tag="{Binding Id}" Click="OnToggleBossRow" MinWidth="28" Height="24" FontSize="11" Margin="4,0,0,0"
+                         Visibility="{Binding Collapsed, Converter={StaticResource BoolVisibility}}"
+                         ToolTip="展开更多：加点 / 测走位 / 清路" />
                  <Button Content="加点" Tag="{Binding Id}" Click="OnRecordBossWaypoint" MinWidth="44" Height="24" FontSize="11" Margin="4,0,0,0"
+                         Visibility="{Binding Expanded, Converter={StaticResource BoolVisibility}}"
                          ToolTip="中转点模式：按 M 打开地图，把鼠标停在路线要经过的位置别动，每停稳 1.2 秒加一站；可以连续加多站，加完点「停止」" />
                  <Button Content="测走位" Tag="{Binding Id}" Click="OnTestBossWalk" MinWidth="54" Height="24" FontSize="11" Margin="4,0,0,0"
-                         ToolTip="只做 上坐骑→走到这只 Boss 的坐标→下坐骑，不传送不打怪，一分钟就能看出方向对不对" />
+                         Visibility="{Binding Expanded, Converter={StaticResource BoolVisibility}}"
+                         ToolTip="只走到这只 Boss 的坐标，不传送不打怪，一分钟就能看出方向对不对" />
                  <Button Content="清路" Tag="{Binding Id}" Click="OnClearBossRoute" MinWidth="44" Height="24" FontSize="11" Margin="4,0,0,0"
+                         Visibility="{Binding Expanded, Converter={StaticResource BoolVisibility}}"
                          ToolTip="清空这只 Boss 的中转点，回到只走直线" />
                 </StackPanel>
                </StackPanel>

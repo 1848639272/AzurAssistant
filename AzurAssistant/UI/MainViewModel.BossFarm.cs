@@ -6,10 +6,11 @@ using AzurAssistant.Features.BossFarm;
 
 namespace AzurAssistant.UI;
 
-/// <summary>卡片里的一行：一只 Boss 的名字和坐标状态。<see cref="Status"/> 原地更新，不重建列表。</summary>
+/// <summary>卡片里的一行：一只 Boss 的名字、坐标状态，以及"是否展开更多操作"。</summary>
 public sealed class BossPointRow(string id, string label, string status) : INotifyPropertyChanged
 {
     private string _status = status;
+    private bool _expanded;
 
     public string Id { get; } = id;
     public string Label { get; } = label;
@@ -24,6 +25,22 @@ public sealed class BossPointRow(string id, string label, string status) : INoti
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Status)));
         }
     }
+
+    /// <summary>默认只显示「录制」，点「＋」才展开中转点/测走位/清路。</summary>
+    public bool Expanded
+    {
+        get => _expanded;
+        set
+        {
+            if (_expanded == value) return;
+            _expanded = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Expanded)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Collapsed)));
+        }
+    }
+
+    /// <summary>未展开时为 true（用来显示那个「＋」按钮）。</summary>
+    public bool Collapsed => !_expanded;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 }
@@ -193,6 +210,12 @@ public sealed partial class MainViewModel
         SetBossMessage(automation?.StartBossRecorder("walk:" + pointId) == true
             ? $"走位测试中：目标是「{name}」，请站到大世界的开阔处，全程不要动键盘鼠标。"
             : "无法启动走位测试，请先停止其它任务。");
+    }
+
+    /// <summary>展开/收起某一行的更多操作按钮。</summary>
+    public void ToggleBossRow(string pointId)
+    {
+        if (_bossRows.FirstOrDefault(r => r.Id == pointId) is { } row) row.Expanded = !row.Expanded;
     }
 
     /// <summary>中转点模式：连续记录若干路线经过点，直到点「停止」。</summary>

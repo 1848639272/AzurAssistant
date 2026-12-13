@@ -15,7 +15,7 @@
     { "Id": "rookie-chicken", "Name": "菜鸡", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-wolf-plain", "X": 0, "Y": 0 },
     { "Id": "golden-albi", "Name": "黄羽阿尔比", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-fishing-hut", "X": 0, "Y": 0 },
     { "Id": "sound-frog", "Name": "音霸蛙", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-wind-woods", "X": 0, "Y": 0 },
-    { "Id": "crystal-ling", "Name": "晶莹莹", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-deep-ravine", "X": 0, "Y": 0 },
+    { "Id": "crystal-ling", "Name": "晶晶莹", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-deep-ravine", "X": 0, "Y": 0 },
     { "Id": "drill-lizard", "Name": "钻山蜥", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-rock-highlands", "X": 0, "Y": 0 },
     { "Id": "flame-shell", "Name": "炎晶甲", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-rock-highlands", "X": 0, "Y": 0 },
     { "Id": "star-ray", "Name": "星鳐", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-white-mausoleum", "X": 0, "Y": 0 },

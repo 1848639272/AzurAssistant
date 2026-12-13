@@ -445,6 +445,10 @@ public partial class MainWindow : Window
     {
         if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.TestBossWalk(id);
     }
+    private void OnToggleBossRow(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.ToggleBossRow(id);
+    }
     private void OnRecordBossWaypoint(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.RecordBossWaypoints(id);
