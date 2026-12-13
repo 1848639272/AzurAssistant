@@ -55,6 +55,17 @@ public sealed class BossFarmTask(
     {
         if (points.Count == 0) return new(false, "没有勾选任何 Boss 点位。" );
         context.Log($"本次跑 {points.Count} 个点位：{string.Join("、", points.Take(6).Select(p => p.Name))}{(points.Count > 6 ? " …" : "")}");
+        // 先报一次游戏画面尺寸：识别模板是按 1920×1080、前台世界画面采的，
+        // 窗口被改成别的尺寸/比例、或者游戏被切到后台，都会表现成"卡在正在观察游戏画面"。
+        if (await context.Frames.ReadForInputCheckAsync(
+                System.Diagnostics.Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token) is { } probe)
+        {
+            var ratio = probe.Height > 0 ? probe.Width / (double)probe.Height : 0;
+            context.Log($"游戏画面 {probe.Width}×{probe.Height}（识别按 {FrameNormalizer.ReferenceWidth}×{FrameNormalizer.ReferenceHeight} 归一）");
+            if (Math.Abs(ratio - 16 / 9d) > .02)
+                context.Log($"⚠ 游戏窗口不是 16:9（{ratio:F3}），HUD 位置会整体偏，请把游戏窗口调成 1920×1080 或最大化");
+        }
+        else context.Log("⚠ 还没拿到游戏画面：请让游戏窗口保持在前台、而且不要最小化");
         // 战斗监视器只在「打一场」时使用；走位期间不接管，免得路过小怪就停下来。
         var watch = new RouteCombat(context, combat ?? CombatTemplates.Default, recognizer.HasTravelHud);
         var fight = context with { Frames = watch };
