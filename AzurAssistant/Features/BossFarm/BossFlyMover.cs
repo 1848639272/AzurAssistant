@@ -29,6 +29,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     public const double ArrivalRadius = 10;
     /// <summary>离目标这个距离就收工准备落地：**松 W → 下坐骑 → 走路补最后一段**。</summary>
     public const double DismountDistance = 15;
+    /// <summary>进入精细靠近的距离（从这开始改短脉冲，速度压到 ~20px/s）。</summary>
+    public const double CrawlFrom = 150;
+    /// <summary>精细靠近时，剩这么点就直接落地走路。</summary>
+    public const double CrawlStop = 18;
+    /// <summary>精细靠近时被推远这么多就退回连续飞行。</summary>
+    private const double CrawlGiveUp = 60;
+    /// <summary>精细靠近的单次前进脉冲时长。</summary>
+    private static readonly TimeSpan CrawlPulse = TimeSpan.FromMilliseconds(300);
     /// <summary>
     /// 预测刹车余量（秒）：松手时还没真正停下，惯性 + 定位延迟会再往前滑一段。
     /// 实测：0.45 秒 × 速度在低速时刚好，但加速飞时（70~80px/s）会冲过头（音霸蛙就是这么飞过点位的）；
@@ -395,6 +403,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var lastFixAt = clock.Elapsed;
         var flyingHeading = double.NaN;
         var lastFixDistance = best;
+        // 精细靠近模式：进入最后一两百米就改成"短脉冲前进"，把速度压到 ~20px/s，
+        // 让落点能压在十几米内（一直按住 W 时，一次定位+识别就要 0.5 秒以上，
+        // 60px/s 的话决策周期内已经飞出去 30 多米，必然冲过头再走回来）。
+        var crawling = false;
         double? pendingError = null;
         var stallAnchor = position;
         var renewed = (await session.WorldForInputAsync(world.Frame, token)).Frame;
@@ -443,24 +455,29 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     context.Log($"这一段飞了 {CruiseLimit.TotalMinutes:0} 分钟仍没到（剩 {best:F0}），先就地降落按当前位置处理");
                     return;
                 }
-                // ① 廉价续期：只读画面，不做识别。
-                var next = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
-                if (next is not null && next.Id > renewed.Id && renewed.SameViewport(next))
+                // ① 廉价续期：只读画面，不做识别。精细靠近时不用长按，所以跳过。
+                if (!crawling)
                 {
-                    try { await hold.RefreshAsync(next, token); renewed = next; }
-                    catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException)
+                    var next = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
+                    if (next is not null && next.Id > renewed.Id && renewed.SameViewport(next))
                     {
-                        // 续不上就重建长按，保持"一直按住 W"。
-                        try { hold.Dispose(); } catch (InvalidOperationException) { }
-                        var fresh = (await session.WorldForInputAsync(next, token)).Frame;
-                        hold = await context.Input.BeginKeyHoldAsync(fresh, GameKey.Forward, token);
-                        renewed = fresh;
-                        wSince = clock.Elapsed;
+                        try { await hold.RefreshAsync(next, token); renewed = next; }
+                        catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException)
+                        {
+                            // 续不上就重建长按，保持"一直按住 W"。
+                            try { hold.Dispose(); } catch (InvalidOperationException) { }
+                            var fresh = (await session.WorldForInputAsync(next, token)).Frame;
+                            hold = await context.Input.BeginKeyHoldAsync(fresh, GameKey.Forward, token);
+                            renewed = fresh;
+                            wSince = clock.Elapsed;
+                        }
                     }
+                    await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(120), token);
                 }
-                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(120), token);
-                // ② 完整定位：远距离 1.2 秒一次；进入 250 以内加密到 350ms，才刹得住。
-                var locateInterval = best < 250 ? TimeSpan.FromMilliseconds(350) : TimeSpan.FromSeconds(1.2);
+                // ② 完整定位：远距离 1.2 秒一次；进入 250 以内加密到 350ms；
+                // 精细靠近时定位一有结果就马上再看，保证每个脉冲都能及时刹车。
+                var locateInterval = crawling ? TimeSpan.Zero
+                    : best < 250 ? TimeSpan.FromMilliseconds(350) : TimeSpan.FromSeconds(1.2);
                 if (clock.Elapsed - lastLocate < locateInterval) continue;
                 lastLocate = clock.Elapsed;
                 var now = await TryLocateAsync(session, mapId, token, allowFullFallback: blind < 2);
@@ -523,6 +540,36 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 if (!double.IsNaN(motionHeading)) flyingHeading = motionHeading;
                 lastSpeedAt = clock.Elapsed;
                 position = moved;
+                // ── 精细靠近：进最后一两百米就松开长按 W，改成短脉冲，一点点挪过去。
+                if (!crawling && distance <= CrawlFrom)
+                {
+                    crawling = true;
+                    context.Log($"进入精细靠近（剩 {distance:F0}）：改短脉冲前进，避免冲过头");
+                    try { hold.Dispose(); } catch (InvalidOperationException) { }
+                }
+                if (crawling)
+                {
+                    if (distance <= CrawlStop)
+                    {
+                        context.Log($"精确到位（剩 {distance:F0}）→ 松手落地");
+                        await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
+                        return;
+                    }
+                    if (distance > CrawlFrom + CrawlGiveUp)
+                    {
+                        // 冒出去了（被弹开/滑走）：退回连续飞行重新靠近。
+                        crawling = false;
+                        context.Log($"精细靠近时被推远（剩 {distance:F0}），退回连续飞行");
+                        var frame = (await session.WorldForInputAsync(renewed, token)).Frame;
+                        hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Forward, token);
+                        renewed = frame;
+                        wSince = clock.Elapsed;
+                        continue;
+                    }
+                    // 一个脉冲只挪十几米：按 300ms → 立刻定位 → 判断。
+                    await PressForAsync(session, mapId, GameKey.Forward, CrawlPulse, token);
+                    continue;
+                }
                 // 预测刹车：按速度留出余量提前松手，让惯性 + 定位延迟滑到 DismountDistance 附近再落地。
                 var brake = Math.Max(DismountDistance, speed * BrakeLeadSeconds);
                 if (distance <= brake)
