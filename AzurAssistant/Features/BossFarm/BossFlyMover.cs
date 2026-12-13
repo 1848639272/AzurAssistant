@@ -662,7 +662,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     var deadBrake = Math.Max(DismountDistance, speed * BrakeLeadSeconds) * BlindLandFactor;
                     // 另一个兜底：**盲飞超过 BlindMaxSeconds 秒就落地**。推算用的速度可能是旧的，
                     // 万一估得太小，光靠"推算到位"会一直盲飞下去（实测有过连续 40 秒认不出地形还在飞）。
-                    if (estimate <= deadBrake || since >= BlindMaxSeconds)
+                    // 只有在"最后一次可信距离还不算远"时才允许因为黑太久而落地：
+                    // 否则人可能在湖/海面上空，落下去就掉进水里（实测云端飞越湖面时就是这么掉海里的）。
+                    if (estimate <= deadBrake || since >= BlindMaxSeconds && lastFixDistance <= 400)
                     {
                         context.Log($"定位黑掉 {since:F0} 秒（推算约剩 {estimate:F0}）→ 松手落地，剩下的走路");
                         try { hold.Dispose(); } catch (InvalidOperationException) { }
