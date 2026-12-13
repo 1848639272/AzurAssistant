@@ -327,39 +327,58 @@ public sealed class FeatureCatalog : IDisposable
     }
 
     /// <summary>
-    /// 按中文指令决定跑哪些点位。留空或认不出来 → 全量跑。
+    /// 按中文指令决定跑哪些点位。
     /// <list type="bullet">
     /// <item><c>指定位置：菜鸡</c> —— 从这只 Boss 开始往后跑；</item>
     /// <item><c>指定boss：菜鸡,森境鹿,晶晶莹;</c> —— 只跑列出的这几只（逗号分隔，分号结束，分号可省）。</item>
     /// </list>
-    /// 名字按 <see cref="BossFarmPoint.Name"/> 精确匹配（忽略空白与全角空格），认不出的名字会被忽略。
+    /// 名字匹配三级容错：完全相同 → 去掉标点/空格后相同 → 互相包含（应对错一个字、多打一个"的"这类）。
+    /// 写了前缀却一个都对不上时**直接报错并列出可选名字**，而不是静默全量跑（那样用户会以为指令没生效）。
     /// </summary>
     private static IReadOnlyList<BossFarmPoint> ApplyRunSpec(IReadOnlyList<BossFarmPoint> points, string? spec)
     {
-        var text = (spec ?? "").Replace('　', ' ').Trim();
+        var text = (spec ?? "").Replace('　', ' ').Trim().TrimEnd('；', ';', '。', '，', ',');
         if (text.Length == 0) return points;
         var list = points.ToList();
         if (text.StartsWith("指定位置", StringComparison.Ordinal))
         {
             var name = TrimSpecValue(text["指定位置".Length..]);
-            var index = list.FindIndex(p => SameName(p.Name, name));
-            return index <= 0 ? points : list.Skip(index).ToList();
+            var index = name.Length == 0 ? -1 : list.FindIndex(p => SameName(p.Name, name));
+            if (index < 0) throw new InvalidDataException($"{UnknownNameMessage(name, list)}。想从某只开始请把名字写对，例如「指定位置：晶晶莹」。");
+            return index == 0 ? list : list.Skip(index).ToList();
         }
         if (text.StartsWith("指定boss", StringComparison.OrdinalIgnoreCase))
         {
-            var body = TrimSpecValue(text["指定boss".Length..]).TrimEnd(';', '；');
+            var body = TrimSpecValue(text["指定boss".Length..]);
             var names = body.Split([',', '，', '、'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (names.Length == 0) throw new InvalidDataException("「指定boss：」后面没有写 Boss 名字。");
             var picked = list.Where(p => names.Any(n => SameName(p.Name, n))).ToList();
-            return picked.Count == 0 ? points : picked;
+            if (picked.Count == 0) throw new InvalidDataException($"{UnknownNameMessage(string.Join("、", names), list)}。");
+            return picked;
         }
         // 没写前缀但正好是一只 Boss 的名字：当「指定位置」用。
         var single = list.FindIndex(p => SameName(p.Name, text));
         return single <= 0 ? points : list.Skip(single).ToList();
     }
 
-    private static string TrimSpecValue(string value) =>
-        value.TrimStart('：', ':', ' ', '　').Trim();
+    /// <summary>名字认不出时给一句人话，并把可用名字列出来（最多列 12 个，免得刷屏）。</summary>
+    private static string UnknownNameMessage(string name, IReadOnlyList<BossFarmPoint> list) =>
+        $"没有找到叫「{name}」的 Boss。可用名字：" +
+        string.Join("、", list.Select(p => p.Name).Distinct().Take(12)) + (list.Count > 12 ? " …" : "");
 
-    private static bool SameName(string left, string right) =>
-        string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);
+    private static string TrimSpecValue(string value) =>
+        value.TrimStart('：', ':', ' ', '　').Trim().TrimEnd('；', ';', '。', '，', ',');
+
+    /// <summary>名字匹配：先完全相同，再忽略标点空格，最后互相包含。</summary>
+    private static bool SameName(string left, string right)
+    {
+        var a = left.Trim();
+        var b = right.Trim();
+        if (a.Length == 0 || b.Length == 0) return false;
+        if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+        var sa = a.Replace(" ", "").Replace("　", "");
+        var sb = b.Replace(" ", "").Replace("　", "");
+        if (string.Equals(sa, sb, StringComparison.OrdinalIgnoreCase)) return true;
+        return sa.Contains(sb, StringComparison.OrdinalIgnoreCase) || sb.Contains(sa, StringComparison.OrdinalIgnoreCase);
+    }
 }

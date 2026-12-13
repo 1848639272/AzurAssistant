@@ -21,6 +21,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
 {
     /// <summary>离目标多近算到了。</summary>
     public const double ArrivalRadius = 10;
+    /// <summary>
+    /// 预测刹车余量（秒）：按实测飞行速度乘以这个时间提前松手，
+    /// 让惯性正好停在目标附近——不然采样间隔 1.2 秒、速度又快，就会直接冲过去。
+    /// </summary>
+    private const double BrakeLeadSeconds = 0.9;
     /// <summary>离目标多近不再按 Shift。</summary>
     public const double BoostStopDistance = 30;
     /// <summary>对准容差（度）。</summary>
@@ -201,6 +206,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var climbs = 0;
         var lastCorrection = TimeSpan.Zero;
         var lastLocate = clock.Elapsed;
+        var lastSpeedAt = TimeSpan.Zero;
+        var speed = 0d;
         var renewed = (await session.WorldForInputAsync(world.Frame, token)).Frame;
         var hold = await context.Input.BeginKeyHoldAsync(renewed, GameKey.Forward, token);
         context.Log("开始按住 W 连续飞行");
@@ -226,23 +233,31 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     }
                 }
                 await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(120), token);
-                // ② 完整定位每 1.2 秒一次。
-                if (clock.Elapsed - lastLocate < TimeSpan.FromSeconds(1.2)) continue;
+                // ② 完整定位：远距离 1.2 秒一次；进入 250 以内加密到 350ms，才刹得住。
+                var locateInterval = best < 250 ? TimeSpan.FromMilliseconds(350) : TimeSpan.FromSeconds(1.2);
+                if (clock.Elapsed - lastLocate < locateInterval) continue;
                 lastLocate = clock.Elapsed;
                 var now = await LocateAsync(session, mapId, token, quiet: true);
                 if (now.Position is not { } moved) continue;
                 var travelled = position.DistanceTo(moved);
                 var distance = moved.DistanceTo(target);
-                if (travelled >= 1.2) motionHeading = CameraSteering.Bearing(position, moved);
-                position = moved;
-                // 到达。
-                if (distance <= ArrivalRadius)
+                var dt = Math.Max(.15, (clock.Elapsed - (lastSpeedAt == TimeSpan.Zero ? TimeSpan.Zero : lastSpeedAt)).TotalSeconds);
+                if (travelled >= 1.2)
                 {
-                    context.Log($"到达目标（剩 {distance:F1}），松开 W");
+                    motionHeading = CameraSteering.Bearing(position, moved);
+                    speed = Math.Max(speed, travelled / dt);   // 取较快的估计，宁可早刹
+                }
+                lastSpeedAt = clock.Elapsed;
+                position = moved;
+                // 预测刹车：按速度留出 BrakeLeadSeconds 的余量，提前松手让惯性收住。
+                var brake = Math.Max(ArrivalRadius, speed * BrakeLeadSeconds);
+                if (distance <= brake)
+                {
+                    context.Log($"到达目标（剩 {distance:F1}，速度 {speed:F0}px/s，提前 {brake:F0} 松手）");
                     return;
                 }
-                // 冲过头：最近已经进过 60 以内，现在反而退回去了 → 就地降落，别再往前飞。
-                if (best < 60 && distance > best + 15)
+                // 冲过头兜底：最近进过 150 以内、现在反而更远 → 就地降落，别再往前飞。
+                if (best < 150 && distance > best + 25)
                 {
                     context.Log($"已经飞过目标（最近 {best:F0}，现在 {distance:F0}），就地降落，不继续往前冲");
                     return;
