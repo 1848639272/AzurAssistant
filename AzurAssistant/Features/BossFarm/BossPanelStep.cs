@@ -57,8 +57,9 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         string? Displayed(NavigationObservation o) => o.DisplayedMapId ?? o.Position?.MapId
             ?? (recognizer.Maps.Count == 1 && o.Page != NavigationPage.WorldMap ? recognizer.Layout.MapId : null);
 
+        // 只确认「页面不是未知」——稳定窗口会把一次地图配准（600ms+）拖成两次，白等一秒多。
         var current = await WaitAsync(session, o => o.Page != NavigationPage.Unknown, "确认当前页面", token,
-            recognizer.StartConfirmTimeout?.TotalSeconds ?? 12);
+            recognizer.StartConfirmTimeout?.TotalSeconds ?? 12, stableMilliseconds: 0);
         if (current.Page == NavigationPage.MainMenu) current = await session.EnsureWorldAsync(token);
         for (var transition = 0; transition < 6; transition++)
         {
@@ -120,9 +121,9 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
 
         current = await BringIconIntoViewAsync(session, current, point, map, token);
         await ClickIconAsync(session, current, point, token);
-        // 点完图标等 1 秒：面板/详情页在慢一点的机器上要一会儿才出现，紧接着点按钮容易点空。
-        context.Log("等待 1 秒让 Boss 面板出现");
-        await context.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
+        // 点完图标等 1.5 秒：面板/详情页在慢一点的机器上要一会儿才出来，紧接着点按钮容易点空。
+        context.Log("等待 1.5 秒让 Boss 面板出现");
+        await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
         var remaining = readCount ? await ReadCountAsync(session, token) : null;
         if (!readCount) context.Log("纯跑图模式：跳过读「本日剩余挑战次数」");
         await TrackOrTeleportAsync(session, point, remaining, token);
@@ -149,19 +150,16 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                         $"第 {drag + 1}/{MaxDrags} 次拖动画布");
             try
             {
-                await session.ActAsync(current,
-                    o => o.Page == NavigationPage.LocalMap && Displayed(o, map) && o.Registration is not null,
-                    async (o, ct) =>
-                    {
-                        // 用这一帧的对齐结果重新规划，避免拿旧变换拖动。
-                        if (MapDragPlanner.Plan(o.Registration!, point.X, point.Y, origin) is not { } fresh)
-                        {
-                            context.Log("推算目标已经靠近视口中心，不再拖动，重新取一次对齐结果");
-                            return;
-                        }
-                        context.Log($"拖动地图：({fresh.From.X}, {fresh.From.Y}) → ({fresh.To.X}, {fresh.To.Y})");
-                        await context.Input.DragAsync(o.Frame, fresh.From, fresh.To, ct);
-                    }, "向目标移动地图视口", token, stability: NavigationStability.Registration);
+                // 不再走 ActAsync 重新识别：地图配准本身要 600 毫秒以上，而 ActAsync 要求
+                // 「识别完帧龄 ≤600ms」（FrameSnapshot.NavigationInputMaxAge），于是它会把配准结果
+                // 一次次丢掉重试——实测点个图标要等十几秒。改成「用已有配准算轨迹 + 现取一帧新画面拖」。
+                if (MapDragPlanner.Plan(transform, point.X, point.Y, origin) is not { } fresh)
+                    context.Log("推算目标已经靠近视口中心，不再拖动，重新取一次对齐结果");
+                else
+                {
+                    context.Log($"拖动地图：({fresh.From.X}, {fresh.From.Y}) → ({fresh.To.X}, {fresh.To.Y})");
+                    await DragOnMapAsync(fresh, token);
+                }
             }
             catch (InterruptedDragException ex)
             {
@@ -172,24 +170,59 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
             await context.Execution.DelayAsync(PanelPollInterval, token);
             current = await WaitAsync(session,
                 o => o.Page == NavigationPage.LocalMap && Displayed(o, map) && o.Registration is not null,
-                "拖动后重新定位地图", token, stability: NavigationStability.Registration);
+                "拖动后重新定位地图", token, stableMilliseconds: 0, stability: NavigationStability.Registration);
         }
     }
 
-    /// <summary>点击图标。点击前用最新一帧的对齐结果重新推算一次，避免拖动/动画把位置带偏。</summary>
+    /// <summary>点击图标。点击前用现有对齐结果重新推算一次，再取一帧新鲜画面去点。</summary>
     private async Task ClickIconAsync(NavigationSession session, NavigationObservation current,
         BossFarmPoint point, CancellationToken token)
     {
-        await session.ActAsync(current, o => o.Page == NavigationPage.LocalMap && o.Registration is not null,
-            (o, ct) =>
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            if (current.Registration is not { } transform) throw new NavigationException("缺少地图坐标变换，找不到 Boss 图标位置。");
+            var fresh = transform.Unproject(point.X, point.Y);
+            if (!Clickable(fresh))
+                throw new NavigationException($"点击前推算点又跑出可点击范围（{fresh.X:0}, {fresh.Y:0}）。");
+            var target = new ClientPoint((int)Math.Round(fresh.X), (int)Math.Round(fresh.Y));
+            var frame = await context.Frames.ReadForInputCheckAsync(
+                Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token);
+            if (frame is not null)
             {
-                var fresh = o.Registration!.Unproject(point.X, point.Y);
-                if (!Clickable(fresh))
-                    throw new NavigationException($"点击前推算点又跑出可点击范围（{fresh.X:0}, {fresh.Y:0}）。");
-                var target = new ClientPoint((int)Math.Round(fresh.X), (int)Math.Round(fresh.Y));
-                context.Log($"点击「{point.Name}」的地图图标：屏幕坐标 ({target.X}, {target.Y})");
-                return context.Input.ClickAsync(o.Frame, target, ct);
-            }, "点击 Boss 图标", token, stability: NavigationStability.Registration);
+                try
+                {
+                    context.Log($"点击「{point.Name}」的地图图标：屏幕坐标 ({target.X}, {target.Y})");
+                    await context.Input.ClickAsync(frame, target, token);
+                    return;
+                }
+                catch (ObservationInvalidatedException) { context.Log("点击用的画面刚好过期，重新取一帧再点"); }
+            }
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(80), token);
+            current = await WaitAsync(session, o => o.Page == NavigationPage.LocalMap && o.Registration is not null,
+                "点击前重新对齐地图", token, stableMilliseconds: 0, stability: NavigationStability.Registration);
+        }
+        throw new NavigationException("连续几次都拿不到可用于点击的新画面，没能点 Boss 图标。");
+    }
+
+    /// <summary>用现取的新鲜画面拖动画布（地图页点击/拖动都不能用配准帧，帧龄会超过 600ms）。</summary>
+    private async Task DragOnMapAsync((ClientPoint From, ClientPoint To) plan, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            var frame = await context.Frames.ReadForInputCheckAsync(
+                Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token);
+            if (frame is not null)
+            {
+                try
+                {
+                    await context.Input.DragAsync(frame, plan.From, plan.To, token);
+                    return;
+                }
+                catch (ObservationInvalidatedException) { context.Log("拖动用的画面刚好过期，重新取一帧再拖"); }
+            }
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(80), token);
+        }
+        throw new NavigationException("连续几次都拿不到可用于拖动的新画面，没能拖动画布。");
     }
 
     /// <summary>读「本日剩余挑战次数 N/5」；读不到只记日志，不抛异常（调用方退回兜底规则）。</summary>

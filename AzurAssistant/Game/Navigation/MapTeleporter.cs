@@ -256,19 +256,29 @@ public static class MapDragPlanner
     private static readonly ClientPoint[] Origins = [new(760, 520), new(1040, 380), new(520, 680)];
     public static int OriginCount => Origins.Length;
 
+    /// <summary>可拖区域（地图画布）：避开左侧浮窗、右上角详情面板和底部缩放条。</summary>
+    private const int DragLeft = 130, DragRight = 1620, DragTop = 180, DragBottom = 930;
+    /// <summary>单次手势最大位移：横向 1000→1300（+30%），纵向受画布高度限制只能到 750。</summary>
+    private const double MaxShiftX = 1300, MaxShiftY = DragBottom - DragTop;
+
     public static (ClientPoint From, ClientPoint To)? Plan(MapImageMatch transform, double x, double y, int origin = 0)
     {
         if (origin < 0 || origin >= OriginCount) throw new ArgumentOutOfRangeException(nameof(origin));
         var target = transform.Unproject(x, y);
         var dx = 760 - target.X; var dy = 520 - target.Y;
         if (Math.Abs(dx) < 55 && Math.Abs(dy) < 55) return null;
-        // 单次拖动距离上限放宽 30%（640→832、420→546）：一次能拖更远，减少拖动次数。
-        var factor = Math.Min(1, Math.Min(1000 / Math.Max(1, Math.Abs(dx)), 700 / Math.Max(1, Math.Abs(dy))));
+        // 单次拖动距离上限再放宽（1000→1300、700→750）。上限不能超过可拖区域本身，
+        // 否则手势放不下（原来是硬 Math.Clamp，下限会大于上限直接抛异常）。
+        var factor = Math.Min(1, Math.Min(MaxShiftX / Math.Max(1, Math.Abs(dx)), MaxShiftY / Math.Max(1, Math.Abs(dy))));
         var shiftX = (int)Math.Round(dx * factor); var shiftY = (int)Math.Round(dy * factor);
-        // Translate the entire gesture inside the map interior, preserving its direction and length.
-        var from = new ClientPoint(Math.Clamp(Origins[origin].X, 120 - Math.Min(0, shiftX), 1420 - Math.Max(0, shiftX)),
-            Math.Clamp(Origins[origin].Y, 170 - Math.Min(0, shiftY), 880 - Math.Max(0, shiftY)));
-        return (from, new(from.X + shiftX, from.Y + shiftY));
+        // 手势要塞进可拖区域：先按方向把落点收进 [Left, Right]×[Top, Bottom]，缩不动就等比缩短。
+        var fromX = Math.Clamp(Origins[origin].X, DragLeft, DragRight);
+        var fromY = Math.Clamp(Origins[origin].Y, DragTop, DragBottom);
+        if (shiftX > 0) fromX = Math.Min(fromX, DragRight - shiftX); else fromX = Math.Max(fromX, DragLeft - shiftX);
+        if (shiftY > 0) fromY = Math.Min(fromY, DragBottom - shiftY); else fromY = Math.Max(fromY, DragTop - shiftY);
+        var from = new ClientPoint(fromX, fromY);
+        var to = new ClientPoint(from.X + shiftX, from.Y + shiftY);
+        return (from, to);
     }
 
     public static double TargetDistance(MapImageMatch transform, double x, double y)
