@@ -25,7 +25,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// 预测刹车余量（秒）：按实测飞行速度乘以这个时间提前松手，
     /// 让惯性正好停在目标附近——不然采样间隔 1.2 秒、速度又快，就会直接冲过去。
     /// </summary>
-    private const double BrakeLeadSeconds = 0.9;
+    private const double BrakeLeadSeconds = 1.2;
     /// <summary>离目标多近不再按 Shift。</summary>
     public const double BoostStopDistance = 30;
     /// <summary>对准容差（度）。</summary>
@@ -45,6 +45,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static readonly TimeSpan BoostInterval = TimeSpan.FromSeconds(6.5);
     private static readonly TimeSpan BoostHold = TimeSpan.FromMilliseconds(900);
     private static readonly TimeSpan ClimbHold = TimeSpan.FromSeconds(3);
+    /// <summary>连抬 3 次没进展时的后退时长（按住 S）。</summary>
+    private static readonly TimeSpan RetreatHold = TimeSpan.FromSeconds(5);
+    /// <summary>后退后再爬升的时长。</summary>
+    private static readonly TimeSpan RetreatClimb = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan StuckWindow = TimeSpan.FromSeconds(3);
     private const int SmoothPacket = 80;
     private static readonly TimeSpan SmoothGap = TimeSpan.FromMilliseconds(25);
@@ -209,6 +213,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var lastSpeedAt = TimeSpan.Zero;
         var speed = 0d;
         var blind = 0;
+        double? pendingError = null;
+        var stallAnchor = position;
         var renewed = (await session.WorldForInputAsync(world.Frame, token)).Frame;
         var hold = await context.Input.BeginKeyHoldAsync(renewed, GameKey.Forward, token);
         context.Log("开始按住 W 连续飞行");
@@ -266,7 +272,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     return;
                 }
                 // 冲过头兜底：最近进过 150 以内、现在反而更远 → 就地降落，别再往前飞。
-                if (best < 150 && distance > best + 25)
+                if (best < 220 && distance > best + 15)
                 {
                     context.Log($"已经飞过目标（最近 {best:F0}，现在 {distance:F0}），就地降落，不继续往前冲");
                     return;
@@ -294,27 +300,42 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         context.Log("这次 Shift 没按下去：" + ex.Message);
                     }
                 }
-                // 途中偏了：用实测位移方向算偏差，小幅修（按住 W 时也能转视角）。
+                // 途中偏了：用实测位移方向算偏差。**连续两次同号才修**，单次噪声会让镜头来回甩。
                 if (!double.IsNaN(motionHeading) && clock.Elapsed - lastCorrection >= TimeSpan.FromSeconds(1))
                 {
                     var error = CameraSteering.Difference(CameraSteering.Bearing(position, target), motionHeading);
-                    if (Math.Abs(error) > 15)
+                    var consistent = pendingError is { } previous && Math.Sign(previous) == Math.Sign(error);
+                    pendingError = error;
+                    if (Math.Abs(error) > 15 && consistent)
                     {
                         lastCorrection = clock.Elapsed;
-                        var dx = Math.Clamp((int)Math.Round(error / _gain * .6), -240, 240);
+                        pendingError = null;
+                        var dx = Math.Clamp((int)Math.Round(error / _gain * .6), -120, 120);
                         context.Log($"飞行中修正方向：偏差 {error:F0}°，鼠标 {dx} 像素");
                         try { await RotateAsync(session, renewed, dx, token); }
                         catch (ObservationInvalidatedException) { }
                         motionHeading = double.NaN;
                     }
                 }
-                // 连续 3 秒没靠近：抬升。
+                // 连续 3 秒没靠近：先抬升；**抬升 3 次坐标还是没变** → 按 S 后退 5 秒、空格 3 秒，再继续飞。
                 if (clock.Elapsed - lastGainAt >= StuckWindow)
                 {
                     climbs++;
-                    context.Log($"连续 {StuckWindow.TotalSeconds:0} 秒没靠近（剩 {distance:F0}），抬升 {ClimbHold.TotalSeconds:0} 秒（第 {climbs} 次）");
                     try { hold.Dispose(); } catch (InvalidOperationException) { }
-                    await PressForAsync(session, mapId, GameKey.Jump, ClimbHold, token);
+                    if (climbs >= 3 && position.DistanceTo(stallAnchor) < 5)
+                    {
+                        context.Log($"抬升 {climbs} 次坐标几乎没变（卡在房顶/头顶障碍），按 S 后退 5 秒 + 空格 3 秒，然后继续飞");
+                        await PressForAsync(session, mapId, GameKey.Backward, RetreatHold, token);
+                        await PressForAsync(session, mapId, GameKey.Jump, RetreatClimb, token);
+                        climbs = 0;
+                        stallAnchor = (await LocateAsync(session, mapId, token, quiet: true)).Position ?? position;
+                    }
+                    else
+                    {
+                        if (climbs == 1 || climbs % 3 == 0) stallAnchor = position;
+                        context.Log($"连续 {StuckWindow.TotalSeconds:0} 秒没靠近（剩 {distance:F0}），抬升 {ClimbHold.TotalSeconds:0} 秒（第 {climbs} 次）");
+                        await PressForAsync(session, mapId, GameKey.Jump, ClimbHold, token);
+                    }
                     var again = (await session.WorldForInputAsync((await LocateAsync(session, mapId, token, quiet: true)).Frame, token)).Frame;
                     hold = await context.Input.BeginKeyHoldAsync(again, GameKey.Forward, token);
                     renewed = again;

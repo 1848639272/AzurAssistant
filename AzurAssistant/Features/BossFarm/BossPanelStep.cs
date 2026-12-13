@@ -23,7 +23,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     /// <summary>拖动时留的余量：让图标落在框内更靠里的位置，点起来更稳。</summary>
     private const double ClickMargin = 40;
     /// <summary>图标在视口外时最多拖动几次地图。</summary>
-    private const int MaxDrags = 8;
+    private const int MaxDrags = 14;
     /// <summary>点完图标后最多等多久读面板次数。</summary>
     private static readonly TimeSpan PanelReadWindow = TimeSpan.FromSeconds(16);
     /// <summary>读次数的重试间隔。</summary>
