@@ -168,9 +168,10 @@ public sealed class BossFarmTask(
         if (walkOnly)
         {
             await WalkToPointAsync(fight, map, target, token, point);
-            // 到达后再盯 4 秒血条：看到血条说明"跑图已经把 Boss 送到眼前"，立刻收工换下一个点。
+            // 到达后再盯 8 秒血条：血条要等 Boss 进入战斗/靠近才出现，4 秒常常来不及
+            // （实测人已经站在钻山蜥面前、血条就在屏幕上，4 秒窗口却没抓到）。
             var sawBoss = false;
-            var deadline = Now + TimeSpan.FromSeconds(4);
+            var deadline = Now + TimeSpan.FromSeconds(8);
             while (Now < deadline && !token.IsCancellationRequested)
             {
                 if (await ReadWorldAsync(fight, Now, token) is { } shot && EnemyHealthBars.Visible(shot))
