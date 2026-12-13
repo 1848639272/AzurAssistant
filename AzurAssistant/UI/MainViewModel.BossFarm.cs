@@ -212,6 +212,22 @@ public sealed partial class MainViewModel
             : "无法启动走位测试，请先停止其它任务。");
     }
 
+    /// <summary>最近一次启动被拒绝的原因（界面据此弹提示）。</summary>
+    public string BossStartRejected { get; private set; } = "";
+
+    /// <summary>启动速刷；失败时把控制器的真实原因显示在卡片上并留给窗口弹框。</summary>
+    private void StartFarmOrReport(string successMessage)
+    {
+        BossStartRejected = "";
+        if (automation?.StartBossFarm() == true)
+        {
+            SetBossMessage(successMessage);
+            return;
+        }
+        BossStartRejected = automation?.LastStartError is { Length: > 0 } reason ? reason : "无法启动速刷，请先停止其它任务。";
+        SetBossMessage("❌ " + BossStartRejected);
+    }
+
     /// <summary>纯跑图模式：只走位不战斗（改这个开关就能恢复战斗）。</summary>
     public bool BossFarmWalkOnly
     {
@@ -236,9 +252,7 @@ public sealed partial class MainViewModel
             SaveSettings(Settings with { BossRunSpec = $"指定位置：{name}" });
             Notify(nameof(BossRunSpec));
         }
-        SetBossMessage(automation?.StartBossFarm() == true
-            ? $"从「{name}」开始跑。"
-            : "无法启动速刷，请先停止其它任务。");
+        StartFarmOrReport($"从「{name}」开始跑。");
     }
 
     /// <summary>起始点位 Id：留空=从头跑。</summary>

@@ -457,7 +457,12 @@ public partial class MainWindow : Window
             ViewModel.RunKiboFarm();
     }
     private void OnStopKiboFarm(object sender, RoutedEventArgs e) => ViewModel.StopKiboFarm();
-    private void OnRunBossFarm(object sender, RoutedEventArgs e) => ViewModel.RunBossFarm();
+    private void OnRunBossFarm(object sender, RoutedEventArgs e)
+    {
+        ViewModel.RunBossFarm();
+        if (ViewModel.BossStartRejected is { Length: > 0 } reason)
+            MessageBox.Show(this, reason, "每日 Boss 速刷", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
     private void OnStopBossFarm(object sender, RoutedEventArgs e) => ViewModel.StopBossFarm();
     private void OnRecordBossSpot(object sender, RoutedEventArgs e) => ViewModel.RecordBossSpot();
     private void OnTestBossWalk(object sender, RoutedEventArgs e)
@@ -466,7 +471,12 @@ public partial class MainWindow : Window
     }
     private void OnRunBossFrom(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.RunBossFarmFrom(id);
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0)
+        {
+            ViewModel.RunBossFarmFrom(id);
+            if (ViewModel.BossStartRejected is { Length: > 0 } reason)
+                MessageBox.Show(this, reason, "每日 Boss 速刷", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
     private void OnToggleBossRow(object sender, RoutedEventArgs e)
     {

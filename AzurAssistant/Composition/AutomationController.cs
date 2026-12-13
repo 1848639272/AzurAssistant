@@ -112,6 +112,8 @@ public sealed class AutomationController(
         return await completion;
     }
 
+    /// <summary>最近一次启动被拒绝的原因（给界面直接显示，不用去翻日志）。</summary>
+    public string LastStartError => _startError ?? "";
     private bool RejectStart(string message)
     {
         _startError = message;

@@ -208,6 +208,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var lastLocate = clock.Elapsed;
         var lastSpeedAt = TimeSpan.Zero;
         var speed = 0d;
+        var blind = 0;
         var renewed = (await session.WorldForInputAsync(world.Frame, token)).Frame;
         var hold = await context.Input.BeginKeyHoldAsync(renewed, GameKey.Forward, token);
         context.Log("开始按住 W 连续飞行");
@@ -238,7 +239,15 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 if (clock.Elapsed - lastLocate < locateInterval) continue;
                 lastLocate = clock.Elapsed;
                 var now = await LocateAsync(session, mapId, token, quiet: true);
-                if (now.Position is not { } moved) continue;
+                if (now.Position is not { } moved)
+                {
+                    // 读不到坐标时绝不能继续盲飞：连着几次读不到就先松手，避免"一直飞不停"。
+                    blind++;
+                    context.Log($"飞行中读不到坐标（第 {blind} 次）：{now.Diagnostic}");
+                    if (blind >= 3) throw new NavigationException("连续 3 次读不到飞行坐标，已停下（不会盲飞）。");
+                    continue;
+                }
+                blind = 0;
                 var travelled = position.DistanceTo(moved);
                 var distance = moved.DistanceTo(target);
                 var dt = Math.Max(.15, (clock.Elapsed - (lastSpeedAt == TimeSpan.Zero ? TimeSpan.Zero : lastSpeedAt)).TotalSeconds);
@@ -319,18 +328,37 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         }
     }
 
+    /// <summary>
+    /// 降落：先确保没有任何按键残留（否则坐骑会一直往前飘），再最多按 3 次 T 并**每次确认状态**。
+    /// 之前只按一次 T、失败就不管了，于是表现为"停在半空一直飘"。
+    /// </summary>
     private async Task DismountAsync(NavigationSession session, string mapId, CancellationToken token)
     {
-        var world = await LocateAsync(session, mapId, token);
-        if (!_hud.IsRiding(world.Frame))
+        context.Input.ReleaseAll();
+        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(600), token);
+        for (var attempt = 1; attempt <= 3; attempt++)
         {
-            context.Log("当前不在骑乘状态，跳过降落");
-            session.SetMount(false);
-            return;
+            token.ThrowIfCancellationRequested();
+            var world = await LocateAsync(session, mapId, token, quiet: attempt > 1);
+            if (!_hud.IsRiding(world.Frame))
+            {
+                context.Log("已不在骑乘状态，降落完成");
+                session.SetMount(false);
+                return;
+            }
+            context.Log($"短按 T 降落（第 {attempt} 次）");
+            try
+            {
+                await context.Input.PressKeyAsync((await session.WorldForInputAsync(world.Frame, token)).Frame, GameKey.Mount, token);
+            }
+            catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException or InvalidOperationException)
+            {
+                context.Log("这次 T 没按出去：" + ex.Message);
+            }
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1500), token);
         }
-        context.Log("短按一次 T 降落");
-        await context.Input.PressKeyAsync((await session.WorldForInputAsync(world.Frame, token)).Frame, GameKey.Mount, token);
-        await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+        var check = await LocateAsync(session, mapId, token, quiet: true);
+        if (_hud.IsRiding(check.Frame)) context.Log("按了 3 次 T 仍显示在骑乘状态，继续后面的流程（可能是识别误判）");
         session.SetMount(false);
     }
 
