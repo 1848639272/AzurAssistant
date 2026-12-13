@@ -55,10 +55,20 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, s
             if (clock.Elapsed > CollectWindow)
                 return new(false, $"5 分钟内没有把鼠标停在「{point.Name}」的图标上，本次未记录。");
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(150), token);
-            var current = await session.WaitAsync(
-                o => o.Page == NavigationPage.LocalMap && o.Registration is not null,
-                "刷新地图视角", token, timeoutSeconds: MapTimeoutSeconds,
-                stableMilliseconds: 0, observationOnly: true);
+            // 云端地图配准慢，这里必须把"还在等地图"说出来，否则用户只看到"中转点模式"再没有任何反应。
+            NavigationObservation current;
+            try
+            {
+                current = await session.WaitAsync(
+                    o => o.Page == NavigationPage.LocalMap && o.Registration is not null,
+                    "刷新地图视角", token, timeoutSeconds: MapTimeoutSeconds,
+                    stableMilliseconds: 0, observationOnly: true);
+            }
+            catch (NavigationWaitTimeoutException ex)
+            {
+                context.Log($"还在等地区地图定位（{MapTimeoutSeconds} 秒超时一次），继续等：{ex.Message}");
+                continue;
+            }
             if (current.Registration is not { } registration) continue;
             var frame = current.Frame;
             if (!context.Input.TryReadPointerState(out var pointer))
