@@ -34,7 +34,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// 实测：0.45 秒 × 速度在低速时刚好，但加速飞时（70~80px/s）会冲过头（音霸蛙就是这么飞过点位的）；
     /// 1.2 秒又太保守（提前 69 松手，落点还差 68）。取 0.5 秒并保证至少 DismountDistance。
     /// </summary>
-    private const double BrakeLeadSeconds = .5;
+    private const double BrakeLeadSeconds = .7;
     /// <summary>右侧操作提示文字区域（含「提升高度/退出骑乘」与「唤回奇波」两套），用来判断骑乘状态。</summary>
     private static readonly PixelRegion HintRegion = new(1640, 550, 280, 330);
     /// <summary>离目标多近不再按 Shift（40 米内不再加速，避免冲过头）。</summary>
@@ -179,6 +179,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     await AlignByMotionAsync(session, mapId, target, token);
                     await CruiseAsync(session, mapId, target, token);
                     await DismountAsync(session, mapId, token);
+                    // 重新起飞那段时间不算在"走路预算"里，否则落地后马上就报超时。
+                    clock.Restart();
                 }
                 continue;
             }
@@ -543,9 +545,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     if (Math.Round(clock.Elapsed.TotalSeconds) % 5 == 0)
                         context.Log($"飞行中：({position.X:0}, {position.Y:0})，距目标 {distance:F0}");
                 }
-                // 每 6.5 秒按一次 Shift 加速；离目标 30 以内不按；
-                // **刚按住 W 的前 2 秒内也不按**（撞障碍恢复前进时立刻加速会把镜头冲歪）。
-                if (distance > BoostStopDistance && clock.Elapsed - lastBoost >= BoostInterval
+                // 每 6.5 秒按一次 Shift 加速；**离目标 40 以内、或已经进入刹车余量的两倍范围内都不按**
+                // （实测：上一次采样 41 米时按了 Shift，下一秒就冲到 87 米，直接飞过头）。
+                // 刚按住 W 的前 2 秒内也不按（撞障碍恢复前进时立刻加速会把镜头冲歪）。
+                var boostFloor = Math.Max(BoostStopDistance, brake * 2);
+                if (distance > boostFloor && clock.Elapsed - lastBoost >= BoostInterval
                     && clock.Elapsed - wSince >= BoostAfterRestart)
                 {
                     lastBoost = clock.Elapsed;
@@ -681,7 +685,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     {
         context.Input.ReleaseAll();
         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
-        // 先降高度再下坐骑：飞得高直接按 T，人会落在树顶/岩石上（实测落到树上后走不动）。
+        // **先按 S 刹住前进**：松开 W 之后坐骑还会往前飘（实测松手时剩 25 米，
+        // 降高度+下坐骑这一两秒又飘出去 100 多米，落地一看剩 133 米）。
+        await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
+        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token);
+        // 再降高度：飞得高直接按 T 会落在树顶/岩石上（实测落到树上后走不动）。
         // 飞行中 Ctrl = 降低高度，按 1.5 秒降到贴地再退。
         var preState = await MountStateAsync((await LocateAsync(session, mapId, token)).Frame, token);
         if (preState is MountState.Flying)
