@@ -27,22 +27,18 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private enum MountState { Unknown, OnFoot, Mounted, Flying }
     /// <summary>离目标多近算「已经在点位上」（对准阶段用）。</summary>
     public const double ArrivalRadius = 10;
-    /// <summary>离目标这个距离就收工准备落地：**松 W → 下坐骑 → 走路补最后一段**。</summary>
-    public const double DismountDistance = 15;
+    /// <summary>
+    /// 离目标这个距离就收工落地：**松 W → 按 S 刹住 → 降高度 → 下坐骑 → 走路补最后一段**。
+    /// 60 米（实测：贴着点位悬停反而容易冲过头再来回纠，落地走路每次都稳）。
+    /// </summary>
+    public const double DismountDistance = 60;
     /// <summary>进入精细靠近的距离（从这开始改短脉冲，速度压到 ~20px/s）。</summary>
-    public const double CrawlFrom = 150;
     /// <summary>精细靠近时，剩这么点就直接落地走路。</summary>
-    public const double CrawlStop = 18;
     /// <summary>精细靠近时被推远这么多就退回连续飞行。</summary>
-    private const double CrawlGiveUp = 60;
     /// <summary>精细靠近的单次前进脉冲时长（现在按距离算，300~700ms）。</summary>
-    private static readonly TimeSpan CrawlPulse = TimeSpan.FromMilliseconds(300);
     /// <summary>精细靠近最多打多少个脉冲，超过就就地落地交给走路。</summary>
-    private const int MaxCrawlPulses = 40;
     /// <summary>精细靠近冲过头时，按 S 倒退一次的时长。</summary>
-    private static readonly TimeSpan CrawlBackPulse = TimeSpan.FromMilliseconds(450);
     /// <summary>精细靠近掉头时允许的最大鼠标位移（≈190°）。</summary>
-    private const int CrawlTurnMaxPixels = 2400;
     /// <summary>
     /// 预测刹车余量（秒）：松手时还没真正停下，惯性 + 定位延迟会再往前滑一段。
     /// 实测：0.45 秒 × 速度在低速时刚好，但加速飞时（70~80px/s）会冲过头（音霸蛙就是这么飞过点位的）；
@@ -409,16 +405,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var lastFixAt = clock.Elapsed;
         var flyingHeading = double.NaN;
         var lastFixDistance = best;
+        // 精细靠近模式已取消（见下方"到位就落地"的注释）；保留字段只为兼容旧的续期分支判断。
+        var crawling = false;
         // 精细靠近模式：进入最后一两百米就改成"短脉冲前进"，把速度压到 ~20px/s，
         // 让落点能压在十几米内（一直按住 W 时，一次定位+识别就要 0.5 秒以上，
         // 60px/s 的话决策周期内已经飞出去 30 多米，必然冲过头再走回来）。
-        var crawling = false;
-        var crawlPulses = 0;
-        var crawlBest = double.MaxValue;
-        var crawlLastDistance = double.MaxValue;
-        var crawlStalled = 0;
-        var crawlTurnedAt = -10;
-        var crawlBacks = 0;
         double? pendingError = null;
         var stallAnchor = position;
         var renewed = (await session.WorldForInputAsync(world.Frame, token)).Frame;
@@ -552,90 +543,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 if (!double.IsNaN(motionHeading)) flyingHeading = motionHeading;
                 lastSpeedAt = clock.Elapsed;
                 position = moved;
-                // ── 精细靠近：进最后一两百米就松开长按 W，改成短脉冲，一点点挪过去。
-                if (!crawling && distance <= CrawlFrom)
-                {
-                    crawling = true;
-                    context.Log($"进入精细靠近（剩 {distance:F0}）：先刹一下速度，改短脉冲前进");
-                    try { hold.Dispose(); } catch (InvalidOperationException) { }
-                    // 松手后坐骑还带着 40~60px/s 的速度，先按 S 把速度压下来，否则脉冲一加就更冲了。
-                    await PressForAsync(session, mapId, GameKey.Backward, CrawlBackPulse, token);
-                    continue;
-                }
-                if (crawling)
-                {
-                    if (distance <= CrawlStop)
-                    {
-                        context.Log($"精确到位（剩 {distance:F0}）→ 松手落地");
-                        await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
-                        return;
-                    }
-                    // 越走越远说明已经擦过点位了。**先直接按 S 倒退**（物理上就是往回走，
-                    // 不依赖方向估计，最稳）；连续倒退几次还在变远才尝试掉头。
-                    if (distance > crawlBest + 8 && crawlPulses - crawlTurnedAt >= 2)
-                    {
-                        crawlTurnedAt = crawlPulses;
-                        if (crawlBacks < 4)
-                        {
-                            crawlBacks++;
-                            context.Log($"精细靠近冲过去了（{crawlBest:F0}→{distance:F0}）：按 S 倒退（第 {crawlBacks} 次）");
-                            await PressForAsync(session, mapId, GameKey.Backward, CrawlBackPulse, token);
-                        }
-                        else
-                        {
-                            crawlBacks = 0;
-                            var wanted = CameraSteering.Bearing(moved, target);
-                            var turn = travelled >= 4 ? CameraSteering.Difference(wanted, CameraSteering.Bearing(position, moved)) : 170;
-                            var px = Math.Clamp((int)Math.Round(turn / _gain * .8), -CrawlTurnMaxPixels, CrawlTurnMaxPixels);
-                            context.Log($"倒退也没靠近（剩 {distance:F0}）：掉头，鼠标 {px} 像素");
-                            try { await RotateAsync(session, now.Frame, px, token); }
-                            catch (ObservationInvalidatedException) { }
-                        }
-                        crawlBest = distance;
-                        continue;
-                    }
-                    crawlBest = Math.Min(crawlBest, distance);
-                    // 连着几次脉冲都不前进：说明被地形挡住了，别再浪费脉冲，直接落地走路。
-                    if (Math.Abs(distance - crawlLastDistance) < 3) crawlStalled++;
-                    else crawlStalled = 0;
-                    crawlLastDistance = distance;
-                    if (crawlStalled >= 3)
-                    {
-                        context.Log($"精细靠近打不动了（剩 {distance:F0}，被地形挡住）→ 落地走过去");
-                        await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
-                        return;
-                    }
-                    if (distance > CrawlFrom + CrawlGiveUp)
-                    {
-                        // 冒出去了（被弹开/滑走）：退回连续飞行重新靠近。
-                        crawling = false;
-                        context.Log($"精细靠近时被推远（剩 {distance:F0}），退回连续飞行");
-                        var frame = (await session.WorldForInputAsync(renewed, token)).Frame;
-                        hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Forward, token);
-                        renewed = frame;
-                        wSince = clock.Elapsed;
-                        continue;
-                    }
-                    // 一个脉冲只挪十几米：**按当前速度算时长**（想走 12 米 / 速度），
-                    // 速度越快脉冲越短；每次脉冲后立刻定位判断。
-                    crawlPulses++;
-                    if (travelled >= 1.2) speed = Math.Min(140, travelled / dt);
-                    var pulseMs = Math.Clamp(12 / Math.Max(12, speed) * 1000, 200, 500);
-                    context.Log($"精细靠近：剩 {distance:F0}，第 {crawlPulses} 次脉冲 {pulseMs:F0}ms（速度 {speed:F0}）");
-                    await PressForAsync(session, mapId, GameKey.Forward,
-                        TimeSpan.FromMilliseconds(pulseMs), token);
-                    if (crawlPulses >= MaxCrawlPulses)
-                    {
-                        context.Log($"精细靠近 {crawlPulses} 次还没进 {CrawlStop:F0} 米（剩 {distance:F0}），就地落地走过去");
-                        return;
-                    }
-                    continue;
-                }
-                // 预测刹车：按速度留出余量提前松手，让惯性 + 定位延迟滑到 DismountDistance 附近再落地。
+                // ── 到位就落地：剩下的距离交给走路。
+                // 实测贴着点位悬停不可靠（定位有 0.5 秒延迟、坐骑又有惯性，越近越容易冲过头再往回纠），
+                // 而"落地 + 走路"每次都能稳稳走到点位（血条必现）。所以这里放宽到 60 米就收工。
                 var brake = Math.Max(DismountDistance, speed * BrakeLeadSeconds);
                 if (distance <= brake)
                 {
-                    context.Log($"到点位附近了（剩 {distance:F1}，速度 {speed:F0}px/s，提前 {brake:F0} 松手）→ 落地走过去");
+                    context.Log($"到点位附近了（剩 {distance:F1}，速度 {speed:F0}px/s，提前 {brake:F0} 收工）→ 落地走过去");
+                    await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                     return;
                 }
                 // 冲过头兜底：最近进过 220 以内、现在反而更远 → 就地降落，别再往前飞。
