@@ -415,6 +415,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var crawlBest = double.MaxValue;
         var crawlLastDistance = double.MaxValue;
         var crawlStalled = 0;
+        var crawlTurnedAt = -10;
         double? pendingError = null;
         var stallAnchor = position;
         var renewed = (await session.WorldForInputAsync(world.Frame, token)).Frame;
@@ -564,7 +565,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         return;
                     }
                     // 越走越远说明已经擦过点位了：**直接掉头**（不修正的话会一直往前飞、越飞越远）。
-                    if (distance > crawlBest + 8)
+                    // 掉头后 2 个脉冲内不再掉头，否则方向噪声会让它原地来回甩。
+                    if (distance > crawlBest + 8 && crawlPulses - crawlTurnedAt >= 3)
                     {
                         var wanted = CameraSteering.Bearing(moved, target);
                         var turn = travelled >= 4 ? CameraSteering.Difference(wanted, CameraSteering.Bearing(position, moved))
@@ -574,6 +576,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         try { await RotateAsync(session, now.Frame, px, token); }
                         catch (ObservationInvalidatedException) { }
                         crawlBest = distance;
+                        crawlTurnedAt = crawlPulses;
                         continue;
                     }
                     crawlBest = Math.Min(crawlBest, distance);
