@@ -61,8 +61,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static readonly TimeSpan LongClimbHold = TimeSpan.FromSeconds(8);
     /// <summary>连抬 3 次没进展时的后退时长（按住 S）。</summary>
     private static readonly TimeSpan RetreatHold = TimeSpan.FromSeconds(5);
-    /// <summary>降落时按住 T 的时长（短按容易读不到）。</summary>
-    private static readonly TimeSpan MountPressHold = TimeSpan.FromMilliseconds(300);
+    /// <summary>降落时按 T 的时长：**0.1 秒**。长按会开骑乘轮盘（下不来），太短游戏又读不到。</summary>
+    private static readonly TimeSpan MountPressHold = TimeSpan.FromMilliseconds(100);
     /// <summary>降落时按 S 抵消前进的时长。</summary>
     private static readonly TimeSpan ReverseTap = TimeSpan.FromMilliseconds(500);
     /// <summary>后退后再爬升的时长。</summary>
@@ -428,27 +428,15 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     }
 
     /// <summary>
-    /// 降落。按用户实测经验 + 实测日志处理三件事：
-    /// <list type="number">
-    /// <item>飞在高空时按 T 退不掉（游戏要求先落地）→ 先用 <b>Ctrl 降低高度</b>，读到"不在空中"再按 T；</item>
-    /// <item>短按 T 系统常常读不到 → **按住 T 0.3 秒**再松；</item>
-    /// <item>松手后游戏可能还在"前进状态" → 按完 T 等 0.5 秒再**按 S 0.5 秒**把前进抵消掉。</item>
-    /// </list>
+    /// 降落。**T 必须短点**：HUD 上「T = 退出骑乘」「长按 T = 开启骑乘轮盘」，
+    /// 之前按住 T 300 毫秒正好落进"长按"，游戏弹出骑乘轮盘，人根本没下来
+    /// （日志里 3 轮都显示还在 Flying 就是这个原因；手动 90 毫秒点一下立刻就下来了）。
+    /// 点完等 0.5 秒再按 S 0.5 秒，把可能残留的"前进状态"抵消掉。
     /// </summary>
     private async Task DismountAsync(NavigationSession session, string mapId, CancellationToken token)
     {
         context.Input.ReleaseAll();
         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
-        var state = await MountStateAsync((await LocateAsync(session, mapId, token)).Frame, token);
-        // 爬高之后离地很远，直接按 T 是退不掉的：先按 Ctrl 降高度，落到地面附近再退。
-        for (var descend = 1; descend <= 4 && state is MountState.Flying; descend++)
-        {
-            token.ThrowIfCancellationRequested();
-            context.Log($"还在空中，按住 Ctrl {DescendHold.TotalSeconds:0.#} 秒降低高度（第 {descend} 次）");
-            await PressForAsync(session, mapId, GameKey.MovementMode, DescendHold, token);
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
-            state = await MountStateAsync((await LocateAsync(session, mapId, token, quiet: true)).Frame, token);
-        }
         for (var attempt = 1; attempt <= 3; attempt++)
         {
             token.ThrowIfCancellationRequested();
@@ -469,10 +457,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 session.SetMount(false);
                 return;
             }
-            context.Log(attempt == 1
-                ? $"按住 T 0.3 秒降落（第 {attempt} 次，状态 {byOcr}）"
-                : $"按住 T 0.3 秒降落（第 {attempt} 次）");
-            await PressForAsync(session, mapId, GameKey.Mount, MountPressHold, token);
+            context.Log($"短按 0.1 秒 T 下坐骑（第 {attempt} 次，状态 {byOcr}）");
+            // 短按：长按 T 会开骑乘轮盘，反而下不来；PressKeyAsync 只按 60ms 又常常读不到，
+            // 所以用 HoldKeyAsync 精确按 0.1 秒（实测手动 90ms 一次就下来了）。
+            var tapFrame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
+            await context.Input.HoldKeyAsync(tapFrame, GameKey.Mount, MountPressHold, token);
             // T 之后等 0.5 秒，再按 0.5 秒 S：把可能残留的"前进状态"抵消掉，人不会继续往前飘。
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(500), token);
             context.Log("按 0.5 秒 S 抵消前进");
@@ -483,11 +472,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             if (afterOcr is MountState.OnFoot || (afterOcr is MountState.Unknown
                 && !_hud.IsRiding(after.Frame) && !_hud.IsFlying(after.Frame)))
             {
-                context.Log("降落完成（已确认不在骑乘/飞行状态）");
+                context.Log($"降落完成（第 {attempt} 次后状态 {afterOcr}）");
                 session.SetMount(false);
                 return;
             }
-            context.Log("还在骑乘/飞行，再来一轮");
+            context.Log($"还在骑乘/飞行（状态 {afterOcr}），再来一轮");
         }
         context.Log("按了 3 轮 T 仍显示在骑乘状态，继续后面的流程（可能是识别误判）");
         session.SetMount(false);
