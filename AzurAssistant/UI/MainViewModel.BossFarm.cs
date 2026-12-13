@@ -94,7 +94,7 @@ public sealed partial class MainViewModel
 
     /// <summary>正在录中转点的点位 Id（空白表示没在录）。</summary>
     public string BossRecordingPointId { get; private set; } = "";
-    public string BossMessage { get; private set; } = "按 黄 → 红 → 蓝 顺序，每个点打满当日剩余次数；红色和蓝色有入场动画会自动跳过。";
+    public string BossMessage { get; private set; } = "按 黄 → 红 → 蓝 顺序，每个点打满当日剩余次数。";
 
     public bool CanRunBossFarm => automation is not null;
 
