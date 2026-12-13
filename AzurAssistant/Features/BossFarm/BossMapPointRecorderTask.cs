@@ -41,6 +41,7 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, s
             o => o.Page == NavigationPage.LocalMap && o.Registration is not null,
             "等待地区地图定位完成", token, timeoutSeconds: MapTimeoutSeconds,
             stableMilliseconds: 0, observationOnly: true);
+        context.Log($"地图已定位（{observation.DisplayedMapId ?? observation.Position?.MapId ?? "?"}），开始采集：请把鼠标停在目标位置别动");
 
         var clock = Stopwatch.StartNew();
         double lastX = 0, lastY = 0;
@@ -49,6 +50,8 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, s
         // 必须先挪开鼠标再停下才算数：否则刚点完「录制」就把指针当前位置记进去了。
         var armed = false;
         double? startX = null, startY = null;
+        var lastReport = TimeSpan.Zero;
+        var pointerMisses = 0;
         while (!token.IsCancellationRequested)
         {
             if (clock.Elapsed > CollectWindow)
@@ -60,14 +63,37 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, s
                 stableMilliseconds: 0, observationOnly: true);
             if (current.Registration is not { } registration) continue;
             var frame = current.Frame;
-            if (!context.Input.TryReadPointerState(out var pointer)) continue;
+            if (!context.Input.TryReadPointerState(out var pointer))
+            {
+                if (++pointerMisses == 1 || clock.Elapsed - lastReport > TimeSpan.FromSeconds(3))
+                {
+                    lastReport = clock.Elapsed;
+                    context.Log("读不到鼠标指针位置（TryReadPointerState 返回 false），继续重试");
+                }
+                continue;
+            }
+            pointerMisses = 0;
             // 指针是桌面物理像素，地图投影用的是归一化后的画面像素。
             var screenX = (pointer.X - frame.ClientLeft) * (frame.Width / (double)frame.ContentWidth);
             var screenY = (pointer.Y - frame.ClientTop) * (frame.Height / (double)frame.ContentHeight);
             if (screenX is < 0 or > 1920 || screenY is < 0 or > 1080)
             {
                 restSince = TimeSpan.Zero;
+                if (clock.Elapsed - lastReport > TimeSpan.FromSeconds(3))
+                {
+                    lastReport = clock.Elapsed;
+                    context.Log($"鼠标不在游戏画面内：指针 ({pointer.X}, {pointer.Y})，画面偏移 ({frame.ClientLeft}, {frame.ClientTop})，" +
+                                $"换算后 ({screenX:F0}, {screenY:F0})。请把鼠标移到游戏窗口里的地图上。");
+                }
                 continue;
+            }
+            // 每 3 秒报一次现场，方便判断到底卡在哪一步。
+            if (clock.Elapsed - lastReport > TimeSpan.FromSeconds(3))
+            {
+                lastReport = clock.Elapsed;
+                var probe = registration.Project(screenX, screenY);
+                context.Log($"采集中：指针 ({screenX:F0}, {screenY:F0}) → 地图 ({probe.X:F0}, {probe.Y:F0})，" +
+                            $"{(armed ? "已开始识别" : "等待鼠标先移开 40 像素")}，静置 {(clock.Elapsed - restSince).TotalMilliseconds:F0}ms / {RestWindow.TotalMilliseconds:F0}ms");
             }
             if (!armed)
             {

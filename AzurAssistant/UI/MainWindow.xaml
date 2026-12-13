@@ -607,9 +607,12 @@
                 <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
                  <Button Content="录制" Tag="{Binding Id}" Click="OnRecordOneBoss" MinWidth="44" Height="24" FontSize="11"
                          ToolTip="按 M 打开地图，把鼠标停在这只 Boss 的图标上别动；图标不在画面里可以拖动画布，缩放保持默认" />
-                 <Button Content="＋" Tag="{Binding Id}" Click="OnToggleBossRow" MinWidth="28" Height="24" FontSize="11" Margin="4,0,0,0"
+                 <Button Tag="{Binding Id}" Click="OnToggleBossRow" MinWidth="28" Height="24" Margin="4,0,0,0"
                          Visibility="{Binding Collapsed, Converter={StaticResource BoolVisibility}}"
-                         ToolTip="展开更多：加点 / 测走位 / 清路" />
+                         ToolTip="展开更多：加点 / 测走位 / 清路" Background="Transparent" BorderBrush="{DynamicResource InputBorderBrush}">
+                  <Path Data="M8,0 A8,8 0 1,1 7.99,0 Z M7,3.4 L7,7 L3.4,7 L3.4,9 L7,9 L7,12.6 L9,12.6 L9,9 L12.6,9 L12.6,7 L9,7 L9,3.4 Z"
+                        Fill="{DynamicResource Ink}" Stretch="Uniform" Width="12" Height="12" />
+                 </Button>
                  <Button Content="加点" Tag="{Binding Id}" Click="OnRecordBossWaypoint" MinWidth="44" Height="24" FontSize="11" Margin="4,0,0,0"
                          Visibility="{Binding Expanded, Converter={StaticResource BoolVisibility}}"
                          ToolTip="中转点模式：按 M 打开地图，把鼠标停在路线要经过的位置别动，每停稳 1.2 秒加一站；可以连续加多站，加完点「停止」" />
