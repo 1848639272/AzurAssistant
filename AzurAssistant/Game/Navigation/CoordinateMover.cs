@@ -1135,9 +1135,11 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                     if (!NavigationSession.Fresh(current.Frame)) throw new TravelFixLost(current, speed, "越障定位帧已过期");
                     var doubleJump = obstacle.NextIsDouble(current.Position, target);
                     await RenewAsync(current.Frame, moveToken);
+                    // 顶到障碍：保持 W 的同时按住 Shift 提速，空格两下（二段跳）尝试翻过去。
+                    var sprintDuringJump = hold.TapAsync(current.Frame, GameKey.Sprint, moveToken, TimeSpan.FromMilliseconds(700));
                     try
                     {
-                        await session.JumpAsync(hold, current.Frame, moveToken, doubleJump);
+                        await session.JumpAsync(hold, current.Frame, moveToken, true);
                         obstacle.Record(current.Position);
                         if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
                     }
@@ -1145,7 +1147,13 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                     {
                         throw new TravelFixLost(current, speed, "越障期间已中断，需要重新定位", releaseRadius: JumpRadius);
                     }
-                    context.Log($"朝目标前进持续受阻，在 ({current.Position.X:F1}, {current.Position.Y:F1}) 保持 W 进行{(doubleJump ? "二段跳" : "一段跳")}");
+                    finally
+                    {
+                        try { await sprintDuringJump; }
+                        catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException
+                            or NotSupportedException) { }
+                    }
+                    context.Log($"朝目标前进持续受阻，在 ({current.Position.X:F1}, {current.Position.Y:F1}) 保持 W+Shift 二段跳翻越{(doubleJump ? "" : "（一次不行会再试）")}");
                     inputAt = Stopwatch.GetElapsedTime(0);
                     progress = new(now, distance, session.Flying ? _measuredFlightSpeed : null);
                     checkpoint = previous = current;

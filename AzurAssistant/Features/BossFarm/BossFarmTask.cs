@@ -230,22 +230,30 @@ public sealed class BossFarmTask(
     }
 
     /// <summary>
-    /// 走到战位：用带逃生的直接走位（<see cref="BossWalkSimple"/>）。
-    /// 为什么不用 CoordinateMover：它没有绕障能力（自述"远距离及绕障尚未接入"），
-    /// 实测被花坛挡住时会一直对着墙走，位置一动不动。
+    /// 走到战位：**优先用自带寻路（<see cref="CoordinateMover"/>）**——它在陆地上已经调得很成熟，
+    /// 顶到障碍会保持 W 做二段跳翻越，方向由它自己修。
+    /// 自带寻路失败时（水里、窄岸、250 像素限制这类它搞不定的场景）再退回直接走位 <see cref="BossWalkSimple"/>。
+    /// 中转点按顺序做目标，所以 A1→A2→…→B 每个间隔都是短距离，正好在自带寻路的能力范围内。
     /// </summary>
     private async Task<TimeSpan> WalkToPointAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token,
         BossFarmPoint? point = null)
     {
+        var route = (point?.RouteToBoss ?? [(target.X, target.Y)])
+            .Select(step => map.Position(step.X, step.Y)).ToList();
         for (var attempt = 1; ; attempt++)
         {
             token.ThrowIfCancellationRequested();
             try
             {
-                // 中转点（如果录了）+ Boss 坐标，按顺序走；没有中转点就是原来的一条直线。
-                var route = (point?.RouteToBoss ?? [(target.X, target.Y)])
-                    .Select(step => map.Position(step.X, step.Y)).ToList();
-                await new BossWalkSimple(fight, recognizer).WalkRouteAsync(map.Id, route, token);
+                for (var index = 0; index < route.Count; index++)
+                {
+                    var last = index == route.Count - 1;
+                    if (route.Count > 1)
+                        fight.Log(last ? "走向最后一段：Boss 所在位置" : $"走向第 {index + 1}/{route.Count} 站中转点 ({route[index].X:0}, {route[index].Y:0})");
+                    var remaining = await WalkStationAsync(fight, map, route[index], token);
+                    if (remaining > WalkArrivalRadius)
+                        fight.Log($"这一站结束时还差 {remaining:0} 像素，继续下一站");
+                }
                 return Now;
             }
             catch (Exception ex) when (attempt < WalkRetries && !token.IsCancellationRequested
@@ -254,6 +262,23 @@ public sealed class BossFarmTask(
                 fight.Log($"走位失败（{attempt}/{WalkRetries}）：{ex.Message}，重新来一次");
                 await fight.Execution.DelayAsync(PollInterval, token);
             }
+        }
+    }
+
+    /// <summary>走一站：先试自带寻路的分段走法；失败就退回直接走位。返回到达后距目标的距离。</summary>
+    private async Task<double> WalkStationAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token)
+    {
+        try
+        {
+            var position = await WalkInHopsAsync(fight, map, target, token);
+            return position.DistanceTo(target);
+        }
+        catch (Exception ex) when (ex is NavigationException or InputUnavailableException or ObservationInvalidatedException
+            && !token.IsCancellationRequested)
+        {
+            fight.Log($"自带寻路这一站没走通（{ex.Message}），改用直接走位");
+            await new BossWalkSimple(fight, recognizer).WalkToAsync(map.Id, target, token);
+            return 0;
         }
     }
 
