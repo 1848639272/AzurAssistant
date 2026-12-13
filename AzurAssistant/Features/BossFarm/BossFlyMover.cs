@@ -83,6 +83,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private const double BlindLandFactor = 1.5;
     /// <summary>连续认不出地形超过这个秒数就落地（后面靠走路），绝不盲飞更久。</summary>
     private const double BlindMaxSeconds = 10;
+    /// <summary>用大地图定位的冷却时间（开图/关图各一次，约 6~8 秒，别反复开）。</summary>
+    private static readonly TimeSpan MapFixCooldown = TimeSpan.FromSeconds(12);
     /// <summary>降落时按 T 的时长：**0.1 秒**。长按会开骑乘轮盘（下不来），太短游戏又读不到。</summary>
     private static readonly TimeSpan MountPressHold = TimeSpan.FromMilliseconds(100);
     /// <summary>降落时按 S 抵消前进的时长。</summary>
@@ -432,6 +434,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var focusLosses = 0;
         // 推算用的锚点：最后一次可信坐标的时间，和最近一次有效的实际前进方向。
         var lastFixAt = clock.Elapsed;
+        var lastMapFixAt = TimeSpan.MinValue;
         var flyingHeading = double.NaN;
         var lastFixDistance = best;
         // 精细靠近模式已取消（见下方"到位就落地"的注释）；保留字段只为兼容旧的续期分支判断。
@@ -545,9 +548,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                             context.Log("存诊断截图时没拿到画面：" + ex.Message);
                         }
                     }
-                    // 连续黑掉两次：**打开大地图读一次自己的位置**（比盲飞可靠得多），
-                    // 读到了就用真实坐标继续飞；读不到才走"推算到位就落地"。
-                    if (blind == 2)
+                    // **一黑掉就用大地图定位**（不再先猜推算：推算不准就会"落早了走不到/落晚了飞过头"，
+                    // 而且用户明确要求走地图这条路）。离目标还远时才值得开图，冷却 12 秒避免反复开图。
+                    if (blind >= 1 && lastFixDistance > 100 && clock.Elapsed - lastMapFixAt >= MapFixCooldown)
                     {
                         // 血条都出来了就别折腾定位了，直接落地。
                         if (await BossBarShowingAsync(session, token))
@@ -558,6 +561,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                             return;
                         }
                         try { hold.Dispose(); } catch (InvalidOperationException) { }
+                        lastMapFixAt = clock.Elapsed;
                         if (await LocateViaMapAsync(session, token) is { } fix)
                         {
                             position = fix;
@@ -581,6 +585,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                                 context.Log("地图定位后没能恢复飞行：" + ex.Message);
                             }
                         }
+                        context.Log("地图也没读到位置，退回推算");
                     }
                     // 推算已经到点位附近：**立刻落地**（不再等 blind>=2）。
                     // 实测菇噜噜就是这样飞过去的：定位黑掉时推算已经剩 0，但当时要求"连续 2 次"，
