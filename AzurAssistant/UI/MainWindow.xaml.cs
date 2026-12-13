@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Media;
@@ -419,6 +421,13 @@ public partial class MainWindow : Window
             ViewModel.RunKiboFarm();
     }
     private void OnStopKiboFarm(object sender, RoutedEventArgs e) => ViewModel.StopKiboFarm();
+    private void OnRunKiboAtlasScan(object sender, RoutedEventArgs e) => ViewModel.RunKiboAtlasScan();
+    private void OnStopKiboAtlasScan(object sender, RoutedEventArgs e) => ViewModel.StopKiboAtlasScan();
+    private void OnOpenKiboAtlasFile(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.KiboAtlasFilePath is { } path && File.Exists(path))
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    }
     private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute(route =>
         new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private async void OnTestRoutePoints(object sender, RoutedEventArgs e) => await ViewModel.TestDraftAsync(route =>

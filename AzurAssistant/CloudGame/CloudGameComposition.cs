@@ -206,6 +206,7 @@ internal sealed class CloudGameComposition
             "route" => [(true, kind, "运行路线")],
             "recording" => [(true, kind, "路线录制")],
             "kibo-farm" => [(true, kind, "星临图志速刷")],
+            "kibo-atlas" => [(true, kind, "星临图志扫描")],
             _ => [(settings.LaunchGame, "launch-game", "启动游戏"), (settings.EnterGame, "enter-game", "进入游戏"), (settings.ExitGame, "exit-game", "关闭游戏"),
                 .. DailyFeatureOrder.Choices.Select(c => (c.Selected(settings), c.Id, c.Name)),
                 (settings.HomeCenter && (settings.HomeCollectHatched || settings.HomeStartHatching), "hatchery", "家园中枢的孵化桩收取 / 孵化"),

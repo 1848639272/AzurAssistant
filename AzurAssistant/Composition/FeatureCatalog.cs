@@ -21,6 +21,7 @@ using AzurAssistant.Features.Lockpick;
 using AzurAssistant.Features.Rhythm;
 using AzurAssistant.Features.Routes;
 using AzurAssistant.Features.KiboFarm;
+using AzurAssistant.Features.KiboAtlas;
 using AzurAssistant.Game.Kibo;
 using AzurAssistant.Game.Interaction;
 using AzurAssistant.Platform;
@@ -290,5 +291,28 @@ public sealed class FeatureCatalog : IDisposable
             context => new KiboFarmScreenDriver(context, templates, layout, _ocr),
             settings.KiboStartPage, settings.KiboStartSlot, settings.KiboEndPage, settings.KiboEndSlot,
             settings.KiboRounds, onBatchDone, pageCount: layout.PageCount);
+    }
+
+    private readonly Lazy<KiboAtlasLayout> _kiboAtlasLayout = new(() =>
+        KiboAtlasLayout.Load(Path.Combine(AppContext.BaseDirectory, "assets", "kibo-atlas")));
+    private readonly Lazy<TemplateCatalog> _kiboAtlasTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "kibo-atlas")));
+
+    /// <summary>星临图志扫描：进入星临图志逐条读取解锁状态与技能任务剩余次数，落盘单一 JSON。</summary>
+    public IGameTask CreateKiboAtlasScan(
+        KiboAtlasStore store,
+        Action<KiboAtlasSnapshot>? onCompleted = null,
+        Action<string>? reportProgress = null)
+    {
+        var layout = _kiboAtlasLayout.Value;
+        var templates = _kiboAtlasTemplates.Value;
+        if (layout.MissingTemplates(templates) is { Count: > 0 } missing)
+            throw new InvalidDataException($"星临图志素材缺失：{string.Join("、", missing)}。");
+        return new KiboAtlasScanTask(
+            context => new KiboAtlasScreenDriver(context, templates, layout, _ocr),
+            store,
+            layout.SkillMaxCount,
+            onCompleted,
+            reportProgress);
     }
 }

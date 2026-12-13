@@ -1,0 +1,344 @@
+using AzurAssistant.Contracts;
+using AzurAssistant.Game.Navigation;
+
+namespace AzurAssistant.Features.KiboAtlas;
+
+/// <summary>
+/// 星临图志扫描任务（方案 B 主路径 + 总览页异常恢复）：
+/// 1. 导航至图志总览第一页并点入详情页；
+/// 2. 在详情页沿底部卡片栏顺序扫描：未解锁卡片直接记录并跳过点击，已解锁卡片点击读取名称、伴星进度与生态记录；
+/// 3. 遇到页面脱离或连续读取异常时退回总览页，翻页定位下一个未扫描编号并重新切回详情页继续；
+/// 4. 扫描结果按编号自然排序后原子写入单一 JSON 文件。
+/// </summary>
+public sealed class KiboAtlasScanTask : IGameTask
+{
+    public const int MaxConsecutiveAnomalies = 2;
+    public const int MaxRecoveryAttempts = 5;
+    public const int MaxNoProgressAdvances = 2;
+    public const int MaxOverviewPages = 40;
+
+    private readonly Func<TaskContext, IKiboAtlasDriver> _createDriver;
+    private readonly KiboAtlasStore _store;
+    private readonly int _skillMaxCount;
+    private readonly Action<KiboAtlasSnapshot>? _onCompleted;
+    private readonly Action<string>? _reportProgress;
+
+    public KiboAtlasScanTask(
+        Func<TaskContext, IKiboAtlasDriver> createDriver,
+        KiboAtlasStore store,
+        int skillMaxCount = KiboAtlasSnapshot.DefaultSkillMaxCount,
+        Action<KiboAtlasSnapshot>? onCompleted = null,
+        Action<string>? reportProgress = null)
+    {
+        _createDriver = createDriver ?? throw new ArgumentNullException(nameof(createDriver));
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _skillMaxCount = skillMaxCount > 0 ? skillMaxCount : KiboAtlasSnapshot.DefaultSkillMaxCount;
+        _onCompleted = onCompleted;
+        _reportProgress = reportProgress;
+    }
+
+    public KiboAtlasScanTask(
+        IKiboAtlasDriver driver,
+        KiboAtlasStore store,
+        int skillMaxCount = KiboAtlasSnapshot.DefaultSkillMaxCount,
+        Action<KiboAtlasSnapshot>? onCompleted = null,
+        Action<string>? reportProgress = null)
+        : this(_ => driver, store, skillMaxCount, onCompleted, reportProgress) { }
+
+    public string Id => "kibo-atlas";
+    public string Name => "星临图志扫描";
+
+    public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
+    {
+        var driver = _createDriver(context);
+        var scanned = new Dictionary<string, KiboAtlasEntry>(StringComparer.OrdinalIgnoreCase);
+        var recoveredNos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unreadableNos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? lastNo = null;
+        var consecutiveAnomalies = 0;
+        var recoveryAttempts = 0;
+        var noProgressAdvances = 0;
+        string? activeOpenedNo = null;
+
+        try
+        {
+            Report(context, "正在进入星临图志总览第 1 页…");
+            await driver.EnsureOverviewFirstPageAsync(token);
+
+            var firstPageCards = await driver.ReadOverviewPageAsync(token);
+            if (firstPageCards.Count == 0)
+                return new(false, "未在星临图志总览页识别到任何奇波卡片。");
+
+            var entryCard = firstPageCards[0];
+            Report(context, $"从 {entryCard.No ?? "第 1 张卡片"} 进入详情页开始扫描…");
+            await driver.ClickOverviewCardAsync(entryCard, token);
+            activeOpenedNo = entryCard.No;
+
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+
+                var page = await driver.DetectCurrentPageAsync(token);
+                var strip = page == KiboAtlasPage.Detail
+                    ? await driver.ReadBottomStripAsync(token)
+                    : Array.Empty<VisibleStripCard>();
+
+                if (page != KiboAtlasPage.Detail || strip.Count == 0)
+                {
+                    context.Log($"当前不在详情页或未识别到底部卡片（页面={page}，可见={strip.Count}），回退总览页恢复。");
+                    if (!await RecoverViaOverviewAsync(driver, context, scanned, unreadableNos, lastNo, () => ++recoveryAttempts,
+                        no => { lastNo = no; }, opened => { activeOpenedNo = opened; }, token))
+                        break;
+                    consecutiveAnomalies = 0;
+                    noProgressAdvances = 0;
+                    continue;
+                }
+
+                var madeProgress = false;
+                var needOverviewRecovery = false;
+
+                foreach (var card in strip)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (card.No is null) continue;
+                    if (scanned.ContainsKey(card.No) || unreadableNos.Contains(card.No)) continue;
+
+                    if (card.Unlocked == false)
+                    {
+                        var lockedEntry = new KiboAtlasEntry(card.No, Unlocked: false);
+                        scanned[card.No] = lockedEntry;
+                        lastNo = card.No;
+                        consecutiveAnomalies = 0;
+                        madeProgress = true;
+                        Report(context, $"已记录 {card.No}（未解锁，已跳过点击，共 {scanned.Count} 条）");
+                        continue;
+                    }
+
+                    var entry = await ReadDetailCardWithRetryAsync(
+                        driver, context, card, activeOpenedNo, token);
+                    activeOpenedNo = card.No;
+
+                    if (entry is null)
+                    {
+                        consecutiveAnomalies++;
+                        context.Log($"{card.No} 详情读取异常（连续 {consecutiveAnomalies}/{MaxConsecutiveAnomalies}）");
+                        if (consecutiveAnomalies >= MaxConsecutiveAnomalies || recoveredNos.Add(card.No))
+                        {
+                            needOverviewRecovery = true;
+                            break;
+                        }
+                        unreadableNos.Add(card.No);
+                        context.Log($"{card.No} 经总览页恢复后仍无法读取，已跳过并继续扫描后续奇波。");
+                        continue;
+                    }
+
+                    consecutiveAnomalies = 0;
+                    scanned[entry.No] = entry;
+                    lastNo = entry.No;
+                    activeOpenedNo = entry.No;
+                    madeProgress = true;
+
+                    var skillSummary = entry.Unlocked
+                        ? entry.SkillTask is { } sk
+                            ? sk.Completed == true
+                                ? "技能已完成"
+                                : sk.Current is not null
+                                    ? $"技能 {sk.Current}/{sk.Target}（距上限还差 {sk.RemainingToMax} 次）"
+                                    : "技能进度未读出"
+                            : "未读到技能任务"
+                        : "未解锁";
+                    Report(context, $"已扫描 {entry.No}{(entry.Name is null ? "" : " " + entry.Name)} · {skillSummary}（共 {scanned.Count} 条）");
+                }
+
+                if (needOverviewRecovery)
+                {
+                    if (!await RecoverViaOverviewAsync(driver, context, scanned, unreadableNos, lastNo, () => ++recoveryAttempts,
+                        no => { lastNo = no; }, opened => { activeOpenedNo = opened; }, token))
+                        break;
+                    consecutiveAnomalies = 0;
+                    noProgressAdvances = 0;
+                    continue;
+                }
+
+                if (madeProgress)
+                    noProgressAdvances = 0;
+
+                var advanced = await driver.AdvanceBottomStripAsync(token);
+                if (!advanced)
+                {
+                    noProgressAdvances++;
+                    if (noProgressAdvances >= MaxNoProgressAdvances)
+                    {
+                        context.Log("底部卡片栏已滚动到底部，扫描完成。");
+                        break;
+                    }
+                    continue;
+                }
+
+                // 滚动后检查是否出现了尚未扫描的编号；不对齐也没关系，靠编号集合去重。
+                var afterStrip = await driver.ReadBottomStripAsync(token);
+                var hasNewNo = afterStrip.Any(c => c.No is not null && !scanned.ContainsKey(c.No) && !unreadableNos.Contains(c.No));
+                if (hasNewNo)
+                {
+                    noProgressAdvances = 0;
+                }
+                else
+                {
+                    noProgressAdvances++;
+                    if (noProgressAdvances >= MaxNoProgressAdvances)
+                    {
+                        context.Log("连续翻动后已无新编号出现，扫描结束。");
+                        break;
+                    }
+                }
+            }
+
+            if (scanned.Count == 0)
+                return new(false, "未能读取到任何星临图志条目。");
+
+            var ordered = scanned.Values
+                .OrderBy(e => e.No, Comparer<string>.Create(KiboAtlasParser.CompareNo))
+                .ToArray();
+            var snapshot = new KiboAtlasSnapshot(
+                KiboAtlasSnapshot.CurrentSchema,
+                DateTimeOffset.Now,
+                _skillMaxCount,
+                ordered);
+
+            if (!_store.Save(snapshot))
+                return new(false, _store.Error ?? "保存星临图志记录失败。");
+
+            _onCompleted?.Invoke(snapshot);
+            try
+            {
+                await driver.ReturnToMainMenuAsync(token);
+            }
+            catch (InputUnavailableException ex)
+            {
+                context.Log($"扫描结果已保存，退出到主菜单时出现异常：{ex.Message}");
+            }
+            var summary = $"星临图志扫描完成：共 {snapshot.TotalCount} 只（已解锁 {snapshot.UnlockedCount}，待刷技能 {snapshot.PendingSkillKiboCount} 只 / 合计 {snapshot.TotalRemainingSkillCasts} 次）";
+            Report(context, summary);
+            return new(true, summary);
+        }
+        catch (NavigationException ex) { return new(false, ex.Message); }
+        catch (InputUnavailableException ex) { return new(false, ex.Message); }
+    }
+
+    private async Task<KiboAtlasEntry?> ReadDetailCardWithRetryAsync(
+        IKiboAtlasDriver driver,
+        TaskContext context,
+        VisibleStripCard card,
+        string? activeOpenedNo,
+        CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var mustClick = attempt > 0 || !string.Equals(activeOpenedNo, card.No, StringComparison.OrdinalIgnoreCase);
+            if (mustClick)
+                await driver.ClickStripCardAsync(card, token);
+
+            var detail = await driver.ReadCurrentDetailAsync(token);
+            if (!detail.Unlocked)
+            {
+                var no = detail.No ?? card.No;
+                return no is null ? null : new KiboAtlasEntry(no, Unlocked: false);
+            }
+
+            // 编号匹配（或左标题未读出编号时采信底部栏编号）且已解锁卡片必须同时读出名称与右侧生态卡片（不能仅凭底部的星结条通过）。
+            // 若存在技能任务但 Current 未读出（如橘色 0/3 动画未稳或漏识），重试一次再决定。
+            var resolvedNo = detail.No ?? card.No;
+            var noMatches = detail.No is null || card.No is null
+                || string.Equals(detail.No, card.No, StringComparison.OrdinalIgnoreCase);
+            var skillTask = detail.EcoTasks?.FirstOrDefault(t => t.Kind == "skill");
+            var hasEcoCard = detail.EcoTasks?.Any(t => !string.Equals(t.Kind, "starBond", StringComparison.Ordinal)) == true;
+            var ecoReady = hasEcoCard && (skillTask is null || skillTask.Current is not null || attempt > 0);
+            var hasContent = !string.IsNullOrWhiteSpace(detail.Name) && ecoReady;
+
+            if (resolvedNo is not null && noMatches && hasContent)
+            {
+                return new KiboAtlasEntry(
+                    No: resolvedNo,
+                    Unlocked: true,
+                    Name: detail.Name,
+                    Survey: detail.Survey,
+                    EcoTasks: detail.EcoTasks);
+            }
+
+            context.Log($"第 {attempt + 1} 次读取 {card.No} 详情不一致或信息不全（标题编号={detail.No ?? "无"}，名字={detail.Name ?? "无"}，生态条目={detail.EcoTasks?.Count ?? 0}），重试点击");
+        }
+        return null;
+    }
+
+    private async Task<bool> RecoverViaOverviewAsync(
+        IKiboAtlasDriver driver,
+        TaskContext context,
+        Dictionary<string, KiboAtlasEntry> scanned,
+        HashSet<string> unreadableNos,
+        string? lastNo,
+        Func<int> nextRecoveryAttempt,
+        Action<string> updateLastNo,
+        Action<string?> updateActiveOpenedNo,
+        CancellationToken token)
+    {
+        var attempt = nextRecoveryAttempt();
+        if (attempt > MaxRecoveryAttempts)
+            throw new InputUnavailableException($"异常恢复超过 {MaxRecoveryAttempts} 次仍未能稳定继续，已停止扫描。");
+
+        Report(context, $"正在退回总览页定位断点（第 {attempt}/{MaxRecoveryAttempts} 次恢复）…");
+        var page = await driver.DetectCurrentPageAsync(token);
+        if (page == KiboAtlasPage.Detail)
+            await driver.ReturnToOverviewAsync(token);
+        else if (page != KiboAtlasPage.Overview)
+            await driver.EnsureOverviewFirstPageAsync(token);
+
+        // 从当前页若看不到头，直接回到第 1 页顺序检索（保障不会漏过编号）。
+        await driver.EnsureOverviewFirstPageAsync(token);
+
+        OverviewCardInfo? resumeCard = null;
+        for (var pageIdx = 0; pageIdx < MaxOverviewPages; pageIdx++)
+        {
+            token.ThrowIfCancellationRequested();
+            var cards = await driver.ReadOverviewPageAsync(token);
+
+            foreach (var card in cards)
+            {
+                if (card.No is null || scanned.ContainsKey(card.No) || unreadableNos.Contains(card.No)) continue;
+
+                if (!card.Unlocked)
+                {
+                    scanned[card.No] = new KiboAtlasEntry(card.No, Unlocked: false);
+                    if (lastNo is null || KiboAtlasParser.CompareNo(card.No, lastNo) > 0)
+                        updateLastNo(card.No);
+                    continue;
+                }
+
+                resumeCard = card;
+                break;
+            }
+
+            if (resumeCard is not null) break;
+
+            if (!await driver.HasOverviewNextPageAsync(token))
+                break;
+            await driver.TurnOverviewPageAsync(true, token);
+        }
+
+        if (resumeCard is null)
+        {
+            context.Log("总览页所有可见卡片均已扫描完成。");
+            return false;
+        }
+
+        context.Log($"从总览页重新点入 {resumeCard.No} 继续详情页扫描");
+        await driver.ClickOverviewCardAsync(resumeCard, token);
+        updateActiveOpenedNo(resumeCard.No);
+        return true;
+    }
+
+    private void Report(TaskContext context, string message)
+    {
+        context.Log(message);
+        _reportProgress?.Invoke(message);
+    }
+}

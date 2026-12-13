@@ -8,6 +8,7 @@ using AzurAssistant.Game.Navigation;
 using AzurAssistant.Game.Ui;
 using AzurAssistant.Features.Routes;
 using AzurAssistant.Features.KiboFarm;
+using AzurAssistant.Features.KiboAtlas;
 using AzurAssistant.Features.StartJourney;
 using AzurAssistant.Features.Realtime;
 
@@ -26,7 +27,9 @@ public sealed class AutomationController(
     Func<IGameTask, Func<IGameTask>, IGameTask>? superviseKiboFarm = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
     Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null,
-    Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, IGameTask>? createTrackedRoute = null)
+    Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, IGameTask>? createTrackedRoute = null,
+    Func<Action<KiboAtlasSnapshot>?, Action<string>?, IGameTask>? createKiboAtlasScan = null,
+    KiboAtlasStore? kiboAtlasStore = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -294,6 +297,23 @@ public sealed class AutomationController(
             var task = superviseKiboFarm is null ? first : superviseKiboFarm(first, Create);
             return Start(() => task,
                 new TaskRunOptions(TimeSpan.FromMinutes(KiboFarmBudgetMinutes(snapshot)) + (resumeBudget ?? TimeSpan.Zero),
+                    RecoverForeground: true,
+                    ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
+        }
+    }
+
+    public KiboAtlasStore? KiboAtlasStore => kiboAtlasStore;
+
+    public bool StartKiboAtlasScan(Action<KiboAtlasSnapshot>? onCompleted = null, Action<string>? reportProgress = null)
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createKiboAtlasScan is null) return RejectStart("星临图志扫描未装配。");
+            if (ModeError("kibo-atlas") is { } modeError) return RejectStart(modeError);
+            var task = createKiboAtlasScan(onCompleted, reportProgress);
+            return Start(() => task,
+                new TaskRunOptions(TimeSpan.FromMinutes(30),
                     RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
         }

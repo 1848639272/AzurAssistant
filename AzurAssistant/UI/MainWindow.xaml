@@ -576,6 +576,23 @@
                      Visibility="{Binding HasKiboInputError, Converter={StaticResource BoolVisibility}}" />
          </StackPanel>
         </Border>
+        <Border x:Name="KiboAtlasCard" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel>
+          <DockPanel>
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="StartKiboAtlasButton" Content="开始" Click="OnRunKiboAtlasScan" IsEnabled="{Binding CanRunKiboAtlasScan}" Style="{StaticResource PrimaryAction}" MinWidth="72" AutomationProperties.Name="开始星临图志扫描" />
+            <Button Content="停止" Click="OnStopKiboAtlasScan" MinWidth="60" Margin="8,0,0,0" />
+            <Button Content="打开结果" Click="OnOpenKiboAtlasFile" IsEnabled="{Binding HasKiboAtlasResult}" MinWidth="74" Margin="8,0,0,0" AutomationProperties.Name="打开星临图志扫描结果" />
+           </StackPanel>
+           <StackPanel>
+            <TextBlock Text="星临图志扫描（测试）" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding KiboAtlasMessage}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+           </StackPanel>
+          </DockPanel>
+          <TextBlock Text="{Binding KiboAtlasSummary}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
+                     Visibility="{Binding HasKiboAtlasResult, Converter={StaticResource BoolVisibility}}" />
+         </StackPanel>
+        </Border>
        </StackPanel>
        <ui:CloudGameSettingsCard x:Name="CloudGameSettings" Visibility="{Binding IsCloudPage, Converter={StaticResource BoolVisibility}}" />
        <StackPanel x:Name="SettingsPage" Visibility="{Binding IsSettingsPage, Converter={StaticResource BoolVisibility}}">
