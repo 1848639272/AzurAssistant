@@ -727,8 +727,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         for (var attempt = 1; attempt <= 3; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            var world = await LocateAsync(session, mapId, token, quiet: attempt > 1);
-            var byOcr = await MountStateAsync(world.Frame, token);
+            // **下坐骑不需要坐标**，只要一帧新鲜画面：以前这里调非安静定位，
+            // 一旦小地图认不出地形（水面/空旷地）就抛"识别后画面过期"，整个点位被判死。
+            var frame = await FreshFrameAsync(session, token);
+            var byOcr = await MountStateAsync(frame, token);
             // OCR 认得出来就以 OCR 为准；认不出来时才退回模板。**刚飞完这一趟，
             // 认不出来也必须当"还骑着"**——之前就是模板读不到 → 误判"已不在骑乘状态"，
             // 人其实还悬在空中，点位却当成走完了。
@@ -736,7 +738,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             {
                 MountState.Flying or MountState.Mounted => true,
                 MountState.OnFoot => false,
-                _ => attempt == 1 || _hud.IsRiding(world.Frame) || _hud.IsFlying(world.Frame),
+                _ => attempt == 1 || _hud.IsRiding(frame) || _hud.IsFlying(frame),
             };
             if (!riding)
             {
@@ -747,8 +749,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             context.Log($"短按 0.1 秒 T 下坐骑（第 {attempt} 次，状态 {byOcr}）");
             // 短按：长按 T 会开骑乘轮盘，反而下不来；PressKeyAsync 只按 60ms 又常常读不到，
             // 所以用「长按 + 100ms 后立刻松开」精确控制（HoldKeyAsync 只允许 WASD，不能用）。
-            var tapFrame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
-            var tapHold = await context.Input.BeginKeyHoldAsync(tapFrame, GameKey.Mount, token);
+            var tapHold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Mount, token);
             try { await context.Execution.DelayAsync(MountPressHold, token); }
             finally { tapHold.Dispose(); }
             // T 之后等 0.5 秒，再按 0.5 秒 S：把可能残留的"前进状态"抵消掉，人不会继续往前飘。
@@ -756,10 +757,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             context.Log("按 0.5 秒 S 抵消前进");
             await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1000), token);
-            var after = await LocateAsync(session, mapId, token, quiet: true);
-            var afterOcr = await MountStateAsync(after.Frame, token);
+            var after = await FreshFrameAsync(session, token);
+            var afterOcr = await MountStateAsync(after, token);
             if (afterOcr is MountState.OnFoot || (afterOcr is MountState.Unknown
-                && !_hud.IsRiding(after.Frame) && !_hud.IsFlying(after.Frame)))
+                && !_hud.IsRiding(after) && !_hud.IsFlying(after)))
             {
                 context.Log($"降落完成（第 {attempt} 次后状态 {afterOcr}）");
                 session.SetMount(false);
@@ -772,6 +773,26 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     }
 
     // ───────────── 小工具 ─────────────
+
+    /// <summary>取一帧"可以发按键"的新鲜画面（**不做坐标识别**，定位黑掉时也能用）。</summary>
+    private async Task<FrameSnapshot> FreshFrameAsync(NavigationSession session, CancellationToken token)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (await context.Frames.ReadForInputCheckAsync(
+                        Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token) is { } fresh)
+                    return (await session.WorldForInputAsync(fresh, token)).Frame;
+            }
+            catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException or NavigationWaitTimeoutException)
+            {
+                context.Log($"取可输入画面失败（第 {attempt} 次）：{ex.Message}");
+            }
+            if (attempt >= 5) throw new NavigationException("连续 5 次都拿不到可输入的游戏画面。");
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
+        }
+    }
 
     /// <summary>
     /// 按住某个键总共 <paramref name="duration"/>，但**拆成 ≤400ms 的短段**执行。
