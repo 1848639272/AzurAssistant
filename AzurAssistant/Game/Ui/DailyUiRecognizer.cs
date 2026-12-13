@@ -49,12 +49,21 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
         if (!compactEscFallback && secondary.Point is not null && esc.Point is null)
             esc = await hudReader.RetryCompactEscAsync(frame, esc, token);
         token.ThrowIfCancellationRequested();
+        // 兜底：Esc 那一小块偶尔怎么都读不出来（灌木/亮背景/雪地），但底部 Enter/Tab 读到了，
+        // 而这一步本来就只有"没有任何菜单模板命中"才会走到（worldCandidate）。这时认大世界，
+        // 否则整条走位直接卡死（实测菇噜噜就是卡在"确认当前页面 12 秒未确认 Unknown"，一步都动不了）。
+        var escOnly = esc.Point is null && secondary.Point is not null;
         return observed with
         {
-            Page = esc.Point is not null && secondary.Point is not null ? DailyPage.World : DailyPage.Unknown,
-            Targets = esc.Point is { } point && secondary.Point is { } hudPoint ? new Dictionary<string, ClientPoint>
-                { ["world-esc"] = point, [key] = hudPoint } : observed.Targets,
-            Diagnostic = observed.Diagnostic + ", " + esc.Diagnostic + ", " + enter.Diagnostic + (key == "world-tab" ? ", " + secondary.Diagnostic : "")
+            Page = (esc.Point is not null || escOnly) && secondary.Point is not null ? DailyPage.World : DailyPage.Unknown,
+            Targets = secondary.Point is { } hudPoint ? new Dictionary<string, ClientPoint>
+                {
+                    ["world-esc"] = esc.Point ?? hudPoint,
+                    [key] = hudPoint,
+                } : observed.Targets,
+            Diagnostic = observed.Diagnostic + ", " + esc.Diagnostic + ", " + enter.Diagnostic
+                + (key == "world-tab" ? ", " + secondary.Diagnostic : "")
+                + (escOnly ? "（Esc 未读出，按 Enter/Tab 判定大世界）" : "")
         };
     }
 
