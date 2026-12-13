@@ -231,10 +231,10 @@ public sealed partial class MainViewModel
     public void RunBossFarmFrom(string pointId)
     {
         var name = _bossPoints.FirstOrDefault(p => p.Id == pointId)?.Name ?? pointId;
-        if (Settings.BossStartFromId != pointId)
+        if (Settings.BossRunSpec != $"指定位置：{name}")
         {
-            SaveSettings(Settings with { BossStartFromId = pointId });
-            Notify(nameof(BossStartFromId));
+            SaveSettings(Settings with { BossRunSpec = $"指定位置：{name}" });
+            Notify(nameof(BossRunSpec));
         }
         SetBossMessage(automation?.StartBossFarm() == true
             ? $"从「{name}」开始跑。"
@@ -242,15 +242,15 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>起始点位 Id：留空=从头跑。</summary>
-    public string BossStartFromId
+    public string BossRunSpec
     {
-        get => Settings.BossStartFromId;
+        get => Settings.BossRunSpec;
         set
         {
             var text = (value ?? "").Trim();
-            if (Settings.BossStartFromId == text) return;
-            SaveSettings(Settings with { BossStartFromId = text });
-            Notify(nameof(BossStartFromId));
+            if (Settings.BossRunSpec == text) return;
+            SaveSettings(Settings with { BossRunSpec = text });
+            Notify(nameof(BossRunSpec));
         }
     }
 

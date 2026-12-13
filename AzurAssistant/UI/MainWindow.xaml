@@ -643,8 +643,8 @@
            <CheckBox Content="纯跑图模式（只走位不战斗，用来检验走位质量）" IsChecked="{Binding BossFarmWalkOnly}"
                      Margin="0,10,0,0" FontSize="12" ToolTip="勾选后到达战位就换下一个点位；取消勾选才开打" />
            <TextBlock Text="{Binding BossCalibrationSummary}" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0,6,0,0" TextWrapping="Wrap" />
-           <TextBlock Text="从哪只开始跑（点位 Id，留空=从头跑）" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,10,0,0" />
-           <TextBox Text="{Binding BossStartFromId, UpdateSourceTrigger=PropertyChanged}" Margin="0,6,0,0" AutomationProperties.Name="起始Boss点位Id" />
+           <TextBlock Text="跑哪些（留空=全部）：「指定位置：菜鸡」从这只往后；「指定boss：菜鸡,森境鹿;」只跑这几只" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,10,0,0" TextWrapping="Wrap" />
+           <TextBox Text="{Binding BossRunSpec, UpdateSourceTrigger=PropertyChanged}" Margin="0,6,0,0" AutomationProperties.Name="跑哪些Boss" />
            <TextBlock Text="要刷的 Boss 点位 Id（逗号分隔，留空表示全部）" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,10,0,0" />
            <TextBox Text="{Binding BossPointIds, UpdateSourceTrigger=PropertyChanged}" Margin="0,6,0,0" AutomationProperties.Name="Boss点位Id" />
           </StackPanel>

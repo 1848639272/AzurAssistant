@@ -322,17 +322,44 @@ public sealed class FeatureCatalog : IDisposable
         var combat = string.IsNullOrWhiteSpace(settings.BossCombatTemplate)
             ? CombatTemplates.Default
             : CombatTemplates.Load(settings.BossCombatTemplate!);
-        points = SkipUntilStart(points, settings.BossStartFromId);
+        points = ApplyRunSpec(points, settings.BossRunSpec);
         return new BossFarmTask(Navigation, points, combat, null, _ocr, settings.BossFarmWalkOnly);
     }
 
-    /// <summary>按「从这只开始跑」把前面的点位裁掉；Id 不存在就当没设（照样从头跑）。</summary>
-    private static IReadOnlyList<BossFarmPoint> SkipUntilStart(IReadOnlyList<BossFarmPoint> points, string? startFromId)
+    /// <summary>
+    /// 按中文指令决定跑哪些点位。留空或认不出来 → 全量跑。
+    /// <list type="bullet">
+    /// <item><c>指定位置：菜鸡</c> —— 从这只 Boss 开始往后跑；</item>
+    /// <item><c>指定boss：菜鸡,森境鹿,晶晶莹;</c> —— 只跑列出的这几只（逗号分隔，分号结束，分号可省）。</item>
+    /// </list>
+    /// 名字按 <see cref="BossFarmPoint.Name"/> 精确匹配（忽略空白与全角空格），认不出的名字会被忽略。
+    /// </summary>
+    private static IReadOnlyList<BossFarmPoint> ApplyRunSpec(IReadOnlyList<BossFarmPoint> points, string? spec)
     {
-        var wanted = (startFromId ?? "").Trim();
-        if (wanted.Length == 0) return points;
+        var text = (spec ?? "").Replace('　', ' ').Trim();
+        if (text.Length == 0) return points;
         var list = points.ToList();
-        var index = list.FindIndex(p => string.Equals(p.Id, wanted, StringComparison.OrdinalIgnoreCase));
-        return index <= 0 ? points : list.Skip(index).ToList();
+        if (text.StartsWith("指定位置", StringComparison.Ordinal))
+        {
+            var name = TrimSpecValue(text["指定位置".Length..]);
+            var index = list.FindIndex(p => SameName(p.Name, name));
+            return index <= 0 ? points : list.Skip(index).ToList();
+        }
+        if (text.StartsWith("指定boss", StringComparison.OrdinalIgnoreCase))
+        {
+            var body = TrimSpecValue(text["指定boss".Length..]).TrimEnd(';', '；');
+            var names = body.Split([',', '，', '、'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var picked = list.Where(p => names.Any(n => SameName(p.Name, n))).ToList();
+            return picked.Count == 0 ? points : picked;
+        }
+        // 没写前缀但正好是一只 Boss 的名字：当「指定位置」用。
+        var single = list.FindIndex(p => SameName(p.Name, text));
+        return single <= 0 ? points : list.Skip(single).ToList();
     }
+
+    private static string TrimSpecValue(string value) =>
+        value.TrimStart('：', ':', ' ', '　').Trim();
+
+    private static bool SameName(string left, string right) =>
+        string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);
 }
