@@ -37,6 +37,17 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         var map = recognizer.Maps.SingleOrDefault(m => m.Id == point.MapId)
             ?? throw new NavigationException($"点位 {point.Id} 的地图 {point.MapId} 不在导航目录里。");
         var session = new NavigationSession(context, recognizer);
+        // 关键：先告诉识别器"要切到哪张地图"。世界地图上的地区入口是按【目标地图】匹配模板的，
+        // 不设的话识别器会沿用默认目标（夏露露村 200000），于是点到那个没有 Boss 的村子上去。
+        var teleportForTarget = map.Teleports.FirstOrDefault(t => t.Id == point.TeleportId)
+            ?? map.Teleports.FirstOrDefault(t => !t.UsesHomePortal)
+            ?? map.Teleports.FirstOrDefault();
+        if (teleportForTarget is not null)
+        {
+            recognizer.SelectTeleport(map.Id, teleportForTarget.Id);
+            context.Log($"地图切换目标设为「{map.Name}」（{map.Id}）");
+        }
+        else context.Log($"「{map.Name}」没有可用传送点，切图目标无法设置");
         context.Log($"准备在「{map.Name}」的地图上找「{point.Name}」的图标（地图坐标 {point.X:0}, {point.Y:0}）");
 
         string? Displayed(NavigationObservation o) => o.DisplayedMapId ?? o.Position?.MapId
