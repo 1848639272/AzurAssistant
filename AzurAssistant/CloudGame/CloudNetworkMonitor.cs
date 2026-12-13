@@ -157,8 +157,13 @@ internal sealed partial class CloudNetworkMonitor
         {
             _captureFailingSince = null;
             var t = _thresholds;
-            var lowRes = _host.Is1080pApplied && (width < CloudGameOptions.ReferenceWidth || height < CloudGameOptions.ReferenceHeight
-                || _host.Viewport is { } v && (v.Width < CloudGameOptions.ReferenceWidth || v.Height < CloudGameOptions.ReferenceHeight));
+            // 云串流画布常常是 1918×1080 这种"差两像素"的尺寸（浏览器取整），原来要求 >=1920 会永远判成低清、
+            // 任务一直暂停。归一化本来就会缩放到 1920×1080，所以这里给 8 像素容差。
+            const int tolerance = 8;
+            var minWidth = CloudGameOptions.ReferenceWidth - tolerance;
+            var minHeight = CloudGameOptions.ReferenceHeight - tolerance;
+            var lowRes = _host.Is1080pApplied && (width < minWidth || height < minHeight
+                || _host.Viewport is { } v && (v.Width < minWidth || v.Height < minHeight));
             var blurry = false;
             if (metrics is { Judgeable: true } m)
             {
