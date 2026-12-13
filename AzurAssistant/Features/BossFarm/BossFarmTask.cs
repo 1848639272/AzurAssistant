@@ -129,18 +129,30 @@ public sealed class BossFarmTask(
         int? remaining = null;
         if (ocr is not null)
         {
-            try
+            for (var attempt = 1; ; attempt++)
             {
-                remaining = await new BossPanelStep(fight, recognizer, assets, ocr).OpenAndTravelAsync(point, token);
-                fight.Log(remaining is { } count
-                    ? $"面板读到今日剩余 {count} 次，这个点位按它来"
-                    : "面板次数没读到（不影响打，按每天 5 次兜底）");
-            }
-            catch (Exception ex) when (ex is NavigationException or InputUnavailableException or InvalidOperationException
-                && !token.IsCancellationRequested)
-            {
-                fight.Log($"地图面板那条路没走通（{ex.Message}）");
-                remaining = await FallbackTeleportAsync(fight, point, token);
+                try
+                {
+                    remaining = await new BossPanelStep(fight, recognizer, assets, ocr).OpenAndTravelAsync(point, token);
+                    fight.Log(remaining is { } count
+                        ? $"面板读到今日剩余 {count} 次，这个点位按它来"
+                        : "面板次数没读到（不影响打，按每天 5 次兜底）");
+                    break;
+                }
+                catch (Exception ex) when (ex is NavigationException or InputUnavailableException or InvalidOperationException
+                    && !token.IsCancellationRequested)
+                {
+                    // 焦点被抢/画面失效这类小问题很常见（尤其后台有别的窗口在抢前台），先重试一次再回退。
+                    if (attempt < 2)
+                    {
+                        fight.Log($"地图面板那条路没走通（{ex.Message}），重试一次");
+                        await fight.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
+                        continue;
+                    }
+                    fight.Log($"地图面板那条路没走通（{ex.Message}），改用直接传送到传统节点");
+                    remaining = await FallbackTeleportAsync(fight, point, token);
+                    break;
+                }
             }
         }
         else
