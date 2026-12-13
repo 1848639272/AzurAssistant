@@ -23,18 +23,20 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
 {
     /// <summary>骑乘/飞行状态：模板识别（<see cref="MountHud"/>）在飞行坐骑 HUD 上不可靠，改用提示文字兜底。</summary>
     private enum MountState { Unknown, OnFoot, Mounted, Flying }
-    /// <summary>离目标多近算到了。</summary>
+    /// <summary>离目标多近算「已经在点位上」（对准阶段用）。</summary>
     public const double ArrivalRadius = 10;
+    /// <summary>离目标这个距离就收工准备落地：**松 W → 下坐骑 → 走路补最后一段**。</summary>
+    public const double DismountDistance = 15;
     /// <summary>
-    /// 预测刹车余量（秒）：按实测飞行速度乘以这个时间提前松手，
-    /// 让惯性正好停在目标附近——不然采样间隔 1.2 秒、速度又快，就会直接冲过去。
-    /// 实测 1.2 秒太保守（57px/s 时提前 69 松手，落点离 Boss 还有 68），收到 0.45。
+    /// 预测刹车余量（秒）：松手时还没真正停下，惯性 + 定位延迟会再往前滑一段。
+    /// 实测：0.45 秒 × 速度在低速时刚好，但加速飞时（70~80px/s）会冲过头（音霸蛙就是这么飞过点位的）；
+    /// 1.2 秒又太保守（提前 69 松手，落点还差 68）。取 0.5 秒并保证至少 DismountDistance。
     /// </summary>
-    private const double BrakeLeadSeconds = .45;
+    private const double BrakeLeadSeconds = .5;
     /// <summary>右侧操作提示文字区域（含「提升高度/退出骑乘」与「唤回奇波」两套），用来判断骑乘状态。</summary>
     private static readonly PixelRegion HintRegion = new(1640, 550, 280, 330);
-    /// <summary>离目标多近不再按 Shift。</summary>
-    public const double BoostStopDistance = 30;
+    /// <summary>离目标多近不再按 Shift（40 米内不再加速，避免冲过头）。</summary>
+    public const double BoostStopDistance = 40;
     /// <summary>对准容差（度）。</summary>
     private const double AlignTolerance = 12;
     /// <summary>鼠标灵敏度（度/像素）：实测约 480 像素 ≈ 44°，对准循环会自己纠正。</summary>
@@ -470,23 +472,25 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 var travelled = position.DistanceTo(moved);
                 var distance = moved.DistanceTo(target);
                 var dt = Math.Max(.15, (clock.Elapsed - (lastSpeedAt == TimeSpan.Zero ? TimeSpan.Zero : lastSpeedAt)).TotalSeconds);
-                if (travelled >= 1.2) speed = Math.Max(speed, travelled / dt);   // 取较快的估计，宁可早刹
+                // 速度取「这次实测」和「上次的 70%」中较大者：既不错过突然加速，也会自然衰减，
+                // 否则一旦加速到 80px/s，后面慢下来还按 80 算刹车余量，会提前太多松手。
+                if (travelled >= 1.2) speed = Math.Max(travelled / dt, speed * .7);
                 // 方向只在「真的在动」时才算：位移太小时两点之间的方位全是噪声，
                 // 之前就是拿这种噪声去甩镜头，导致偏差一会儿 +90° 一会儿 -44°，越修越偏。
                 motionHeading = travelled >= MotionNoiseFloor ? CameraSteering.Bearing(position, moved) : double.NaN;
                 lastSpeedAt = clock.Elapsed;
                 position = moved;
-                // 预测刹车：按速度留出 BrakeLeadSeconds 的余量，提前松手让惯性收住。
-                var brake = Math.Max(ArrivalRadius, speed * BrakeLeadSeconds);
+                // 预测刹车：按速度留出余量提前松手，让惯性 + 定位延迟滑到 DismountDistance 附近再落地。
+                var brake = Math.Max(DismountDistance, speed * BrakeLeadSeconds);
                 if (distance <= brake)
                 {
-                    context.Log($"到达目标（剩 {distance:F1}，速度 {speed:F0}px/s，提前 {brake:F0} 松手）");
+                    context.Log($"到点位附近了（剩 {distance:F1}，速度 {speed:F0}px/s，提前 {brake:F0} 松手）→ 落地走过去");
                     return;
                 }
-                // 冲过头兜底：最近进过 150 以内、现在反而更远 → 就地降落，别再往前飞。
+                // 冲过头兜底：最近进过 220 以内、现在反而更远 → 就地降落，别再往前飞。
                 if (best < 220 && distance > best + 15)
                 {
-                    context.Log($"已经飞过目标（最近 {best:F0}，现在 {distance:F0}），就地降落，不继续往前冲");
+                    context.Log($"已经飞过目标（最近 {best:F0}，现在 {distance:F0}），就地降落，剩下走路");
                     return;
                 }
                 if (distance < best - 1.5)
