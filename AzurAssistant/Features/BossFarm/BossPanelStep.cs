@@ -116,6 +116,9 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
 
         current = await BringIconIntoViewAsync(session, current, point, map, token);
         await ClickIconAsync(session, current, point, token);
+        // 点完图标等 1 秒：面板/详情页在慢一点的机器上要一会儿才出现，紧接着点按钮容易点空。
+        context.Log("等待 1 秒让 Boss 面板出现");
+        await context.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
         var remaining = readCount ? await ReadCountAsync(session, token) : null;
         if (!readCount) context.Log("纯跑图模式：跳过读「本日剩余挑战次数」");
         await TrackOrTeleportAsync(session, point, remaining, token);

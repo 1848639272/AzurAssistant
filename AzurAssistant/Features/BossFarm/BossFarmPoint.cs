@@ -14,7 +14,7 @@ public sealed record BossFarmWaypoint(double X, double Y);
 /// 坐标与导航、路线用的是同一套像素坐标系（<see cref="NavigationMap.Position"/> 会校验边界）。
 /// </summary>
 public sealed record BossFarmPoint(string Id, string Name, string MapId, string TeleportId, double X, double Y,
-    string? Kind = null, IReadOnlyList<BossFarmWaypoint>? Route = null)
+    string? Kind = null, IReadOnlyList<BossFarmWaypoint>? Route = null, double? TakeOffSeconds = null)
 {
     public string Display => $"{Name}（{Id}）";
     /// <summary>yellow=传传统节点再走最远一段；red/blue=本身的节点可直接传送，之后仍要走一小段。</summary>
@@ -24,6 +24,8 @@ public sealed record BossFarmPoint(string Id, string Name, string MapId, string 
     /// <summary>红/蓝 Boss 传送后会先播入场动画，需要点 SKIP。</summary>
     public bool HasEntrance => Color is "red" or "blue";
     public bool HasCoordinates => X > 0 && Y > 0;
+    /// <summary>起飞后按空格爬升的秒数：默认 6 秒，可在 points.local.json 里给单个点位单独调。</summary>
+    public double TakeOff => TakeOffSeconds is > 0 and var v ? v : 6;
     /// <summary>录到的中转点（按顺序走）。</summary>
     public IReadOnlyList<BossFarmWaypoint> Waypoints => Route ?? [];
     /// <summary>走位要经过的点位序列：中转点在前，Boss 坐标在最后。</summary>
@@ -91,6 +93,7 @@ public static class BossFarmPoints
                 Y = recorded.X > 0 || recorded.Y > 0 ? recorded.Y : p.Y,
                 MapId = string.IsNullOrWhiteSpace(recorded.MapId) ? p.MapId : recorded.MapId,
                 Route = recorded.Route is { Count: > 0 } route ? route : p.Route,
+                TakeOffSeconds = recorded.TakeOffSeconds ?? p.TakeOffSeconds,
             }
             : p).ToList();
     }
@@ -108,7 +111,7 @@ public static class BossFarmPoints
 
     /// <summary>本地覆盖文件里的条目：只有配置里真有的字段，不写算出来的属性。</summary>
     private sealed record LocalEntry(string Id, string Name, string MapId, string TeleportId, double X, double Y,
-        string? Kind = null, IReadOnlyList<BossFarmWaypoint>? Route = null);
+        string? Kind = null, IReadOnlyList<BossFarmWaypoint>? Route = null, double? TakeOffSeconds = null);
 
     private sealed record LocalFile(int SchemaVersion, IReadOnlyList<LocalEntry> Points);
 
@@ -127,7 +130,7 @@ public static class BossFarmPoints
         local.RemoveAll(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
         local.Add(new LocalEntry(point.Id, point.Name,
             string.IsNullOrWhiteSpace(mapId) ? point.MapId : mapId, point.TeleportId, x, y, point.Kind,
-            previous?.Route ?? point.Route));
+            previous?.Route ?? point.Route, previous?.TakeOffSeconds ?? point.TakeOffSeconds));
         Directory.CreateDirectory(DirectoryPath);
         File.WriteAllText(LocalPath, JsonSerializer.Serialize(new LocalFile(CurrentSchema, local), WriteJson));
     }
@@ -144,7 +147,7 @@ public static class BossFarmPoints
         var waypoints = (previous?.Route ?? point.Waypoints).ToList();
         waypoints.Add(new BossFarmWaypoint(x, y));
         local.Add(new LocalEntry(point.Id, point.Name, previous?.MapId is { Length: > 0 } map ? map : point.MapId,
-            point.TeleportId, previous?.X ?? point.X, previous?.Y ?? point.Y, point.Kind, waypoints));
+            point.TeleportId, previous?.X ?? point.X, previous?.Y ?? point.Y, point.Kind, waypoints, previous?.TakeOffSeconds ?? point.TakeOffSeconds));
         Directory.CreateDirectory(DirectoryPath);
         File.WriteAllText(LocalPath, JsonSerializer.Serialize(new LocalFile(CurrentSchema, local), WriteJson));
         return waypoints.Count;
@@ -160,7 +163,7 @@ public static class BossFarmPoints
         var previous = local.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
         local.RemoveAll(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
         local.Add(new LocalEntry(point.Id, point.Name, previous?.MapId is { Length: > 0 } map ? map : point.MapId,
-            point.TeleportId, previous?.X ?? point.X, previous?.Y ?? point.Y, point.Kind, []));
+            point.TeleportId, previous?.X ?? point.X, previous?.Y ?? point.Y, point.Kind, [], previous?.TakeOffSeconds ?? point.TakeOffSeconds));
         Directory.CreateDirectory(DirectoryPath);
         File.WriteAllText(LocalPath, JsonSerializer.Serialize(new LocalFile(CurrentSchema, local), WriteJson));
     }

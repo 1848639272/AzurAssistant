@@ -240,7 +240,8 @@ public sealed class BossFarmTask(
         var route = (point?.RouteToBoss ?? [(target.X, target.Y)])
             .Select(step => map.Position(step.X, step.Y)).ToList();
         fight.Log("走位方式：飞行坐骑");
-        await new BossFlyMover(fight, recognizer).FlyRouteAsync(map.Id, route, token);
+        fight.Log($"起飞爬升：{point?.TakeOff ?? 6:0.#} 秒");
+        await new BossFlyMover(fight, recognizer, point?.TakeOff ?? 6).FlyRouteAsync(map.Id, route, token);
         return Now;
     }
 
