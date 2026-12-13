@@ -133,7 +133,7 @@ public sealed class BossFarmTask(
             {
                 try
                 {
-                    remaining = await new BossPanelStep(fight, recognizer, assets, ocr).OpenAndTravelAsync(point, token);
+                    remaining = await new BossPanelStep(fight, recognizer, assets, ocr).OpenAndTravelAsync(point, token, readCount: !walkOnly);
                     fight.Log(remaining is { } count
                         ? $"面板读到今日剩余 {count} 次，这个点位按它来"
                         : "面板次数没读到（不影响打，按每天 5 次兜底）");

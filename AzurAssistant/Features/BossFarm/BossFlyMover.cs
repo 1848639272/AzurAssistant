@@ -105,7 +105,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             return;
         }
         context.Log("还没起飞：长按空格 3 秒爬升");
-        await HoldKeyAsync(session, mapId, GameKey.Jump, ClimbAfterTakeOff, token);
+        await PressForAsync(session, mapId, GameKey.Jump, ClimbAfterTakeOff, token);
         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(800), token);
         var flying = await LocateAsync(session, mapId, token);
         session.SetMount(true, _hud.IsFlying(flying.Frame));
@@ -124,7 +124,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             if (from.DistanceTo(target) <= ArrivalRadius) return;
 
             // 按住 W 飞 1.2 秒再量：这样位移有几十像素，方向才不是噪声。
-            await HoldKeyAsync(session, mapId, GameKey.Forward, ProbeStep, token);
+            await PressForAsync(session, mapId, GameKey.Forward, ProbeStep, token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(200), token);
             var after = await LocateAsync(session, mapId, token);
             if (after.Position is not { } to) continue;
@@ -132,7 +132,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             if (moved < 3)
             {
                 context.Log($"对准第 {attempt} 次：飞了 1.2 秒只移动 {moved:F1} 像素（可能被地形挡住），长按空格 1 秒抬升");
-                await HoldKeyAsync(session, mapId, GameKey.Jump, ClimbHold, token);
+                await PressForAsync(session, mapId, GameKey.Jump, ClimbHold, token);
                 continue;
             }
             var actualHeading = CameraSteering.Bearing(from, to);
@@ -158,16 +158,6 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     {
         var clock = Stopwatch.StartNew();
         var world = await LocateAsync(session, mapId, token);
-        var frame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
-        var hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Forward, token);
-        var renewed = frame;
-        async Task RenewAsync()
-        {
-            var next = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
-            if (next is null || next.Id <= renewed.Id || !renewed.SameViewport(next)) return;
-            await hold.RefreshAsync(next, token);
-            renewed = next;
-        }
         var position = world.Position ?? target;
         var motionHeading = double.NaN;
         var best = position.DistanceTo(target);
@@ -175,77 +165,68 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var lastGainAt = clock.Elapsed;
         var climbs = 0;
         var lastCorrection = TimeSpan.Zero;
-        try
+        while (true)
         {
-            while (true)
+            token.ThrowIfCancellationRequested();
+            if (clock.Elapsed > TimeSpan.FromMinutes(5))
+                throw new NavigationException($"飞行 5 分钟仍未到达（剩 {best:F0}），已停止。");
+            // 前进：拆成 400ms 的小段（不用长按，避免云游戏下续期失败被强制松键）。
+            await PressForAsync(session, mapId, GameKey.Forward, TimeSpan.FromMilliseconds(400), token);
+            var now = await LocateAsync(session, mapId, token, quiet: true);
+            if (now.Position is not { } moved) continue;
+            var travelled = position.DistanceTo(moved);
+            var distance = moved.DistanceTo(target);
+            if (travelled >= 1.2) motionHeading = CameraSteering.Bearing(position, moved);
+            position = moved;
+            if (distance <= ArrivalRadius)
             {
-                token.ThrowIfCancellationRequested();
-                if (clock.Elapsed > TimeSpan.FromMinutes(5))
-                    throw new NavigationException($"飞行 5 分钟仍未到达（剩 {best:F0}），已停止。");
-                await RenewAsync();
-                var now = await LocateAsync(session, mapId, token, quiet: true);
-                await RenewAsync();
-                if (now.Position is not { } moved) continue;
-                var travelled = position.DistanceTo(moved);
-                var distance = moved.DistanceTo(target);
-                if (travelled >= 1.2) motionHeading = CameraSteering.Bearing(position, moved);
-                position = moved;
-                if (distance <= ArrivalRadius)
+                context.Log($"到达目标（剩 {distance:F1}）");
+                return;
+            }
+            if (distance < best - 1.5)
+            {
+                best = distance;
+                lastGainAt = clock.Elapsed;
+                climbs = 0;
+                if (Math.Round(clock.Elapsed.TotalSeconds) % 5 == 0)
+                    context.Log($"飞行中：({position.X:0}, {position.Y:0})，距目标 {distance:F0}");
+            }
+            // 每 6.5 秒补按一次 Shift（此时没有按住其它键，可以单独按）；离目标 30 以内不按。
+            if (distance > BoostStopDistance && clock.Elapsed - lastBoost >= BoostInterval)
+            {
+                lastBoost = clock.Elapsed;
+                try
                 {
-                    context.Log($"到达目标（剩 {distance:F1}），松开 W");
-                    return;
+                    await context.Input.PressKeyAsync((await session.WorldForInputAsync(now.Frame, token)).Frame, GameKey.Sprint, token);
+                    context.Log($"按一次 Shift 加速（距目标 {distance:F0}）");
                 }
-                if (distance < best - 1.5)
+                catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException or InputUnavailableException)
                 {
-                    best = distance;
-                    lastGainAt = clock.Elapsed;
-                    climbs = 0;
-                }
-                // 每 6.5 秒补按一次 Shift；离目标 30 以内不按。
-                if (distance > BoostStopDistance && clock.Elapsed - lastBoost >= BoostInterval)
-                {
-                    lastBoost = clock.Elapsed;
-                    try
-                    {
-                        await hold.TapAsync(renewed, GameKey.Sprint, token, BoostHold);
-                        context.Log($"按一次 Shift 加速（距目标 {distance:F0}）");
-                    }
-                    catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException or NotSupportedException)
-                    {
-                        context.Log("这次 Shift 没按下去：" + ex.Message);
-                    }
-                }
-                // 途中偏了：还是用实测位移方向算偏差，小幅修。
-                if (!double.IsNaN(motionHeading) && clock.Elapsed - lastCorrection >= TimeSpan.FromSeconds(1))
-                {
-                    var error = CameraSteering.Difference(CameraSteering.Bearing(position, target), motionHeading);
-                    if (Math.Abs(error) > 15)
-                    {
-                        lastCorrection = clock.Elapsed;
-                        var dx = Math.Clamp((int)Math.Round(error / _gain * .6), -120, 120);
-                        context.Log($"飞行中修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（W 保持按住）");
-                        try { await RotateAsync(session, renewed, dx, token); }
-                        catch (ObservationInvalidatedException) { }
-                        motionHeading = double.NaN;
-                    }
-                }
-                // 连续 3 秒没靠近：长按空格 1 秒抬升。
-                if (clock.Elapsed - lastGainAt >= StuckWindow)
-                {
-                    climbs++;
-                    context.Log($"连续 {StuckWindow.TotalSeconds:0} 秒没靠近（剩 {distance:F0}），长按空格 {ClimbHold.TotalSeconds:0} 秒抬升（第 {climbs} 次）");
-                    try { await hold.TapAsync(renewed, GameKey.Jump, token, ClimbHold); }
-                    catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException or NotSupportedException)
-                    {
-                        context.Log("抬升没按出去：" + ex.Message);
-                    }
-                    lastGainAt = clock.Elapsed;
+                    context.Log("这次 Shift 没按下去：" + ex.Message);
                 }
             }
-        }
-        finally
-        {
-            try { hold.Dispose(); } catch (InvalidOperationException) { }
+            // 途中偏了：用实测位移方向算偏差，小幅修。
+            if (!double.IsNaN(motionHeading) && clock.Elapsed - lastCorrection >= TimeSpan.FromSeconds(1))
+            {
+                var error = CameraSteering.Difference(CameraSteering.Bearing(position, target), motionHeading);
+                if (Math.Abs(error) > 15)
+                {
+                    lastCorrection = clock.Elapsed;
+                    var dx = Math.Clamp((int)Math.Round(error / _gain * .6), -240, 240);
+                    context.Log($"飞行中修正方向：偏差 {error:F0}°，鼠标 {dx} 像素");
+                    try { await RotateAsync(session, now.Frame, dx, token); }
+                    catch (ObservationInvalidatedException) { }
+                    motionHeading = double.NaN;
+                }
+            }
+            // 连续 3 秒没靠近：按空格抬升 1 秒。
+            if (clock.Elapsed - lastGainAt >= StuckWindow)
+            {
+                climbs++;
+                context.Log($"连续 {StuckWindow.TotalSeconds:0} 秒没靠近（剩 {distance:F0}），按空格抬升 {ClimbHold.TotalSeconds:0} 秒（第 {climbs} 次）");
+                await PressForAsync(session, mapId, GameKey.Jump, ClimbHold, token);
+                lastGainAt = clock.Elapsed;
+            }
         }
     }
 
@@ -266,21 +247,31 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
 
     // ───────────── 小工具 ─────────────
 
-    /// <summary>按住某个键一段时间（前后续期，避开 800ms 无新帧的限制）。</summary>
-    private async Task HoldKeyAsync(NavigationSession session, string mapId, GameKey key, TimeSpan duration, CancellationToken token)
+    /// <summary>
+    /// 按住某个键总共 <paramref name="duration"/>，但**拆成 ≤400ms 的短段**执行。
+    /// 为什么不用一次长按：长按要求 800ms 内必须有"同一视口的新定位帧"续期，云游戏下经常续不上，
+    /// 直接被判超时强制松键（日志「持续移动未收到新定位 / 必须由同一视口的新定位帧续期」），
+    /// 于是角色一步都没走就抛错。每段 400ms 不需要续期，天然避开这个坑。
+    /// </summary>
+    private async Task PressForAsync(NavigationSession session, string mapId, GameKey key, TimeSpan duration, CancellationToken token)
     {
-        var world = await LocateAsync(session, mapId, token, quiet: true);
-        using var hold = await context.Input.BeginKeyHoldAsync(
-            (await session.WorldForInputAsync(world.Frame, token)).Frame, key, token);
         var clock = Stopwatch.StartNew();
-        var last = world.Frame;
         while (clock.Elapsed < duration)
         {
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(80), token);
-            var sample = await context.Frames.ReadForInputCheckAsync(last.SystemTimestamp, token);
-            if (sample is null || sample.Id <= last.Id || !last.SameViewport(sample)) continue;
-            await hold.RefreshAsync(sample, token);
-            last = sample;
+            token.ThrowIfCancellationRequested();
+            var slice = TimeSpan.FromMilliseconds(Math.Clamp((duration - clock.Elapsed).TotalMilliseconds, 120, 400));
+            var world = await LocateAsync(session, mapId, token, quiet: true);
+            var frame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
+            if (key == GameKey.Forward)
+            {
+                // 前进用项目里已验证的短步原语（自带新鲜帧校验与释放）。
+                await context.Input.HoldKeyAsync(frame, GameKey.Forward, slice, token);
+            }
+            else
+            {
+                using var hold = await context.Input.BeginKeyHoldAsync(frame, key, token);
+                await context.Execution.DelayAsync(slice, token);
+            }
         }
     }
 

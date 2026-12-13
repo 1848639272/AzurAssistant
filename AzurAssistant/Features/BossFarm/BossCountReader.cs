@@ -23,6 +23,8 @@ public static partial class BossCountReader
     public static readonly BossFarmRect TightRegion = new(1600, 460, 300, 110);
     /// <summary>整行宽框，窄框读不到时兜底（放宽到 140 像素高，避免行位置随面板内容浮动导致切掉）。</summary>
     public static readonly BossFarmRect WideRegion = new(1380, 430, 520, 150);
+    /// <summary>整个右侧详情面板：面板内容随 Boss 不同高度会浮动，最后用它兜底。</summary>
+    public static readonly BossFarmRect PanelRegion = new(1370, 180, 550, 600);
 
     /// <summary>返回剩余次数；读不到返回 null（调用方退回兜底规则）。</summary>
     public static async Task<int?> ReadRemainingAsync(PpOcrReader ocr, FrameSnapshot frame, BossFarmRect region,
@@ -33,7 +35,7 @@ public static partial class BossCountReader
             log?.Invoke($"次数 OCR 跳过：画面尺寸不是 1920×1080 而是 {frame.Width}×{frame.Height}");
             return null;
         }
-        foreach (var candidate in new[] { TightRegion, region, WideRegion })
+        foreach (var candidate in new[] { TightRegion, region, WideRegion, PanelRegion })
         {
             if (await ReadAsync(ocr, frame, candidate, token, log) is { } value) return value;
         }

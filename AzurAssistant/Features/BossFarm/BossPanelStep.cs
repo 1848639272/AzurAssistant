@@ -30,7 +30,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     private static readonly TimeSpan DialogWait = TimeSpan.FromSeconds(1.6);
 
     /// <summary>走完「打开地图 → 点这只 Boss 的图标 → 读面板 → 点追踪/传送 → 确认」，返回面板读到的当日剩余次数（读不到为 null）。</summary>
-    public async Task<int?> OpenAndTravelAsync(BossFarmPoint point, CancellationToken token)
+    public async Task<int?> OpenAndTravelAsync(BossFarmPoint point, CancellationToken token, bool readCount = true)
     {
         ArgumentNullException.ThrowIfNull(point);
         token.ThrowIfCancellationRequested();
@@ -116,7 +116,8 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
 
         current = await BringIconIntoViewAsync(session, current, point, map, token);
         await ClickIconAsync(session, current, point, token);
-        var remaining = await ReadCountAsync(session, token);
+        var remaining = readCount ? await ReadCountAsync(session, token) : null;
+        if (!readCount) context.Log("纯跑图模式：跳过读「本日剩余挑战次数」");
         await TrackOrTeleportAsync(session, point, remaining, token);
         return remaining;
     }
