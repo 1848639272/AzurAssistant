@@ -92,6 +92,8 @@ public sealed partial class MainViewModel
         }
     }
 
+    /// <summary>正在录中转点的点位 Id（空白表示没在录）。</summary>
+    public string BossRecordingPointId { get; private set; } = "";
     public string BossMessage { get; private set; } = "按 黄 → 红 → 蓝 顺序，每个点打满当日剩余次数；红色和蓝色有入场动画会自动跳过。";
 
     public bool CanRunBossFarm => automation is not null;
@@ -162,9 +164,16 @@ public sealed partial class MainViewModel
         }
         Notify(nameof(BossRecordSummary));
     }
+    private static string StatusOf(BossFarmPoint point)
+    {
+        var coords = point.HasCoordinates ? $"坐标 X={point.X:0} Y={point.Y:0}" : "坐标未录";
+        var waypoints = point.Waypoints;
+        var route = waypoints.Count == 0
+            ? "中转点 0（直线）"
+            : $"中转点 {waypoints.Count}（最近 {waypoints[^1].X:0}, {waypoints[^1].Y:0}）";
+        return coords + " ｜ " + route;
+    }
 
-    private static string StatusOf(BossFarmPoint point) =>
-        point.HasCoordinates ? $"已录 X={point.X:0} Y={point.Y:0}" : "未录";
 
     private static string ColorLabel(string color) => color switch
     {
@@ -314,10 +323,13 @@ public sealed partial class MainViewModel
     {
         var point = _bossPoints.FirstOrDefault(p => p.Id == pointId);
         var name = point?.Name ?? pointId;
-        SetBossMessage(automation?.StartBossRecorder("route:" + pointId) == true
-            ? $"中转点模式（{name}）：按 M 打开地图，把鼠标停在路线要经过的位置别动，每停稳 1.2 秒加一站；" +
-              "挪开再停可以继续加，加完点「停止」。"
+        var started = automation?.StartBossRecorder("route:" + pointId) == true;
+        BossRecordingPointId = started ? pointId : "";
+        SetBossMessage(started
+            ? $"🔴 正在录「{name}」的中转点（已有 {point?.Waypoints.Count ?? 0} 个）：按 M 打开地图，" +
+              "把鼠标停在路线经过的位置别动，每停稳 1.2 秒加一站；加完点「停止」。"
             : "无法启动中转点录制，请先停止其它任务。");
+        RefreshBossRows();
     }
 
     /// <summary>清空某只 Boss 的中转点。</summary>

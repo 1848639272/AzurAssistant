@@ -1,249 +1,33 @@
-﻿{
-    "SchemaVersion":  1,
-    "Points":  [
-                   {
-                       "Id":  "wolf-lord",
-                       "Name":  "铁鬓霸主",
-                       "Kind":  "red",
-                       "MapId":  "100000",
-                       "TeleportId":  "",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "rookie-chicken",
-                       "Name":  "菜鸡",
-                       "Kind":  "yellow",
-                       "MapId":  "100000",
-                       "TeleportId":  "valley-wolf-plain",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "golden-albi",
-                       "Name":  "黄羽阿尔比",
-                       "Kind":  "yellow",
-                       "MapId":  "100000",
-                       "TeleportId":  "valley-fishing-hut",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "arena-lizard",
-                       "Name":  "角斗蜥",
-                       "Kind":  "red",
-                       "MapId":  "100000",
-                       "TeleportId":  "",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "sound-frog",
-                       "Name":  "音霸蛙",
-                       "Kind":  "yellow",
-                       "MapId":  "100000",
-                       "TeleportId":  "valley-wind-woods",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "crystal-ling",
-                       "Name":  "晶晶萤",
-                       "Kind":  "yellow",
-                       "MapId":  "100000",
-                       "TeleportId":  "valley-deep-ravine",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "thorn-bird",
-                       "Name":  "巨刺凶鸟",
-                       "Kind":  "red",
-                       "MapId":  "100000",
-                       "TeleportId":  "",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "drill-lizard",
-                       "Name":  "钻山蜥",
-                       "Kind":  "yellow",
-                       "MapId":  "100000",
-                       "TeleportId":  "valley-rock-highlands",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "flame-shell",
-                       "Name":  "炎晶甲",
-                       "Kind":  "yellow",
-                       "MapId":  "100000",
-                       "TeleportId":  "valley-rock-highlands",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "star-ray",
-                       "Name":  "星鳐",
-                       "Kind":  "yellow",
-                       "MapId":  "100000",
-                       "TeleportId":  "valley-white-mausoleum",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "lava-guard",
-                       "Name":  "火岩卫",
-                       "Kind":  "yellow",
-                       "MapId":  "100000",
-                       "TeleportId":  "valley-wind-hollow",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "timid-wing",
-                       "Name":  "怯影之翼",
-                       "Kind":  "red",
-                       "MapId":  "100000",
-                       "TeleportId":  "",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "forest-butterfly",
-                       "Name":  "森彩灵蝶",
-                       "Kind":  "red",
-                       "MapId":  "100000",
-                       "TeleportId":  "",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "thunder-cloud",
-                       "Name":  "雷雷云",
-                       "Kind":  "yellow",
-                       "MapId":  "100000",
-                       "TeleportId":  "valley-mist-woods",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "fiery-mane",
-                       "Name":  "炎鬃霸主",
-                       "Kind":  "red",
-                       "MapId":  "101000",
-                       "TeleportId":  "",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "forest-deer",
-                       "Name":  "森境鹿",
-                       "Kind":  "yellow",
-                       "MapId":  "101000",
-                       "TeleportId":  "city-flower-woods",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "blue-signi",
-                       "Name":  "蓝羽西格尼",
-                       "Kind":  "yellow",
-                       "MapId":  "101000",
-                       "TeleportId":  "city-lost-forest",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "ring-monkey",
-                       "Name":  "环影猴",
-                       "Kind":  "yellow",
-                       "MapId":  "101000",
-                       "TeleportId":  "city-parade",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "blue-crystal",
-                       "Name":  "蓝晶刺",
-                       "Kind":  "yellow",
-                       "MapId":  "101000",
-                       "TeleportId":  "city-waterfall-lake",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "illusion-korisha",
-                       "Name":  "幻域兽·柯瑞夏",
-                       "Kind":  "blue",
-                       "MapId":  "101000",
-                       "TeleportId":  "",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "illusion-amartia",
-                       "Name":  "幻域兽·阿玛尔蒂亚",
-                       "Kind":  "blue",
-                       "MapId":  "101000",
-                       "TeleportId":  "",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "thunder-yak",
-                       "Name":  "雷冠牦",
-                       "Kind":  "red",
-                       "MapId":  "101000",
-                       "TeleportId":  "",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "night-watcher",
-                       "Name":  "暗夜守望者",
-                       "Kind":  "yellow",
-                       "MapId":  "101000",
-                       "TeleportId":  "city-ranger-home",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "burning-shark",
-                       "Name":  "猎燃狂鲨",
-                       "Kind":  "yellow",
-                       "MapId":  "101000",
-                       "TeleportId":  "city-winter-falls",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "fang-tiger",
-                       "Name":  "利牙虎",
-                       "Kind":  "yellow",
-                       "MapId":  "101000",
-                       "TeleportId":  "city-speaker-altar",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "sheep-wolf",
-                       "Name":  "羊面悍狼",
-                       "Kind":  "yellow",
-                       "MapId":  "101000",
-                       "TeleportId":  "city-speaker-altar",
-                       "X":  0,
-                       "Y":  0
-                   },
-                   {
-                       "Id":  "mushroom-lulu",
-                       "Name":  "菇噜噜",
-                       "Kind":  "yellow",
-                       "MapId":  "100000",
-                       "TeleportId":  "valley-dinatum",
-                       "X":  0,
-                       "Y":  0,
-                       "RunLast":  true
-                   }
-               ]
+{
+  "SchemaVersion": 1,
+  "Points": [
+    { "Id": "wolf-lord", "Name": "铁鬓霸主", "Kind": "red", "MapId": "100000", "TeleportId": "", "X": 0, "Y": 0 },
+    { "Id": "rookie-chicken", "Name": "菜鸡", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-wolf-plain", "X": 0, "Y": 0 },
+    { "Id": "golden-albi", "Name": "黄羽阿尔比", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-fishing-hut", "X": 0, "Y": 0 },
+    { "Id": "arena-lizard", "Name": "角斗蜥", "Kind": "red", "MapId": "100000", "TeleportId": "", "X": 0, "Y": 0 },
+    { "Id": "sound-frog", "Name": "音霸蛙", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-wind-woods", "X": 0, "Y": 0 },
+    { "Id": "crystal-ling", "Name": "晶晶萤", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-deep-ravine", "X": 0, "Y": 0 },
+    { "Id": "thorn-bird", "Name": "巨刺凶鸟", "Kind": "red", "MapId": "100000", "TeleportId": "", "X": 0, "Y": 0 },
+    { "Id": "drill-lizard", "Name": "钻山蜥", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-rock-highlands", "X": 0, "Y": 0 },
+    { "Id": "flame-shell", "Name": "炎晶甲", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-rock-highlands", "X": 0, "Y": 0 },
+    { "Id": "star-ray", "Name": "星鳐", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-white-mausoleum", "X": 0, "Y": 0 },
+    { "Id": "mushroom-lulu", "Name": "菇噜噜", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-dinatum", "X": 0, "Y": 0 },
+    { "Id": "lava-guard", "Name": "火岩卫", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-wind-hollow", "X": 0, "Y": 0 },
+    { "Id": "timid-wing", "Name": "怯影之翼", "Kind": "red", "MapId": "100000", "TeleportId": "", "X": 0, "Y": 0 },
+    { "Id": "forest-butterfly", "Name": "森彩灵蝶", "Kind": "red", "MapId": "100000", "TeleportId": "", "X": 0, "Y": 0 },
+    { "Id": "thunder-cloud", "Name": "雷雷云", "Kind": "yellow", "MapId": "100000", "TeleportId": "valley-mist-woods", "X": 0, "Y": 0 },
+
+    { "Id": "fiery-mane", "Name": "炎鬃霸主", "Kind": "red", "MapId": "101000", "TeleportId": "", "X": 0, "Y": 0 },
+    { "Id": "forest-deer", "Name": "森境鹿", "Kind": "yellow", "MapId": "101000", "TeleportId": "city-flower-woods", "X": 0, "Y": 0 },
+    { "Id": "blue-signi", "Name": "蓝羽西格尼", "Kind": "yellow", "MapId": "101000", "TeleportId": "city-lost-forest", "X": 0, "Y": 0 },
+    { "Id": "ring-monkey", "Name": "环影猴", "Kind": "yellow", "MapId": "101000", "TeleportId": "city-parade", "X": 0, "Y": 0 },
+    { "Id": "blue-crystal", "Name": "蓝晶刺", "Kind": "yellow", "MapId": "101000", "TeleportId": "city-waterfall-lake", "X": 0, "Y": 0 },
+    { "Id": "illusion-korisha", "Name": "幻域兽·柯瑞夏", "Kind": "blue", "MapId": "101000", "TeleportId": "", "X": 0, "Y": 0 },
+    { "Id": "illusion-amartia", "Name": "幻域兽·阿玛尔蒂亚", "Kind": "blue", "MapId": "101000", "TeleportId": "", "X": 0, "Y": 0 },
+    { "Id": "thunder-yak", "Name": "雷冠牦", "Kind": "red", "MapId": "101000", "TeleportId": "", "X": 0, "Y": 0 },
+    { "Id": "night-watcher", "Name": "暗夜守望者", "Kind": "yellow", "MapId": "101000", "TeleportId": "city-ranger-home", "X": 0, "Y": 0 },
+    { "Id": "burning-shark", "Name": "猎燃狂鲨", "Kind": "yellow", "MapId": "101000", "TeleportId": "city-winter-falls", "X": 0, "Y": 0 },
+    { "Id": "fang-tiger", "Name": "利牙虎", "Kind": "yellow", "MapId": "101000", "TeleportId": "city-speaker-altar", "X": 0, "Y": 0 },
+    { "Id": "sheep-wolf", "Name": "羊面悍狼", "Kind": "yellow", "MapId": "101000", "TeleportId": "city-speaker-altar", "X": 0, "Y": 0 }
+  ]
 }
