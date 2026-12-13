@@ -24,6 +24,15 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     private const double ClickMargin = 40;
     /// <summary>图标在视口外时最多拖动几次地图。</summary>
     private const int MaxDrags = 14;
+    /// <summary>地区地图右下角「世界地图」按钮的固定坐标（1920×1080，实测自「世界地图.png」）。</summary>
+    private static readonly ClientPoint WorldMapButton = new(1775, 1025);
+    /// <summary>世界地图上各地区入口的固定坐标（实测自「世界地图.png」）。</summary>
+    private static readonly Dictionary<string, ClientPoint> WorldRegionEntry = new()
+    {
+        ["100000"] = new(910, 360),    // 新芽山谷
+        ["101000"] = new(1099, 639),   // 弗利斯城邦
+        ["200000"] = new(792, 666),    // 夏露露村
+    };
     /// <summary>点完图标后最多等多久读面板次数。</summary>
     private static readonly TimeSpan PanelReadWindow = TimeSpan.FromSeconds(16);
     /// <summary>读次数的重试间隔。</summary>
@@ -87,10 +96,27 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
             else if (current.WorldMapButton is not null)
             {
                 expectWorldMap = true;
-                context.Log("先打开世界地图，准备切到目标地区");
-                await session.ActAsync(current, o => o.WorldMapButton is not null,
-                    (o, ct) => context.Input.ClickAsync(o.Frame, o.WorldMapButton!.Value, ct), "打开世界地图", token,
-                    stability: NavigationStability.Target);
+                // **按固定坐标点「世界地图」和「目标地区」，不做地形配准**：
+                // 弗利斯城邦那张图配准一次要 2 秒以上，配准完画面就过期了，
+                // 用识别去点按钮会永远 12 秒确认失败（连切图动作都发不出去）。
+                context.Log("先打开世界地图，准备切到目标地区（固定坐标点击）");
+                var frame = await context.Frames.ReadForInputCheckAsync(
+                    Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token)
+                    ?? throw new NavigationException("点世界地图前没拿到新画面。");
+                await context.Input.ClickAsync(frame, WorldMapButton, token);
+                await context.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
+                current = await WaitAsync(session, o => o.Page == NavigationPage.WorldMap, "等世界地图出现", token,
+                    stableMilliseconds: 0, stability: NavigationStability.Page);
+                if (WorldRegionEntry.TryGetValue(map.Id, out var entry))
+                {
+                    context.Log($"在世界地图上点「{map.Name}」入口（固定坐标 {entry.X}, {entry.Y}）");
+                    var mapFrame = await context.Frames.ReadForInputCheckAsync(
+                        Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token)
+                        ?? throw new NavigationException("点地区入口前没拿到新画面。");
+                    await context.Input.ClickAsync(mapFrame, entry, token);
+                    await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
+                }
+                else context.Log($"没有「{map.Name}」的固定入口坐标，沿用识别方式");
             }
             else if (current.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices)
             {
