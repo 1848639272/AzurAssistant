@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
+using AzurAssistant.Runtime;
 using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.BossFarm;
@@ -446,6 +448,26 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     await context.Execution.DelayAsync(
                         TimeSpan.FromMilliseconds(blind >= 3 ? 1200 : 500), token);
                     if (blind >= 3) await PressForAsync(session, mapId, GameKey.Jump, MidClimbHold, token);
+                    if (blind == 3)
+                    {
+                        // 第一次连丢 3 次：存一张当时的画面，下次直接能看出小地图到底是什么样
+                        // （贴着水面、飞出地形边界、还是纯黑/糊掉）。
+                        try
+                        {
+                            if (await context.Frames.ReadForInputCheckAsync(
+                                    Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token) is { } shot)
+                            {
+                                var saved = DiagnosticScreenshotStore.TrySave(
+                                    Path.Combine(AppContext.BaseDirectory, "logs"), shot,
+                                    "boss-fly", mapId, "locate-blackout", out var saveError);
+                                context.Log(saved is null ? "诊断截图没存下来：" + saveError : "诊断截图已保存：" + saved);
+                            }
+                        }
+                        catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException)
+                        {
+                            context.Log("存诊断截图时没拿到画面：" + ex.Message);
+                        }
+                    }
                     if (blind >= 10 && blind % 10 == 0)
                         context.Log($"已经连续 {blind} 次读不到坐标，继续等画面恢复（不放弃这个点位）");
                     // **不等定位就先按住 W 接着飞**：卡顿大概率方向还是对的，
@@ -595,7 +617,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     else lastGainAt = clock.Elapsed;
                 }
                 }
-                catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException)
+                catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException
+                    or NavigationWaitTimeoutException or NavigationException)
                 {
                     // 游戏窗口被别的程序抢了前台（实测浏览器/QQ 一抢，输入层就拒绝按键），
                     // **不能因此把这一段飞行作废**：松开 W，等游戏回到前台，再接着飞。
@@ -701,8 +724,23 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         {
             token.ThrowIfCancellationRequested();
             var slice = TimeSpan.FromMilliseconds(Math.Clamp((duration - clock.Elapsed).TotalMilliseconds, 120, 400));
-            var world = await LocateAsync(session, mapId, token, quiet: true);
-            var frame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
+            // **按键只需要"一帧新鲜画面"，和坐标识别无关。**
+            // 以前这里先做一次飞行定位，定位一失败（小地图地形证据不足）按键就抛异常，
+            // 整段飞行作废、点位重来——这才是"飞到一半不飞了"的真凶。
+            FrameSnapshot frame;
+            try
+            {
+                var fresh = await context.Frames.ReadForInputCheckAsync(
+                        Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token)
+                    ?? throw new InputUnavailableException("没拿到新画面");
+                frame = (await session.WorldForInputAsync(fresh, token)).Frame;
+            }
+            catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException or NavigationWaitTimeoutException)
+            {
+                context.Log($"按 {key} 前没拿到可输入画面（{ex.Message}），跳过这一小段");
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(200), token);
+                continue;
+            }
             // WASD 一律走已验证的短步原语（自带新鲜帧校验与释放）；空格 / T 这类用短长按。
             if (key is GameKey.Forward or GameKey.Backward or GameKey.Left or GameKey.Right)
             {
@@ -719,7 +757,13 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private async Task RotateAsync(NavigationSession session, FrameSnapshot basis, int dx, CancellationToken token)
     {
         if (dx == 0) return;
-        var frame = (await session.WorldForInputAsync(basis, token)).Frame;
+        FrameSnapshot frame;
+        try { frame = (await session.WorldForInputAsync(basis, token)).Frame; }
+        catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException or NavigationWaitTimeoutException)
+        {
+            context.Log("转视角前没拿到可输入画面，这次不转：" + ex.Message);
+            return;
+        }
         var sent = 0;
         while (sent != dx)
         {
