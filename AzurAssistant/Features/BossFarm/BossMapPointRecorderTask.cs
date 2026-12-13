@@ -48,8 +48,6 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, s
         double lastWaypointX = double.MinValue, lastWaypointY = double.MinValue;
         var restSince = TimeSpan.Zero;
         // 必须先挪开鼠标再停下才算数：否则刚点完「录制」就把指针当前位置记进去了。
-        var armed = false;
-        double? startX = null, startY = null;
         var lastReport = TimeSpan.Zero;
         var pointerMisses = 0;
         while (!token.IsCancellationRequested)
@@ -93,28 +91,10 @@ public sealed class BossMapPointRecorderTask(INavigationRecognizer recognizer, s
                 lastReport = clock.Elapsed;
                 var probe = registration.Project(screenX, screenY);
                 context.Log($"采集中：指针 ({screenX:F0}, {screenY:F0}) → 地图 ({probe.X:F0}, {probe.Y:F0})，" +
-                            $"{(armed ? "已开始识别" : "等待鼠标先移开 40 像素")}，静置 {(clock.Elapsed - restSince).TotalMilliseconds:F0}ms / {RestWindow.TotalMilliseconds:F0}ms");
+                            $"静止 {(clock.Elapsed - restSince).TotalMilliseconds:F0}ms / {RestWindow.TotalMilliseconds:F0}ms 就记录");
             }
-            if (!armed)
-            {
-                if (startX is not { } origin)
-                {
-                    startX = screenX;
-                    startY = screenY;
-                    restSince = clock.Elapsed;
-                    continue;
-                }
-                if (Math.Abs(screenX - origin) < 40 && Math.Abs(screenY - startY.GetValueOrDefault(origin)) < 40)
-                {
-                    restSince = clock.Elapsed;
-                    continue;
-                }
-                armed = true;
-                lastX = screenX;
-                lastY = screenY;
-                restSince = clock.Elapsed;
-                continue;
-            }
+            // 只要指针在游戏画面内、并且静止够久就记录。
+            // （不再要求"先移开 40 像素"——录制开始时鼠标往往已经停在图标上，那样会永远等下去。）
             if (Math.Abs(screenX - lastX) > 3 || Math.Abs(screenY - lastY) > 3)
             {
                 lastX = screenX;
