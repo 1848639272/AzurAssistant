@@ -72,6 +72,15 @@ public sealed record KiboFarmLayout(
     /// <summary>小屋总页数；翻到最后一页后会从第 1 页继续，用于计算最短翻页路径。</summary>
     public int PageCount { get; init; } = 20;
 
+    /// <summary>「显示名字」开关点击坐标（1920×1080）。</summary>
+    public KiboFarmPoint ShowNameToggle { get; init; } = new(753, 183);
+
+    /// <summary>「显示名字」开关状态采样区（1920×1080）。</summary>
+    public KiboFarmRegion ShowNameToggleRegion { get; init; } = new(724, 170, 58, 26);
+
+    /// <summary>奇波栏位下方名字标签区（相对于格子中心偏移）。</summary>
+    public KiboFarmOffsetRegion CellNameRegion { get; init; } = new(-60, 12, 120, 32);
+
     /// <summary>号位中心（角色头像右下角的小奇波图标）；<paramref name="slot"/> 从 1 开始。</summary>
     public KiboFarmPoint SlotCenter(int slot) => slot is >= 1 and <= 3
         ? SlotCenters[slot - 1]
@@ -159,6 +168,15 @@ public sealed record KiboFarmLayout(
             || PageTitleRegion.X + PageTitleRegion.Width > ReferenceWidth
             || PageTitleRegion.Y + PageTitleRegion.Height > ReferenceHeight)
             return "小屋名称区域超出 1920×1080。";
+        if (ShowNameToggle is null || Outside(ShowNameToggle.X, ShowNameToggle.Y))
+            return "显示名字开关坐标超出 1920×1080。";
+        if (ShowNameToggleRegion is null || ShowNameToggleRegion.Width < 8 || ShowNameToggleRegion.Height < 8
+            || ShowNameToggleRegion.X < 0 || ShowNameToggleRegion.Y < 0
+            || ShowNameToggleRegion.X + ShowNameToggleRegion.Width > ReferenceWidth
+            || ShowNameToggleRegion.Y + ShowNameToggleRegion.Height > ReferenceHeight)
+            return "显示名字开关采样区无效。";
+        if (CellNameRegion is null || CellNameRegion.Width < 20 || CellNameRegion.Height < 12)
+            return "奇波栏位名称区过小。";
         if (Templates is null) return "缺少素材清单。";
         foreach (var key in RequiredTemplateKeys)
             if (!Templates.TryGetValue(key, out var id) || string.IsNullOrWhiteSpace(id))

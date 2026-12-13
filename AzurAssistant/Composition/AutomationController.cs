@@ -23,7 +23,7 @@ public sealed class AutomationController(
     Func<NavigationTestRequest, Action<NavigationStatus>, IGameTask>? createNavigation = null,
     Func<RouteDefinition, Action<NavigationStatus>, IGameTask>? createRoute = null,
     Func<Action<NavigationStatus>, IRouteRecordingTask>? createRouteRecording = null,
-    Func<AssistantSettings, Action<int, int>?, IGameTask>? createKiboFarm = null,
+    Func<AssistantSettings, Action<int, int>?, Action<KiboAtlasSnapshot>?, IGameTask>? createKiboFarm = null,
     Func<IGameTask, Func<IGameTask>, IGameTask>? superviseKiboFarm = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
     Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null,
@@ -267,14 +267,20 @@ public sealed class AutomationController(
         return Math.Min(KiboFarmBudgetCeilingMinutes, 5 + groups * (2 + settings.KiboRounds * 0.2));
     }
 
-    public bool StartKiboFarm()
+    public string? LastStartError => _startError;
+
+    public bool StartKiboFarm(Action<KiboAtlasSnapshot>? onAtlasScanned = null)
     {
         lock (_completionGate)
         {
+            _startError = null;
             if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
             if (createKiboFarm is null) return RejectStart("星临图志速刷未装配。");
-            if (ModeError("kibo-farm") is { } modeError) return RejectStart(modeError);
             var snapshot = Settings;
+            var atlasMissing = snapshot.KiboAtlasFilterEnabled && kiboAtlasStore?.Load() is null;
+            if (atlasMissing && snapshot.IsCloudMode)
+                return RejectStart("云游戏暂不支持自动扫描星临图志，请先在本地完成扫描或取消勾选「图鉴过滤模式」。");
+            if (ModeError("kibo-farm") is { } modeError) return RejectStart(modeError);
             if (KiboFarmPlan.Validate(snapshot.KiboStartPage, snapshot.KiboStartSlot,
                     snapshot.KiboEndPage, snapshot.KiboEndSlot, snapshot.KiboRounds) is { } kiboError)
                 return RejectStart(kiboError);
@@ -290,13 +296,15 @@ public sealed class AutomationController(
                     var slot = resumeSlot;
                     return createKiboFarm(
                         snapshot with { KiboStartPage = page, KiboStartSlot = slot },
-                        (nextPage, nextSlot) => { lock (_completionGate) { resumePage = nextPage; resumeSlot = nextSlot; } });
+                        (nextPage, nextSlot) => { lock (_completionGate) { resumePage = nextPage; resumeSlot = nextSlot; } },
+                        onAtlasScanned);
                 }
             }
             var first = Create();
             var task = superviseKiboFarm is null ? first : superviseKiboFarm(first, Create);
+            var budgetMinutes = KiboFarmBudgetMinutes(snapshot) + (atlasMissing ? 20 : 0);
             return Start(() => task,
-                new TaskRunOptions(TimeSpan.FromMinutes(KiboFarmBudgetMinutes(snapshot)) + (resumeBudget ?? TimeSpan.Zero),
+                new TaskRunOptions(TimeSpan.FromMinutes(budgetMinutes) + (resumeBudget ?? TimeSpan.Zero),
                     RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
         }

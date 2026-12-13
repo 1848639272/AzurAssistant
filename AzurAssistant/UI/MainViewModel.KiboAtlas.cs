@@ -54,18 +54,20 @@ public sealed partial class MainViewModel
         }
     }
 
+    internal void ApplyKiboAtlasSnapshot(KiboAtlasSnapshot snapshot, string? statusMessage = null) => RunOnUi(() =>
+    {
+        _kiboAtlasLoaded = true;
+        _kiboAtlasSnapshot = snapshot;
+        if (statusMessage is not null) KiboAtlasMessage = statusMessage;
+        Notify(nameof(HasKiboAtlasResult));
+        Notify(nameof(KiboAtlasSummary));
+    });
+
     public void RunKiboAtlasScan()
     {
         if (automation is null) return;
         var started = automation.StartKiboAtlasScan(
-            onCompleted: snapshot => RunOnUi(() =>
-            {
-                _kiboAtlasLoaded = true;
-                _kiboAtlasSnapshot = snapshot;
-                KiboAtlasMessage = "星临图志扫描完成。";
-                Notify(nameof(HasKiboAtlasResult));
-                Notify(nameof(KiboAtlasSummary));
-            }),
+            onCompleted: snapshot => ApplyKiboAtlasSnapshot(snapshot, "星临图志扫描完成。"),
             reportProgress: message => RunOnUi(() => KiboAtlasMessage = message));
 
         if (!started)

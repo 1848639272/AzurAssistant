@@ -53,6 +53,17 @@ public sealed partial class MainViewModel
             KiboFarmPlan.MinRounds, KiboFarmPlan.MaxRounds, current => Settings with { KiboRounds = current });
     }
 
+    public bool KiboAtlasFilterEnabled
+    {
+        get => Settings.KiboAtlasFilterEnabled;
+        set
+        {
+            if (Settings.KiboAtlasFilterEnabled == value) return;
+            SaveSettings(Settings with { KiboAtlasFilterEnabled = value });
+            Notify();
+        }
+    }
+
     /// <summary>输入框的即时校验结果；空字符串表示当前输入都合法。</summary>
     public string KiboInputError
     {
@@ -125,7 +136,10 @@ public sealed partial class MainViewModel
             SetKiboMessage("输入不合法，请先修正。" + KiboInputError);
             return;
         }
-        SetKiboMessage(automation?.StartKiboFarm() == true ? "正在运行星临图志速刷。" : "无法启动速刷，请先停止其它任务。");
+        var started = automation?.StartKiboFarm(snapshot => ApplyKiboAtlasSnapshot(snapshot, "星临图志扫描完成。")) == true;
+        SetKiboMessage(started
+            ? "正在运行星临图志速刷。"
+            : automation?.LastStartError ?? "无法启动速刷，请先停止其它任务。");
     }
 
     public void StopKiboFarm()

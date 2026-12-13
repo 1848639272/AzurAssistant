@@ -281,16 +281,41 @@ public sealed class FeatureCatalog : IDisposable
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "kibo")));
 
     /// <summary>星临图志速刷：按设置里的起止面与栏位，一组一组做上阵替换与局内循环。</summary>
-    public IGameTask CreateKiboFarm(AssistantSettings settings, Action<int, int>? onBatchDone = null)
+    public IGameTask CreateKiboFarm(
+        AssistantSettings settings,
+        Action<int, int>? onBatchDone = null,
+        KiboAtlasStore? atlasStore = null,
+        KiboFarmHistoryStore? historyStore = null,
+        Action<KiboAtlasSnapshot>? onAtlasScanned = null)
     {
         var layout = _kiboLayout.Value;
         var templates = _kiboTemplates.Value;
         if (layout.MissingTemplates(templates) is { Count: > 0 } missing)
             throw new InvalidDataException($"速刷素材缺失：{string.Join("、", missing)}。");
+
+        Func<TaskContext, CancellationToken, Task<KiboFarmAtlasFilter>>? prepareAtlasFilter =
+            settings.KiboAtlasFilterEnabled && atlasStore is not null && historyStore is not null
+                ? async (context, token) =>
+                {
+                    var atlas = atlasStore.Load();
+                    if (atlas is null)
+                    {
+                        context.Log("图鉴过滤模式：未找到星临图志扫描数据，先自动执行星临图志扫描…");
+                        var scanTask = CreateKiboAtlasScan(atlasStore, onAtlasScanned);
+                        var scanResult = await scanTask.ExecuteAsync(context, token);
+                        if (!scanResult.Success)
+                            throw new InputUnavailableException("前置星临图志扫描失败：" + scanResult.Message);
+                        atlas = atlasStore.Load()
+                            ?? throw new InputUnavailableException("星临图志扫描完成但未能读取数据文件。");
+                    }
+                    return new KiboFarmAtlasFilter(atlas, historyStore);
+                }
+                : null;
+
         return new KiboFarmTask(
             context => new KiboFarmScreenDriver(context, templates, layout, _ocr),
             settings.KiboStartPage, settings.KiboStartSlot, settings.KiboEndPage, settings.KiboEndSlot,
-            settings.KiboRounds, onBatchDone, pageCount: layout.PageCount);
+            settings.KiboRounds, onBatchDone, pageCount: layout.PageCount, prepareAtlasFilter: prepareAtlasFilter);
     }
 
     private readonly Lazy<KiboAtlasLayout> _kiboAtlasLayout = new(() =>

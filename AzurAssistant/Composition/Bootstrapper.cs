@@ -3,6 +3,7 @@ using AzurAssistant.Runtime;
 using AzurAssistant.UI;
 using AzurAssistant.Features.StartJourney;
 using AzurAssistant.Features.KiboAtlas;
+using AzurAssistant.Features.KiboFarm;
 using AzurAssistant.Vision;
 using System.IO;
 using AzurAssistant.Features.Commissions;
@@ -59,6 +60,7 @@ public static class Bootstrapper
         }
         var weekly = new WeeklyProgressStore(Path.Combine(dataDirectory, "weekly-progress.json"));
         var kiboAtlasStore = new KiboAtlasStore(Path.Combine(dataDirectory, "data", "kibo-atlas.json"));
+        var kiboFarmHistoryStore = new KiboFarmHistoryStore(Path.Combine(dataDirectory, "data", "kibo-farm-history.json"));
         var routesDirectory = Path.Combine(AppContext.BaseDirectory, "routes");
         try { Features.Routes.BuiltInRoutes.Install(Path.Combine(AppContext.BaseDirectory, "assets", "routes"), routesDirectory); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -127,7 +129,7 @@ public static class Bootstrapper
             createNavigation: cloudDaily is null ? features.CreateNavigation : (request, report) => cloudDaily.SuperviseNavigation(features.CreateNavigation(request, report), createDaily),
             createTrackedRoute: CreateRoute,
             createRouteRecording: cloudDaily is null ? features.CreateRouteRecording : report => cloudDaily.CreateRouteRecording(() => features.CreateRouteRecording(report)),
-            createKiboFarm: (snapshot, onBatchDone) => features.CreateKiboFarm(snapshot, onBatchDone),
+            createKiboFarm: (snapshot, onBatchDone, onAtlasScanned) => features.CreateKiboFarm(snapshot, onBatchDone, kiboAtlasStore, kiboFarmHistoryStore, onAtlasScanned),
             superviseKiboFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
             createKiboAtlasScan: (onCompleted, reportProgress) => features.CreateKiboAtlasScan(kiboAtlasStore, onCompleted, reportProgress),
             kiboAtlasStore: kiboAtlasStore,

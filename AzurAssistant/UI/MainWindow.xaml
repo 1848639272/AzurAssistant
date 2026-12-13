@@ -571,6 +571,12 @@
             <TextBox Text="{Binding KiboRoundsText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="每组刷取轮次"/>
             <TextBlock Text="轮"/>
            </StackPanel>
+           <CheckBox x:Name="KiboAtlasFilterOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding KiboAtlasFilterEnabled}" Margin="0,10,0,0" AutomationProperties.Name="图鉴过滤模式">
+            <StackPanel>
+             <TextBlock Text="图鉴过滤模式" FontWeight="SemiBold"/>
+             <TextBlock Text="根据图鉴和速刷历史跳过已完成的奇波，首次启动需要扫描星临图志。多只同类奇波只会刷取一轮。刷取记录data/kibo-farm-history.json" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+           </CheckBox>
           </StackPanel>
           <TextBlock Text="{Binding KiboInputError}" Foreground="#E5484D" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
                      Visibility="{Binding HasKiboInputError, Converter={StaticResource BoolVisibility}}" />
