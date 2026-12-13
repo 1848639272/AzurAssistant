@@ -54,6 +54,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// <summary>巡航时每段前进时长：700ms（仍低于长按 800ms 上限，但比 400ms 少 40% 的抓帧/识别次数）。</summary>
     private static readonly TimeSpan ForwardSegment = TimeSpan.FromMilliseconds(780);
     private static readonly TimeSpan BoostInterval = TimeSpan.FromSeconds(6.5);
+    /// <summary>刚重新按住 W 之后多久内不许按 Shift（镜头会被冲歪）。</summary>
+    private static readonly TimeSpan BoostAfterRestart = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan BoostHold = TimeSpan.FromMilliseconds(900);
     private static readonly TimeSpan ClimbHold = TimeSpan.FromSeconds(3);
     /// <summary>连着撞山时逐级加长的抬升时长。</summary>
@@ -103,13 +105,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     {
         var world = await LocateAsync(session, mapId, token);
         var state = await MountStateAsync(world.Frame, token);
-        if (state is MountState.Flying)
+        var alreadyFlying = state is MountState.Flying;
+        if (alreadyFlying)
         {
+            // 已经在飞：不用再上坐骑/按空格起飞，但**爬升照做**（空格在飞行里就是提升高度）。
             context.Log("已经是飞行状态，跳过上坐骑和起飞按键");
             session.SetMount(true, true);
-            return;
         }
-        if (state is MountState.Mounted || _hud.IsRiding(world.Frame))
+        else if (state is MountState.Mounted || _hud.IsRiding(world.Frame))
         {
             context.Log("已经在骑乘状态，跳过上坐骑");
             session.SetMount(true, _hud.IsFlying(world.Frame));
@@ -125,18 +128,20 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             session.SetMount(riding, _hud.IsFlying(after.Frame));
             context.Log(riding ? "已确认骑乘状态" : "没确认到骑乘状态，仍然继续起飞流程");
         }
-        var now = await LocateAsync(session, mapId, token);
-        context.Log("按一次空格");
-        await context.Input.PressKeyAsync((await session.WorldForInputAsync(now.Frame, token)).Frame, GameKey.Jump, token);
-        await context.Execution.DelayAsync(SpaceGap, token);
-        context.Log("0.4 秒后再按一次空格");
-        await context.Input.PressKeyAsync((await session.WorldForInputAsync(now.Frame, token)).Frame, GameKey.Jump, token);
-        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(600), token);
-        // 两次空格之后可能已经在飞了。**但空格在飞行里是"提升高度"，不是开关**：
-        // 飞起来了照样要长按空格爬升，否则贴地飞行撞山（实测新芽山谷去钻山蜥一路撞山，
-        // 剩 340 就再也靠近不了）。所以这里不再因为"已经在飞"就跳过爬升。
+        if (!alreadyFlying)
+        {
+            var now = await LocateAsync(session, mapId, token);
+            context.Log("按一次空格");
+            await context.Input.PressKeyAsync((await session.WorldForInputAsync(now.Frame, token)).Frame, GameKey.Jump, token);
+            await context.Execution.DelayAsync(SpaceGap, token);
+            context.Log("0.4 秒后再按一次空格");
+            await context.Input.PressKeyAsync((await session.WorldForInputAsync(now.Frame, token)).Frame, GameKey.Jump, token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(600), token);
+        }
+        // **空格在飞行里是"提升高度"，不是开关**：飞起来了照样要长按空格爬升，
+        // 否则贴地飞行撞山（实测新芽山谷去钻山蜥一路撞山，剩 340 就再也靠近不了）。
         var check = await LocateAsync(session, mapId, token);
-        var flyingNow = _hud.IsFlying(check.Frame) || await MountStateAsync(check.Frame, token) is MountState.Flying;
+        var flyingNow = alreadyFlying || _hud.IsFlying(check.Frame) || await MountStateAsync(check.Frame, token) is MountState.Flying;
         context.Log(flyingNow
             ? $"已进入飞行状态，长按空格 {takeOffSeconds:0.#} 秒爬升"
             : $"还没起飞：长按空格 {takeOffSeconds:0.#} 秒爬升");
@@ -285,6 +290,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var stallAnchor = position;
         var renewed = (await session.WorldForInputAsync(world.Frame, token)).Frame;
         var hold = await context.Input.BeginKeyHoldAsync(renewed, GameKey.Forward, token);
+        // 刚重新按住 W 的时刻：**前 2 秒内不许按 Shift**（用户实测：撞障碍后恢复前进时，
+        // 一上来就 Shift 加速会把镜头冲歪，方向跟着废掉）。每次重建长按都重新计时。
+        var wSince = clock.Elapsed;
         context.Log("开始按住 W 连续飞行");
         try
         {
@@ -305,6 +313,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         var fresh = (await session.WorldForInputAsync(next, token)).Frame;
                         hold = await context.Input.BeginKeyHoldAsync(fresh, GameKey.Forward, token);
                         renewed = fresh;
+                        wSince = clock.Elapsed;
                     }
                 }
                 await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(120), token);
@@ -353,8 +362,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     if (Math.Round(clock.Elapsed.TotalSeconds) % 5 == 0)
                         context.Log($"飞行中：({position.X:0}, {position.Y:0})，距目标 {distance:F0}");
                 }
-                // 每 6.5 秒按一次 Shift 加速；离目标 30 以内不按。
-                if (distance > BoostStopDistance && clock.Elapsed - lastBoost >= BoostInterval)
+                // 每 6.5 秒按一次 Shift 加速；离目标 30 以内不按；
+                // **刚按住 W 的前 2 秒内也不按**（撞障碍恢复前进时立刻加速会把镜头冲歪）。
+                if (distance > BoostStopDistance && clock.Elapsed - lastBoost >= BoostInterval
+                    && clock.Elapsed - wSince >= BoostAfterRestart)
                 {
                     lastBoost = clock.Elapsed;
                     try
@@ -417,6 +428,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     }
                     hold = await context.Input.BeginKeyHoldAsync(again, GameKey.Forward, token);
                     renewed = again;
+                    wSince = clock.Elapsed;
                     lastGainAt = clock.Elapsed;
                 }
             }
@@ -459,9 +471,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             }
             context.Log($"短按 0.1 秒 T 下坐骑（第 {attempt} 次，状态 {byOcr}）");
             // 短按：长按 T 会开骑乘轮盘，反而下不来；PressKeyAsync 只按 60ms 又常常读不到，
-            // 所以用 HoldKeyAsync 精确按 0.1 秒（实测手动 90ms 一次就下来了）。
+            // 所以用「长按 + 100ms 后立刻松开」精确控制（HoldKeyAsync 只允许 WASD，不能用）。
             var tapFrame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
-            await context.Input.HoldKeyAsync(tapFrame, GameKey.Mount, MountPressHold, token);
+            var tapHold = await context.Input.BeginKeyHoldAsync(tapFrame, GameKey.Mount, token);
+            try { await context.Execution.DelayAsync(MountPressHold, token); }
+            finally { tapHold.Dispose(); }
             // T 之后等 0.5 秒，再按 0.5 秒 S：把可能残留的"前进状态"抵消掉，人不会继续往前飘。
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(500), token);
             context.Log("按 0.5 秒 S 抵消前进");
