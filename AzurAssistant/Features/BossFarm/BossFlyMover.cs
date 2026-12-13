@@ -79,7 +79,19 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     {
         if (targets.Count == 0) return;
         var session = new NavigationSession(context, recognizer);
-        var world = await session.PrepareRouteAsync(token, mapId);
+        // 刚确认传送后游戏还在读条，这时候要坐标经常只能读到"Unknown"（加载画面）→ 直接判失败。
+        // 这里给最多 6 次、每次间隔 1.5 秒的重试，等大世界真的出来。
+        NavigationObservation? world = null;
+        for (var attempt = 1; ; attempt++)
+        {
+            try { world = await session.PrepareRouteAsync(token, mapId); break; }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                if (attempt >= 6) throw;
+                context.Log($"传送后大世界还没就绪（第 {attempt} 次）：{ex.Message}；1.5 秒后重试");
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1500), token);
+            }
+        }
         if (world.Position is not { } start) throw new NavigationException("没能读出当前位置，无法开始飞行。");
         context.Log(targets.Count > 1
             ? $"飞行开始（{targets.Count} 站，含 {targets.Count - 1} 个中转点）：从 ({start.X:0}, {start.Y:0}) 到 ({targets[^1].X:0}, {targets[^1].Y:0})，直线 {start.DistanceTo(targets[^1]):0}"
