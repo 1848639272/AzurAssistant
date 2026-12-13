@@ -413,6 +413,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var crawling = false;
         var crawlPulses = 0;
         var crawlBest = double.MaxValue;
+        var crawlLastDistance = double.MaxValue;
+        var crawlStalled = 0;
         double? pendingError = null;
         var stallAnchor = position;
         var renewed = (await session.WorldForInputAsync(world.Frame, token)).Frame;
@@ -575,6 +577,16 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         continue;
                     }
                     crawlBest = Math.Min(crawlBest, distance);
+                    // 连着几次脉冲都不前进：说明被地形挡住了，别再浪费脉冲，直接落地走路。
+                    if (Math.Abs(distance - crawlLastDistance) < 3) crawlStalled++;
+                    else crawlStalled = 0;
+                    crawlLastDistance = distance;
+                    if (crawlStalled >= 3)
+                    {
+                        context.Log($"精细靠近打不动了（剩 {distance:F0}，被地形挡住）→ 落地走过去");
+                        await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
+                        return;
+                    }
                     if (distance > CrawlFrom + CrawlGiveUp)
                     {
                         // 冒出去了（被弹开/滑走）：退回连续飞行重新靠近。
