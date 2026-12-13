@@ -854,6 +854,18 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
 
     // ───────────── 小工具 ─────────────
 
+    /// <summary>只取一帧新鲜画面（**不校验是不是大世界**）：开/关地图时世界画面本来就不在。</summary>
+    private async Task<FrameSnapshot> RawFrameAsync(CancellationToken token)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            if (await context.Frames.ReadForInputCheckAsync(
+                    Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token) is { } frame)
+                return frame;
+            if (attempt >= 6) throw new NavigationException("连续几次都拿不到新画面。");
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token);
+        }
+    }
     /// <summary>看一眼屏幕正上方有没有 Boss 血条（有就等于"已经在点位上"）。</summary>
     private async Task<bool> BossBarShowingAsync(NavigationSession session, CancellationToken token)
     {
@@ -998,13 +1010,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         try
         {
             context.Log("小地图认不出地形：打开地图读一次自己的位置");
-            var open = await FreshFrameAsync(session, token);
+            // 开地图前后世界画面不在，**不能用世界画面校验**，只取新鲜帧。
+            var open = await RawFrameAsync(token);
             await context.Input.PressKeyAsync(open, GameKey.Map, token);
             var observed = await session.WaitAsync(
                 o => o.Page == NavigationPage.LocalMap && o.Position is not null, "地图上读自己位置", token,
                 10, 0, NavigationStability.MapPlayer, observationOnly: true);
             var position = observed.Position;
-            var close = await FreshFrameAsync(session, token);
+            var close = await RawFrameAsync(token);
             await context.Input.PressKeyAsync(close, GameKey.Escape, token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1200), token);
             if (position is not null) context.Log($"地图读到位置 ({position.X:0}, {position.Y:0})");
