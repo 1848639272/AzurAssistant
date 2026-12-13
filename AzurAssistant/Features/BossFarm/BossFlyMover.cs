@@ -74,6 +74,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static readonly TimeSpan WiggleTap = TimeSpan.FromMilliseconds(130);
     private static readonly TimeSpan WiggleGap = TimeSpan.FromMilliseconds(60);
     private const int WiggleTaps = 6;
+    /// <summary>摆头期间一直按住空格的时长（覆盖一整轮摆头）。</summary>
+    private static readonly TimeSpan WiggleClimbHold = TimeSpan.FromMilliseconds(2000);
     /// <summary>降落之后走最后一段：目标半径、单步探测时长、总时限。</summary>
     public const double FinalRadius = 12;
     private static readonly TimeSpan FootProbe = TimeSpan.FromMilliseconds(600);
@@ -492,8 +494,22 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 {
                     climbs++;
                     if (climbs == 1) stallAnchor = position;
-                    context.Log($"连续 {StuckWindow.TotalSeconds:0} 秒没靠近（剩 {distance:F0}），按住 W 快速左右摆头蹭（第 {climbs} 次）");
+                    context.Log($"连续 {StuckWindow.TotalSeconds:0} 秒没靠近（剩 {distance:F0}），按住 W + 按住空格爬升，同时快速左右摆头蹭（第 {climbs} 次）");
+                    // 摆头的同时**一直按住空格爬升**（不是先摆头、失败了再抬）。
+                    // 空格按下后不 await，让它和 A/D 交替同时进行；松手由 TapAsync 自己按预计时长处理。
+                    Task climbWhileWiggle;
+                    try { climbWhileWiggle = hold.TapAsync(renewed, GameKey.Jump, token, WiggleClimbHold); }
+                    catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException or NotSupportedException)
+                    {
+                        context.Log("摆头时按空格没成功：" + ex.Message);
+                        climbWhileWiggle = Task.CompletedTask;
+                    }
                     await WiggleAsync(WiggleTaps);
+                    try { await climbWhileWiggle; }
+                    catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException or NotSupportedException)
+                    {
+                        context.Log("摆头时空格松手异常：" + ex.Message);
+                    }
                     var afterWiggle = await TryLocateAsync(session, mapId, token);
                     var progressed = afterWiggle?.Position is { } moved2 && moved2.DistanceTo(target) < distance - 3;
                     if (!progressed && climbs >= 2)
