@@ -67,6 +67,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static readonly TimeSpan LongClimbHold = TimeSpan.FromSeconds(8);
     /// <summary>连抬 3 次没进展时的后退时长（按住 S）。</summary>
     private static readonly TimeSpan RetreatHold = TimeSpan.FromSeconds(5);
+    /// <summary>下坐骑前降低高度的时长（飞行中 Ctrl = 降低高度）。</summary>
+    private static readonly TimeSpan DescendHold = TimeSpan.FromMilliseconds(1500);
     /// <summary>降落时按 T 的时长：**0.1 秒**。长按会开骑乘轮盘（下不来），太短游戏又读不到。</summary>
     private static readonly TimeSpan MountPressHold = TimeSpan.FromMilliseconds(100);
     /// <summary>降落时按 S 抵消前进的时长。</summary>
@@ -84,10 +86,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private const int AlignMaxAttempts = 24;
     /// <summary>单段飞行的时长上限：到了就地降落按当前位置处理，**不放弃点位**。</summary>
     private static readonly TimeSpan CruiseLimit = TimeSpan.FromMinutes(12);
-    /// <summary>降落之后走最后一段：目标半径、单步探测时长、总时限。</summary>
+    /// <summary>降落之后走最后一段：目标半径、单步探测时长、总时限、最多几轮。</summary>
     public const double FinalRadius = 12;
     private static readonly TimeSpan FootProbe = TimeSpan.FromMilliseconds(600);
-    private static readonly TimeSpan FinalApproachLimit = TimeSpan.FromSeconds(25);
+    private static readonly TimeSpan FootJump = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan FinalApproachLimit = TimeSpan.FromSeconds(45);
+    private const int FinalApproachRounds = 24;
     private const int SmoothPacket = 80;
     private static readonly TimeSpan SmoothGap = TimeSpan.FromMilliseconds(25);
 
@@ -136,7 +140,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private async Task FinalApproachAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
     {
         var clock = Stopwatch.StartNew();
-        for (var round = 1; round <= 12; round++)
+        var blocked = 0;
+        for (var round = 1; round <= FinalApproachRounds; round++)
         {
             token.ThrowIfCancellationRequested();
             var now = await TryLocateAsync(session, mapId, token);
@@ -158,8 +163,24 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             var travelled = here.DistanceTo(moved);
             if (travelled < 3)
             {
-                context.Log($"最后一段走路没动（剩 {distance:F0}，可能被挡），先停在这里");
-                return;
+                // 落到树上/卡在石头边：**不能就停在这里认输**。先跳一下（矮坎、树杈都能跳过），
+                // 再左右换个方向重试；实在不行就重新骑上飞一段再落。
+                blocked++;
+                context.Log($"最后一段走不动（剩 {distance:F0}，第 {blocked} 次）：跳一下换个方向再试");
+                await PressForAsync(session, mapId, GameKey.Jump, FootJump, token);
+                var turn = (blocked % 2 == 0 ? 1 : -1) * (int)Math.Round(50 / _gain);
+                try { await RotateAsync(session, after.Frame, Math.Clamp(turn, -CorrectionMaxPixels, CorrectionMaxPixels), token); }
+                catch (ObservationInvalidatedException) { }
+                if (blocked >= 3)
+                {
+                    blocked = 0;
+                    context.Log("连续被挡：重新骑上飞一小段，换个落点");
+                    await MountAndTakeOffAsync(session, mapId, token);
+                    await AlignByMotionAsync(session, mapId, target, token);
+                    await CruiseAsync(session, mapId, target, token);
+                    await DismountAsync(session, mapId, token);
+                }
+                continue;
             }
             var heading = CameraSteering.Bearing(here, moved);
             var wanted = CameraSteering.Bearing(moved, target);
@@ -371,6 +392,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         // 推算用的锚点：最后一次可信坐标的时间，和最近一次有效的实际前进方向。
         var lastFixAt = clock.Elapsed;
         var flyingHeading = double.NaN;
+        var lastFixDistance = best;
         double? pendingError = null;
         var stallAnchor = position;
         var renewed = (await session.WorldForInputAsync(world.Frame, token)).Frame;
@@ -448,15 +470,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     // 定位一恢复立刻用真实坐标校正。
                     blind++;
                     var since = (clock.Elapsed - lastFixAt).TotalSeconds;
-                    var deadHeading = !double.IsNaN(flyingHeading) ? flyingHeading : CameraSteering.Bearing(position, target);
-                    var radians = deadHeading * Math.PI / 180;
-                    var travel = Math.Max(0, speed) * since;
-                    var estimateX = position.X + Math.Cos(radians) * travel;
-                    var estimateY = position.Y + Math.Sin(radians) * travel;
-                    var estimate = Math.Sqrt((estimateX - target.X) * (estimateX - target.X)
-                        + (estimateY - target.Y) * (estimateY - target.Y));
+                    // 沿"最后一段可信方向"把距离线性缩短：比二维外推稳得多
+                    // （二维外推在飞过目标后会算出"越来越远"这种离谱数字，日志里出现过 994）。
+                    var estimate = Math.Max(0, lastFixDistance - Math.Max(0, speed) * since);
                     if (blind == 1 || blind % 5 == 0)
-                        context.Log($"小地图认不出地形（第 {blind} 次），继续按住 W 飞：按 {deadHeading:F0}° / {speed:F0}px/s 推算，距目标约 {estimate:F0}");
+                        context.Log($"小地图认不出地形（连续第 {blind} 次），继续按住 W 飞：{speed:F0}px/s，距目标约 {estimate:F0}");
                     if (blind == 3)
                     {
                         // 连丢 3 次：存一张当时的画面（水面/空旷地带就是这样），方便判断是不是定位策略要改。
@@ -492,7 +510,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 var dt = Math.Max(.15, (clock.Elapsed - (lastSpeedAt == TimeSpan.Zero ? TimeSpan.Zero : lastSpeedAt)).TotalSeconds);
                 // 速度取「这次实测」和「上次的 70%」中较大者：既不错过突然加速，也会自然衰减，
                 // 否则一旦加速到 80px/s，后面慢下来还按 80 算刹车余量，会提前太多松手。
-                if (travelled >= 1.2) speed = Math.Max(travelled / dt, speed * .7);
+                // 速度取「这次实测」和「上次的 70%」中较大者：既不错过突然加速，也会自然衰减；
+                // 上限 140：定位空窗结束后的第一帧位移会很大（日志里出现过"1.2 秒前进 210"），
+                // 不封顶就会把刹车余量算成 100+ 直接飞过头。
+                if (travelled >= 1.2) speed = Math.Min(140, Math.Max(travelled / dt, speed * .7));
+                lastFixDistance = distance;
                 // 方向只在「真的在动」时才算：位移太小时两点之间的方位全是噪声，
                 // 之前就是拿这种噪声去甩镜头，导致偏差一会儿 +90° 一会儿 -44°，越修越偏。
                 motionHeading = travelled >= MotionNoiseFloor ? CameraSteering.Bearing(position, moved) : double.NaN;
@@ -659,6 +681,15 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     {
         context.Input.ReleaseAll();
         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
+        // 先降高度再下坐骑：飞得高直接按 T，人会落在树顶/岩石上（实测落到树上后走不动）。
+        // 飞行中 Ctrl = 降低高度，按 1.5 秒降到贴地再退。
+        var preState = await MountStateAsync((await LocateAsync(session, mapId, token)).Frame, token);
+        if (preState is MountState.Flying)
+        {
+            context.Log($"先降低高度 {DescendHold.TotalSeconds:0.#} 秒再下坐骑（避免落在树顶）");
+            await PressForAsync(session, mapId, GameKey.MovementMode, DescendHold, token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token);
+        }
         for (var attempt = 1; attempt <= 3; attempt++)
         {
             token.ThrowIfCancellationRequested();
