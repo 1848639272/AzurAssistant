@@ -31,7 +31,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static readonly TimeSpan MountSettle = TimeSpan.FromMilliseconds(2500);
     private static readonly TimeSpan SpaceGap = TimeSpan.FromMilliseconds(400);
     private static readonly TimeSpan ClimbAfterTakeOff = TimeSpan.FromSeconds(3);
-    private static readonly TimeSpan ProbeStep = TimeSpan.FromMilliseconds(260);
+    private static readonly TimeSpan ProbeStep = TimeSpan.FromMilliseconds(1200);
     private static readonly TimeSpan BoostInterval = TimeSpan.FromSeconds(6.5);
     private static readonly TimeSpan BoostHold = TimeSpan.FromMilliseconds(900);
     private static readonly TimeSpan ClimbHold = TimeSpan.FromSeconds(1);
@@ -95,8 +95,16 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         await context.Execution.DelayAsync(SpaceGap, token);
         context.Log("0.4 秒后再按一次空格");
         await context.Input.PressKeyAsync((await session.WorldForInputAsync(now.Frame, token)).Frame, GameKey.Jump, token);
-        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(250), token);
-        context.Log("长按空格 3 秒爬升");
+        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(600), token);
+        // 两次空格之后可能已经在飞了；已经在飞就别再长按空格，否则会把飞行状态切掉（"飞起来又落下来"就是这么来的）。
+        var check = await LocateAsync(session, mapId, token);
+        if (_hud.IsFlying(check.Frame))
+        {
+            context.Log("两次空格后已进入飞行状态");
+            session.SetMount(true, true);
+            return;
+        }
+        context.Log("还没起飞：长按空格 3 秒爬升");
         await HoldKeyAsync(session, mapId, GameKey.Jump, ClimbAfterTakeOff, token);
         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(800), token);
         var flying = await LocateAsync(session, mapId, token);
@@ -108,40 +116,40 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
 
     private async Task AlignByMotionAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
     {
-        for (var attempt = 1; attempt <= 14; attempt++)
+        for (var attempt = 1; attempt <= 10; attempt++)
         {
             token.ThrowIfCancellationRequested();
             var before = await LocateAsync(session, mapId, token);
             if (before.Position is not { } from) continue;
             if (from.DistanceTo(target) <= ArrivalRadius) return;
 
-            // 飞一小步，量真实前进方向。
+            // 按住 W 飞 1.2 秒再量：这样位移有几十像素，方向才不是噪声。
             await HoldKeyAsync(session, mapId, GameKey.Forward, ProbeStep, token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(200), token);
             var after = await LocateAsync(session, mapId, token);
             if (after.Position is not { } to) continue;
             var moved = from.DistanceTo(to);
-            if (moved < .8)
+            if (moved < 3)
             {
-                context.Log($"对准第 {attempt} 次：这一小步几乎没动（{moved:F2}），先抬升");
+                context.Log($"对准第 {attempt} 次：飞了 1.2 秒只移动 {moved:F1} 像素（可能被地形挡住），长按空格 1 秒抬升");
                 await HoldKeyAsync(session, mapId, GameKey.Jump, ClimbHold, token);
                 continue;
             }
             var actualHeading = CameraSteering.Bearing(from, to);
             var wanted = CameraSteering.Bearing(to, target);
             var error = CameraSteering.Difference(wanted, actualHeading);
-            context.Log($"对准第 {attempt} 次：实测前进方向 {actualHeading:F0}°，目标方位 {wanted:F0}°，偏差 {error:F0}°");
+            context.Log($"对准第 {attempt} 次：位移 {moved:F1}px，实测前进方向 {actualHeading:F0}°，目标方位 {wanted:F0}°，偏差 {error:F0}°");
             if (Math.Abs(error) <= AlignTolerance)
             {
                 context.Log($"已对准（偏差 {error:F0}° ≤ {AlignTolerance:F0}°），开始直线飞行");
                 return;
             }
-            var dx = Math.Clamp((int)Math.Round(error / _gain), -240, 240);
+            var dx = Math.Clamp((int)Math.Round(error / _gain), -240 * 4, 240 * 4);
             context.Log($"  转视角：鼠标 {dx} 像素");
             await RotateAsync(session, after.Frame, dx, token);
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(180), token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(200), token);
         }
-        throw new NavigationException("对准 14 次仍未把前进方向修到目标方位，放弃这个点位（不会带着错误方向乱飞）。");
+        throw new NavigationException("对准 10 次仍未把前进方向修到目标方位，放弃这个点位（不带着错误方向乱飞）。");
     }
 
     // ───────────── 前进：按住 W + 每 6.5 秒 Shift + 卡住抬升 ─────────────

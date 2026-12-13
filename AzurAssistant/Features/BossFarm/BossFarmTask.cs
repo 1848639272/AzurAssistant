@@ -230,47 +230,18 @@ public sealed class BossFarmTask(
     }
 
     /// <summary>
-    /// 走到战位：主路径是**飞行坐骑**（<see cref="BossFlyMover"/>，完全按用户给的时序：
-    /// 短按 T → 空格×2 起飞 → 先对准方向 → 按住 W 飞 + 每 6.5 秒 Shift → 卡住抬升 1 秒 → ≤10 松 W 降落）。
-    /// 飞行起不来（没坐骑/没起飞成功）时才退回自带寻路 <see cref="CoordinateMover"/> 的分段走。
+    /// 走到战位：**只走飞行坐骑**（<see cref="BossFlyMover"/>）。
+    /// 飞不起来或对不准就跳过这个点位并写清原因，不再混用步行兜底——
+    /// 混用会让现象变成"飞一下、蠕动几下、又传送走"，根本看不出问题在哪。
     /// </summary>
     private async Task<TimeSpan> WalkToPointAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token,
         BossFarmPoint? point = null)
     {
         var route = (point?.RouteToBoss ?? [(target.X, target.Y)])
             .Select(step => map.Position(step.X, step.Y)).ToList();
-        for (var attempt = 1; ; attempt++)
-        {
-            token.ThrowIfCancellationRequested();
-            try
-            {
-                fight.Log("走位方式：飞行坐骑");
-                await new BossFlyMover(fight, recognizer).FlyRouteAsync(map.Id, route, token);
-                return Now;
-            }
-            catch (Exception ex) when (attempt < WalkRetries && !token.IsCancellationRequested
-                && ex is NavigationException or InputUnavailableException or ObservationInvalidatedException)
-            {
-                fight.Log($"飞行没走通（{attempt}/{WalkRetries}）：{ex.Message}");
-                await fight.Execution.DelayAsync(PollInterval, token);
-            }
-            catch (Exception ex) when (ex is NavigationException or InputUnavailableException or ObservationInvalidatedException
-                && !token.IsCancellationRequested)
-            {
-                fight.Log($"飞行失败（{ex.Message}），改用自带寻路步行");
-                for (var index = 0; index < route.Count; index++)
-                {
-                    if (route.Count > 1)
-                        fight.Log(index == route.Count - 1
-                            ? "走向最后一段：Boss 所在位置"
-                            : $"走向第 {index + 1}/{route.Count} 站中转点 ({route[index].X:0}, {route[index].Y:0})");
-                    var remaining = await WalkStationAsync(fight, map, route[index], token);
-                    if (remaining > WalkArrivalRadius)
-                        fight.Log($"这一站结束时还差 {remaining:0} 像素，继续下一站");
-                }
-                return Now;
-            }
-        }
+        fight.Log("走位方式：飞行坐骑");
+        await new BossFlyMover(fight, recognizer).FlyRouteAsync(map.Id, route, token);
+        return Now;
     }
 
     /// <summary>走一站：先试自带寻路的分段走法；失败就退回直接走位。返回到达后距目标的距离。</summary>
