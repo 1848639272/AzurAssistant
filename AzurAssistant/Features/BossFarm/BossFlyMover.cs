@@ -70,6 +70,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// <summary>后退后再爬升的时长。</summary>
     private static readonly TimeSpan RetreatClimb = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan StuckWindow = TimeSpan.FromSeconds(3);
+    /// <summary>降落之后走最后一段：目标半径、单步探测时长、总时限。</summary>
+    public const double FinalRadius = 12;
+    private static readonly TimeSpan FootProbe = TimeSpan.FromMilliseconds(600);
+    private static readonly TimeSpan FinalApproachLimit = TimeSpan.FromSeconds(25);
     private const int SmoothPacket = 80;
     private static readonly TimeSpan SmoothGap = TimeSpan.FromMilliseconds(25);
 
@@ -109,6 +113,49 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             await CruiseAsync(session, mapId, target, token);
         }
         await DismountAsync(session, mapId, token);
+        // 飞行落点总会差 20~40 单位，而 Boss 血条要贴近才出现（实测落在 27~35 时屏幕上看不到血条，
+        // 手动往前挪十几米就出来了）。所以最后几十米用走的补上。
+        await FinalApproachAsync(session, mapId, targets[^1], token);
+    }
+
+    /// <summary>降落之后走最后一段：短按 W 探测方向 → 修正镜头 → 走到 <see cref="FinalRadius"/> 以内。</summary>
+    private async Task FinalApproachAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
+    {
+        var clock = Stopwatch.StartNew();
+        for (var round = 1; round <= 12; round++)
+        {
+            token.ThrowIfCancellationRequested();
+            var now = await TryLocateAsync(session, mapId, token);
+            if (now?.Position is not { } here) continue;
+            var distance = here.DistanceTo(target);
+            if (distance <= FinalRadius)
+            {
+                context.Log($"已走到战位（剩 {distance:F0}）");
+                return;
+            }
+            if (clock.Elapsed > FinalApproachLimit)
+            {
+                context.Log($"走最后一段超时（{FinalApproachLimit.TotalSeconds:0} 秒，仍剩 {distance:F0}），先用当前站位");
+                return;
+            }
+            await PressForAsync(session, mapId, GameKey.Forward, FootProbe, token);
+            var after = await TryLocateAsync(session, mapId, token);
+            if (after?.Position is not { } moved) continue;
+            var travelled = here.DistanceTo(moved);
+            if (travelled < 3)
+            {
+                context.Log($"最后一段走路没动（剩 {distance:F0}，可能被挡），先停在这里");
+                return;
+            }
+            var heading = CameraSteering.Bearing(here, moved);
+            var wanted = CameraSteering.Bearing(moved, target);
+            var error = CameraSteering.Difference(wanted, heading);
+            if (Math.Abs(error) <= AlignTolerance) continue;
+            var dx = Math.Clamp((int)Math.Round(error / _gain * .8), -CorrectionMaxPixels, CorrectionMaxPixels);
+            context.Log($"最后一段修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（剩 {moved.DistanceTo(target):F0}）");
+            try { await RotateAsync(session, after.Frame, dx, token); }
+            catch (ObservationInvalidatedException) { }
+        }
     }
 
     // ───────────── 起飞：短按 T → 2.5s → 空格 → 0.4s → 空格 → 长按空格 3s ─────────────
