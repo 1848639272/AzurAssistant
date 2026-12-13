@@ -53,7 +53,8 @@ public sealed class BossFarmTask(
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        if (points.Count == 0) return new(false, "没有勾选任何 Boss 点位。");
+        if (points.Count == 0) return new(false, "没有勾选任何 Boss 点位。" );
+        context.Log($"本次跑 {points.Count} 个点位：{string.Join("、", points.Take(6).Select(p => p.Name))}{(points.Count > 6 ? " …" : "")}");
         // 战斗监视器只在「打一场」时使用；走位期间不接管，免得路过小怪就停下来。
         var watch = new RouteCombat(context, combat ?? CombatTemplates.Default, recognizer.HasTravelHud);
         var fight = context with { Frames = watch };

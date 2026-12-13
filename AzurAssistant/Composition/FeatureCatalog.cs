@@ -330,10 +330,10 @@ public sealed class FeatureCatalog : IDisposable
     /// 按中文指令决定跑哪些点位。
     /// <list type="bullet">
     /// <item><c>指定位置：菜鸡</c> —— 从这只 Boss 开始往后跑；</item>
-    /// <item><c>指定boss：菜鸡,森境鹿,晶晶莹;</c> —— 只跑列出的这几只（逗号分隔，分号结束，分号可省）。</item>
+    /// <item><c>指定boss：菜鸡,森境鹿,晶晶萤;</c> —— 只跑列出的这几只（逗号分隔，分号结束，分号可省）。</item>
     /// </list>
-    /// 名字匹配三级容错：完全相同 → 去掉标点/空格后相同 → 互相包含（应对错一个字、多打一个"的"这类）。
-    /// 写了前缀却一个都对不上时**直接报错并列出可选名字**，而不是静默全量跑（那样用户会以为指令没生效）。
+    /// 留空、写错、认不出来 —— **一律按全量跑**（不报错，不让用户卡在启动这一步）。
+    /// 名字匹配三级容错：完全相同 → 去掉标点/空格后相同 → 互相包含（应对错一个字、多打一两个字）。
     /// </summary>
     private static IReadOnlyList<BossFarmPoint> ApplyRunSpec(IReadOnlyList<BossFarmPoint> points, string? spec)
     {
@@ -344,27 +344,20 @@ public sealed class FeatureCatalog : IDisposable
         {
             var name = TrimSpecValue(text["指定位置".Length..]);
             var index = name.Length == 0 ? -1 : list.FindIndex(p => SameName(p.Name, name));
-            if (index < 0) throw new InvalidDataException($"{UnknownNameMessage(name, list)}。想从某只开始请把名字写对，例如「指定位置：晶晶莹」。");
-            return index == 0 ? list : list.Skip(index).ToList();
+            return index <= 0 ? points : list.Skip(index).ToList();
         }
         if (text.StartsWith("指定boss", StringComparison.OrdinalIgnoreCase))
         {
             var body = TrimSpecValue(text["指定boss".Length..]);
             var names = body.Split([',', '，', '、'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            if (names.Length == 0) throw new InvalidDataException("「指定boss：」后面没有写 Boss 名字。");
+            if (names.Length == 0) return points;
             var picked = list.Where(p => names.Any(n => SameName(p.Name, n))).ToList();
-            if (picked.Count == 0) throw new InvalidDataException($"{UnknownNameMessage(string.Join("、", names), list)}。");
-            return picked;
+            return picked.Count == 0 ? points : picked;
         }
-        // 没写前缀但正好是一只 Boss 的名字：当「指定位置」用。
+        // 没写前缀但正好是一只 Boss 的名字：当「指定位置」用；认不出就全量跑。
         var single = list.FindIndex(p => SameName(p.Name, text));
         return single <= 0 ? points : list.Skip(single).ToList();
     }
-
-    /// <summary>名字认不出时给一句人话，并把可用名字列出来（最多列 12 个，免得刷屏）。</summary>
-    private static string UnknownNameMessage(string name, IReadOnlyList<BossFarmPoint> list) =>
-        $"没有找到叫「{name}」的 Boss。可用名字：" +
-        string.Join("、", list.Select(p => p.Name).Distinct().Take(12)) + (list.Count > 12 ? " …" : "");
 
     private static string TrimSpecValue(string value) =>
         value.TrimStart('：', ':', ' ', '　').Trim().TrimEnd('；', ';', '。', '，', ',');
