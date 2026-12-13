@@ -162,6 +162,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var blocked = 0;
         var walkBlindRounds = 0;
         var lastMapFix = TimeSpan.FromSeconds(-120);
+        var stepsAfterFix = 0;
         for (var round = 1; round <= FinalApproachRounds; round++)
         {
             token.ThrowIfCancellationRequested();
@@ -171,6 +172,13 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             {
                 context.Log("屏幕上已经出现 Boss 血条 → 到点位了");
                 return;
+            }
+            // 刚用地图拿到过位置：先照着那个方向连走几步，别每一步都去开地图（开一次要 12 秒）。
+            if (stepsAfterFix > 0)
+            {
+                stepsAfterFix--;
+                await PressForAsync(session, mapId, GameKey.Forward, BlindWalkStep, token);
+                continue;
             }
             var now = await TryLocateAsync(session, mapId, token);
             if (now?.Position is not { } here)
@@ -183,6 +191,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     if (await LocateViaMapAsync(session, token) is { } walkFix)
                     {
                         context.Log($"走位阶段地图读到位置 ({walkFix.X:0}, {walkFix.Y:0})，距目标 {walkFix.DistanceTo(target):F0}");
+                        stepsAfterFix = 4;
                         continue;
                     }
                 }
