@@ -621,6 +621,10 @@
                          Padding="6,0" Cursor="Hand"
                          Visibility="{Binding Expanded, Converter={StaticResource BoolVisibility}}"
                          ToolTip="只走到这只 Boss 的坐标，不传送不打怪，一分钟就能看出方向对不对" />
+                 <Button Content="从这跑" Tag="{Binding Id}" Click="OnRunBossFrom" MinWidth="56" Height="26" FontSize="11" Margin="4,0,0,0"
+                         Padding="6,0" Cursor="Hand"
+                         Visibility="{Binding Expanded, Converter={StaticResource BoolVisibility}}"
+                         ToolTip="从这只 Boss 开始跑，排在前面的点位都跳过" />
                  <Button Content="清路" Tag="{Binding Id}" Click="OnClearBossRoute" MinWidth="46" Height="26" FontSize="11" Margin="4,0,0,0"
                          Padding="6,0" Cursor="Hand"
                          Visibility="{Binding Expanded, Converter={StaticResource BoolVisibility}}"
@@ -639,6 +643,8 @@
            <CheckBox Content="纯跑图模式（只走位不战斗，用来检验走位质量）" IsChecked="{Binding BossFarmWalkOnly}"
                      Margin="0,10,0,0" FontSize="12" ToolTip="勾选后到达战位就换下一个点位；取消勾选才开打" />
            <TextBlock Text="{Binding BossCalibrationSummary}" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0,6,0,0" TextWrapping="Wrap" />
+           <TextBlock Text="从哪只开始跑（点位 Id，留空=从头跑）" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,10,0,0" />
+           <TextBox Text="{Binding BossStartFromId, UpdateSourceTrigger=PropertyChanged}" Margin="0,6,0,0" AutomationProperties.Name="起始Boss点位Id" />
            <TextBlock Text="要刷的 Boss 点位 Id（逗号分隔，留空表示全部）" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,10,0,0" />
            <TextBox Text="{Binding BossPointIds, UpdateSourceTrigger=PropertyChanged}" Margin="0,6,0,0" AutomationProperties.Name="Boss点位Id" />
           </StackPanel>

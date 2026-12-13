@@ -17,7 +17,11 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
 {
     /// <summary>目标图标必须在识别器也认可的可点击范围内（与 <c>NavigationRecognizer</c> 里的判断一致）。</summary>
     // 右侧从 x≈1420 起是详情面板，点上去会落到 UI 上而不是地图，所以可点击区右界收到 1400。
-    private const double ClickLeft = 95, ClickRight = 1400, ClickTop = 160, ClickBottom = 915;
+    // 有效点击范围（实测自「地图识别时，有效点击范围.png」的红框）：
+    // 只有把图标拖进这个框里再点，才不会误触右侧按钮 / 顶部标题 / 底部滑条。
+    private const double ClickLeft = 182, ClickRight = 1741, ClickTop = 213, ClickBottom = 901;
+    /// <summary>拖动时留的余量：让图标落在框内更靠里的位置，点起来更稳。</summary>
+    private const double ClickMargin = 40;
     /// <summary>图标在视口外时最多拖动几次地图。</summary>
     private const int MaxDrags = 8;
     /// <summary>点完图标后最多等多久读面板次数。</summary>
@@ -356,8 +360,10 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         NavigationStability stability = NavigationStability.Target, bool observationOnly = true) =>
         session.WaitAsync(accept, step, token, timeoutSeconds, stableMilliseconds, stability, observationOnly: observationOnly);
 
+    /// <summary>图标是否已经在"可以安全点击"的范围内（红框再往里缩 ClickMargin）。</summary>
     private static bool Clickable(Point2d point) =>
-        point.X is > ClickLeft and < ClickRight && point.Y is > ClickTop and < ClickBottom;
+        point.X is > ClickLeft + ClickMargin and < ClickRight - ClickMargin
+        && point.Y is > ClickTop + ClickMargin and < ClickBottom - ClickMargin;
 
     private static bool Displayed(NavigationObservation observation, NavigationMap map) =>
         observation.DisplayedMapId == map.Id || (observation.DisplayedMapId is null && observation.Position?.MapId == map.Id);

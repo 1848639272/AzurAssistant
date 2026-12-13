@@ -227,6 +227,33 @@ public sealed partial class MainViewModel
         }
     }
 
+    /// <summary>从这只 Boss 开始跑：前面的点位都跳过（测试时不用每次从第一只开始）。</summary>
+    public void RunBossFarmFrom(string pointId)
+    {
+        var name = _bossPoints.FirstOrDefault(p => p.Id == pointId)?.Name ?? pointId;
+        if (Settings.BossStartFromId != pointId)
+        {
+            SaveSettings(Settings with { BossStartFromId = pointId });
+            Notify(nameof(BossStartFromId));
+        }
+        SetBossMessage(automation?.StartBossFarm() == true
+            ? $"从「{name}」开始跑。"
+            : "无法启动速刷，请先停止其它任务。");
+    }
+
+    /// <summary>起始点位 Id：留空=从头跑。</summary>
+    public string BossStartFromId
+    {
+        get => Settings.BossStartFromId;
+        set
+        {
+            var text = (value ?? "").Trim();
+            if (Settings.BossStartFromId == text) return;
+            SaveSettings(Settings with { BossStartFromId = text });
+            Notify(nameof(BossStartFromId));
+        }
+    }
+
     /// <summary>展开/收起某一行的更多操作按钮。</summary>
     public void ToggleBossRow(string pointId)
     {

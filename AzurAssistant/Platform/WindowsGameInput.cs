@@ -549,10 +549,11 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             dragging.Restart();
             _leftHeld = SendInput(2, [first, MouseEvent(0x0002)], Marshal.SizeOf<Input>()) == 2;
             if (!_leftHeld) throw new InvalidOperationException("Windows 拒绝拖动输入。");
-            for (var i = 1; i <= 8; i++)
+            // 按住时长从 320ms（8×40ms）提到 520ms（13×40ms）：+0.2 秒，地图加载卡一下也不容易拖失败。
+            for (var i = 1; i <= 13; i++)
             {
                 await Task.Delay(40, token);
-                var progress = i / 8d;
+                var progress = i / 13d;
                 var eased = 1 - Math.Pow(1 - progress, 3);
                 var point = new ClientPoint(from.X + (int)Math.Round((to.X - from.X) * eased),
                     from.Y + (int)Math.Round((to.Y - from.Y) * eased));

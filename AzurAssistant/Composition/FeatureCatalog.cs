@@ -322,6 +322,17 @@ public sealed class FeatureCatalog : IDisposable
         var combat = string.IsNullOrWhiteSpace(settings.BossCombatTemplate)
             ? CombatTemplates.Default
             : CombatTemplates.Load(settings.BossCombatTemplate!);
+        points = SkipUntilStart(points, settings.BossStartFromId);
         return new BossFarmTask(Navigation, points, combat, null, _ocr, settings.BossFarmWalkOnly);
+    }
+
+    /// <summary>按「从这只开始跑」把前面的点位裁掉；Id 不存在就当没设（照样从头跑）。</summary>
+    private static IReadOnlyList<BossFarmPoint> SkipUntilStart(IReadOnlyList<BossFarmPoint> points, string? startFromId)
+    {
+        var wanted = (startFromId ?? "").Trim();
+        if (wanted.Length == 0) return points;
+        var list = points.ToList();
+        var index = list.FindIndex(p => string.Equals(p.Id, wanted, StringComparison.OrdinalIgnoreCase));
+        return index <= 0 ? points : list.Skip(index).ToList();
     }
 }

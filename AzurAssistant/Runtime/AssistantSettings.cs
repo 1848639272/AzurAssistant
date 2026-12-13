@@ -186,6 +186,8 @@ public sealed record AssistantSettings : DailyTaskSettings
     /// 用来单独检验走位质量、找出需要补中转点的点位。
     /// </summary>
     public bool BossFarmWalkOnly { get; init; } = true;
+    /// <summary>从哪只 Boss 开始跑：填点位 Id，排在前面的都跳过（留空=从头跑）。测试时不用每次都从第一只开始。</summary>
+    public string BossStartFromId { get; init; } = "";
 
     /// <summary>"Local" or "Cloud" (official web cloud game); applied on the next start.</summary>
     public string GameMode { get; init; } = GameModes.Local;
