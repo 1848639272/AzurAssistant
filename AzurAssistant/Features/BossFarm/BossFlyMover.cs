@@ -368,6 +368,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var speed = 0d;
         var blind = 0;
         var focusLosses = 0;
+        // 推算用的锚点：最后一次可信坐标的时间，和最近一次有效的实际前进方向。
+        var lastFixAt = clock.Elapsed;
+        var flyingHeading = double.NaN;
         double? pendingError = null;
         var stallAnchor = position;
         var renewed = (await session.WorldForInputAsync(world.Frame, token)).Frame;
@@ -436,22 +439,27 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 var locateInterval = best < 250 ? TimeSpan.FromMilliseconds(350) : TimeSpan.FromSeconds(1.2);
                 if (clock.Elapsed - lastLocate < locateInterval) continue;
                 lastLocate = clock.Elapsed;
-                var now = await TryLocateAsync(session, mapId, token);
+                var now = await TryLocateAsync(session, mapId, token, allowFullFallback: blind < 2);
                 if (now?.Position is not { } moved)
                 {
-                    // 读不到坐标时绝不盲飞：**松手停一下等画面恢复**，然后再试着接着飞。
-                    // 不能像以前那样 3 次就判死点位——实测游戏卡顿一下（小地图地形证据不足）
-                    // 就连续 3 次读不到，整只 Boss 被跳过（黄羽阿尔比就是这么丢的）。
+                    // **读不到坐标也照样按住 W 飞**（用户要求：第一次定位成功后，就按 W 一直前进）。
+                    // 小地图在水面/空旷地带没有地形特征，会连续认不出来——这时候停下等定位
+                    // 只会让飞行变成"走两步停三秒"。改成按「上次可信坐标 + 朝向 × 速度 × 时间」推算距离，
+                    // 定位一恢复立刻用真实坐标校正。
                     blind++;
-                    context.Log($"飞行中读不到坐标（第 {blind} 次），先松开 W 等画面恢复");
-                    try { hold.Dispose(); } catch (InvalidOperationException) { }
-                    await context.Execution.DelayAsync(
-                        TimeSpan.FromMilliseconds(blind >= 3 ? 1200 : 500), token);
-                    if (blind >= 3) await PressForAsync(session, mapId, GameKey.Jump, MidClimbHold, token);
+                    var since = (clock.Elapsed - lastFixAt).TotalSeconds;
+                    var deadHeading = !double.IsNaN(flyingHeading) ? flyingHeading : CameraSteering.Bearing(position, target);
+                    var radians = deadHeading * Math.PI / 180;
+                    var travel = Math.Max(0, speed) * since;
+                    var estimateX = position.X + Math.Cos(radians) * travel;
+                    var estimateY = position.Y + Math.Sin(radians) * travel;
+                    var estimate = Math.Sqrt((estimateX - target.X) * (estimateX - target.X)
+                        + (estimateY - target.Y) * (estimateY - target.Y));
+                    if (blind == 1 || blind % 5 == 0)
+                        context.Log($"小地图认不出地形（第 {blind} 次），继续按住 W 飞：按 {deadHeading:F0}° / {speed:F0}px/s 推算，距目标约 {estimate:F0}");
                     if (blind == 3)
                     {
-                        // 第一次连丢 3 次：存一张当时的画面，下次直接能看出小地图到底是什么样
-                        // （贴着水面、飞出地形边界、还是纯黑/糊掉）。
+                        // 连丢 3 次：存一张当时的画面（水面/空旷地带就是这样），方便判断是不是定位策略要改。
                         try
                         {
                             if (await context.Frames.ReadForInputCheckAsync(
@@ -468,29 +476,17 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                             context.Log("存诊断截图时没拿到画面：" + ex.Message);
                         }
                     }
-                    if (blind >= 10 && blind % 10 == 0)
-                        context.Log($"已经连续 {blind} 次读不到坐标，继续等画面恢复（不放弃这个点位）");
-                    // **不等定位就先按住 W 接着飞**：卡顿大概率方向还是对的，
-                    // 定位恢复后正常的位移采样会把方向修回来（比原地干等定位快得多）。
-                    FrameSnapshot resume;
-                    try
+                    // 推算已经到点位附近：一样落地走过去（宁可稍微早落，也不飞过头）。
+                    var deadBrake = Math.Max(DismountDistance, speed * BrakeLeadSeconds);
+                    if (estimate <= deadBrake && blind >= 2)
                     {
-                        resume = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token)
-                            ?? (await session.WorldForInputAsync(renewed, token)).Frame;
+                        context.Log($"按推算已经到点位附近（约剩 {estimate:F0}）→ 落地走过去");
+                        return;
                     }
-                    catch (Exception ex) when (ex is ObservationInvalidatedException or NavigationWaitTimeoutException)
-                    {
-                        context.Log("恢复飞行时没拿到可输入画面：" + ex.Message);
-                        continue;
-                    }
-                    hold = await context.Input.BeginKeyHoldAsync(resume, GameKey.Forward, token);
-                    renewed = resume;
-                    wSince = clock.Elapsed;
-                    lastGainAt = clock.Elapsed;
-                    context.Log("已重新按住 W 继续飞，方向交给后面的采样校正");
                     continue;
                 }
                 blind = 0;
+                lastFixAt = clock.Elapsed;
                 var travelled = position.DistanceTo(moved);
                 var distance = moved.DistanceTo(target);
                 var dt = Math.Max(.15, (clock.Elapsed - (lastSpeedAt == TimeSpan.Zero ? TimeSpan.Zero : lastSpeedAt)).TotalSeconds);
@@ -500,6 +496,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 // 方向只在「真的在动」时才算：位移太小时两点之间的方位全是噪声，
                 // 之前就是拿这种噪声去甩镜头，导致偏差一会儿 +90° 一会儿 -44°，越修越偏。
                 motionHeading = travelled >= MotionNoiseFloor ? CameraSteering.Bearing(position, moved) : double.NaN;
+                if (!double.IsNaN(motionHeading)) flyingHeading = motionHeading;
                 lastSpeedAt = clock.Elapsed;
                 position = moved;
                 // 预测刹车：按速度留出余量提前松手，让惯性 + 定位延迟滑到 DismountDistance 附近再落地。
@@ -811,12 +808,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     }
 
     /// <summary>飞行中定位：读不到就返回 null（不抛异常），由调用方按"丢一次定位"处理。</summary>
-    private async Task<NavigationObservation?> TryLocateAsync(NavigationSession session, string mapId, CancellationToken token)
+    private async Task<NavigationObservation?> TryLocateAsync(NavigationSession session, string mapId, CancellationToken token,
+        bool allowFullFallback = true)
     {
         try { return await LocateAsync(session, mapId, token, quiet: true); }
         catch (NavigationWaitTimeoutException ex)
         {
             context.Log("飞行中定位超时：" + ex.Message);
+            if (!allowFullFallback) return null;
             // 小地图认不出地形（贴墙、跑出地形边缘、游戏卡顿掉帧）时，退回完整识别再试一次。
             try
             {
