@@ -230,10 +230,9 @@ public sealed class BossFarmTask(
     }
 
     /// <summary>
-    /// 走到战位：**优先用自带寻路（<see cref="CoordinateMover"/>）**——它在陆地上已经调得很成熟，
-    /// 顶到障碍会保持 W 做二段跳翻越，方向由它自己修。
-    /// 自带寻路失败时（水里、窄岸、250 像素限制这类它搞不定的场景）再退回直接走位 <see cref="BossWalkSimple"/>。
-    /// 中转点按顺序做目标，所以 A1→A2→…→B 每个间隔都是短距离，正好在自带寻路的能力范围内。
+    /// 走到战位：主路径是**飞行坐骑**（<see cref="BossFlyMover"/>，完全按用户给的时序：
+    /// 短按 T → 空格×2 起飞 → 先对准方向 → 按住 W 飞 + 每 6.5 秒 Shift → 卡住抬升 1 秒 → ≤10 松 W 降落）。
+    /// 飞行起不来（没坐骑/没起飞成功）时才退回自带寻路 <see cref="CoordinateMover"/> 的分段走。
     /// </summary>
     private async Task<TimeSpan> WalkToPointAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token,
         BossFarmPoint? point = null)
@@ -245,22 +244,31 @@ public sealed class BossFarmTask(
             token.ThrowIfCancellationRequested();
             try
             {
-                for (var index = 0; index < route.Count; index++)
-                {
-                    var last = index == route.Count - 1;
-                    if (route.Count > 1)
-                        fight.Log(last ? "走向最后一段：Boss 所在位置" : $"走向第 {index + 1}/{route.Count} 站中转点 ({route[index].X:0}, {route[index].Y:0})");
-                    var remaining = await WalkStationAsync(fight, map, route[index], token);
-                    if (remaining > WalkArrivalRadius)
-                        fight.Log($"这一站结束时还差 {remaining:0} 像素，继续下一站");
-                }
+                fight.Log("走位方式：飞行坐骑");
+                await new BossFlyMover(fight, recognizer).FlyRouteAsync(map.Id, route, token);
                 return Now;
             }
             catch (Exception ex) when (attempt < WalkRetries && !token.IsCancellationRequested
                 && ex is NavigationException or InputUnavailableException or ObservationInvalidatedException)
             {
-                fight.Log($"走位失败（{attempt}/{WalkRetries}）：{ex.Message}，重新来一次");
+                fight.Log($"飞行没走通（{attempt}/{WalkRetries}）：{ex.Message}");
                 await fight.Execution.DelayAsync(PollInterval, token);
+            }
+            catch (Exception ex) when (ex is NavigationException or InputUnavailableException or ObservationInvalidatedException
+                && !token.IsCancellationRequested)
+            {
+                fight.Log($"飞行失败（{ex.Message}），改用自带寻路步行");
+                for (var index = 0; index < route.Count; index++)
+                {
+                    if (route.Count > 1)
+                        fight.Log(index == route.Count - 1
+                            ? "走向最后一段：Boss 所在位置"
+                            : $"走向第 {index + 1}/{route.Count} 站中转点 ({route[index].X:0}, {route[index].Y:0})");
+                    var remaining = await WalkStationAsync(fight, map, route[index], token);
+                    if (remaining > WalkArrivalRadius)
+                        fight.Log($"这一站结束时还差 {remaining:0} 像素，继续下一站");
+                }
+                return Now;
             }
         }
     }

@@ -460,7 +460,6 @@ public partial class MainWindow : Window
     private void OnRunBossFarm(object sender, RoutedEventArgs e) => ViewModel.RunBossFarm();
     private void OnStopBossFarm(object sender, RoutedEventArgs e) => ViewModel.StopBossFarm();
     private void OnRecordBossSpot(object sender, RoutedEventArgs e) => ViewModel.RecordBossSpot();
-    private void OnCalibrateBossWalk(object sender, RoutedEventArgs e) => ViewModel.RunBossCalibration();
     private void OnTestBossWalk(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.TestBossWalk(id);

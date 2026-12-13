@@ -301,7 +301,6 @@ public sealed class FeatureCatalog : IDisposable
     /// </summary>
     public IGameTask CreateBossRecorder(string? label)
     {
-        if (label == "calibrate") return new BossWalkCalibrationTask(Navigation);
         if (label is not null && label.StartsWith("walk:", StringComparison.Ordinal))
             return new BossWalkTestTask(Navigation, label[5..]);
         if (label is not null && label.StartsWith("route:", StringComparison.Ordinal))

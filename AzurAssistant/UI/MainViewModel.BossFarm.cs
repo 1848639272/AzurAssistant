@@ -190,7 +190,7 @@ public sealed partial class MainViewModel
             : "无法启动记录，请先停止其它任务。");
 
     /// <summary>走位标定：站大世界里点一次，30~60 秒量出鼠标灵敏度、飞行速度等常量。</summary>
-    public void RunBossCalibration()
+    private void RunBossCalibrationUnused()
     {
         SetBossMessage(automation?.StartBossRecorder("calibrate") == true
             ? "走位标定中：请不要动键盘鼠标，程序会自动按几次 W / 空格 / T。"
