@@ -222,7 +222,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     if (await LocateViaMapAsync(session, token) is { } walkFix)
                     {
                         context.Log($"走位阶段地图读到位置 ({walkFix.X:0}, {walkFix.Y:0})，距目标 {walkFix.DistanceTo(target):F0}");
-                        stepsAfterFix = 4;
+                        stepsAfterFix = 10;
                         continue;
                     }
                 }
