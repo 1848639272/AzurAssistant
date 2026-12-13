@@ -96,8 +96,8 @@ public partial class MainWindow : Window
         ViewModel.Initialize();
         if (StartupWalkTestPointId is { Length: > 0 } walkId)
         {
-            // 给自动连接留出时间，再触发走位测试。
-            await Task.Delay(TimeSpan.FromSeconds(10));
+            // 给自动连接留出时间再触发走位测试；云游戏要等页面加载 + 进入游戏，所以多等久一点。
+            await Task.Delay(TimeSpan.FromSeconds(ViewModel.Settings.IsCloudMode ? 45 : 10));
             ViewModel.TestBossWalk(walkId);
         }
         else if (StartupFarmTestPointId is { Length: > 0 } farmId)
