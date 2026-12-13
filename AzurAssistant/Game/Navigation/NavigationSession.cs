@@ -334,15 +334,6 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
 
     public async Task<NavigationObservation> SetMovementModeAsync(MovementMode desired, CancellationToken token)
     {
-        // 这里以前是按 Ctrl 在"走/跑"之间切换：Ctrl 只是切走路，对速度没帮助，
-        // 而且切完还要读回移动状态，读不到就让整个走位失败（日志里那句"未读到移动状态，已停步"）。
-        // 现在改成向前长按时同时按住 Shift 跑步，所以这里只定位、不再动 Ctrl。
-        _ = desired;
-        return await LocateMinimapAsync(Mounted ? "骑乘移动前定位" : "移动前定位", token, observationOnly: true);
-    }
-
-    private async Task<NavigationObservation> SetMovementModeByCtrlAsync(MovementMode desired, CancellationToken token)
-    {
         if (Mounted) return await LocateMinimapAsync("骑乘移动前定位", token, observationOnly: true);
         if (desired == MovementMode.Unknown) throw new ArgumentOutOfRangeException(nameof(desired));
         var generation = context.Execution.Generation;

@@ -292,12 +292,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 }
                 var bearing = CameraSteering.Bearing(current.Position, target);
                 var error = CameraSteering.Difference(bearing, motion.Heading);
-                var approachDistance = current.Position!.DistanceTo(target);
-                // 步行（非骑乘非飞行）一律不进"站定转镜头"分支：方向靠连续前进时的小幅修正来收敛，
-                // 途中绝不为了转向停下（这是走位走走停停、水里蠕动的根因）。
-                var steerWhileMoving = !session.Flying && !session.Mounted && approachDistance > 45;
-                var tooCloseToTurn = approachDistance <= 45;
-                if (!steerWhileMoving && !tooCloseToTurn && NeedsCourseCorrection(error, approachDistance, 12, session.ArrivalRadius))
+                if (NeedsCourseCorrection(error, current.Position!.DistanceTo(target), 12, session.ArrivalRadius))
                 {
                     var turnMode = ApproachMode(current.Position!);
                     current = await SetModeAsync(turnMode, token);
@@ -311,18 +306,9 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                     if (!NeedsCourseCorrection(error, current.Position!.DistanceTo(target), 12, session.ArrivalRadius)) continue;
                     if (++turns > 32) throw new NavigationException("分段转向仍未对准目标，已停止。");
                     var turnError = homeTurnRecoveries > 0 && !session.Mounted ? Math.Clamp(error, -55, 55) : error;
-                    // 转向增益有可能测得离谱（动画帧、变形、箭头读歪都会），算出来的 dx 会像 4238 这种，
-                    // 甩出去既没效果又会把后续判断带偏。计划值超过 600 就当没有增益，改用固定步长重测。
-                    var plannedDx = _turnGain is { } plannedGain ? CameraSteering.MouseDelta(turnError, plannedGain) : 0;
-                    var gainSane = _turnGain is not null && Math.Abs(plannedDx) <= 600;
-                    if (_turnGain is not null && !gainSane)
-                    {
-                        context.Log($"转向增益不可信（{_turnGain:F4}°/px 算出 dx={plannedDx}），丢掉它改用固定步长");
-                        _turnGain = null;
-                    }
-                    var dx = gainSane
-                        ? plannedDx
-                        : (session.Flying ? (retryCalibration ? 256 : 160) : (retryCalibration ? 160 : 240)) * Math.Sign(error);
+                    var dx = _turnGain is { } gain
+                        ? CameraSteering.MouseDelta(turnError, gain)
+                        : (session.Flying ? (retryCalibration ? 256 : 160) : (retryCalibration ? 96 : 64)) * Math.Sign(error);
                     context.Log($"转向 {turns}：计划鼠标 dx={dx}，转前 {before:F1}°，目标 {bearing:F1}°，剩余 {error:F1}°");
                     var sent = 0;
                     while (sent != dx)
@@ -653,11 +639,8 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
         var angle = Math.Abs(errorDegrees);
         if (!double.IsFinite(angle)) return true;
         if (angle <= angularTolerance) return false;
-        // 快到目标时方位角本来就抖（离得越近，一点位置噪声就能算出上百度的偏差），
-        // 这时候"背对着目标"也不该触发大转向——继续小步走过去就行。
-        if (angle >= 90) return distance > Math.Max(45, radius * 3);
         // Apply the arrival circle to the choice to steer, not the duration of an ongoing mount turn.
-        if (!double.IsFinite(distance) || distance <= 0) return true;
+        if (angle >= 90 || !double.IsFinite(distance) || distance <= 0) return true;
 
         var crossTrackDistance = distance * Math.Sin(angle * Math.PI / 180);
         return crossTrackDistance > radius;
@@ -805,10 +788,10 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             var syncDuration = session.Flying ? FlightTurnDuration(angle) : session.Mounted
                 ? (int)Math.Clamp((current.Position!.DistanceTo(target) - 3) / Math.Max(.035, previousMotion?.PixelsPerMillisecond ?? .035), 55, 1000)
                 : previousMotion is not null && current.Position!.DistanceTo(target) > 16
-                    ? (int)Math.Clamp((current.Position.DistanceTo(target) - 4) / Math.Max(.06, previousMotion.PixelsPerMillisecond), 200, 500)
-                    : 300;
+                    ? (int)Math.Clamp((current.Position.DistanceTo(target) - 4) / Math.Max(.06, previousMotion.PixelsPerMillisecond), 120, 500)
+                    : 120;
             if (gentleCalibration)
-                syncDuration = Math.Min(syncDuration, current.Position!.DistanceTo(target) <= Math.Max(16, session.ArrivalRadius + 6) ? 120 : 250);
+                syncDuration = Math.Min(syncDuration, current.Position!.DistanceTo(target) <= Math.Max(16, session.ArrivalRadius + 6) ? 60 : 100);
             if (session.Flying)
             {
                 current = await FlyTurnStepAsync(context, session, current, target, bearing, angle, token) ?? current;
@@ -839,16 +822,6 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             }
             if (session.Flying && current.Position!.DistanceTo(target) <= session.ArrivalRadius)
                 return (current, previousMotion ?? new ForwardMotion(bearing, .035));
-            // 这一小步已经挪出足够距离时，直接用位移方向当朝向，不必再等最长 2.6 秒的朝向确认——
-            // 水里/大世界那种"划一下、浮着张望、再划一下"就是这个等待造成的。
-            var stepDisplacement = origin.Position!.DistanceTo(current.Position!);
-            if (stepDisplacement > (session.Mounted ? 160 : 35)) throw new NavigationException("短步期间坐标发生不可信跳变，已停止。");
-            if (!session.Flying && !session.Mounted && stepDisplacement >= 2.5)
-            {
-                var measuredStep = ForwardMotion.Measure(origin.Position!, current.Position!, syncDuration);
-                context.Log($"短步位移确认：{stepDisplacement:F2}px，前进方向 {measuredStep.Heading:F1}°");
-                return (current, measuredStep);
-            }
             NavigationObservation? facing = null;
             using (var deadline = context.Execution.CreateDeadline(token))
             {
@@ -980,8 +953,6 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
         var lastTurn = current.Frame.SystemTimestamp;
         (int Dx, double Heading)? pendingTurn = null;
         int pendingFlightDirection = 0;
-        // 已经连续就地修正了多少次镜头；只要还在前进就清零，避免长距离被误判"改成走不动了"。
-        var movingSteers = 0;
         void LogTravelTurn(NavigationObservation result)
         {
             if (pendingTurn is not { } turn || result.Frame.SystemTimestamp - lastTurn < TimeSpan.FromMilliseconds(150)
@@ -994,8 +965,6 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
         var moveToken = token;
         TimeSpan? heldSince = null;
         bool normalRelease = false;
-        // 这一拍连续补取了几次帧（取帧跟不上时不清 W）。
-        var sampleRetries = 0;
         try
         {
             using var hold = await context.Input.BeginKeyHoldAsync(current.Frame, GameKey.Forward, moveToken);
@@ -1017,54 +986,12 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             }
             // A buffered frame may already show the held movement. Keep samples after the last input.
             var inputAt = Stopwatch.GetElapsedTime(0);
-            // 行进中就地修正镜头：鼠标转视角，W 一直按着不松开。
-            // 只要还测得动、方向也能用，就绝不为"转镜头"停下来——这是走位走走停停的根源。
-            async Task<bool> SteerWhileMovingAsync(NavigationObservation observation, double degrees)
-            {
-                if (session.Flying || observation.FacingDegrees is not { } arrow) return false;
-                // 45 像素内不要再修方向：最后这一段直接走过去，方位角噪声会让修正变成原地乱转。
-                if (observation.Position is not { } here || here.DistanceTo(target) <= 45) return false;
-                if (++movingSteers > 60) return false;
-                // 没有可信增益时按 0.07°/px 估（实测这一档最接近），保证"边走边修"始终可用。
-                var response = gain is { } measured && measured > .02 ? measured : .07;
-                // 小幅修正：一次最多 120 像素，偏了就在下一拍继续修，绝不停下来。
-                var dx = Math.Clamp((int)Math.Round(degrees / response * .6), -120, 120);
-                if (dx == 0) return false;
-                context.Log($"行进中小幅修正方向：鼠标 dx={dx}（偏差 {degrees:F1}°），W 保持按住");
-                try { await context.Input.MovePointerRelativeAsync(observation.Frame, dx, 0, moveToken); }
-                catch (ObservationInvalidatedException) { return false; }
-                inputAt = lastTurn = observation.Frame.SystemTimestamp + NavigationSession.Age(observation.Frame);
-                pendingTurn = (dx, CameraSteering.Difference(arrow - 90, 0));
-                checkpoint = observation;
-                return true;
-            }
             while (true)
             {
                 var far = previous.Position!.DistanceTo(target) > Math.Max(30, speed * 1.6);
                 var ageLimit = missedOnce ? 1.22 : .77;
-                sampleRetries = 0;
-                try
-                {
-                    // 取帧偶尔会跟不上（前面的鼠标修正和连续识别把画面源挤住了）。
-                    // 这时候**不要松开 W**：按住等一两帧就好，松开再"重新定位"就是水里
-                    // "游着游着突然不动、开始蠕动"的来源。
-                    while (true)
-                    {
-                        try
-                        {
-                            (current, lastObservation) = await ReadTravelAsync(far, lastObservation, previous, inputAt, ageLimit,
-                                moveToken, session.Flying ? ReadFlightAsync : null);
-                            break;
-                        }
-                        catch (NavigationWaitTimeoutException ex) when (sampleRetries < 3 && !token.IsCancellationRequested)
-                        {
-                            sampleRetries++;
-                            context.Log($"行进取帧没跟上（第 {sampleRetries} 次），保持 W 再等一帧：{ex.Message}");
-                            await RenewAsync(lastObservation, moveToken);
-                            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(100 + 80 * sampleRetries), moveToken);
-                        }
-                    }
-                }
+                try { (current, lastObservation) = await ReadTravelAsync(far, lastObservation, previous, inputAt, ageLimit, moveToken,
+                    session.Flying ? ReadFlightAsync : null); }
                 catch (NavigationException ex) { throw new TravelFixLost(previous, speed, ex.Message); }
                 if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
                 if (current.Position is null && far && !missedOnce && NavigationSession.Fresh(current.Frame)
@@ -1085,7 +1012,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                     ? !FlightDisplacementPlausible(current.Position.DistanceTo(previous.Position!), dt)
                     : current.Position.DistanceTo(previous.Position!) > Math.Max(8, dt * 180)))
                     throw new TravelFixLost(previous, speed, "行进坐标与上一张定位帧不连续");
-                if (NavigationSession.Age(previous.Frame).TotalSeconds > ageLimit + sampleRetries * .6
+                if (NavigationSession.Age(previous.Frame).TotalSeconds > ageLimit
                     && !(session.Flying && FreshFlightContinuation(previous, current, Stopwatch.GetElapsedTime(0))))
                     throw new TravelFixLost(current, speed, "前进定位观察超时");
                 var distance = current.Position.DistanceTo(target);
@@ -1099,10 +1026,9 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 if (current.Frame.Id != lastObservation.Id)
                 {
                     pendingFlightDirection = 0;
-                    var signedHeading = CameraSteering.Difference(CameraSteering.Bearing(current.Position, target),
-                        current.FacingDegrees is { } facingNow ? CameraSteering.Difference(facingNow - 90, 0) : motion.Heading);
-                    if (NeedsCourseCorrection(Math.Abs(signedHeading), distance, session.Flying ? 12 : 40, session.ArrivalRadius)
-                        && !await SteerWhileMovingAsync(current, signedHeading)) break;
+                    var fallbackHeading = current.FacingDegrees is not null ? headingError :
+                        Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(current.Position, target), motion.Heading));
+                    if (NeedsCourseCorrection(fallbackHeading, distance, session.Flying ? 12 : 40, session.ArrivalRadius)) break;
                     await RenewAsync(lastObservation, moveToken);
                     previous = current;
                     continue;
@@ -1135,11 +1061,9 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                     if (!NavigationSession.Fresh(current.Frame)) throw new TravelFixLost(current, speed, "越障定位帧已过期");
                     var doubleJump = obstacle.NextIsDouble(current.Position, target);
                     await RenewAsync(current.Frame, moveToken);
-                    // 顶到障碍：保持 W 的同时按住 Shift 提速，空格两下（二段跳）尝试翻过去。
-                    var sprintDuringJump = hold.TapAsync(current.Frame, GameKey.Sprint, moveToken, TimeSpan.FromMilliseconds(700));
                     try
                     {
-                        await session.JumpAsync(hold, current.Frame, moveToken, true);
+                        await session.JumpAsync(hold, current.Frame, moveToken, doubleJump);
                         obstacle.Record(current.Position);
                         if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
                     }
@@ -1147,13 +1071,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                     {
                         throw new TravelFixLost(current, speed, "越障期间已中断，需要重新定位", releaseRadius: JumpRadius);
                     }
-                    finally
-                    {
-                        try { await sprintDuringJump; }
-                        catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException
-                            or NotSupportedException) { }
-                    }
-                    context.Log($"朝目标前进持续受阻，在 ({current.Position.X:F1}, {current.Position.Y:F1}) 保持 W+Shift 二段跳翻越{(doubleJump ? "" : "（一次不行会再试）")}");
+                    context.Log($"朝目标前进持续受阻，在 ({current.Position.X:F1}, {current.Position.Y:F1}) 保持 W 进行{(doubleJump ? "二段跳" : "一段跳")}");
                     inputAt = Stopwatch.GetElapsedTime(0);
                     progress = new(now, distance, session.Flying ? _measuredFlightSpeed : null);
                     checkpoint = previous = current;
@@ -1167,7 +1085,6 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 if (newDisplacement)
                 {
                     speed = travelled / elapsed;
-                    movingSteers = 0;
                     if (session.Flying && speed is >= 4 and <= 180) _measuredFlightSpeed = speed;
                     var travelHeading = CameraSteering.Bearing(checkpoint.Position, current.Position);
                     // A fence can deflect displacement sideways while the character still faces the target.
@@ -1181,24 +1098,12 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 if (!session.Flying && distance <= (mode == MovementMode.Run ? Math.Max(12, speed * (.25 + observationLag))
                     : Math.Max(2.5, speed * (.12 + observationLag)))) break;
                 await RenewAsync(current.Frame, moveToken);
-                // 方向参考优先用画面上的朝向箭头（也就是玩家眼里"对准了"的那个方向），
-                // 位移估出来的航向在短距离/水里会滞后，用它容易误判成"偏了"然后停下来大转。
-                var error = CameraSteering.Difference(CameraSteering.Bearing(current.Position, target),
-                    current.FacingDegrees is { } facingNow2 ? CameraSteering.Difference(facingNow2 - 90, 0) : motion.Heading);
+                var error = CameraSteering.Difference(CameraSteering.Bearing(current.Position, target), motion.Heading);
                 if (session.Flying ? FlightTrackNeedsCorrection(error, headingError, distance, session.ArrivalRadius,
-                    newDisplacement, ref pendingFlightDirection) : NeedsCourseCorrection(error, distance, 90, session.ArrivalRadius))
+                    newDisplacement, ref pendingFlightDirection) : NeedsCourseCorrection(error, distance, 40, session.ArrivalRadius)) break;
+                if (!session.Flying && pendingTurn is null && current.FacingDegrees is { } facing && gain is { } response && NeedsCourseCorrection(error, distance, 5, session.ArrivalRadius) && current.Frame.SystemTimestamp - lastTurn >= TimeSpan.FromMilliseconds(400))
                 {
-                    // 大角度偏航也别松 W：原地甩鼠标把镜头带过去，键盘一直按着。
-                    if (await SteerWhileMovingAsync(current, error))
-                    {
-                        previous = current;
-                        continue;
-                    }
-                    break;
-                }
-                if (!session.Flying && pendingTurn is null && current.FacingDegrees is { } facing && gain is { } response && NeedsCourseCorrection(error, distance, 8, session.ArrivalRadius) && current.Frame.SystemTimestamp - lastTurn >= TimeSpan.FromMilliseconds(250))
-                {
-                    var dx = Math.Clamp((int)Math.Round(Math.Clamp(error, -25, 25) / response * .6), -200, 200);
+                    var dx = Math.Clamp((int)Math.Round(Math.Clamp(error, -15, 15) / response * .5), -120, 120);
                     if (dx != 0)
                     {
                         var before = CameraSteering.Difference(facing - 90, 0);
@@ -1250,6 +1155,7 @@ internal sealed class ForwardProgress(TimeSpan start, double initialDistance, do
     private TimeSpan _lastGain = start, _windowStart = start;
     private double _best = initialDistance, _windowDistance = initialDistance;
     private double _normalSpeed = measuredSpeed ?? 0, _previousSpeed = measuredSpeed ?? 0;
+    private int _slowWindows;
     private TimeSpan? _flightSlowSince;
 
     internal bool WatchingSlowFlight => _flightSlowSince.HasValue;
@@ -1275,6 +1181,7 @@ internal sealed class ForwardProgress(TimeSpan start, double initialDistance, do
             _flightSlowSince = null;
             _windowStart = _lastGain = now;
             _windowDistance = _best = distance;
+            _slowWindows = 0;
             return false;
         }
         if (seconds >= 1)
@@ -1288,11 +1195,19 @@ internal sealed class ForwardProgress(TimeSpan start, double initialDistance, do
     public bool Observe(TimeSpan now, double distance)
     {
         if (distance < _best - .8) { _best = distance; _lastGain = now; }
+        if ((now - _lastGain).TotalSeconds >= 1.8) return true;
+        var seconds = (now - _windowStart).TotalSeconds;
+        if (seconds < 1) return false;
+        var speed = Math.Max(0, (_windowDistance - distance) / seconds);
         _windowStart = now;
         _windowDistance = distance;
-        // 规则：只要还在朝目标挪动就不算卡。速度慢（游泳、上坡）一律不当作障碍，
-        // 连续 3 秒坐标几乎没变才判定被卡，再去考虑跳/绕。
-        return (now - _lastGain).TotalSeconds >= 3;
+        if (_normalSpeed >= 4 && speed <= _normalSpeed * .5)
+            return ++_slowWindows >= 2;
+        _slowWindows = 0;
+        // Learn from two consecutive windows, so one noisy position cannot set an inflated reference.
+        _normalSpeed = Math.Min(_previousSpeed, speed);
+        _previousSpeed = speed;
+        return false;
     }
 }
 
