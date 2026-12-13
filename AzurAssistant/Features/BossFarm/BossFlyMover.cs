@@ -550,6 +550,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 if (distance <= brake)
                 {
                     context.Log($"到点位附近了（剩 {distance:F1}，速度 {speed:F0}px/s，提前 {brake:F0} 收工）→ 落地走过去");
+                    // 按 S 之前必须先松开 W 的长按（输入层不允许长按期间补按其它键）。
+                    try { hold.Dispose(); } catch (InvalidOperationException) { }
                     await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                     return;
                 }
