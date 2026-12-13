@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.Routes;
 using AzurAssistant.Game.Combat;
@@ -158,6 +159,15 @@ public sealed class BossFarmTask(
                     if (attempt < 2)
                     {
                         fight.Log($"地图面板那条路没走通（{ex.Message}），重试一次");
+                        // 把当时的画面存下来：页面认不出（Unknown）时只有看帧才知道抓到了什么。
+                        if (await fight.Frames.ReadForInputCheckAsync(
+                                System.Diagnostics.Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token) is { } shot)
+                        {
+                            var saved = DiagnosticScreenshotStore.TrySave(
+                                Path.Combine(AppContext.BaseDirectory, "logs"), shot,
+                                "boss-farm", point.Id, "page-unknown", out var saveError);
+                            fight.Log(saved is null ? "诊断截图没存下来：" + saveError : "诊断截图已保存：" + saved);
+                        }
                         await fight.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
                         continue;
                     }
