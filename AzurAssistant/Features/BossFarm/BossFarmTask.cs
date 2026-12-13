@@ -232,7 +232,8 @@ public sealed class BossFarmTask(
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            var arrivedAt = await WalkToPointAsync(fight, map, target, token, point);
+            // 打完一场回中心：只起飞 0.1 秒，别爬升到天上绕圈。
+            var arrivedAt = await WalkToPointAsync(fight, map, target, token, point, backToCentre: true);
             // 走位本身要几十秒，这段时间不算"看不到血条"的等待窗口，否则会被误判成今天刷完了。
             progress.Rearmed();
             Progress(index, point, progress.Kills, "已到达战位");
@@ -277,13 +278,15 @@ public sealed class BossFarmTask(
     /// 混用会让现象变成"飞一下、蠕动几下、又传送走"，根本看不出问题在哪。
     /// </summary>
     private async Task<TimeSpan> WalkToPointAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token,
-        BossFarmPoint? point = null)
+        BossFarmPoint? point = null, bool backToCentre = false)
     {
+        // 打完 Boss 回中心：按用户要求**只起飞 0.1 秒**（反正是贴地飞几步，不用爬升）。
+        var takeOff = backToCentre ? 0.1 : point?.TakeOff ?? 6;
         var route = (point?.RouteToBoss ?? [(target.X, target.Y)])
             .Select(step => map.Position(step.X, step.Y)).ToList();
         fight.Log("走位方式：飞行坐骑");
-        fight.Log($"起飞爬升：{point?.TakeOff ?? 6:0.#} 秒");
-        await new BossFlyMover(fight, recognizer, point?.TakeOff ?? 6, ocr).FlyRouteAsync(map.Id, route, token);
+        fight.Log($"起飞爬升：{takeOff:0.#} 秒");
+        await new BossFlyMover(fight, recognizer, takeOff, ocr).FlyRouteAsync(map.Id, route, token);
         return Now;
     }
 

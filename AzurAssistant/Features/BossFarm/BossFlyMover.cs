@@ -635,6 +635,15 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     }
                     continue;
                 }
+                // **看到 Boss 血条且还在天上飞 → 立刻停下落地**（用户要求）：
+                // 否则会出现"已经在点位正上方、却一直兜圈子飞"的死循环。
+                if (await BossBarShowingAsync(session, token))
+                {
+                    context.Log("飞行中已经看到 Boss 血条 → 停止飞行，落地");
+                    try { hold.Dispose(); } catch (InvalidOperationException) { }
+                    await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
+                    return;
+                }
                 blind = 0;
                 lastFixAt = clock.Elapsed;
                 var travelled = position.DistanceTo(moved);
