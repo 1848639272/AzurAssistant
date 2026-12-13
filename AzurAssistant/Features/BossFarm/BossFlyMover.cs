@@ -109,6 +109,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// <summary>最后一段认不出位置时，朝当前朝向盲走的单步时长与最多步数。</summary>
     private static readonly TimeSpan BlindWalkStep = TimeSpan.FromMilliseconds(600);
     private const int MaxBlindWalkSteps = 10;
+    /// <summary>离目标这么近就不允许再起飞重找落点（否则会绕着点位飞走）。</summary>
+    private const double NoRemountRadius = 40;
     private static readonly TimeSpan FinalApproachLimit = TimeSpan.FromSeconds(45);
     private const int FinalApproachRounds = 24;
     private const int SmoothPacket = 80;
@@ -232,6 +234,13 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 catch (ObservationInvalidatedException) { }
                 if (blocked >= 3)
                 {
+                    // **已经站在点位附近就别再起飞了**（实测雷雷云：人已经到 Boss 脚下，
+                    // 走路被挡三次就重新起飞，结果绕着点位飞走）。40 米内一律按当前站位收工。
+                    if (distance <= NoRemountRadius)
+                    {
+                        context.Log($"离点位只剩 {distance:F0} 米、走路被挡，但不再重飞（会绕着点位飞走），按当前站位收工");
+                        return;
+                    }
                     blocked = 0;
                     context.Log("连续被挡：重新骑上飞一小段，换个落点");
                     await MountAndTakeOffAsync(session, mapId, token);
