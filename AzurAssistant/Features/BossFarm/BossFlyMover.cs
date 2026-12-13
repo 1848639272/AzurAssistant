@@ -35,8 +35,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     public const double CrawlStop = 18;
     /// <summary>精细靠近时被推远这么多就退回连续飞行。</summary>
     private const double CrawlGiveUp = 60;
-    /// <summary>精细靠近的单次前进脉冲时长。</summary>
+    /// <summary>精细靠近的单次前进脉冲时长（现在按距离算，300~700ms）。</summary>
     private static readonly TimeSpan CrawlPulse = TimeSpan.FromMilliseconds(300);
+    /// <summary>精细靠近最多打多少个脉冲，超过就就地落地交给走路。</summary>
+    private const int MaxCrawlPulses = 40;
     /// <summary>
     /// 预测刹车余量（秒）：松手时还没真正停下，惯性 + 定位延迟会再往前滑一段。
     /// 实测：0.45 秒 × 速度在低速时刚好，但加速飞时（70~80px/s）会冲过头（音霸蛙就是这么飞过点位的）；
@@ -407,6 +409,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         // 让落点能压在十几米内（一直按住 W 时，一次定位+识别就要 0.5 秒以上，
         // 60px/s 的话决策周期内已经飞出去 30 多米，必然冲过头再走回来）。
         var crawling = false;
+        var crawlPulses = 0;
         double? pendingError = null;
         var stallAnchor = position;
         var renewed = (await session.WorldForInputAsync(world.Frame, token)).Frame;
@@ -566,8 +569,18 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         wSince = clock.Elapsed;
                         continue;
                     }
-                    // 一个脉冲只挪十几米：按 300ms → 立刻定位 → 判断。
-                    await PressForAsync(session, mapId, GameKey.Forward, CrawlPulse, token);
+                    // 一个脉冲只挪十几米：按一下 → 立刻定位 → 判断。
+                    // 距离远一点就给长一点的脉冲（近处 300ms、150 米处最多 700ms），不然挪得太慢。
+                    crawlPulses++;
+                    var pulseMs = Math.Clamp(distance * 5, 300, 700);
+                    context.Log($"精细靠近：剩 {distance:F0}，第 {crawlPulses} 次脉冲 {pulseMs:F0}ms");
+                    await PressForAsync(session, mapId, GameKey.Forward,
+                        TimeSpan.FromMilliseconds(pulseMs), token);
+                    if (crawlPulses >= MaxCrawlPulses)
+                    {
+                        context.Log($"精细靠近 {crawlPulses} 次还没进 {CrawlStop:F0} 米（剩 {distance:F0}），就地落地走过去");
+                        return;
+                    }
                     continue;
                 }
                 // 预测刹车：按速度留出余量提前松手，让惯性 + 定位延迟滑到 DismountDistance 附近再落地。
