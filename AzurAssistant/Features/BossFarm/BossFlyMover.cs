@@ -81,6 +81,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static readonly TimeSpan HoverBeforeDismount = TimeSpan.FromMilliseconds(1000);
     /// <summary>定位黑掉时，按推算距离落地的放宽倍数（推算有误差，宁可早落靠走路补）。</summary>
     private const double BlindLandFactor = 1.5;
+    /// <summary>连续认不出地形超过这个秒数就落地（后面靠走路），绝不盲飞更久。</summary>
+    private const double BlindMaxSeconds = 10;
     /// <summary>降落时按 T 的时长：**0.1 秒**。长按会开骑乘轮盘（下不来），太短游戏又读不到。</summary>
     private static readonly TimeSpan MountPressHold = TimeSpan.FromMilliseconds(100);
     /// <summary>降落时按 S 抵消前进的时长。</summary>
@@ -524,9 +526,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     // 阈值放宽到正常收工距离的 1.5 倍（约 90 米）：推算有误差，宁可早落一点靠走路补，
                     // 也绝不再盲飞过头——**这条只影响"定位黑掉"的分支，正常有定位时仍按 60 米收工，不动别的点位**。
                     var deadBrake = Math.Max(DismountDistance, speed * BrakeLeadSeconds) * BlindLandFactor;
-                    if (estimate <= deadBrake)
+                    // 另一个兜底：**盲飞超过 BlindMaxSeconds 秒就落地**。推算用的速度可能是旧的，
+                    // 万一估得太小，光靠"推算到位"会一直盲飞下去（实测有过连续 40 秒认不出地形还在飞）。
+                    if (estimate <= deadBrake || since >= BlindMaxSeconds)
                     {
-                        context.Log($"按推算已经到点位附近（约剩 {estimate:F0}，连续第 {blind} 次认不出地形）→ 松手落地，剩下的走路");
+                        context.Log($"定位黑掉 {since:F0} 秒（推算约剩 {estimate:F0}）→ 松手落地，剩下的走路");
                         try { hold.Dispose(); } catch (InvalidOperationException) { }
                         await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                         return;
