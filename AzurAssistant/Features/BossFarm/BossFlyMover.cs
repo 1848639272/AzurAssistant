@@ -538,6 +538,35 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                             context.Log("存诊断截图时没拿到画面：" + ex.Message);
                         }
                     }
+                    // 连续黑掉两次：**打开大地图读一次自己的位置**（比盲飞可靠得多），
+                    // 读到了就用真实坐标继续飞；读不到才走"推算到位就落地"。
+                    if (blind == 2)
+                    {
+                        try { hold.Dispose(); } catch (InvalidOperationException) { }
+                        if (await LocateViaMapAsync(session, token) is { } fix)
+                        {
+                            position = fix;
+                            best = fix.DistanceTo(target);
+                            lastFixDistance = best;
+                            lastFixAt = clock.Elapsed;
+                            blind = 0;
+                            try
+                            {
+                                var resumeFrame = await FreshFrameAsync(session, token);
+                                hold = await context.Input.BeginKeyHoldAsync(resumeFrame, GameKey.Forward, token);
+                                renewed = resumeFrame;
+                                wSince = clock.Elapsed;
+                                lastGainAt = clock.Elapsed;
+                                context.Log($"地图定位成功，距目标 {best:F0}，继续按住 W 飞");
+                                continue;
+                            }
+                            catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException
+                                or NavigationWaitTimeoutException)
+                            {
+                                context.Log("地图定位后没能恢复飞行：" + ex.Message);
+                            }
+                        }
+                    }
                     // 推算已经到点位附近：**立刻落地**（不再等 blind>=2）。
                     // 实测菇噜噜就是这样飞过去的：定位黑掉时推算已经剩 0，但当时要求"连续 2 次"，
                     // 于是又按住 W 飞了十几秒，直接飞过点位。
@@ -913,6 +942,48 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             }
         }
         context.Log($"{where}：等了 14 秒游戏还不在前台，继续尝试（不放弃这个点位）");
+    }
+
+    /// <summary>
+    /// 小地图一直认不出地形时的兜底：**按 M 打开大地图，读地图上自己的箭头位置**（用户提的思路，
+    /// 录点位用的就是同一套 map-player-arrow 模板），读完 ESC 关地图回到飞行。
+    /// 水面/空旷地带小地图没有地形特征，但大地图永远有——这条路比盲飞可靠。
+    /// </summary>
+    private async Task<MapPosition?> LocateViaMapAsync(NavigationSession session, CancellationToken token)
+    {
+        try
+        {
+            context.Log("小地图认不出地形：打开地图读一次自己的位置");
+            var open = await FreshFrameAsync(session, token);
+            await context.Input.PressKeyAsync(open, GameKey.Map, token);
+            var observed = await session.WaitAsync(
+                o => o.Page == NavigationPage.LocalMap && o.Position is not null, "地图上读自己位置", token,
+                10, 0, NavigationStability.MapPlayer, observationOnly: true);
+            var position = observed.Position;
+            var close = await FreshFrameAsync(session, token);
+            await context.Input.PressKeyAsync(close, GameKey.Escape, token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1200), token);
+            if (position is not null) context.Log($"地图读到位置 ({position.X:0}, {position.Y:0})");
+            return position;
+        }
+        catch (Exception ex) when (ex is NavigationException or NavigationWaitTimeoutException
+            or InputUnavailableException or ObservationInvalidatedException)
+        {
+            context.Log("从地图读位置失败：" + ex.Message);
+            // 地图可能还开着：ESC 收一下，别把后面的操作全废掉。
+            try
+            {
+                var frame = await FreshFrameAsync(session, token);
+                await context.Input.PressKeyAsync(frame, GameKey.Escape, token);
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(800), token);
+            }
+            catch (Exception again) when (again is NavigationException or InputUnavailableException
+                or ObservationInvalidatedException or NavigationWaitTimeoutException)
+            {
+                context.Log("收地图也没成功：" + again.Message);
+            }
+            return null;
+        }
     }
 
     /// <summary>飞行中定位：读不到就返回 null（不抛异常），由调用方按"丢一次定位"处理。</summary>
