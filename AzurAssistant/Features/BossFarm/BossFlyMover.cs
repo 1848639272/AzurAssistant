@@ -39,6 +39,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static readonly TimeSpan CrawlPulse = TimeSpan.FromMilliseconds(300);
     /// <summary>精细靠近最多打多少个脉冲，超过就就地落地交给走路。</summary>
     private const int MaxCrawlPulses = 40;
+    /// <summary>精细靠近冲过头时，按 S 倒退一次的时长。</summary>
+    private static readonly TimeSpan CrawlBackPulse = TimeSpan.FromMilliseconds(450);
     /// <summary>精细靠近掉头时允许的最大鼠标位移（≈190°）。</summary>
     private const int CrawlTurnMaxPixels = 2400;
     /// <summary>
@@ -416,6 +418,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var crawlLastDistance = double.MaxValue;
         var crawlStalled = 0;
         var crawlTurnedAt = -10;
+        var crawlBacks = 0;
         double? pendingError = null;
         var stallAnchor = position;
         var renewed = (await session.WorldForInputAsync(world.Frame, token)).Frame;
@@ -564,19 +567,28 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                         return;
                     }
-                    // 越走越远说明已经擦过点位了：**直接掉头**（不修正的话会一直往前飞、越飞越远）。
-                    // 掉头后 2 个脉冲内不再掉头，否则方向噪声会让它原地来回甩。
-                    if (distance > crawlBest + 8 && crawlPulses - crawlTurnedAt >= 3)
+                    // 越走越远说明已经擦过点位了。**先直接按 S 倒退**（物理上就是往回走，
+                    // 不依赖方向估计，最稳）；连续倒退几次还在变远才尝试掉头。
+                    if (distance > crawlBest + 8 && crawlPulses - crawlTurnedAt >= 2)
                     {
-                        var wanted = CameraSteering.Bearing(moved, target);
-                        var turn = travelled >= 4 ? CameraSteering.Difference(wanted, CameraSteering.Bearing(position, moved))
-                            : 170;
-                        var px = Math.Clamp((int)Math.Round(turn / _gain * .8), -CrawlTurnMaxPixels, CrawlTurnMaxPixels);
-                        context.Log($"精细靠近越走越远（{crawlBest:F0}→{distance:F0}）：掉头，鼠标 {px} 像素");
-                        try { await RotateAsync(session, now.Frame, px, token); }
-                        catch (ObservationInvalidatedException) { }
-                        crawlBest = distance;
                         crawlTurnedAt = crawlPulses;
+                        if (crawlBacks < 4)
+                        {
+                            crawlBacks++;
+                            context.Log($"精细靠近冲过去了（{crawlBest:F0}→{distance:F0}）：按 S 倒退（第 {crawlBacks} 次）");
+                            await PressForAsync(session, mapId, GameKey.Backward, CrawlBackPulse, token);
+                        }
+                        else
+                        {
+                            crawlBacks = 0;
+                            var wanted = CameraSteering.Bearing(moved, target);
+                            var turn = travelled >= 4 ? CameraSteering.Difference(wanted, CameraSteering.Bearing(position, moved)) : 170;
+                            var px = Math.Clamp((int)Math.Round(turn / _gain * .8), -CrawlTurnMaxPixels, CrawlTurnMaxPixels);
+                            context.Log($"倒退也没靠近（剩 {distance:F0}）：掉头，鼠标 {px} 像素");
+                            try { await RotateAsync(session, now.Frame, px, token); }
+                            catch (ObservationInvalidatedException) { }
+                        }
+                        crawlBest = distance;
                         continue;
                     }
                     crawlBest = Math.Min(crawlBest, distance);
