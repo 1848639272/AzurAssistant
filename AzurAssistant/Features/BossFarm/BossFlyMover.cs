@@ -155,11 +155,22 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     {
         var clock = Stopwatch.StartNew();
         var blocked = 0;
+        var walkBlindRounds = 0;
         for (var round = 1; round <= FinalApproachRounds; round++)
         {
             token.ThrowIfCancellationRequested();
             var now = await TryLocateAsync(session, mapId, token);
-            if (now?.Position is not { } here) continue;
+            if (now?.Position is not { } here)
+            {
+                // 认不出自己位置：别在这里空转到 24 轮（实测每一轮要 6 秒，等于干等两分钟）。
+                if (++walkBlindRounds >= 5)
+                {
+                    context.Log($"最后一段连续 {walkBlindRounds} 次认不出位置，先按当前站位处理");
+                    return;
+                }
+                continue;
+            }
+            walkBlindRounds = 0;
             var distance = here.DistanceTo(target);
             if (distance <= FinalRadius)
             {
