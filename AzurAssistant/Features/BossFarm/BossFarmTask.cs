@@ -21,7 +21,8 @@ public sealed class BossFarmTask(
     IReadOnlyList<BossFarmPoint> points,
     CombatTemplate? combat = null,
     Action<BossFarmStatus>? report = null,
-    PpOcrReader? ocr = null) : IGameTask
+    PpOcrReader? ocr = null,
+    bool walkOnly = false) : IGameTask
 {
     /// <summary>单场战斗上限；超过按「判负」处理（不点复苏，直接回战位）。</summary>
     public static readonly TimeSpan FightLimit = TimeSpan.FromMinutes(5);
@@ -149,6 +150,14 @@ public sealed class BossFarmTask(
         if (remaining == 0) return new PointResult(0, "面板显示本日剩余次数为 0，跳过这个点位");
         // 红/蓝 Boss 传送后会播入场动画：点右上角 SKIP；第一次可能还会弹「本次登录不再提示 + 确认」。
         if (point.HasEntrance) await SkipEntranceAsync(fight, assets, token);
+        // 纯跑图模式：走到战位就收工、换下一个点位。战斗逻辑保留在下面，把 walkOnly 改回 false 就恢复。
+        if (walkOnly)
+        {
+            await WalkToPointAsync(fight, map, target, token, point);
+            fight.Log($"纯跑图模式：「{point.Name}」已走到战位，不战斗，换下一个点位");
+            Progress(index, point, 0, "跑图完成");
+            return new PointResult(0, "纯跑图模式：到达即完成");
+        }
         var progress = new BossPointProgress(remaining);
         var defeats = 0;
         while (true)

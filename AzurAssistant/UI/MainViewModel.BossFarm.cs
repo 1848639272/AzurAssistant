@@ -212,6 +212,21 @@ public sealed partial class MainViewModel
             : "无法启动走位测试，请先停止其它任务。");
     }
 
+    /// <summary>纯跑图模式：只走位不战斗（改这个开关就能恢复战斗）。</summary>
+    public bool BossFarmWalkOnly
+    {
+        get => Settings.BossFarmWalkOnly;
+        set
+        {
+            if (Settings.BossFarmWalkOnly == value) return;
+            SaveSettings(Settings with { BossFarmWalkOnly = value });
+            Notify(nameof(BossFarmWalkOnly));
+            SetBossMessage(value
+                ? "已切到纯跑图模式：到达战位就换下一个点位，不开打。"
+                : "已恢复战斗：到达战位后会正常开打。");
+        }
+    }
+
     /// <summary>展开/收起某一行的更多操作按钮。</summary>
     public void ToggleBossRow(string pointId)
     {

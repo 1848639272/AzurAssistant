@@ -323,6 +323,6 @@ public sealed class FeatureCatalog : IDisposable
         var combat = string.IsNullOrWhiteSpace(settings.BossCombatTemplate)
             ? CombatTemplates.Default
             : CombatTemplates.Load(settings.BossCombatTemplate!);
-        return new BossFarmTask(Navigation, points, combat, null, _ocr);
+        return new BossFarmTask(Navigation, points, combat, null, _ocr, settings.BossFarmWalkOnly);
     }
 }

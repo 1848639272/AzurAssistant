@@ -181,6 +181,11 @@ public sealed record AssistantSettings : DailyTaskSettings
     public int BossCycles { get; init; } = 1;
     /// <summary>每日 Boss 速刷：使用的战斗模板名（留空=内置默认方案）。</summary>
     public string? BossCombatTemplate { get; init; }
+    /// <summary>
+    /// 纯跑图模式：只做「面板/追踪 → 走位」，到达后立刻换下一个点位，不开打。
+    /// 用来单独检验走位质量、找出需要补中转点的点位。
+    /// </summary>
+    public bool BossFarmWalkOnly { get; init; } = true;
 
     /// <summary>"Local" or "Cloud" (official web cloud game); applied on the next start.</summary>
     public string GameMode { get; init; } = GameModes.Local;

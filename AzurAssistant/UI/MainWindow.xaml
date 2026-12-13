@@ -605,24 +605,24 @@
                  <TextBlock Text="{Binding Label}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </DockPanel>
                 <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-                 <Button Content="录制" Tag="{Binding Id}" Click="OnRecordOneBoss" MinWidth="44" Height="24" FontSize="11"
+                 <Button Content="点我录制" Tag="{Binding Id}" Click="OnRecordOneBoss" MinWidth="76" Height="26" FontSize="12"
+                         Padding="10,0" Background="{DynamicResource TileBackground}" BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1"
+                         Cursor="Hand"
                          ToolTip="按 M 打开地图，把鼠标停在这只 Boss 的图标上别动；图标不在画面里可以拖动画布，缩放保持默认" />
-                 <Button Tag="{Binding Id}" Click="OnToggleBossRow" MinWidth="28" Height="24" Margin="4,0,0,0" Padding="0"
+                 <Button Content="更多" Tag="{Binding Id}" Click="OnToggleBossRow" MinWidth="46" Height="26" FontSize="11" Margin="6,0,0,0"
+                         Padding="6,0" Cursor="Hand"
                          Visibility="{Binding Collapsed, Converter={StaticResource BoolVisibility}}"
-                         ToolTip="展开更多：加点 / 测走位 / 清路" Background="Transparent" BorderBrush="{DynamicResource InputBorderBrush}">
-                  <Grid Width="13" Height="13">
-                   <Ellipse Stroke="{DynamicResource Ink}" StrokeThickness="1.3" />
-                   <Path Data="M6.5,3.2 L6.5,9.8 M3.2,6.5 L9.8,6.5" Stroke="{DynamicResource Ink}" StrokeThickness="1.5"
-                         StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                  </Grid>
-                 </Button>
-                 <Button Content="加点" Tag="{Binding Id}" Click="OnRecordBossWaypoint" MinWidth="44" Height="24" FontSize="11" Margin="4,0,0,0"
+                         ToolTip="展开更多：加点 / 测走位 / 清路" />
+                 <Button Content="加点" Tag="{Binding Id}" Click="OnRecordBossWaypoint" MinWidth="46" Height="26" FontSize="11" Margin="4,0,0,0"
+                         Padding="6,0" Cursor="Hand"
                          Visibility="{Binding Expanded, Converter={StaticResource BoolVisibility}}"
                          ToolTip="中转点模式：按 M 打开地图，把鼠标停在路线要经过的位置别动，每停稳 1.2 秒加一站；可以连续加多站，加完点「停止」" />
-                 <Button Content="测走位" Tag="{Binding Id}" Click="OnTestBossWalk" MinWidth="54" Height="24" FontSize="11" Margin="4,0,0,0"
+                 <Button Content="测走位" Tag="{Binding Id}" Click="OnTestBossWalk" MinWidth="56" Height="26" FontSize="11" Margin="4,0,0,0"
+                         Padding="6,0" Cursor="Hand"
                          Visibility="{Binding Expanded, Converter={StaticResource BoolVisibility}}"
                          ToolTip="只走到这只 Boss 的坐标，不传送不打怪，一分钟就能看出方向对不对" />
-                 <Button Content="清路" Tag="{Binding Id}" Click="OnClearBossRoute" MinWidth="44" Height="24" FontSize="11" Margin="4,0,0,0"
+                 <Button Content="清路" Tag="{Binding Id}" Click="OnClearBossRoute" MinWidth="46" Height="26" FontSize="11" Margin="4,0,0,0"
+                         Padding="6,0" Cursor="Hand"
                          Visibility="{Binding Expanded, Converter={StaticResource BoolVisibility}}"
                          ToolTip="清空这只 Boss 的中转点，回到只走直线" />
                 </StackPanel>
@@ -638,6 +638,8 @@
             <Button Content="测走位" Click="OnTestFirstBossWalk" MinWidth="72" Margin="8,0,0,0"
                     ToolTip="用第一只已录坐标的 Boss 只测走位：上坐骑 → 走到坐标 → 下坐骑，不传送不打怪" />
            </StackPanel>
+           <CheckBox Content="纯跑图模式（只走位不战斗，用来检验走位质量）" IsChecked="{Binding BossFarmWalkOnly}"
+                     Margin="0,10,0,0" FontSize="12" ToolTip="勾选后到达战位就换下一个点位；取消勾选才开打" />
            <TextBlock Text="{Binding BossCalibrationSummary}" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0,6,0,0" TextWrapping="Wrap" />
            <TextBlock Text="要刷的 Boss 点位 Id（逗号分隔，留空表示全部）" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,10,0,0" />
            <TextBox Text="{Binding BossPointIds, UpdateSourceTrigger=PropertyChanged}" Margin="0,6,0,0" AutomationProperties.Name="Boss点位Id" />
