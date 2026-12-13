@@ -104,6 +104,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     public const double FinalRadius = 12;
     private static readonly TimeSpan FootProbe = TimeSpan.FromMilliseconds(600);
     private static readonly TimeSpan FootJump = TimeSpan.FromMilliseconds(300);
+    /// <summary>最后一段认不出位置时，朝当前朝向盲走的单步时长与最多步数。</summary>
+    private static readonly TimeSpan BlindWalkStep = TimeSpan.FromMilliseconds(600);
+    private const int MaxBlindWalkSteps = 10;
     private static readonly TimeSpan FinalApproachLimit = TimeSpan.FromSeconds(45);
     private const int FinalApproachRounds = 24;
     private const int SmoothPacket = 80;
@@ -162,10 +165,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             var now = await TryLocateAsync(session, mapId, token);
             if (now?.Position is not { } here)
             {
-                // 认不出自己位置：别在这里空转到 24 轮（实测每一轮要 6 秒，等于干等两分钟）。
-                if (++walkBlindRounds >= 5)
+                // 认不出自己位置：**朝当前朝向盲走一小步**，别原地干等。
+                // 实测菇噜噜落点还差 190 米时定位全黑，之前就在这儿白等到超时，一步都没走。
+                walkBlindRounds++;
+                context.Log($"最后一段第 {walkBlindRounds} 次认不出位置：朝目标方向盲走一小步");
+                await PressForAsync(session, mapId, GameKey.Forward, BlindWalkStep, token);
+                if (walkBlindRounds >= MaxBlindWalkSteps)
                 {
-                    context.Log($"最后一段连续 {walkBlindRounds} 次认不出位置，先按当前站位处理");
+                    context.Log($"盲走 {walkBlindRounds} 步仍认不出位置，先按当前站位处理");
                     return;
                 }
                 continue;

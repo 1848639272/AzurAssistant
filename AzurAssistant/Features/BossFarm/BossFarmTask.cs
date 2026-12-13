@@ -204,13 +204,13 @@ public sealed class BossFarmTask(
         if (walkOnly)
         {
             await WalkToPointAsync(fight, map, target, token, point);
-            // 到达后再盯 8 秒血条：血条要等 Boss 进入战斗/靠近才出现，4 秒常常来不及
-            // （实测人已经站在钻山蜥面前、血条就在屏幕上，4 秒窗口却没抓到）。
+            // 到达后再盯 8 秒**正上方那条 Boss 血条框**：血条要等 Boss 靠近才出现。
+            // 用 Visible() 会把野外普通怪的浮动血条也算进来（炎晶甲就是 Boss 没亮血条就被判"见到"）。
             var sawBoss = false;
             var deadline = Now + TimeSpan.FromSeconds(8);
             while (Now < deadline && !token.IsCancellationRequested)
             {
-                if (await ReadWorldAsync(fight, Now, token) is { } shot && EnemyHealthBars.Visible(shot))
+                if (await ReadWorldAsync(fight, Now, token) is { } shot && EnemyHealthBars.BossFrameOnly(shot))
                 {
                     sawBoss = true;
                     break;

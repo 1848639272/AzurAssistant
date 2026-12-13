@@ -11,6 +11,17 @@ internal static class EnemyHealthBars
         return Boss(frame) || Floating(frame);
     }
 
+    /// <summary>
+    /// 只认屏幕正上方那条 Boss 血条框，不认野外普通怪的浮动血条。
+    /// 「纯跑图模式」判定"见到 Boss 血条"必须用这个：用 <see cref="Visible"/> 会把路过小怪的血条
+    /// 也当成 Boss 血条（实测炎晶甲 Boss 还没亮血条就被判成"见到血条"，直接跑去下个点位了）。
+    /// </summary>
+    public static bool BossFrameOnly(FrameSnapshot frame)
+    {
+        if (frame.Width != 1920 || frame.Height != 1080) return false;
+        return Boss(frame);
+    }
+
     private static bool Boss(FrameSnapshot frame)
     {
         // Both bevels extend across the empty part of the gauge even when only a few HP remain.

@@ -600,8 +600,6 @@
               <DataTemplate>
                <StackPanel Margin="0,3">
                 <DockPanel>
-                 <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" FontSize="11" Foreground="{DynamicResource Muted}"
-                            VerticalAlignment="Center" Margin="8,0,0,0" />
                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                   <TextBlock Text="起飞" FontSize="11" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" />
                   <TextBox Text="{Binding TakeOffText, UpdateSourceTrigger=LostFocus}" Tag="{Binding Id}"
@@ -611,6 +609,8 @@
                            ToolTip="起飞后长按空格爬升几秒（默认 6）。爬得越高越不容易撞山；改完按回车生效，存在 points.local.json 里。" />
                   <TextBlock Text="秒" FontSize="11" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="2,0,0,0" />
                  </StackPanel>
+                 <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" FontSize="11" Foreground="{DynamicResource Muted}"
+                            VerticalAlignment="Center" Margin="8,0,0,0" />
                  <TextBlock Text="{Binding Label}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </DockPanel>
                 <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
