@@ -14,7 +14,8 @@ public sealed record BossFarmWaypoint(double X, double Y);
 /// 坐标与导航、路线用的是同一套像素坐标系（<see cref="NavigationMap.Position"/> 会校验边界）。
 /// </summary>
 public sealed record BossFarmPoint(string Id, string Name, string MapId, string TeleportId, double X, double Y,
-    string? Kind = null, IReadOnlyList<BossFarmWaypoint>? Route = null, double? TakeOffSeconds = null)
+    string? Kind = null, IReadOnlyList<BossFarmWaypoint>? Route = null, double? TakeOffSeconds = null,
+    bool RunLast = false)
 {
     public string Display => $"{Name}（{Id}）";
     /// <summary>yellow=传传统节点再走最远一段；red/blue=本身的节点可直接传送，之后仍要走一小段。</summary>
@@ -24,6 +25,8 @@ public sealed record BossFarmPoint(string Id, string Name, string MapId, string 
     /// <summary>红/蓝 Boss 传送后会先播入场动画，需要点 SKIP。</summary>
     public bool HasEntrance => Color is "red" or "blue";
     public bool HasCoordinates => X > 0 && Y > 0;
+    /// <summary>true = 排到所有点位最后再跑（定位不稳的特殊点位，例如菇噜噜）。</summary>
+    public bool RunLastFlag => RunLast;
     /// <summary>起飞后按空格爬升的默认秒数（可在界面或 points.local.json 里给单个点位单独调）。</summary>
     public const double DefaultTakeOffSeconds = 6;
     /// <summary>起飞后按空格爬升的秒数：默认 6 秒。</summary>
@@ -113,7 +116,8 @@ public static class BossFarmPoints
 
     /// <summary>本地覆盖文件里的条目：只有配置里真有的字段，不写算出来的属性。</summary>
     private sealed record LocalEntry(string Id, string Name, string MapId, string TeleportId, double X, double Y,
-        string? Kind = null, IReadOnlyList<BossFarmWaypoint>? Route = null, double? TakeOffSeconds = null);
+        string? Kind = null, IReadOnlyList<BossFarmWaypoint>? Route = null, double? TakeOffSeconds = null,
+    bool RunLast = false);
 
     private sealed record LocalFile(int SchemaVersion, IReadOnlyList<LocalEntry> Points);
 
@@ -208,7 +212,7 @@ public static class BossFarmPoints
         foreach (var point in picked) Validate(point, maps);
         // 刷取顺序：黄 → 红 → 蓝，同色内按 Id 排——必须和界面上显示的编号完全一致，
         // 否则用户看到的第 1 只和真正先跑的不是同一只（之前就是这么错的）。
-        return picked.OrderBy(p => p.Priority).ThenBy(p => RegionRank(p.MapId)).ToList();
+        return picked.OrderBy(p => p.RunLast ? 1 : 0).ThenBy(p => p.Priority).ThenBy(p => RegionRank(p.MapId)).ToList();
     }
 
     /// <summary>单个点位的启动前校验：地图存在、传送点存在、坐标在地图范围内。</summary>

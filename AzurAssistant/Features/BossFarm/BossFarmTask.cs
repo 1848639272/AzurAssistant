@@ -30,6 +30,8 @@ public sealed class BossFarmTask(
     /// <summary>连续多少次判负就跳过这个点位。</summary>
     public const int MaxConsecutiveDefeats = 2;
     /// <summary>同一个点位出错后最多重来几次（先不做放弃：一次异常不跳过整只 Boss）。</summary>
+    /// <summary>面板剩余次数低于等于它就换下一个点位（正式应为 0，测试期设为 3）。</summary>
+    public const int StopRemaining = 3;
     public const int PointRetries = 3;
     /// <summary>走到战位失败时最多重试几次，再失败就跳过这个点位。</summary>
     public const int WalkRetries = 2;
@@ -196,7 +198,9 @@ public sealed class BossFarmTask(
         {
             remaining = await FallbackTeleportAsync(fight, point, token);
         }
-        if (remaining == 0) return new PointResult(0, "面板显示本日剩余次数为 0，跳过这个点位");
+        // 测试用：剩余次数 <= StopRemaining 就换下一个点位（原本是 == 0，先临时改成 3 方便验证）。
+        if (remaining is { } left && left <= StopRemaining)
+            return new PointResult(0, $"面板显示本日剩余次数 {left}/5（<= {StopRemaining}），跳过这个点位");
         // 红/蓝 Boss 传送后会播入场动画：点右上角 SKIP；第一次可能还会弹「本次登录不再提示 + 确认」。
         if (point.HasEntrance) await SkipEntranceAsync(fight, assets, token);
         // 纯跑图模式（只为检验走位）：走到战位 / 看到 Boss 血条就换下一个点位，不开打。
