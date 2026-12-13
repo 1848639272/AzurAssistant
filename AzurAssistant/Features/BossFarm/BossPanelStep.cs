@@ -103,7 +103,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                 var frame = await context.Frames.ReadForInputCheckAsync(
                     Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token)
                     ?? throw new NavigationException("点世界地图前没拿到新画面。");
-                await context.Input.ClickAsync(frame, WorldMapButton, token);
+                await context.Input.ClickAsync(frame, BossUiScale.Of(WorldMapButton, frame), token);
                 await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
                 current = await WaitAsync(session, o => o.Page == NavigationPage.WorldMap, "等世界地图出现", token,
                     stableMilliseconds: 0, stability: NavigationStability.Page);
@@ -113,7 +113,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                     var mapFrame = await context.Frames.ReadForInputCheckAsync(
                         Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token)
                         ?? throw new NavigationException("点地区入口前没拿到新画面。");
-                    await context.Input.ClickAsync(mapFrame, entry, token);
+                    await context.Input.ClickAsync(mapFrame, BossUiScale.Of(entry, mapFrame), token);
                     await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
                 }
                 else context.Log($"没有「{map.Name}」的固定入口坐标，沿用识别方式");

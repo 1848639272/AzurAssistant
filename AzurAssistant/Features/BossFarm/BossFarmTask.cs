@@ -411,7 +411,7 @@ public sealed class BossFarmTask(
             if (shot is { } screen && recognizer.HasTravelHud(screen)) return;
             var target = shot ?? await fight.Frames.ReadForInputCheckAsync(Now, token);
             if (target is null) break;
-            await fight.Input.ClickAsync(target, new ClientPoint(skip.X, skip.Y), token);
+            await fight.Input.ClickAsync(target, BossUiScale.Of(skip, target), token);
             await fight.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
             // 「本次登录不再提示 + 确认」：先勾选（只勾一次，之后就不会再弹），再点确认。
             var again = await fight.Frames.ReadForInputCheckAsync(Now, token);
@@ -419,12 +419,12 @@ public sealed class BossFarmTask(
             {
                 if (assets.EntranceCheckbox is { } box)
                 {
-                    await fight.Input.ClickAsync(dialog, new ClientPoint(box.X, box.Y), token);
+                    await fight.Input.ClickAsync(dialog, BossUiScale.Of(box, dialog), token);
                     await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
                 }
                 if (assets.EntranceConfirm is { } confirm)
                 {
-                    await fight.Input.ClickAsync(dialog, new ClientPoint(confirm.X, confirm.Y), token);
+                    await fight.Input.ClickAsync(dialog, BossUiScale.Of(confirm, dialog), token);
                     await fight.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
                 }
             }
