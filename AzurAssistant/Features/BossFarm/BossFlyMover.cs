@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
+using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.BossFarm;
 
@@ -17,21 +18,31 @@ namespace AzurAssistant.Features.BossFarm;
 /// <item>距目标 ≤10 → 松开 W → 短按 T 降落。</item>
 /// </list>
 /// </summary>
-public sealed class BossFlyMover(TaskContext context, INavigationRecognizer recognizer, double takeOffSeconds = 6)
+public sealed class BossFlyMover(TaskContext context, INavigationRecognizer recognizer, double takeOffSeconds = 6,
+    PpOcrReader? ocr = null)
 {
+    /// <summary>骑乘/飞行状态：模板识别（<see cref="MountHud"/>）在飞行坐骑 HUD 上不可靠，改用提示文字兜底。</summary>
+    private enum MountState { Unknown, OnFoot, Mounted, Flying }
     /// <summary>离目标多近算到了。</summary>
     public const double ArrivalRadius = 10;
     /// <summary>
     /// 预测刹车余量（秒）：按实测飞行速度乘以这个时间提前松手，
     /// 让惯性正好停在目标附近——不然采样间隔 1.2 秒、速度又快，就会直接冲过去。
+    /// 实测 1.2 秒太保守（57px/s 时提前 69 松手，落点离 Boss 还有 68），收到 0.45。
     /// </summary>
-    private const double BrakeLeadSeconds = 1.2;
+    private const double BrakeLeadSeconds = .45;
+    /// <summary>右侧操作提示文字区域（含「提升高度/退出骑乘」与「唤回奇波」两套），用来判断骑乘状态。</summary>
+    private static readonly PixelRegion HintRegion = new(1640, 550, 280, 330);
     /// <summary>离目标多近不再按 Shift。</summary>
     public const double BoostStopDistance = 30;
     /// <summary>对准容差（度）。</summary>
     private const double AlignTolerance = 8;
     /// <summary>鼠标灵敏度（度/像素）：实测约 480 像素 ≈ 44°，对准循环会自己纠正。</summary>
     private double _gain = .09;
+    /// <summary>两次定位之间的位移小于它就当"没在动"，不拿这点位移算方向。</summary>
+    private const double MotionNoiseFloor = 10;
+    /// <summary>飞行中单次转向的最大鼠标位移（像素）；原来 120 像素只有 11°，偏差 90° 时永远修不回来。</summary>
+    private const int CorrectionMaxPixels = 400;
 
     private static readonly TimeSpan MountSettle = TimeSpan.FromMilliseconds(2500);
     private static readonly TimeSpan SpaceGap = TimeSpan.FromMilliseconds(400);
@@ -88,7 +99,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private async Task MountAndTakeOffAsync(NavigationSession session, string mapId, CancellationToken token)
     {
         var world = await LocateAsync(session, mapId, token);
-        if (_hud.IsRiding(world.Frame))
+        var state = await MountStateAsync(world.Frame, token);
+        if (state is MountState.Flying)
+        {
+            context.Log("已经是飞行状态，跳过上坐骑和起飞按键");
+            session.SetMount(true, true);
+            return;
+        }
+        if (state is MountState.Mounted || _hud.IsRiding(world.Frame))
         {
             context.Log("已经在骑乘状态，跳过上坐骑");
             session.SetMount(true, _hud.IsFlying(world.Frame));
@@ -99,8 +117,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             await context.Input.PressKeyAsync((await session.WorldForInputAsync(world.Frame, token)).Frame, GameKey.Mount, token);
             await context.Execution.DelayAsync(MountSettle, token);
             var after = await LocateAsync(session, mapId, token);
-            session.SetMount(_hud.IsRiding(after.Frame), _hud.IsFlying(after.Frame));
-            context.Log(_hud.IsRiding(after.Frame) ? "已确认骑乘状态" : "没确认到骑乘状态，仍然继续起飞流程");
+            var afterState = await MountStateAsync(after.Frame, token);
+            var riding = afterState is MountState.Mounted or MountState.Flying || _hud.IsRiding(after.Frame);
+            session.SetMount(riding, _hud.IsFlying(after.Frame));
+            context.Log(riding ? "已确认骑乘状态" : "没确认到骑乘状态，仍然继续起飞流程");
         }
         var now = await LocateAsync(session, mapId, token);
         if (_hud.IsFlying(now.Frame))
@@ -116,18 +136,46 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(600), token);
         // 两次空格之后可能已经在飞了；已经在飞就别再长按空格，否则会把飞行状态切掉（"飞起来又落下来"就是这么来的）。
         var check = await LocateAsync(session, mapId, token);
-        if (_hud.IsFlying(check.Frame))
+        if (_hud.IsFlying(check.Frame) || await MountStateAsync(check.Frame, token) is MountState.Flying)
         {
             context.Log("两次空格后已进入飞行状态");
             session.SetMount(true, true);
             return;
         }
-        context.Log("还没起飞：长按空格 3 秒爬升");
+        context.Log($"还没起飞：长按空格 {takeOffSeconds:0.#} 秒爬升");
         await PressForAsync(session, mapId, GameKey.Jump, TimeSpan.FromSeconds(takeOffSeconds), token);
         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(800), token);
         var flying = await LocateAsync(session, mapId, token);
+        var flyingState = await MountStateAsync(flying.Frame, token);
         session.SetMount(true, _hud.IsFlying(flying.Frame));
-        context.Log(_hud.IsFlying(flying.Frame) ? "已进入飞行状态" : "没读到飞行状态，仍按飞行方式走");
+        context.Log(flyingState is MountState.Flying || _hud.IsFlying(flying.Frame)
+            ? "已进入飞行状态"
+            : "没读到飞行状态，仍按飞行方式走");
+    }
+
+    /// <summary>
+    /// 用右侧操作提示文字判断骑乘状态：飞在天上时提示是「提升高度 Space / 降低高度 Ctrl / 退出骑乘 T」，
+    /// 站在地上时是「骑乘 T / 唤回奇波」。模板识别在这套 HUD 上一直读不到（导致把"还在天上"当成"已经落地"），
+    /// 所以这里用 OCR 兜底；OCR 不可用时返回 Unknown，由调用方退回模板判断。
+    /// </summary>
+    private async Task<MountState> MountStateAsync(FrameSnapshot frame, CancellationToken token)
+    {
+        if (ocr is null || !MountHud.CanRead(frame)) return MountState.Unknown;
+        try
+        {
+            var texts = await ocr.ReadAsync(frame, token, HintRegion, 2, OcrPreprocessing.WhiteText);
+            var joined = string.Concat(texts.Select(t => t.Text));
+            if (joined.Length == 0) return MountState.Unknown;
+            if (joined.Contains("提升高度") || joined.Contains("降低高度") || joined.Contains("退出骑乘"))
+                return MountState.Flying;
+            if (joined.Contains("唤回奇波")) return MountState.OnFoot;
+            return MountState.Unknown;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            context.Log("读骑乘状态失败：" + ex.Message);
+            return MountState.Unknown;
+        }
     }
 
     // ───────────── 对准：以实测位移方向为准（关键） ─────────────
@@ -248,12 +296,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 var locateInterval = best < 250 ? TimeSpan.FromMilliseconds(350) : TimeSpan.FromSeconds(1.2);
                 if (clock.Elapsed - lastLocate < locateInterval) continue;
                 lastLocate = clock.Elapsed;
-                var now = await LocateAsync(session, mapId, token, quiet: true);
-                if (now.Position is not { } moved)
+                var now = await TryLocateAsync(session, mapId, token);
+                if (now?.Position is not { } moved)
                 {
                     // 读不到坐标时绝不能继续盲飞：连着几次读不到就先松手，避免"一直飞不停"。
                     blind++;
-                    context.Log($"飞行中读不到坐标（第 {blind} 次）：{now.Diagnostic}");
+                    context.Log($"飞行中读不到坐标（第 {blind} 次）");
                     if (blind >= 3) throw new NavigationException("连续 3 次读不到飞行坐标，已停下（不会盲飞）。");
                     continue;
                 }
@@ -261,11 +309,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 var travelled = position.DistanceTo(moved);
                 var distance = moved.DistanceTo(target);
                 var dt = Math.Max(.15, (clock.Elapsed - (lastSpeedAt == TimeSpan.Zero ? TimeSpan.Zero : lastSpeedAt)).TotalSeconds);
-                if (travelled >= 1.2)
-                {
-                    motionHeading = CameraSteering.Bearing(position, moved);
-                    speed = Math.Max(speed, travelled / dt);   // 取较快的估计，宁可早刹
-                }
+                if (travelled >= 1.2) speed = Math.Max(speed, travelled / dt);   // 取较快的估计，宁可早刹
+                // 方向只在「真的在动」时才算：位移太小时两点之间的方位全是噪声，
+                // 之前就是拿这种噪声去甩镜头，导致偏差一会儿 +90° 一会儿 -44°，越修越偏。
+                motionHeading = travelled >= MotionNoiseFloor ? CameraSteering.Bearing(position, moved) : double.NaN;
                 lastSpeedAt = clock.Elapsed;
                 position = moved;
                 // 预测刹车：按速度留出 BrakeLeadSeconds 的余量，提前松手让惯性收住。
@@ -314,8 +361,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     {
                         lastCorrection = clock.Elapsed;
                         pendingError = null;
-                        var dx = Math.Clamp((int)Math.Round(error / _gain * .6), -120, 120);
-                        context.Log($"飞行中修正方向：偏差 {error:F0}°，鼠标 {dx} 像素");
+                        var dx = Math.Clamp((int)Math.Round(error / _gain * .6), -CorrectionMaxPixels, CorrectionMaxPixels);
+                        context.Log($"飞行中修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（1.2 秒前进 {travelled:F0}）");
                         try { await RotateAsync(session, renewed, dx, token); }
                         catch (ObservationInvalidatedException) { }
                         motionHeading = double.NaN;
@@ -332,7 +379,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         await PressForAsync(session, mapId, GameKey.Backward, RetreatHold, token);
                         await PressForAsync(session, mapId, GameKey.Jump, RetreatClimb, token);
                         climbs = 0;
-                        stallAnchor = (await LocateAsync(session, mapId, token, quiet: true)).Position ?? position;
+                        stallAnchor = (await TryLocateAsync(session, mapId, token))?.Position ?? position;
                     }
                     else
                     {
@@ -340,7 +387,15 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         context.Log($"连续 {StuckWindow.TotalSeconds:0} 秒没靠近（剩 {distance:F0}），抬升 {ClimbHold.TotalSeconds:0} 秒（第 {climbs} 次）");
                         await PressForAsync(session, mapId, GameKey.Jump, ClimbHold, token);
                     }
-                    var again = (await session.WorldForInputAsync((await LocateAsync(session, mapId, token, quiet: true)).Frame, token)).Frame;
+                    var settled = await TryLocateAsync(session, mapId, token);
+                    FrameSnapshot again;
+                    try { again = (await session.WorldForInputAsync(settled?.Frame ?? renewed, token)).Frame; }
+                    catch (Exception ex) when (ex is ObservationInvalidatedException or NavigationWaitTimeoutException)
+                    {
+                        // 抬升后拿不到可输入画面：下一轮循环会重新续期，别在这里把点位判死。
+                        context.Log("抬升后没拿到可输入画面，继续飞：" + ex.Message);
+                        continue;
+                    }
                     hold = await context.Input.BeginKeyHoldAsync(again, GameKey.Forward, token);
                     renewed = again;
                     lastGainAt = clock.Elapsed;
@@ -369,14 +424,25 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         {
             token.ThrowIfCancellationRequested();
             var world = await LocateAsync(session, mapId, token, quiet: attempt > 1);
-            var riding = _hud.IsRiding(world.Frame) || _hud.IsFlying(world.Frame);
+            var byOcr = await MountStateAsync(world.Frame, token);
+            // OCR 认得出来就以 OCR 为准；认不出来时才退回模板。**刚飞完这一趟，
+            // 认不出来也必须当"还骑着"**——之前就是模板读不到 → 误判"已不在骑乘状态"，
+            // 人其实还悬在空中，点位却当成走完了。
+            var riding = byOcr switch
+            {
+                MountState.Flying or MountState.Mounted => true,
+                MountState.OnFoot => false,
+                _ => attempt == 1 || _hud.IsRiding(world.Frame) || _hud.IsFlying(world.Frame),
+            };
             if (!riding)
             {
                 context.Log("已不在骑乘状态，降落完成");
                 session.SetMount(false);
                 return;
             }
-            context.Log($"按住 T 0.3 秒降落（第 {attempt} 次）");
+            context.Log(attempt == 1
+                ? $"按住 T 0.3 秒降落（第 {attempt} 次，状态 {byOcr}）"
+                : $"按住 T 0.3 秒降落（第 {attempt} 次）");
             await PressForAsync(session, mapId, GameKey.Mount, MountPressHold, token);
             // T 之后等 0.5 秒，再按 0.5 秒 S：把可能残留的"前进状态"抵消掉，人不会继续往前飘。
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(500), token);
@@ -384,7 +450,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1000), token);
             var after = await LocateAsync(session, mapId, token, quiet: true);
-            if (!_hud.IsRiding(after.Frame) && !_hud.IsFlying(after.Frame))
+            var afterOcr = await MountStateAsync(after.Frame, token);
+            if (afterOcr is MountState.OnFoot || (afterOcr is MountState.Unknown
+                && !_hud.IsRiding(after.Frame) && !_hud.IsFlying(after.Frame)))
             {
                 context.Log("降落完成（已确认不在骑乘/飞行状态）");
                 session.SetMount(false);
@@ -447,6 +515,20 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// </summary>
     private Task<NavigationObservation> LocateAsync(NavigationSession session, string mapId, CancellationToken token, bool quiet = false) =>
         session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is not null,
-            quiet ? "飞行中定位" : "飞行前定位", token, quiet ? 1.5 : 3, 0, NavigationStability.Position,
-            minimapOnly: true, requestFreshFrame: !quiet);
+            quiet ? "飞行中定位" : "飞行前定位", token, quiet ? 3 : 3, 0, NavigationStability.Position,
+            // observationOnly：飞行中定位只用来算距离/方向，不喂输入。飞行快、画面有动态模糊时
+            // 小地图识别偶尔要 1 秒以上，按"输入级新鲜度"（600ms）卡会把有效结果全丢掉，
+            // 表现就是飞着飞着突然「1.5 秒内未确认」，整个点位被跳过。
+            minimapOnly: true, observationOnly: quiet, requestFreshFrame: !quiet);
+
+    /// <summary>飞行中定位：读不到就返回 null（不抛异常），由调用方按"丢一次定位"处理。</summary>
+    private async Task<NavigationObservation?> TryLocateAsync(NavigationSession session, string mapId, CancellationToken token)
+    {
+        try { return await LocateAsync(session, mapId, token, quiet: true); }
+        catch (NavigationWaitTimeoutException ex)
+        {
+            context.Log("飞行中定位超时：" + ex.Message);
+            return null;
+        }
+    }
 }
