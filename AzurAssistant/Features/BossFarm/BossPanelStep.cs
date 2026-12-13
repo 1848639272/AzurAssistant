@@ -104,7 +104,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                     Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token)
                     ?? throw new NavigationException("点世界地图前没拿到新画面。");
                 await context.Input.ClickAsync(frame, WorldMapButton, token);
-                await context.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
+                await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
                 current = await WaitAsync(session, o => o.Page == NavigationPage.WorldMap, "等世界地图出现", token,
                     stableMilliseconds: 0, stability: NavigationStability.Page);
                 if (WorldRegionEntry.TryGetValue(map.Id, out var entry))
@@ -114,7 +114,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                         Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token)
                         ?? throw new NavigationException("点地区入口前没拿到新画面。");
                     await context.Input.ClickAsync(mapFrame, entry, token);
-                    await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
+                    await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
                 }
                 else context.Log($"没有「{map.Name}」的固定入口坐标，沿用识别方式");
             }
@@ -295,7 +295,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
             await session.ActAsync(world, o => o.Page != NavigationPage.Unknown,
                 (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Escape, ct), "关闭地图面板", token,
                 stability: NavigationStability.Page, stableMilliseconds: 0);
-            await context.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
+            await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
             return;
         }
         if (point.Color == "yellow")
