@@ -1609,10 +1609,18 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private async Task<bool> WaitForBossBarAsync(NavigationSession session, CancellationToken token, TimeSpan window)
     {
         var deadline = Stopwatch.GetElapsedTime(0) + window;
+        var probes = 0;
         while (true)
         {
+            probes++;
             if (await BossBarShowingAsync(session, token)) return true;
-            if (Stopwatch.GetElapsedTime(0) >= deadline) return false;
+            if (Stopwatch.GetElapsedTime(0) >= deadline)
+            {
+                // **记一笔"这轮到底看了几次"**：用户 12-15 问"血条就在上面为什么识别不到"——
+                // 有了这行就能区分"根本没查"（查了 0 次）和"查了但当时 Boss 还没刷出来"。
+                context.Log($"等血条的 {window.TotalSeconds:0} 秒里查了 {probes} 次，都没看到 Boss 血条");
+                return false;
+            }
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
         }
     }
