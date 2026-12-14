@@ -154,7 +154,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// 反正超时也只是"没走到战位"→ 上层重新传送这个点位，不会乱跑。
     /// </summary>
     private static readonly TimeSpan FinalApproachLimit = TimeSpan.FromSeconds(135);
-    private const int FinalApproachRounds = 24;
+    private const int FinalApproachRounds = 60;   // 定位/开图失败时每轮要 3~6 秒，24 轮会被吃光（23:18 阿玛尔蒂亚）
     private const int SmoothPacket = 80;
     private static readonly TimeSpan SmoothGap = TimeSpan.FromMilliseconds(25);
     /// <summary>
@@ -456,6 +456,13 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         continue;
                     }
                 }
+                // **开图失败之后先看一眼血条**：23:18 阿玛尔蒂亚就是"地图打不开"的诊断里明明写着
+                // "此刻 Boss 血条：有"，但代码照样继续盲走，最后把 24 轮预算耗光、被判"走不到战位"重传。
+                if (await BossBarShowingAsync(session, token))
+                {
+                    context.Log("屏幕上已经出现 Boss 血条 → 到点位了");
+                    return false;
+                }
                 context.Log($"最后一段第 {walkBlindRounds} 次认不出位置：朝目标方向盲走一小步");
                 await PressForAsync(session, mapId, GameKey.Forward, BlindWalkStep, token);
                 if (walkBlindRounds >= MaxBlindWalkSteps)
@@ -522,6 +529,13 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             context.Log($"最后一段修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（剩 {moved.DistanceTo(target):F0}）");
             try { await RotateAsync(session, after.Frame, dx, token); }
             catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException) { }
+        }
+        // **预算耗尽退出前，最后确认一次血条**（血条优先于一切定位）：血条在 = 已经在点位上，
+        // 绝不能再因为"走不到战位"去重传这个点位。
+        if (await BossBarShowingAsync(session, token))
+        {
+            context.Log("走位预算用完，但屏幕上已经出现 Boss 血条 → 到点位了");
+            return false;
         }
         context.Log($"最后一段 {FinalApproachRounds} 轮走完还没到战位，按当前站位处理");
         return true;
