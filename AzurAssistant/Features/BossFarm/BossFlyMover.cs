@@ -406,9 +406,16 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         int? lastTurn = null;
         var gainUpdates = 0;
         var alignBlind = 0;
+        // 对准最多花 40 秒：超时就直接进巡航（巡航会持续修正方向），别在原地磨。
+        var alignClock = Stopwatch.StartNew();
         for (var attempt = 1; attempt <= AlignMaxAttempts; attempt++)
         {
             token.ThrowIfCancellationRequested();
+            if (alignClock.Elapsed > TimeSpan.FromSeconds(40))
+            {
+                context.Log($"对准已花 40 秒（第 {attempt} 次），直接进入巡航，方向交给巡航修正");
+                return;
+            }
             var before = await TryLocateAsync(session, mapId, token);
             if (before?.Position is not { } from)
             {
@@ -480,10 +487,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             }
             if (Math.Abs(error) <= AlignTolerance)
             {
-                // 二次确认：连续两次都在容差内才算真的对准。
-                if (lastError is { } previous && Math.Abs(previous) <= AlignTolerance)
+                // 二次确认优先；试了很多次仍凑不齐两次时，只要这次进容差就放行（巡航会继续修）。
+                var confirmed = lastError is { } previous && Math.Abs(previous) <= AlignTolerance;
+                if (confirmed || attempt >= 10)
                 {
-                    context.Log($"已对准并二次确认（上一次 {previous:F0}°，这次 {error:F0}°），开始长按飞行");
+                    context.Log($"已对准（上一次 {(lastError is { } pe ? pe.ToString("F0") : "无")}°，这次 {error:F0}°），开始长按飞行");
                     return;
                 }
                 lastError = error;
@@ -514,9 +522,13 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     {
         var clock = Stopwatch.StartNew();
         var world = await TryLocateAsync(session, mapId, token);
+        // ⚠ 拿不到起点坐标时**绝不能当成"已经在目标点"**（否则距离=0，立刻判定到达然后落地）。
+        // 这时把位置标成"未知"，只允许通过大地图定位或 Boss 血条来决定落地。
+        var positionKnown = world?.Position is not null;
         var position = world?.Position ?? target;
+        if (!positionKnown) context.Log("巡航起点没有坐标：先按当前朝向直飞，靠大地图定位确认位置");
         var motionHeading = double.NaN;
-        var best = position.DistanceTo(target);
+        var best = positionKnown ? position.DistanceTo(target) : double.MaxValue;
         var lastBoost = TimeSpan.Zero;
         var lastGainAt = clock.Elapsed;
         var climbs = 0;
