@@ -44,7 +44,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// 实测：0.45 秒 × 速度在低速时刚好，但加速飞时（70~80px/s）会冲过头（音霸蛙就是这么飞过点位的）；
     /// 1.2 秒又太保守（提前 69 松手，落点还差 68）。取 0.5 秒并保证至少 DismountDistance。
     /// </summary>
-    private const double BrakeLeadSeconds = .7;
+    private const double BrakeLeadSeconds = 1.6;
     /// <summary>右侧操作提示文字区域（含「提升高度/退出骑乘」与「唤回奇波」两套），用来判断骑乘状态。</summary>
     private static readonly PixelRegion HintRegion = new(1640, 550, 280, 330);
     /// <summary>离目标多近不再按 Shift（40 米内不再加速，避免冲过头）。</summary>
@@ -138,7 +138,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// "容错能不能高一点"）：10 次绕路每次约 3~4 秒，加上正常走路，给到 2 分钟。
     /// 反正超时也只是"没走到战位"→ 上层重新传送这个点位，不会乱跑。
     /// </summary>
-    private static readonly TimeSpan FinalApproachLimit = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan FinalApproachLimit = TimeSpan.FromSeconds(135);
     private const int FinalApproachRounds = 24;
     private const int SmoothPacket = 80;
     private static readonly TimeSpan SmoothGap = TimeSpan.FromMilliseconds(25);
@@ -180,6 +180,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
 
     /// <summary>这一趟走位里**有没有看到过 Boss 血条**（看到了就是"已经到点位"的硬证据）。</summary>
     private bool _barSeen;
+
+    /// <summary>**已经在 Boss 点位落过地**（用户铁律：落地之后不再骑坐骑 → 再也不按 T）。</summary>
+    private bool _landedAtBoss;
 
     /// <summary>这一趟起飞时的位置（用来判断"还在起点附近"）。</summary>
     private MapPosition? _routeStart;
@@ -280,9 +283,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         try
         {
             var mountNow = await MountStateAsync(await FreshFrameAsync(session, token), token);
-            if (mountNow is MountState.Flying or MountState.Mounted)
+            // **只在"还在飞"的情况下才再降一次**（用户铁律：Boss 点位落地后不再骑坐骑）。
+            // 读到 Mounted 说明人已经在地面上，这里绝不再去按 T（按了就是把坐骑又招出来）。
+            if (mountNow is MountState.Flying)
             {
-                context.Log($"准备走最后一段时发现还在骑乘（{mountNow}）→ 再降一次");
+                context.Log($"准备走最后一段时发现还在天上飞（{mountNow}）→ 再降一次");
                 await DismountAsync(session, mapId, token);
             }
         }
@@ -370,16 +375,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 if (blocked >= 3)
                 {
                     blocked = 0;
-                    // **已经站在点位附近就别再起飞了**（实测雷雷云：人已经到 Boss 脚下，
-                    // 走路被挡三次就重新起飞，结果绕着点位飞走）。40 米内一律按当前站位收工。
-                    if (distance <= NoRemountRadius)
-                    {
-                        context.Log($"离点位只剩 {distance:F0} 米、走路被挡，但不再重飞（会绕着点位飞走），按当前站位收工");
-                        return true;
-                    }
                     // **远端连续被挡也不再重新起飞**：以前这里会重新骑上飞一小段换个落点，实测一骑上去
                     // 就再也落不利索（音霸蛙整段又飞起来了），而且"起飞爬升秒数"是按从传送点起飞定的，
                     // 不是给中途换落点用的。用户要求"可以慢一些，但别犯错" → 这里只绕路继续走。
+                    // **也不再有"40 米内被挡 3 次就收工"这条早退**：那是给旧版"被挡就重新起飞"兜底的，
+                    // 现在不会重飞，早退只会把 10 次绕路机会浪费掉（20:07 火岩卫在 29 米被挡 3 次就收工 →
+                    // 触发整点重传，白白多飞 1200 米）。
                     detours++;
                     if (detours > MaxBlockDetours)
                     {
@@ -517,6 +518,13 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// </summary>
     private async Task<bool> PressMountKeyAsync(NavigationSession session, CancellationToken token)
     {
+        // **硬闸门**：一旦在 Boss 点位落过地，就再也不许按 T（用户反复强调的铁律：
+        // 落地之后不骑坐骑）。任何未来新增的路径都不可能再把坐骑招出来。
+        if (_landedAtBoss)
+        {
+            context.Log("已经落地了，按规则不再按 T（不骑坐骑）");
+            return false;
+        }
         var since = Stopwatch.GetElapsedTime(0) - _lastMountKeyAt;
         if (since < MountKeyCooldown)
         {
@@ -1231,16 +1239,24 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             // 人其实还悬在空中，点位却当成走完了。
             var riding = byOcr switch
             {
-                MountState.Flying or MountState.Mounted => true,
+                // **只有"还在飞"才按 T**（用户 12-14 铁律：Boss 点位落地之后不许再骑坐骑）。
+                // 读到 Mounted = 人已经站在地上（只是还没下坐骑）→ **一次都不再按 T**，骑着也能走路；
+                // 以前这里把 Mounted 也当"还骑着"去按 T，结果对着已经站在地上的人把坐骑又招出来，
+                // 20:05 菇噜噜就这么按了 6 次（日志里「松开 KeyT」6 条、状态一直是 Mounted）。
+                MountState.Flying => true,
                 // **"站在地上"必须有两次独立读帧都这么说**才认：单次读到「骑乘」就收工，
                 // 一旦那帧 OCR 漏了「退出骑乘」那一行（云游戏画面糊一点就会漏），
                 // 人还在天上却被当成已经落地 → 悬在 Boss 正上方不下来，也永远看不到血条。
                 MountState.OnFoot => !await ConfirmOnFootAsync(session, token),
+                MountState.Mounted => false,
                 _ => attempt == 1 || _hud.IsRiding(frame) || _hud.IsFlying(frame),
             };
             if (!riding)
             {
-                context.Log("已不在骑乘状态，降落完成");
+                context.Log(byOcr is MountState.Mounted
+                    ? "人已经在地上（还骑着，按规则落地后不再按 T）→ 就这样走路"
+                    : "已不在骑乘状态，降落完成");
+                _landedAtBoss = true;
                 session.SetMount(false);
                 return;
             }
@@ -1263,14 +1279,19 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             // （19:30 音霸蛙"下来之后又骑了一次"）。
             var settled = await WaitLandingSettledAsync(session, token);
             var after = await FreshFrameAsync(session, token);
-            if (settled is MountState.OnFoot
+            // **落地了就算完事**（OnFoot = 下来了；Mounted = 已在地面但还骑着）：
+            // 用户规则——Boss 点位落地后不再骑坐骑，所以这里绝不再按第二次 T。
+            if (settled is MountState.OnFoot or MountState.Mounted
                 || (settled is MountState.Unknown && !_hud.IsRiding(after) && !_hud.IsFlying(after)))
             {
-                context.Log($"降落完成（第 {attempt} 次后状态 {settled}）");
+                context.Log(settled is MountState.Mounted
+                    ? $"已经落到地面（第 {attempt} 次 T 后状态 Mounted），按规则不再按 T，就这样走路"
+                    : $"降落完成（第 {attempt} 次后状态 {settled}）");
+                _landedAtBoss = true;
                 session.SetMount(false);
                 return;
             }
-            context.Log($"还在骑乘/飞行（状态 {settled}），再来一轮");
+            context.Log($"还在飞（状态 {settled}），再来一轮");
         }
         context.Log("按了 3 轮 T 仍显示在骑乘状态，继续后面的流程（可能是识别误判）");
         session.SetMount(false);
@@ -1308,21 +1329,45 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     }
 
     /// <summary>
-    /// 如果现在停在游戏的暂停菜单（ESC 菜单）里，就按一次 ESC 回到大世界。
+    /// 如果现在停在游戏的暂停菜单（ESC 菜单）里，就按一次 ESC 回到大世界，
+    /// 并且**等到确认菜单关掉了**才返回（用户 12-14：考虑云游戏延迟，按完等 1 秒确认，
+    /// 防止连续按 ESC 一开一关）。两次按 ESC 之间还有 6 秒冷却。
     /// 返回 true = 确实处理了一次（调用方可以重试取帧）。只在取帧失败时调用，正常路径不加开销。
     /// </summary>
+    private static readonly TimeSpan MenuCloseWindow = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MenuEscapeCooldown = TimeSpan.FromSeconds(6);
+    private TimeSpan _lastMenuEscapeAt = TimeSpan.FromSeconds(-120);
+
     private async Task<bool> TryLeaveMenuAsync(CancellationToken token)
     {
         try
         {
+            // 刚按过 ESC 就别再按（云游戏有延迟，连着判到"还是菜单"就会 ESC 一开一关来回切）。
+            if (Stopwatch.GetElapsedTime(0) - _lastMenuEscapeAt < MenuEscapeCooldown) return false;
             if (await context.Frames.ReadForInputCheckAsync(
                     Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token) is not { } probe) return false;
             var page = (await recognizer.ObserveWorldPageAsync(probe, token)).Page;
             if (page is not NavigationPage.MainMenu) return false;
             context.Log("画面停在暂停菜单（ESC 菜单）→ 按一次 ESC 回到大世界");
+            _lastMenuEscapeAt = Stopwatch.GetElapsedTime(0);
             await context.Input.PressKeyAsync(probe, GameKey.Escape, token);
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1200), token);
-            return true;
+            // **按完必须确认菜单真的关掉了再继续飞**（用户 12-14 要求）：等 1 秒起、最多等
+            // MenuCloseWindow，读到页面不再是大世界以外的菜单才算关掉；一直没关掉就这一轮不再重复按。
+            var deadline = Stopwatch.GetElapsedTime(0) + MenuCloseWindow;
+            while (Stopwatch.GetElapsedTime(0) < deadline)
+            {
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1000), token);
+                if (await context.Frames.ReadForInputCheckAsync(
+                        Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(600), token) is not { } after) continue;
+                var now = (await recognizer.ObserveWorldPageAsync(after, token)).Page;
+                if (now is not NavigationPage.MainMenu)
+                {
+                    context.Log($"暂停菜单已关掉（现在页面 {now}），继续飞");
+                    return true;
+                }
+            }
+            context.Log($"按了 ESC 之后暂停菜单还在，这一轮不再重复按（等 {MenuEscapeCooldown.TotalSeconds:0} 秒冷却）");
+            return false;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
