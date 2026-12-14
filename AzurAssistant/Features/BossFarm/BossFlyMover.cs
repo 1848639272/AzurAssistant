@@ -162,7 +162,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// 最后一段连续被挡时最多绕几次路（只绕路，**绝不重新起飞**）。
     /// 用户 12-14：4 次太少，"一次被挡检测才几秒，你多设计几次不行吗" → 10 次。
     /// </summary>
-    private const int MaxBlockDetours = 10;
+    private const int MaxBlockDetours = 15;
     /// <summary>
     /// 离 Boss 多远算"已经进了 Boss 场景"：**这个圈里只允许 WASD 走路，不许跳跃、不许骑乘**。
     /// （按用户 12-14 的规则：Boss 附近 25 米内乱按空格/T 就是"乱飞"的唯一来源。）
