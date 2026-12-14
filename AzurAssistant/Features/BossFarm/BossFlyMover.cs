@@ -123,6 +123,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// 永远不落地（19:38 菇噜噜实测 36~61 米晃了 1 分多钟）。落到 80 米内再走过去，比在上面转圈强。
     /// </summary>
     private const double BlindLandRadius = 80;
+    /// <summary>
+    /// 小地图一直读不到位置时：**连续几次开大地图都没有靠近 10 米以上**，就判定"在上面兜圈"，
+    /// 立刻按当前真实坐标落地走过去（前提是离目标 ≤ <see cref="BlindWalkRadius"/>，走路还得及）。
+    /// 19:52 菇噜噜实测：位置全程读不到，靠大地图每 5 秒一次读数，距离在 147→199→185→178 打转。
+    /// </summary>
+    private const int BlindStallFixes = 2;
+    /// <summary>盲飞"不再兜圈、落地走过去"能接受的最大剩余距离（走路速度约 5 米/秒，且走路有 120 秒时限）。</summary>
+    private const double BlindWalkRadius = 400;
     /// <summary>最后一段离目标超过这个距离时，走不动才跳一下（近处平坦不跳）。</summary>
     private const double JumpWalkRadius = 30;
     /// <summary>
@@ -731,6 +739,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         // （大地图只能救位置，救不了小地图识别）。用它来决定"要不要走短定位等待"，
         // 否则每次开完图 blind 归零 → 下一轮又去等 2 秒 + 完整识别 1.5 秒 → W 被松开 → 只飞 1.8 秒。
         var minimapDead = false;
+        // 连续几次开大地图都没靠近（盲飞兜圈的判据，见 BlindStallFixes）。
+        var stalledFixes = 0;
         var focusLosses = 0;
         // 推算用的锚点：最后一次可信坐标的时间，和最近一次有效的实际前进方向。
         var lastFixAt = clock.Elapsed;
@@ -840,8 +850,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 // （19:37~19:39 菇噜噜：日志里"持续移动未收到新定位，已自动松开W"每分钟 5~6 次，
                 // 人物就在 Boss 上空 20 米蠕动 + 每 10 秒开一次地图）。
                 // 盲飞阶段本来也不指望小地图了，位置靠大地图（每 10 秒一次真实坐标）校正。
+                // 盲飞时定位只等 0.25 秒：整轮迭代必须短于"按住 W"的 800ms 续期期限，
+                // 否则每轮都会被自动松键（19:52 菇噜噜：0.6 秒 + 取帧 = 0.9 秒，W 每轮都掉）。
                 var now = minimapDead
-                    ? await TryLocateAsync(session, mapId, token, allowFullFallback: false, timeoutSeconds: 0.6)
+                    ? await TryLocateAsync(session, mapId, token, allowFullFallback: false, timeoutSeconds: 0.25)
                     : await TryLocateAsync(session, mapId, token, allowFullFallback: true, timeoutSeconds: 2, fallbackSeconds: 1.5);
                 if (now?.Position is not { } moved)
                 {
@@ -895,6 +907,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         lastMapFixAt = clock.Elapsed;
                         if (await LocateViaMapAsync(session, token) is { } fix)
                         {
+                            var previousFix = position;
+                            var previousBest = best;
                             position = fix;
                             best = fix.DistanceTo(target);
                             lastFixDistance = best;
@@ -908,9 +922,37 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                                 wSince = clock.Elapsed;
                                 lastGainAt = clock.Elapsed;
                                 context.Log($"地图定位成功，距目标 {best:F0}");
+                                // **盲飞时用"大地图位移"来修方向**：平时的方向修正靠小地图位移，
+                                // 小地图认不出地形时一次都修不了 → 一路直线飞过头（19:52 菇噜噜在 180 米兜圈）。
+                                // 两次开图之间的位移是真实位移，够大，不像小位移那样全是噪声。
+                                var mapMoved = previousFix.DistanceTo(fix);
+                                if (mapMoved >= CorrectionNoiseFloor)
+                                {
+                                    var error = CameraSteering.Difference(
+                                        CameraSteering.Bearing(fix, target), CameraSteering.Bearing(previousFix, fix));
+                                    if (Math.Abs(error) > CorrectionThreshold)
+                                    {
+                                        var dx = Math.Clamp((int)Math.Round(error / _gain * .5),
+                                            -CorrectionMaxPixels, CorrectionMaxPixels);
+                                        context.Log($"按大地图位移修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（两次开图之间位移 {mapMoved:F0}）");
+                                        try { await RotateAsync(session, resumeFrame, dx, token); }
+                                        catch (ObservationInvalidatedException) { }
+                                    }
+                                }
+                                // 连续开图都没靠近（差不动 10 米以上）也不能在上面一直绕：
+                                // 已经有真实坐标，就地落地走过去（用户原则：宁可慢，别犯错）。
+                                stalledFixes = best < previousBest - 10 ? 0 : stalledFixes + 1;
+                                if (stalledFixes >= BlindStallFixes && best <= BlindWalkRadius)
+                                {
+                                    context.Log($"连续 {stalledFixes} 次开图都没靠近（剩 {best:F0} 米）→ 不再兜圈，就地落地走过去");
+                                    try { hold.Dispose(); } catch (InvalidOperationException) { }
+                                    await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
+                                    return;
+                                }
                                 // **注意用 minimapDead，不能用 blind**：上面刚把 blind 清成 0（它只表示"这一轮没读出位置"），
                                 // 用 blind 的话这个"小地图一直盲"的落地放宽恒为 false（19:47 菇噜噜 64 米就是不落地）。
-                                if (best <= MapLandRadius || (minimapDead && best <= BlindLandRadius))                                {
+                                if (best <= MapLandRadius || (minimapDead && best <= BlindLandRadius))
+                                {
                                     // **真实坐标确认过才落地**（防掉海里/犄角旮旯）。
                                     // 正常有定位时要求 ≤25 米（MapLandRadius）；**小地图一直认不出地形**时放宽到
                                     // ≤80 米（BlindLandRadius）：19:38 菇噜噜就是死等 25 米，结果每轮只飞 0.8 秒、
