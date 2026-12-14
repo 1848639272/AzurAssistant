@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
@@ -548,7 +548,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             var texts = await ocr.ReadAsync(frame, token, HintRegion, 2, OcrPreprocessing.WhiteText);
             var joined = string.Concat(texts.Select(t => t.Text));
             var state = ClassifyMountHints(joined);
-            if (joined.Length > 0 && state != MountState.Flying)
+            if (joined.Length > 0)
                 context.Log($"读骑乘状态：提示文字「{joined}」→ {state}");
             return state;
         }
@@ -574,7 +574,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static MountState ClassifyMountHints(string joined)
     {
         if (joined.Length == 0) return MountState.Unknown;
-        var airborne = joined.Contains("提升高度") || joined.Contains("降低高度");
+        // **「起飞双击 Space」只在"站在地上"时出现**（在天上是「提升高度 / 降低高度」那一组）：
+        // 它才是"已经在地面"的硬证据。而「提升高度/降低高度」站在地上只要附近能召唤坐骑也会出现，
+        // 所以只要看到「起飞双击」就是地面——21:04 蓝晶刺落地后被判成 Flying 整整 15 秒，
+        // 就是因为只看了「提升高度」，于是又按了一次 T 把坐骑招出来（用户看到"又骑坐骑"）。
+        var onGround = joined.Contains("起飞双击");
+        var airborne = !onGround && (joined.Contains("提升高度") || joined.Contains("降低高度"));
         // 「退出骑乘 T」「开启骑乘轮盘 长按 T」都只在骑着坐骑时显示。
         if (joined.Contains("退出骑乘") || joined.Contains("开启骑乘轮盘"))
             return airborne ? MountState.Flying : MountState.Mounted;
