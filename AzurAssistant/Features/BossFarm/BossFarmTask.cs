@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.Routes;
@@ -91,7 +91,11 @@ public sealed class BossFarmTask(
         }
         else context.Log("⚠ 还没拿到游戏画面：请让游戏窗口保持在前台、而且不要最小化");
         // 战斗监视器只在「打一场」时使用；走位期间不接管，免得路过小怪就停下来。
-        var watch = new RouteCombat(context, combat ?? CombatTemplates.Default, recognizer.HasTravelHud);
+        // **云游戏的原始帧常是 1918×1080，HasTravelHud（模板匹配，坐标按 1920×1080 写死）在这种帧上认不出世界**
+        // → 战斗轮换的 `world` 判断为 false → 一次都不出手（22:18 菜鸡"进入战斗但不会攻击"）。
+        // 所以这里给一个宽容的世界判定：认不出世界 HUD 时，只要屏幕上还有 Boss 血条/破防提示，也算在世界里。
+        var watch = new RouteCombat(context, combat ?? CombatTemplates.Default,
+            frame => recognizer.HasTravelHud(frame) || EnemyHealthBars.Visible(frame) || CombatHud.BreakPrompt(frame));
         var fight = context with { Frames = watch };
         var assets = new BossFarmAssets(BossFarmPoints.DirectoryPath);
         assets.LogOnce(context.Log);
@@ -177,6 +181,32 @@ public sealed class BossFarmTask(
 
     private void Progress(int index, BossFarmPoint point, int kills, string message) =>
         report?.Invoke(new BossFarmStatus(index + 1, points.Count, point.Display, kills, message));
+
+    /// <summary>
+    /// 战斗里取一帧**归一化后的世界画面**（1920×1080）。
+    /// 不能直接用 <see cref="ReadWorldAsync"/>：它要求 <c>HasTravelHud</c>，而云游戏原始帧是 1918×1080，
+    /// 模板匹配（坐标按 1920×1080 写死）认不出世界 → 读帧永远拿不到 → 战斗里既看不到血条也读不到槽位
+    /// （22:18 菜鸡"进入战斗但不会攻击"就是这个：连一行"战斗观察"都没打出来）。
+    /// 这里和走路阶段一样：取新鲜帧 → <c>WorldForInputAsync</c> 归一化。
+    /// </summary>
+    private async Task<FrameSnapshot?> ReadCombatWorldAsync(TaskContext fight, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 6; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (await fight.Frames.ReadForInputCheckAsync(Now, token) is { } fresh)
+            {
+                try { return (await new NavigationSession(fight, recognizer).WorldForInputAsync(fresh, token)).Frame; }
+                catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException
+                    or NavigationWaitTimeoutException)
+                {
+                    fight.Log("战斗里取可输入画面失败（第 " + attempt + " 次）：" + ex.Message);
+                }
+            }
+            await fight.Execution.DelayAsync(PollInterval, token);
+        }
+        return null;
+    }
 
     /// <summary>
     /// **落地后 30 秒内的"失败判定"先压一次**（用户 12-14 硬规定，修正版）：
@@ -481,14 +511,30 @@ public sealed class BossFarmTask(
     {
         using var deadline = fight.Execution.CreateDeadline(token);
         deadline.CancelAfter(FightLimit);
-        var fighting = watch.FightAsync(initial, deadline.Token);
+        // 自己再挂一个取消源：**血条消失 3 秒就算这场打完**，不依赖 RouteCombat 内部那套脱战判定
+        // （那套要 worldHud 成立，云游戏原始帧上不一定成立）。
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+        var fighting = watch.FightAsync(initial, stop.Token);
         try
         {
             var nextProbe = Now + TimeSpan.FromSeconds(3);
+            var clearSince = TimeSpan.Zero;
             while (true)
             {
                 if (fighting.IsCompleted) break;
-                var frame = await ReadWorldAsync(fight, Now, deadline.Token);
+                var frame = await ReadCombatWorldAsync(fight, deadline.Token);
+                if (frame is { } seen)
+                {
+                    if (EnemyHealthBars.Visible(seen)) clearSince = TimeSpan.Zero;
+                    else if (clearSince == TimeSpan.Zero) clearSince = Now;
+                    else if (Now - clearSince >= TimeSpan.FromSeconds(3))
+                    {
+                        fight.Log("屏幕上 Boss 血条已经消失 3 秒 → 这一场结束");
+                        try { stop.Cancel(); } catch (ObjectDisposedException) { }
+                        try { await fighting; } catch (Exception) { /* 被打断，忽略 */ }
+                        return FightOutcome.Killed;
+                    }
+                }
                 // **诊断**：每 3 秒报一次"战斗观察"，用来查"进了战斗却不出手"到底卡在哪一环
                 // （世界 HUD 认不出 / 读不到槽位 / 没看到血条）。
                 if (frame is { } probe && Now >= nextProbe)
