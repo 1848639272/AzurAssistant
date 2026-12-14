@@ -120,10 +120,25 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private const int SmoothPacket = 80;
     private static readonly TimeSpan SmoothGap = TimeSpan.FromMilliseconds(25);
 
+    /// <summary>
+    /// **两次按 T 之间至少隔这么久**（用户要求："可以慢一些，但是别犯错"，并提议给 T 加最小间隔）。
+    /// 云游戏里 T 的判定、OCR 的骑乘状态都可能延迟/读错，连着按就会变成"招出来→下去→再招出来"，
+    /// 用户看到的就是"落地之后反复骑坐骑"。宁可多等几秒，也不许连着按。
+    /// </summary>
+    private static readonly TimeSpan MountKeyCooldown = TimeSpan.FromSeconds(6);
+    /// <summary>一个点位走位里最多按几次 T（正常：上坐骑 1 次 + 降落 2 次）。超了就一次都不再按。</summary>
+    private const int MaxMountKeyPresses = 5;
+    /// <summary>最后一段连续被挡时最多绕几次路（只绕路，**绝不重新起飞**）。</summary>
+    private const int MaxBlockDetours = 4;
+
     private readonly MountHud _hud = new();
 
     /// <summary>这一趟走位里**有没有看到过 Boss 血条**（看到了就是"已经到点位"的硬证据）。</summary>
     private bool _barSeen;
+
+    /// <summary>上一次按 T 的时刻、以及这一趟一共按了几次 T。</summary>
+    private TimeSpan _lastMountKeyAt = TimeSpan.FromSeconds(-120);
+    private int _mountKeyPresses;
 
     /// <summary>走完整条航线。返回值：路上是否已经看到 Boss 血条（上层就不用再盯着等 8 秒了）。</summary>
     public async Task<bool> FlyRouteAsync(string mapId, IReadOnlyList<MapPosition> targets, CancellationToken token)
@@ -212,6 +227,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         }
         var clock = Stopwatch.StartNew();
         var blocked = 0;
+        var detours = 0;
         var walkBlindRounds = 0;
         var lastMapFix = TimeSpan.FromSeconds(-120);
         var stepsAfterFix = 0;
@@ -278,14 +294,17 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 // 再左右换个方向重试；实在不行就重新骑上飞一段再落。
                 blocked++;
                 context.Log($"最后一段走不动（剩 {distance:F0}，第 {blocked} 次）：换方向重试");
-                // 离点位还远(>30米)时按原来那样跳一下（树根/矮坎能跳过去）；
-                // **已经到 Boss 脚下(≤30米)就不跳**——Boss 场景地面平坦，跳只会浪费时间。
-                if (distance > JumpWalkRadius) await PressForAsync(session, mapId, GameKey.Jump, FootJump, token);
+                // 跳一下只在"确定站在地上"时做：**招出了飞行坐骑时按空格等于起飞**
+                // （19:07 音霸蛙就是这样：误按 T 把坐骑招出来，走不动时跳了一下 → 人又飞起来了）。
+                // 认不出骑乘状态就干脆不跳，宁可多绕几步。
+                if (distance > JumpWalkRadius && await OnFootConfirmedAsync(session, token))
+                    await PressForAsync(session, mapId, GameKey.Jump, FootJump, token);
                 var turn = (blocked % 2 == 0 ? 1 : -1) * (int)Math.Round(50 / _gain);
                 try { await RotateAsync(session, after.Frame, Math.Clamp(turn, -CorrectionMaxPixels, CorrectionMaxPixels), token); }
                 catch (ObservationInvalidatedException) { }
                 if (blocked >= 3)
                 {
+                    blocked = 0;
                     // **已经站在点位附近就别再起飞了**（实测雷雷云：人已经到 Boss 脚下，
                     // 走路被挡三次就重新起飞，结果绕着点位飞走）。40 米内一律按当前站位收工。
                     if (distance <= NoRemountRadius)
@@ -293,25 +312,16 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         context.Log($"离点位只剩 {distance:F0} 米、走路被挡，但不再重飞（会绕着点位飞走），按当前站位收工");
                         return;
                     }
-                    blocked = 0;
-                    context.Log("连续被挡：重新骑上飞一小段，换个落点");
-                    // 云端画面偶尔"观察帧已过期/窗口状态变化"，别把这个当成点位失败（否则整轮重开：开地图→追踪→传送）。
-        // 这里在原地等画面恢复后重试起飞，最多 6 次；仍失败才往上抛。
-        for (var attempt = 1; ; attempt++)
-        {
-            try { await MountAndTakeOffAsync(session, mapId, token); break; }
-            catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException
-                && attempt < 6)
-            {
-                context.Log($"起飞时画面失效（第 {attempt} 次）：{ex.Message}；等 2 秒重试");
-                await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
-            }
-        }
-                    await AlignByMotionAsync(session, mapId, target, token);
-                    await CruiseAsync(session, mapId, target, token);
-                    await DismountAsync(session, mapId, token);
-                    // 重新起飞那段时间不算在"走路预算"里，否则落地后马上就报超时。
-                    clock.Restart();
+                    // **远端连续被挡也不再重新起飞**：以前这里会重新骑上飞一小段换个落点，实测一骑上去
+                    // 就再也落不利索（音霸蛙整段又飞起来了），而且"起飞爬升秒数"是按从传送点起飞定的，
+                    // 不是给中途换落点用的。用户要求"可以慢一些，但别犯错" → 这里只绕路继续走。
+                    detours++;
+                    if (detours > MaxBlockDetours)
+                    {
+                        context.Log($"最后一段绕路 {MaxBlockDetours} 次还是走不动（剩 {distance:F0}），按当前站位收工，不再重飞");
+                        return;
+                    }
+                    context.Log($"最后一段连续被挡（剩 {distance:F0}）：不重飞，绕第 {detours}/{MaxBlockDetours} 次继续走");
                 }
                 continue;
             }
@@ -346,7 +356,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         else
         {
             context.Log("短按一次 T 上坐骑");
-            await context.Input.PressKeyAsync(await FreshFrameAsync(session, token), GameKey.Mount, token);
+            // 同样走 PressMountKeyAsync（冷却 + 次数上限），不许在刚按过 T 之后马上再按。
+            await PressMountKeyAsync(session, token);
             await context.Execution.DelayAsync(MountSettle, token);
             var after = await TryLocateAsync(session, mapId, token);
             var afterState = after is { } a0 ? await MountStateAsync(a0.Frame, token) : MountState.Unknown;
@@ -428,6 +439,52 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         // 地上：「唤回奇波」（实测 12-14 19:05；OCR 常把「回」读成「目/日」，所以只认「唤」）。
         if (joined.Contains("唤")) return MountState.OnFoot;
         return MountState.Unknown;
+    }
+
+    /// <summary>
+    /// **唯一允许按 T 的地方**：上坐骑和下坐骑都走这里，带两个硬约束——
+    /// 两次按 T 之间至少隔 <see cref="MountKeyCooldown"/>，一个点位最多按 <see cref="MaxMountKeyPresses"/> 次。
+    /// 按法固定是「长按 + <see cref="MountPressHold"/> 后立刻松开」（短按 60ms 常常读不到，
+    /// 长按 T 又会打开骑乘轮盘，人下不来）。返回 false = 这次根本没按。
+    /// </summary>
+    private async Task<bool> PressMountKeyAsync(NavigationSession session, CancellationToken token)
+    {
+        var since = Stopwatch.GetElapsedTime(0) - _lastMountKeyAt;
+        if (since < MountKeyCooldown)
+        {
+            var wait = MountKeyCooldown - since;
+            context.Log($"距上次按 T 才 {since.TotalSeconds:F1} 秒，先等 {wait.TotalSeconds:F1} 秒再按（防止来回骑坐骑）");
+            await context.Execution.DelayAsync(wait, token);
+        }
+        if (_mountKeyPresses >= MaxMountKeyPresses)
+        {
+            context.Log($"这个点位已经按了 {_mountKeyPresses} 次 T（上限 {MaxMountKeyPresses} 次），这次不按了");
+            return false;
+        }
+        _mountKeyPresses++;
+        _lastMountKeyAt = Stopwatch.GetElapsedTime(0);
+        var frame = await FreshFrameAsync(session, token);
+        var press = await context.Input.BeginKeyHoldAsync(frame, GameKey.Mount, token);
+        try { await context.Execution.DelayAsync(MountPressHold, token); }
+        finally { press.Dispose(); }
+        return true;
+    }
+
+    /// <summary>
+    /// 确认现在**确实站在地上**（读不出来一律当"不是"）。
+    /// 用途：跳跃（空格）在"招出了飞行坐骑"的情况下等于起飞，宁可少跳一次也不能误起飞。
+    /// </summary>
+    private async Task<bool> OnFootConfirmedAsync(NavigationSession session, CancellationToken token)
+    {
+        try
+        {
+            var frame = await FreshFrameAsync(session, token);
+            return await MountStateAsync(frame, token) is MountState.OnFoot;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -986,11 +1043,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 return;
             }
             context.Log($"短按 0.1 秒 T 下坐骑（第 {attempt} 次，状态 {byOcr}）");
-            // 短按：长按 T 会开骑乘轮盘，反而下不来；PressKeyAsync 只按 60ms 又常常读不到，
-            // 所以用「长按 + 100ms 后立刻松开」精确控制（HoldKeyAsync 只允许 WASD，不能用）。
-            var tapHold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Mount, token);
-            try { await context.Execution.DelayAsync(MountPressHold, token); }
-            finally { tapHold.Dispose(); }
+            // 按 T 一律走 PressMountKeyAsync：带 6 秒冷却 + 单点位 5 次上限，
+            // 不允许"连着按 T"（连着按就是招出来→下去→再招出来，用户看到的是反复骑坐骑）。
+            if (!await PressMountKeyAsync(session, token))
+            {
+                context.Log("T 的冷却/次数上限触发了，这轮不按了，按当前站位继续");
+                session.SetMount(false);
+                return;
+            }
             // T 之后等 0.5 秒，再按 0.5 秒 S：把可能残留的"前进状态"抵消掉，人不会继续往前飘。
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(500), token);
             context.Log("按 0.5 秒 S 抵消前进");
