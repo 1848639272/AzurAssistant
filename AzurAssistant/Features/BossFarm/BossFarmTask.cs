@@ -27,6 +27,13 @@ public sealed class BossFarmTask(
 {
     /// <summary>单场战斗上限；超过按「判负」处理（不点复苏，直接回战位）。</summary>
     public static readonly TimeSpan FightLimit = TimeSpan.FromMinutes(5);
+    /// <summary>
+    /// **蓝 Boss（多管血、血厚）战斗上限 10 分钟**（用户 12-14 要求），其他 Boss 仍是 5 分钟。
+    /// 原因：一场打完要 ~2 分钟、遇到多管血+输出不够很容易超过 5 分钟；而"战斗超时"会累加 defeats，
+    /// 连到 <see cref="MaxConsecutiveDefeats"/>(2) 次就直接判"跳过这个点位"，等于白丢一只 Boss
+    /// （23:41 阿玛尔蒂亚第一次就被 5 分钟上限打断）。
+    /// </summary>
+    public static readonly TimeSpan BlueFightLimit = TimeSpan.FromMinutes(10);
     /// <summary>连续多少次判负就跳过这个点位。</summary>
     public const int MaxConsecutiveDefeats = 2;
     /// <summary>同一个点位出错后最多重来几次（先不做放弃：一次异常不跳过整只 Boss）。</summary>
@@ -421,7 +428,8 @@ public sealed class BossFarmTask(
                     await fight.Execution.DelayAsync(PollInterval, token);
                     continue;
                 }
-                var outcome = await FightAsync(frame!, fight, watch, assets, token);
+                var outcome = await FightAsync(frame!, fight, watch, assets,
+                    point.Color == "blue" ? BlueFightLimit : FightLimit, token);
                 if (outcome == FightOutcome.Killed)
                 {
                     progress.Kill();
@@ -561,10 +569,10 @@ public sealed class BossFarmTask(
     /// 打一场：交给路线战斗模板，直到「脱战确认」；期间识别到战败窗口就点「复苏」并按判负处理。
     /// </summary>
     private async Task<FightOutcome> FightAsync(FrameSnapshot initial, TaskContext fight, RouteCombat watch,
-        BossFarmAssets assets, CancellationToken token)
+        BossFarmAssets assets, TimeSpan limit, CancellationToken token)
     {
         using var deadline = fight.Execution.CreateDeadline(token);
-        deadline.CancelAfter(FightLimit);
+        deadline.CancelAfter(limit);
         // 自己再挂一个取消源：**血条消失 3 秒就算这场打完**，不依赖 RouteCombat 内部那套脱战判定
         // （那套要 worldHud 成立，云游戏原始帧上不一定成立）。
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
