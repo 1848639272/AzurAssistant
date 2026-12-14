@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.RegularExpressions;
 using AzurAssistant.Contracts;
 using AzurAssistant.Vision;
@@ -79,13 +79,17 @@ public static partial class BossCountReader
         }
         if (log is not null && texts.Count > 0)
             log($"次数 OCR 在 ({region.X},{region.Y},{region.Width},{region.Height}) 读到：{string.Join(" | ", texts.Select(t => (t.Text ?? "").Trim()))}");
+        // **只认分母 = 5 的「N/5」**：面板上那行写死是「/5」，而 OCR 会把面板里别的文字读成「0/1」之类，
+        // 以前取第一个匹配就返回 → 把 4/5 读成 0/5 → 误判"今日次数已用完" → 关面板跳过点位、根本不传送
+        // （23:03 柯瑞夏）。宁可读不到（走"按每天 5 次兜底"），也不能误读成 0 就跳过一个点位。
         foreach (var text in texts)
         {
             var match = CountPattern().Match(text.Text ?? "");
             if (!match.Success) continue;
             if (!int.TryParse(match.Groups[1].Value, out var remaining)) continue;
             if (!int.TryParse(match.Groups[2].Value, out var total)) continue;
-            if (total is < 1 or > 99 || remaining < 0 || remaining > total) continue;
+            if (total != BossPointProgress.DailyKills) continue;
+            if (remaining < 0 || remaining > total) continue;
             return remaining;
         }
         return null;
