@@ -182,6 +182,12 @@ public sealed class BossFarmTask(
     private void Progress(int index, BossFarmPoint point, int kills, string message) =>
         report?.Invoke(new BossFarmStatus(index + 1, points.Count, point.Display, kills, message));
 
+    /// <summary>
+    /// 战斗中"血条消失多久才算这一场打完了"（用户 12-14：Boss 有多管血，转阶段时血条会短暂消失）。
+    /// 3 秒太短：一阶段打空就被判成击杀、停手走人 → 被二阶段的 Boss 团灭。
+    /// </summary>
+    private static readonly TimeSpan ClearConfirm = TimeSpan.FromSeconds(12);
+
     /// <summary>击杀之后等 Boss 复活的上限（用户 12-14：1 分 20 秒）。超时 = 判负 → 重新飞这个点位。</summary>
     private static readonly TimeSpan RespawnWait = TimeSpan.FromSeconds(80);
     /// <summary>步行回中心点时"到点"的半径：离中心 &lt; 5 米就原地站住不再移动（用户 12-14）。</summary>
@@ -590,9 +596,12 @@ public sealed class BossFarmTask(
                 {
                     if (EnemyHealthBars.Visible(seen)) clearSince = TimeSpan.Zero;
                     else if (clearSince == TimeSpan.Zero) clearSince = Now;
-                    else if (Now - clearSince >= TimeSpan.FromSeconds(3))
+                    // **Boss 有多管血（分阶段）**：第一管血打空时血条会短暂消失（转阶段动画），
+                    // 以前 3 秒就判"这一场结束" → 停手、走人 → Boss 在二阶段把人打团灭（23:35 阿玛尔蒂亚）。
+                    // 所以确认窗口放宽到 12 秒：转阶段的血条空窗远小于它；真打死的话血条要消失 60 秒才开始复活。
+                    else if (Now - clearSince >= ClearConfirm)
                     {
-                        fight.Log("屏幕上 Boss 血条已经消失 3 秒 → 这一场结束");
+                        fight.Log($"屏幕上 Boss 血条已经消失 {ClearConfirm.TotalSeconds:0} 秒 → 这一场结束");
                         try { stop.Cancel(); } catch (ObjectDisposedException) { }
                         try { await fighting; } catch (Exception) { /* 被打断，忽略 */ }
                         return FightOutcome.Killed;
