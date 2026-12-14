@@ -286,6 +286,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 try
                 {
                     await AlignByMotionAsync(session, mapId, target, token);
+                    // 对准阶段已经看到血条 = 已经在点位上 → 不用再巡航，直接去降落。
+                    if (_barSeen)
+                    {
+                        context.Log("已经看到 Boss 血条，跳过巡航，直接降落");
+                        break;
+                    }
                     await CruiseAsync(session, mapId, target, token);
                     break;
                 }
@@ -741,6 +747,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         for (var attempt = 1; attempt <= AlignMaxAttempts; attempt++)
         {
             token.ThrowIfCancellationRequested();
+            // **对准阶段也要看 Boss 血条**（用户铁律：血条优先于一切定位）。
+            // 以前这里不看，血条亮了还要把剩下的对准做完才落到巡航里去发现——
+            // 21:52 炎鬃霸主就是这样白等 6 秒。
+            if (await BossBarShowingAsync(session, token))
+            {
+                context.Log("对准阶段屏幕上已经出现 Boss 血条 → 到点位了，不用再对准");
+                return;
+            }
             var before = await TryLocateAsync(session, mapId, token);
             if (before?.Position is not { } from) continue;
             if (from.DistanceTo(target) <= ArrivalRadius) return;
