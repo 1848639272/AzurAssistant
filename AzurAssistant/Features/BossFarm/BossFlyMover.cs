@@ -1307,6 +1307,29 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         }
     }
 
+    /// <summary>
+    /// 如果现在停在游戏的暂停菜单（ESC 菜单）里，就按一次 ESC 回到大世界。
+    /// 返回 true = 确实处理了一次（调用方可以重试取帧）。只在取帧失败时调用，正常路径不加开销。
+    /// </summary>
+    private async Task<bool> TryLeaveMenuAsync(CancellationToken token)
+    {
+        try
+        {
+            if (await context.Frames.ReadForInputCheckAsync(
+                    Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token) is not { } probe) return false;
+            var page = (await recognizer.ObserveWorldPageAsync(probe, token)).Page;
+            if (page is not NavigationPage.MainMenu) return false;
+            context.Log("画面停在暂停菜单（ESC 菜单）→ 按一次 ESC 回到大世界");
+            await context.Input.PressKeyAsync(probe, GameKey.Escape, token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1200), token);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>取一帧"可以发按键"的新鲜画面（**不做坐标识别**，定位黑掉时也能用）。</summary>
     private async Task<FrameSnapshot> FreshFrameAsync(NavigationSession session, CancellationToken token)
     {
@@ -1321,6 +1344,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException or NavigationWaitTimeoutException)
             {
                 context.Log($"取可输入画面失败（第 {attempt} 次）：{ex.Message}");
+                // **误按出来的暂停菜单**会把后面所有"取帧/输入检查"都堵死（页面变成菜单，不是大世界）。
+                // 只在出错时才去判页面，所以不会给正常路径加开销。
+                if (await TryLeaveMenuAsync(token)) continue;
             }
             if (attempt >= 5) throw new NavigationException("连续 5 次都拿不到可输入的游戏画面。");
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
@@ -1454,12 +1480,31 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             or InputUnavailableException or ObservationInvalidatedException)
         {
             context.Log("从地图读位置失败：" + ex.Message);
-            // 地图可能还开着：ESC 收一下，别把后面的操作全废掉。
+            // **收尾按 ESC 之前必须先看现在是什么页面**：M 没生效时地图根本没开，
+            // 这时按 ESC 会把游戏的暂停菜单按出来，之后所有"取帧检查/输入检查"看到的都是菜单，
+            // 整个流程直接卡死（19:58:43 菇噜噜就是这么卡住的）。
             try
             {
-                var frame = await FreshFrameAsync(session, token);
-                await context.Input.PressKeyAsync(frame, GameKey.Escape, token);
-                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(800), token);
+                var frame = await RawFrameAsync(token);
+                var page = (await recognizer.ObserveWorldPageAsync(frame, token)).Page;
+                if (page is NavigationPage.LocalMap or NavigationPage.WorldMap or NavigationPage.OtherMap
+                    or NavigationPage.MapFilter)
+                {
+                    context.Log($"地图确实开着（{page}）→ 按 ESC 关掉");
+                    await context.Input.PressKeyAsync(frame, GameKey.Escape, token);
+                    await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1200), token);
+                }
+                else if (page is NavigationPage.MainMenu)
+                {
+                    // 已经在暂停菜单里（多半是上一次 ESC 按出来的）：再按一次 ESC 回大世界。
+                    context.Log("现在停在暂停菜单（ESC 菜单）→ 按一次 ESC 回到大世界");
+                    await context.Input.PressKeyAsync(frame, GameKey.Escape, token);
+                    await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1200), token);
+                }
+                else
+                {
+                    context.Log($"地图没打开（当前页面 {page}）→ 不按 ESC，免得把暂停菜单按出来");
+                }
             }
             catch (Exception again) when (again is NavigationException or InputUnavailableException
                 or ObservationInvalidatedException or NavigationWaitTimeoutException)
