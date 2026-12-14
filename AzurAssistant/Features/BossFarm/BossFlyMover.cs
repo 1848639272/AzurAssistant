@@ -128,6 +128,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// </summary>
     private static readonly TimeSpan FootHoldAfterFix = TimeSpan.FromSeconds(5);
     private const int MaxBlindWalkSteps = 10;
+    /// <summary>
+    /// **击杀之后走回中心时**，读不到坐标最多盲走几次就放弃（用户 12-14：连续 3 次读不到坐标就重新飞这个点位）。
+    /// 以前用同一个 10 步上限：读不到位置时它就一直朝前盲走，人反而离 Boss 点位越来越远。
+    /// </summary>
+    private const int KillBackBlindLimit = 3;
     /// <summary>离目标这么近就不允许再起飞重找落点（否则会绕着点位飞走）。</summary>
     private const double NoRemountRadius = 40;
     /// <summary>大地图确认的真实距离小于它就落地（用户定 30 米，避免落在水面/死角）。</summary>
@@ -319,14 +324,15 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// 就靠走路 + 大地图校准走回中心；离中心 <paramref name="radius"/> 米就原地站住不再移动。
     /// 中途会开大地图读真实坐标（<see cref="LocateViaMapAsync"/> 自己会关图）。
     /// </summary>
-    public async Task WalkBackToCentreAsync(string mapId, MapPosition target, double radius, CancellationToken token)
+    public async Task<bool> WalkBackToCentreAsync(string mapId, MapPosition target, double radius, CancellationToken token,
+        int blindWalkLimit = KillBackBlindLimit)
     {
         var session = new NavigationSession(context, recognizer);
-        await FinalApproachAsync(session, mapId, target, token, radius);
+        return await FinalApproachAsync(session, mapId, target, token, radius, blindWalkLimit);
     }
 
     private async Task<bool> FinalApproachAsync(NavigationSession session, string mapId, MapPosition target,
-        CancellationToken token, double stopRadius = FinalRadius)
+        CancellationToken token, double stopRadius = FinalRadius, int blindWalkLimit = MaxBlindWalkSteps)
     {
         // **落地保险**：万一刚才那次降落被误判（"已不在骑乘状态"其实人还悬在天上），
         // 走路这一段永远走不到 Boss 身边、也永远看不到血条。所以走路前再读一次骑乘状态，
@@ -465,7 +471,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 }
                 context.Log($"最后一段第 {walkBlindRounds} 次认不出位置：朝目标方向盲走一小步");
                 await PressForAsync(session, mapId, GameKey.Forward, BlindWalkStep, token);
-                if (walkBlindRounds >= MaxBlindWalkSteps)
+                if (walkBlindRounds >= blindWalkLimit)
                 {
                     context.Log($"盲走 {walkBlindRounds} 步仍认不出位置，先按当前站位处理");
                     return true;

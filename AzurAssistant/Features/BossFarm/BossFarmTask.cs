@@ -438,8 +438,15 @@ public sealed class BossFarmTask(
                     // **不是最后一次**：用户要求**步行**回中心点等复活，不许再起飞乱跑
                     // （以前这里走 WalkToPointAsync(backToCentre) → 开坐骑贴地飞，看着就是"到处乱跑"）。
                     fight.Log($"已击杀 {progress.Kills}/{progress.Target} 次 → 步行回场地中心等复活（不开坐骑、不起飞）");
-                    await new BossFlyMover(fight, recognizer, 0.1, ocr)
+                    var walkedBack = await new BossFlyMover(fight, recognizer, 0.1, ocr)
                         .WalkBackToCentreAsync(map.Id, target, CentreRadius, token);
+                    // **击杀后发现走不回去（连续 3 次读不到坐标）就别再盲走了**：以前它会一直朝前盲走，
+                    // 人反而离 Boss 点位越来越远（23:48 阿玛尔蒂亚）。直接重新飞这个点位。
+                    if (!walkedBack)
+                    {
+                        fight.Log("击杀后连续 3 次读不到 Boss 坐标、走不回去 → 重新飞这个点位");
+                        return new PointResult(progress.Kills, "击杀后读不到坐标，重新飞这个点位", true);
+                    }
                     // **读秒等复活**（用户 12-14：1 分 20 秒没再看到 Boss 血条就判负、重飞这个点位）。
                     if (!await WaitBossBarAsync(fight, RespawnWait, token))
                     {
