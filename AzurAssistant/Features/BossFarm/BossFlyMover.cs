@@ -1768,6 +1768,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         bool allowFullFallback = true, double timeoutSeconds = 3, double fallbackSeconds = 3)
     {
         try { return await LocateAsync(session, mapId, token, quiet: true, timeoutSeconds: timeoutSeconds); }
+        // **云游戏偶尔抛"观察帧已过期/输入不可用"**：以前这里只接超时，这个异常会一路穿到上层，
+        // 被判成"点位没走通 → 整点重传"（21:29 火岩卫刚落地、正要进战斗就被传走）。
+        // 定位读不到就是读不到，返回 null 让调用方按"这一轮没位置"处理即可。
+        catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException)
+        {
+            context.Log("定位时画面失效（当这一轮没读到位置）：" + ex.Message);
+            return null;
+        }
         catch (NavigationWaitTimeoutException ex)
         {
             context.Log("飞行中定位超时：" + ex.Message);

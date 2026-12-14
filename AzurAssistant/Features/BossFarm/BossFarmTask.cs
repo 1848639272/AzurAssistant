@@ -48,6 +48,12 @@ public sealed class BossFarmTask(
     /// 纯跑图模式用它当"盯血条"的窗口，战斗模式用同一数值当"到达后一直没血条 → 判定今天刷完"的窗口。
     /// </summary>
     public static readonly TimeSpan ArrivalGuard = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// 最近一次在某个 Boss 点位落地/到战位的时刻。**落地后 30 秒内禁止传送**（用户 12-14 硬规定）：
+    /// 好几次刚落地、马上要进战斗，就因为一次异常被判"点位没走通"而整点重传，直接把人传走。
+    /// </summary>
+    private TimeSpan lastLandingAt = TimeSpan.FromSeconds(-120);
     /// <summary>
     /// 落地后被挡住走不到战位 → **重新传送这个点位重跑几次**（用户 12-14：第一次被阻塞就重试，
     /// 第二次才去切下一个点位；对所有 Boss 一视同仁）。
@@ -189,6 +195,14 @@ public sealed class BossFarmTask(
     private async Task<PointResult> RunPointAsync(int index, BossFarmPoint point, TaskContext fight,
         RouteCombat watch, BossFarmAssets assets, CancellationToken token)
     {
+        // **硬规定（用户 12-14）：落地之后 30 秒内禁止传送。** 好几次刚落地、马上就要进战斗，
+        // 结果因为一次异常被"整点重传"打断。这里在传送前把关：距上次落地不到 30 秒就先等够。
+        if (Now - lastLandingAt < ArrivalGuard)
+        {
+            var held = ArrivalGuard - (Now - lastLandingAt);
+            fight.Log($"上次落地才 {(Now - lastLandingAt).TotalSeconds:F0} 秒 → 落地后 {ArrivalGuard.TotalSeconds:0} 秒内不传送，先等 {held.TotalSeconds:F0} 秒");
+            await fight.Execution.DelayAsync(held, token);
+        }
         var map = recognizer.Maps.Single(m => m.Id == point.MapId);
         var target = map.Position(point.X, point.Y);
         // 首选正确路径：开地图 → 点这只 Boss 的图标 → 读面板剩余次数 → 黄色点「追踪」、红蓝点「传送」。
@@ -363,6 +377,8 @@ public sealed class BossFarmTask(
         fight.Log("走位方式：飞行坐骑");
         fight.Log($"起飞爬升：{takeOff:0.#} 秒");
         var outcome = await new BossFlyMover(fight, recognizer, takeOff, ocr).FlyRouteAsync(map.Id, route, token);
+        // 这一趟走完 = 已经在点位上落地/到战位了：记下时刻，供"落地后 30 秒内禁止传送"把关。
+        lastLandingAt = Now;
         return (Now, outcome.BarSeen, outcome.Blocked);
     }
 
