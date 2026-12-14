@@ -13,8 +13,22 @@ public sealed class NavigationTestTask(INavigationRecognizer recognizer, Navigat
     public string Name => "导航测试";
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        void Observe(NavigationObservation observation) => report(new(observation.Position, observation.Frame.CapturedAt,
-            observation.Diagnostic, observation.FacingDegrees));
+        var fusion = VisualLocalizationTracker.TryCreate(context);
+        // 识别到的地图可能和默认（村庄）不同：一旦观测里带了别的 mapId，就按那张图重建融合，
+        // 否则帧图对不上，位姿会被 OnObservation 整段丢掉（就是「带坐标却一次不出解」的原因）。
+        void EnsureFusion(string mapId)
+        {
+            if (fusion is not null && string.Equals(fusion.Frame.MapId, mapId, StringComparison.Ordinal)) return;
+            fusion?.Dispose();
+            fusion = VisualLocalizationTracker.TryCreate(context, mapId);
+        }
+        void Observe(NavigationObservation observation)
+        {
+            report(new(observation.Position, observation.Frame.CapturedAt,
+                observation.Diagnostic, observation.FacingDegrees));
+            if (observation.Position is { } position) EnsureFusion(position.MapId);
+            fusion?.OnObservation(observation);
+        }
         var session = new NavigationSession(context, recognizer, Observe);
         try
         {
@@ -22,9 +36,16 @@ public sealed class NavigationTestTask(INavigationRecognizer recognizer, Navigat
             {
                 case NavigationTestMode.Observe:
                     context.Log("持续识别当前地图与角色坐标；坐标单位为该地图底图像素");
+                    if (fusion is not null) context.Log("融合定位已挂上观察循环（天际线 yaw + 特征边 pitch/height）");
+                    var nextFusionLog = Environment.TickCount64 + 3000;
                     while (true)
                     {
                         await session.WaitAsync(_ => true, "观察地图坐标", token, stableMilliseconds: 0, observationOnly: true);
+                        if (Environment.TickCount64 >= nextFusionLog)
+                        {
+                            nextFusionLog = Environment.TickCount64 + 3000;
+                            if (fusion is not null) context.Log(fusion.Describe());
+                        }
                         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(100), token);
                     }
                 case NavigationTestMode.Teleport:
@@ -56,6 +77,6 @@ public sealed class NavigationTestTask(INavigationRecognizer recognizer, Navigat
             }
         }
         catch (NavigationException ex) { return new(false, ex.Message); }
-        finally { context.Input.ReleaseAll(); }
+        finally { fusion?.Dispose(); context.Input.ReleaseAll(); }
     }
 }

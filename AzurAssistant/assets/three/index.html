@@ -1,0 +1,345 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>3D 地图</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0e13; overflow: hidden; }
+  canvas { display: block; }
+  #hud {
+    position: fixed; left: 10px; bottom: 8px; color: #cfd8e3;
+    font: 12px/1.35 "Segoe UI", "Microsoft YaHei", sans-serif;
+    text-shadow: 0 1px 2px rgba(0,0,0,.7); pointer-events: none; opacity: .9;
+  }
+</style>
+</head>
+<body>
+<div id="hud"></div>
+<script>
+window.addEventListener('error', e => {
+  try { window.chrome.webview.postMessage({type:'js-error', msg:String(e.message)+' @'+(e.filename||'')+':'+(e.lineno||0)}); } catch(_) {}
+});
+window.addEventListener('unhandledrejection', e => {
+  try { window.chrome.webview.postMessage({type:'js-reject', msg:String(e.reason)}); } catch(_) {}
+});
+</script>
+<script type="module">
+import * as THREE from './three.module.js';
+
+const _post = (o) => { try { window.chrome.webview && window.chrome.webview.postMessage(o); } catch (_) {} };
+const hud = document.getElementById('hud');
+const params = new URLSearchParams(location.search);
+const VQ = '?v=' + (params.get('v') || '1');
+const fpsArg = Number(params.get('fps') || 0);
+
+_post({ type: 'module-init-ok' });
+
+let _lastInput = 0;
+class OrbitControls {
+  constructor(cam, el) {
+    this.object = cam; this.domElement = el;
+    this.target = new THREE.Vector3();
+    this.dist = 700; this.yawDeg = 0; this.pitchDeg = 30;
+    this._drag = null;
+    el.addEventListener('pointerdown', (e) => {
+      this._drag = { x: e.clientX, y: e.clientY };
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+      _lastInput = performance.now();
+      state.manual = true;
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!this._drag) return;
+      const dx = e.clientX - this._drag.x, dy = e.clientY - this._drag.y;
+      this._drag = { x: e.clientX, y: e.clientY };
+      this.yawDeg -= dx * 0.35;
+      this.pitchDeg = Math.min(85, Math.max(5, this.pitchDeg + dy * 0.25));
+      _lastInput = performance.now();
+      this.apply();
+    });
+    window.addEventListener('pointerup', () => { this._drag = null; });
+    el.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      this.dist = Math.min(20000, Math.max(25, this.dist * Math.exp(e.deltaY * 0.0012)));
+      _lastInput = performance.now();
+      state.manual = true;
+      this.apply();
+    }, { passive: false });
+  }
+  setTarget(x, y, z) { this.target.set(x, y, z); }
+  apply() {
+    const p = THREE.MathUtils.degToRad(this.pitchDeg);
+    const y = THREE.MathUtils.degToRad(this.yawDeg);
+    const h = Math.cos(p) * this.dist;
+    this.object.position.set(this.target.x + Math.sin(y) * h, this.target.y + Math.sin(p) * this.dist, this.target.z + Math.cos(y) * h);
+    this.object.lookAt(this.target);
+  }
+  update() { this.apply(); }
+}
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+document.body.appendChild(renderer.domElement);
+_post({ type: 'renderer-ok' });
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0e13);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 50000);
+camera.position.set(0, 300, -300);
+
+scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x4a5238, 1.5));
+scene.add(new THREE.AmbientLight(0xffffff, 0.3));
+const sun = new THREE.DirectionalLight(0xfff4e2, 2.2);
+sun.position.set(-420, 520, -180);
+scene.add(sun);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+
+const marker = new THREE.Mesh(
+  new THREE.SphereGeometry(1.6, 12, 10),
+  new THREE.MeshBasicMaterial({ color: 0xff2d2d })
+);
+marker.visible = false;
+scene.add(marker);
+
+const root = new THREE.Group();   // 当前地图的全部内容（换图时整棵移除）
+scene.add(root);
+
+const state = {
+  map: null, base: null, pose: null,
+  manual: false, fps: 0, dist: 700,
+  ready: false, cells: new Map(), geos: [],
+  groundAt: null, totalTris: 0,
+};
+
+function disposeTree(o) {
+  o.traverse((n) => {
+    if (n.geometry) n.geometry.dispose();
+    if (n.material) {
+      if (Array.isArray(n.material)) n.material.forEach((m) => m && m.dispose());
+      else n.material.dispose();
+    }
+  });
+}
+
+const TERRAIN_COLOR = 0x5d7f46;
+
+async function loadBlender(base) {
+  const [tb, pb] = await Promise.all([
+    fetch(base + 'terrain.bin' + VQ).then((r) => { if (!r.ok) throw new Error('terrain ' + r.status); return r.arrayBuffer(); }),
+    fetch(base + 'props.bin' + VQ).then((r) => { if (!r.ok) throw new Error('props ' + r.status); return r.arrayBuffer(); }),
+  ]);
+
+  // 地形
+  const td = new DataView(tb); let o = 4;
+  const tv = td.getUint32(o, true); o += 4;
+  const ti = td.getUint32(o, true); o += 4;
+  const tpos = new Float32Array(tb.slice(o, o + tv * 12)); o += tv * 12;
+  const tidx = new Uint32Array(tb.slice(o, o + ti * 4));
+  const tgeo = new THREE.BufferGeometry();
+  tgeo.setAttribute('position', new THREE.BufferAttribute(tpos, 3));
+  tgeo.setIndex(new THREE.BufferAttribute(tidx, 1));
+  tgeo.computeVertexNormals();
+  const tmesh = new THREE.Mesh(tgeo, new THREE.MeshStandardMaterial({
+    color: TERRAIN_COLOR, roughness: 0.95, metalness: 0, side: THREE.DoubleSide, emissive: 0x0a0d08,
+  }));
+  tmesh.name = 'terrain'; tmesh.frustumCulled = false;
+  root.add(tmesh);
+
+  // 地形高度采样：8 m 网格取顶点最高值
+  const HG = new Map();
+  for (let i = 0; i < tv; i++) {
+    const vx = tpos[i * 3], vy = tpos[i * 3 + 1], vz = tpos[i * 3 + 2];
+    const k = Math.floor(vx / 8) + '_' + Math.floor(vz / 8);
+    const cur = HG.get(k);
+    if (cur === undefined || vy > cur) HG.set(k, vy);
+  }
+  state.groundAt = function (x, z) {
+    const cx = Math.floor(x / 8), cz = Math.floor(z / 8);
+    let best = null, bd = Infinity;
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+      const v = HG.get((cx + dx) + '_' + (cz + dz));
+      if (v === undefined) continue;
+      const d = dx * dx + dz * dz;
+      if (d < bd) { bd = d; best = v; }
+    }
+    return best === null ? 0 : best;
+  };
+
+  // 物件几何（共享几何 + 每 geo 共享材质）
+  const pd = new DataView(pb); o = 4;
+  const gc = pd.getUint32(o, true); o += 4;
+  const geos = [];
+  for (let g = 0; g < gc; g++) {
+    const vc = pd.getUint32(o, true); o += 4;
+    const ic = pd.getUint32(o, true); o += 4;
+    const r = pd.getFloat32(o, true), gg = pd.getFloat32(o + 4, true), bb = pd.getFloat32(o + 8, true); o += 16;
+    const pos = new Float32Array(pb.slice(o, o + vc * 12)); o += vc * 12;
+    const idx = new Uint32Array(pb.slice(o, o + ic * 4)); o += ic * 4;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.computeBoundingSphere();
+    const mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color().setRGB(r, gg, bb, THREE.SRGBColorSpace),
+      roughness: 0.9, metalness: 0, side: THREE.DoubleSide, flatShading: true,
+    });
+    geos.push({ geo, mat, tris: ic / 3 });
+  }
+
+  // 实例按 128 m 分桶
+  const nc = pd.getUint32(o, true); o += 4;
+  const cells = new Map();
+  for (let k = 0; k < nc; k++) {
+    const gi = pd.getUint32(o, true); o += 4;
+    const arr = new Float32Array(16);
+    for (let t = 0; t < 16; t++) arr[t] = pd.getFloat32(o + t * 4, true);
+    o += 64;
+    const m = new THREE.Matrix4().fromArray(arr);
+    const cx = Math.floor(m.elements[12] / 128), cz = Math.floor(m.elements[14] / 128);
+    const key = cx + '_' + cz;
+    let c = cells.get(key);
+    if (!c) { c = { key, by: new Map() }; cells.set(key, c); }
+    let a = c.by.get(gi); if (!a) { a = []; c.by.set(gi, a); }
+    a.push(m);
+  }
+  state.geos = geos;
+  state.cells = cells;
+
+  let totalTris = ti / 3;
+  for (const c of cells.values())
+    for (const [gi, list] of c.by) totalTris += (geos[gi] ? geos[gi].tris : 0) * list.length;
+  state.totalTris = totalTris;
+  return cells;
+}
+
+function buildCell(c) {
+  const group = new THREE.Group();
+  for (const [gi, list] of c.by) {
+    const g = state.geos[gi]; if (!g) continue;
+    const im = new THREE.InstancedMesh(g.geo, g.mat, list.length);
+    for (let i = 0; i < list.length; i++) im.setMatrixAt(i, list[i]);
+    im.instanceMatrix.needsUpdate = true;
+    im.frustumCulled = false;
+    group.add(im);
+  }
+  root.add(group);
+}
+
+function buildAll(cells, done) {
+  const list = [...cells.values()];
+  let i = 0;
+  const slice = () => {
+    const t0 = performance.now();
+    while (i < list.length && performance.now() - t0 < 12) buildCell(list[i++]);
+    if (i < list.length) { setTimeout(slice, 0); return; }
+    done();
+  };
+  slice();
+}
+
+let buildCancel = 0;
+
+async function loadScene(mapId, base) {
+  if (state.map === mapId) return true;
+  base = new URL(base, location.href).pathname;
+  buildCancel++;
+  state.map = mapId;
+  state.base = base;
+  state.ready = false;
+  state.manual = false;
+  state.pose = null;
+  state.cells = new Map();
+  state.geos = [];
+  state.groundAt = null;
+  state.totalTris = 0;
+  marker.visible = false;
+  controls.dist = state.dist;
+  for (const ch of [...root.children]) { root.remove(ch); disposeTree(ch); }
+  _post({ type: 'load-start', mapId });
+
+  try {
+    const cells = await loadBlender(base);
+    const my = buildCancel;
+    buildAll(cells, () => {
+      if (my !== buildCancel) return;   // 期间又换了图
+      state.ready = true;
+      state.fps = fpsArg > 0 ? Math.max(1, Math.min(60, fpsArg)) : (state.totalTris > 8e6 ? 4 : 30);
+      hud.textContent = `${cells.size} 块 · ${(state.totalTris / 1e6).toFixed(1)}M 面`;
+      _post({ type: 'blender-ready', cells: cells.size, tris: Math.round(state.totalTris) });
+    });
+    return true;
+  } catch (e) {
+    state.map = null;
+    window.__lastErr = (e && (e.stack || e.message)) || String(e);
+    hud.textContent = '加载失败：' + (e && e.message || e);
+    _post({ type: 'load-fail', msg: String(e && e.message || e) });
+    return false;
+  }
+}
+
+function setPose(x, z, y, yawDeg, ground, pitchDeg) {
+  state.pose = { x, z, y, ground, yawDeg, pitchDeg };
+  const gy = (ground && Math.abs(ground) > 0.5) ? ground : (state.groundAt ? state.groundAt(x, z) : (ground || 0));
+  // 用真实位姿高度放红点（AI 深度解出的离地高度就在这里），做合理范围夹逼避免飞点
+  const py = (Number.isFinite(y) && y > gy - 8 && y < gy + 400) ? Math.max(y, gy) : gy;
+  marker.visible = true;
+  marker.position.set(x, py + 1.4, z);
+  // 拖动中完全不打扰；松手后只跟随位置，保留用户调好的朝向和距离
+  if (performance.now() - _lastInput < 1500) return;
+  controls.setTarget(x, py + 2.0, z);
+  if (!state.manual) {
+    if (pitchDeg !== undefined && Number.isFinite(pitchDeg)) controls.pitchDeg = Math.max(8, Math.min(88, 90 - pitchDeg));
+    if (yawDeg !== undefined && Number.isFinite(yawDeg)) controls.yawDeg = yawDeg;
+    controls.dist = state.dist;
+  }
+  controls.apply();
+}
+
+function stats() {
+  return {
+    map: state.map,
+    cells: state.cells.size,
+    triangles: Math.round(state.totalTris),
+    rendered: renderer.info.render.triangles,
+    fps: state.fps,
+  };
+}
+
+window.__THREE = THREE;
+window.map3d = {
+  camera, scene, renderer, state,
+  loadScene,
+  setPose,
+  setPitch(p) { controls.pitchDeg = Math.max(6, Math.min(88, 90 - p)); },
+  setDistance(d) { state.dist = Math.max(25, Math.min(20000, d)); if (state.manual) { controls.dist = state.dist; controls.apply(); } },
+  setFps(v) { state.fps = Math.max(1, Math.min(60, Number(v) || 0)); },
+  stats,
+  _probe() {
+    const d = new THREE.Vector3(); camera.getWorldDirection(d);
+    return { pos: camera.position.toArray().map((v) => +v.toFixed(2)), dir: d.toArray().map((v) => +v.toFixed(3)), manual: state.manual };
+  },
+};
+
+// 用 setInterval 而不是 rAF：后台标签/被遮挡的窗口里 rAF 会被浏览器暂停
+let _lastRender = 0;
+setInterval(() => {
+  controls.update();
+  const fps = state.fps > 0 ? state.fps : 30;
+  const now = performance.now();
+  if (now - _lastRender >= 1000 / fps) { _lastRender = now; renderer.render(scene, camera); }
+}, 33);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
