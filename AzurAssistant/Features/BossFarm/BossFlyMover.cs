@@ -378,7 +378,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                                     context.Log($"走位方向偏了 {walkError:F0}°（这 3 步走了 {walked:F0}，方向 {walkedBearing:F0}°，"
                                         + $"到目标 {wantedBearing:F0}°）→ 转镜头 {turn} 像素");
                                     try { await RotateAsync(session, await FreshFrameAsync(session, token), turn, token); }
-                                    catch (ObservationInvalidatedException) { }
+                                    catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException) { }
                                 }
                             }
                         }
@@ -452,7 +452,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     await PressForAsync(session, mapId, GameKey.Jump, FootJump, token);
                 var turn = (blocked % 2 == 0 ? 1 : -1) * (int)Math.Round(50 / _gain);
                 try { await RotateAsync(session, after.Frame, Math.Clamp(turn, -CorrectionMaxPixels, CorrectionMaxPixels), token); }
-                catch (ObservationInvalidatedException) { }
+                catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException) { }
                 if (blocked >= 3)
                 {
                     blocked = 0;
@@ -479,7 +479,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             var dx = Math.Clamp((int)Math.Round(error / _gain * .8), -CorrectionMaxPixels, CorrectionMaxPixels);
             context.Log($"最后一段修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（剩 {moved.DistanceTo(target):F0}）");
             try { await RotateAsync(session, after.Frame, dx, token); }
-            catch (ObservationInvalidatedException) { }
+            catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException) { }
         }
         context.Log($"最后一段 {FinalApproachRounds} 轮走完还没到战位，按当前站位处理");
         return true;
@@ -1041,7 +1041,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                                             -CorrectionMaxPixels, CorrectionMaxPixels);
                                         context.Log($"按大地图位移修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（两次开图之间位移 {mapMoved:F0}）");
                                         try { await RotateAsync(session, resumeFrame, dx, token); }
-                                        catch (ObservationInvalidatedException) { }
+                                        catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException) { }
                                     }
                                 }
                                 // 连续开图都没靠近（差不动 10 米以上）也不能在上面一直绕：
@@ -1207,7 +1207,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         var dx = Math.Clamp((int)Math.Round(error / _gain * .55), -CorrectionMaxPixels, CorrectionMaxPixels);
                         context.Log($"飞行中修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（{clock.Elapsed.TotalSeconds - directionAnchorAt.TotalSeconds:F1} 秒前进 {directionAnchor.DistanceTo(position):F0}）");
                         try { await RotateAsync(session, renewed, dx, token); }
-                        catch (ObservationInvalidatedException) { }
+                        catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException) { }
                         motionHeading = double.NaN;
                         directionAnchor = position;
                         directionAnchorAt = clock.Elapsed;
@@ -1235,7 +1235,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         context.Log($"最近 {drift:F0} 的位移却没靠近（剩 {distance:F0}），偏差 {wrongWay:F0}° → 不是撞墙，是飞偏了，转镜头");
                         var fixDx = Math.Clamp((int)Math.Round(wrongWay / _gain * .6), -CorrectionMaxPixels, CorrectionMaxPixels);
                         try { await RotateAsync(session, renewed, fixDx, token); }
-                        catch (ObservationInvalidatedException) { }
+                        catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException) { }
                         lastGainAt = clock.Elapsed;
                         lastGainPosition = position;
                         directionAnchor = position;
@@ -1619,8 +1619,16 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         while (sent != dx)
         {
             var packet = Math.Clamp(dx - sent, -SmoothPacket, SmoothPacket);
+            // **这里的异常是 InputUnavailableException**（云游戏偶发"观察帧已过期，等待重新观察。"，
+            // 来自 CloudGameInput.cs），以前只接了 ObservationInvalidatedException → 异常漏出去 →
+            // 上层判"点位没走通 → 整点重传"（21:40 铁鬓霸主血条都亮了 3 秒，就因为转镜头这一步被传走）。
+            // 转镜头失败只是"这一步没转成"，绝不能把点位判死。
             try { await context.Input.MovePointerRelativeAsync(frame, packet, 0, token); }
-            catch (ObservationInvalidatedException) { break; }
+            catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException)
+            {
+                context.Log("转视角中途画面失效，剩下的不转了：" + ex.Message);
+                break;
+            }
             sent += packet;
             await context.Execution.DelayAsync(SmoothGap, token);
         }
