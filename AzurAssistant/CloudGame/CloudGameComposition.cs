@@ -46,6 +46,10 @@ internal sealed class CloudGameComposition
         _preview = preview;
         _settings = settings;
         _log = log;
+        // 云端编码缓冲让帧龄明显大于本地：输入级帧龄 600ms → 1200ms，只影响云模式。
+        Contracts.FrameSnapshot.NavigationInputMaxAge = TimeSpan.FromMilliseconds(1200);
+        // 码流分辨率抖动（1920×1080 ↔ 1280×720）不再把任务判死，改为换帧重采。
+        Game.Navigation.NavigationSession.TolerateViewportChange = true;
         Launcher = new CloudGameLauncher(host, () => Math.Max(0, _settings().CloudMinFreeMinutes), log);
         Closer = new CloudGameCloser(host, log);
         RealtimeDiagnostics = new CloudRealtimeDiagnostics(host, () => _settings().CloudRealtimeSamples, log);

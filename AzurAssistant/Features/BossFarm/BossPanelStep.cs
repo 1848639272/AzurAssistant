@@ -146,12 +146,27 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
             throw new NavigationException("地区地图没能完成地形对齐，找不到这只 Boss 的图标位置。");
 
         current = await BringIconIntoViewAsync(session, current, point, map, token);
-        await ClickIconAsync(session, current, point, token);
-        // 点完图标等 1.5 秒：面板/详情页在慢一点的机器上要一会儿才出来，紧接着点按钮容易点空。
-        context.Log("等待 1.5 秒让 Boss 面板出现");
-        await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
-        var remaining = readCount ? await ReadCountAsync(session, token) : null;
-        if (!readCount) context.Log("纯跑图模式：跳过读「本日剩余挑战次数」");
+    // 点完图标不要死等固定秒数：**轮询面板是否出现**（能读到"N/5"就是出来了），最多等 6 秒。
+    // 云端 UI 渲染慢，固定 1.5 秒经常点空；而一旦读到次数就立刻往下走，平均反而更快。
+    context.Log("等 Boss 面板出现（最多 6 秒）");
+    int? counted = null;
+    var panelClock = Stopwatch.StartNew();
+    while (panelClock.Elapsed < TimeSpan.FromSeconds(6) && !token.IsCancellationRequested)
+    {
+        if (assets.CountRegion is { } region
+            && await context.Frames.ReadForInputCheckAsync(
+                Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token) is { } panelFrame
+            && await BossCountReader.ReadRemainingAsync(ocr, panelFrame, region, token, context.Log) is { } found)
+        {
+            counted = found;
+            context.Log($"Boss 面板已出现（用时 {panelClock.Elapsed.TotalSeconds:F1} 秒，读到 {found}/5）");
+            break;
+        }
+        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(250), token);
+    }
+    if (counted is null) context.Log($"6 秒内没读到面板次数，按面板已出现处理（用时 {panelClock.Elapsed.TotalSeconds:F1} 秒）");
+    var remaining = counted ?? (readCount ? await ReadCountAsync(session, token) : null);
+    if (!readCount) context.Log("纯跑图模式：跳过读「本日剩余挑战次数」");
         await TrackOrTeleportAsync(session, point, remaining, token);
         return remaining;
     }

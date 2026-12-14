@@ -55,12 +55,18 @@ public sealed class BossFarmTask(
     public async Task WalkOnlyAsync(NavigationMap map, MapPosition target, TaskContext context, CancellationToken token)
     {
         try { await WalkToPointAsync(context, map, target, token); }
-        finally { context.Input.ReleaseAll(); }
+        finally
+        {
+            CloudGame.CloudNetworkMonitor.TolerateDegradedForBossFarm = false;
+            context.Input.ReleaseAll();
+        }
     }
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
         if (points.Count == 0) return new(false, "没有勾选任何 Boss 点位。" );
+        // 云端：本任务期间掉帧/码流切换/画面糊只记日志不暂停（暂停等于整天空转）。
+        CloudGame.CloudNetworkMonitor.TolerateDegradedForBossFarm = true;
         context.Log($"本次跑 {points.Count} 个点位：{string.Join("、", points.Take(6).Select(p => p.Name))}{(points.Count > 6 ? " …" : "")}");
         // 先报一次游戏画面尺寸：识别模板是按 1920×1080、前台世界画面采的，
         // 窗口被改成别的尺寸/比例、或者游戏被切到后台，都会表现成"卡在正在观察游戏画面"。
@@ -137,7 +143,11 @@ public sealed class BossFarmTask(
             return new(true, $"每日 Boss 速刷完成：{finished}/{points.Count} 个点位{note}");
         }
         catch (RouteCombatException ex) { return new(false, ex.Message); }
-        finally { context.Input.ReleaseAll(); }
+        finally
+        {
+            CloudGame.CloudNetworkMonitor.TolerateDegradedForBossFarm = false;
+            context.Input.ReleaseAll();
+        }
     }
 
     private void Progress(int index, BossFarmPoint point, int kills, string message) =>

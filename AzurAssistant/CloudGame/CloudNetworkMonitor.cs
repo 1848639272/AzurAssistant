@@ -66,6 +66,8 @@ internal sealed partial class CloudNetworkMonitor
 {
     private static TimeSpan Now => TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
     private const int FrameHistory = 64;
+    /// <summary>Boss 速刷运行期间：掉帧/码流切换/模糊不触发暂停（只记日志）。</summary>
+    internal static bool TolerateDegradedForBossFarm { get; set; }
 
     private readonly CloudGameHost _host;
     private readonly object _gate = new();
@@ -110,6 +112,7 @@ internal sealed partial class CloudNetworkMonitor
         public readonly List<double> Latency = [], Blur = [];
         public double LossMax = -1, BandwidthMin = double.MaxValue, BandwidthMax = -1, FpsMin = double.MaxValue, FpsMax = -1;
         public double LowResSeconds, SevereSeconds, FluctuatingSeconds, NoPageSeconds;
+    public static bool TolerateDegradedForBossFarm { get; set; }
         public int Pauses, Frames;
     }
 
@@ -235,9 +238,14 @@ internal sealed partial class CloudNetworkMonitor
         string? render = _host.IsHostMinimized ? "云游戏窗口被最小化" : _host.StallReason;
         if (status.Stage == CloudPageStage.Reconnecting || network.Count > 0)
             return new(CloudNetworkTier.Severe, CloudPauseKind.Network, string.Join("；", network));
-        if (render is not null) return new(CloudNetworkTier.Severe, CloudPauseKind.Render, render);
-        if (switching) return new(CloudNetworkTier.Severe, CloudPauseKind.Switching, "码流正在切换到 1920×1080（" + lowRes.Detail + "）");
+        if (render is not null)
+            return new(CloudNetworkTier.Severe, Tolerant(CloudPauseKind.Render), render);
+        if (switching)
+            return new(CloudNetworkTier.Severe, Tolerant(CloudPauseKind.Switching), "码流正在切换到 1920×1080（" + lowRes.Detail + "）");
 
+        // Boss 速刷这类"有冗余判定"的任务由 BossFarmTask 打开这个开关：
+        // 掉帧/码流切换/画面糊都只记日志不暂停（暂停等于整天空转）；真正断流（Network）仍然暂停。
+        CloudPauseKind Tolerant(CloudPauseKind kind) => TolerateDegradedForBossFarm ? CloudPauseKind.None : kind;
         var fluctuating = new List<string>();
         if (Cond("latency").Held(now, t.FluctuatingLatencyFor)) fluctuating.Add(Cond("latency").Detail);
         if (Cond("loss").On) fluctuating.Add(Cond("loss").Detail);
