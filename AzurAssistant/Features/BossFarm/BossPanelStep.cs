@@ -24,6 +24,11 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     private const double ClickMargin = 40;
     /// <summary>图标在视口外时最多拖动几次地图。</summary>
     private const int MaxDrags = 14;
+    /// <summary>
+    /// 连续拖动地图都没反应时，拖动起点的随机偏移半径 = **1/10 个屏幕宽度**（1920/10 = 192 像素）。
+    /// 用户 12-14："随机偏移一点点距离"就是指 1/10 屏宽。
+    /// </summary>
+    private const int DragJitter = 192;
     /// <summary>地区地图右下角「世界地图」按钮的固定坐标（1920×1080，实测自「世界地图.png」）。</summary>
     private static readonly ClientPoint WorldMapButton = new(1775, 1025);
     /// <summary>世界地图上各地区入口的固定坐标（实测自「世界地图.png」）。</summary>
@@ -163,6 +168,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     private async Task<NavigationObservation> BringIconIntoViewAsync(NavigationSession session,
         NavigationObservation current, BossFarmPoint point, NavigationMap map, CancellationToken token)
     {
+        var noMoveDrags = 0;
         for (var drag = 0; ; drag++)
         {
             if (current.Registration is not { } transform) throw new NavigationException("缺少当前地图坐标变换，找不到 Boss 图标位置。");
@@ -170,7 +176,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
             if (Clickable(projected))
                 return current;
             if (drag >= MaxDrags)
-                throw new NavigationException($"连续拖动 {MaxDrags} 次，推算点仍在可点击范围外（{projected.X:0}, {projected.Y:0}），已停止。");
+                throw new NavigationException($"连续拖动 {MaxDrags} 次，推算点仍在可点击范围外（{projected.X:0}, {projected.Y:0})，已停止。");
             var origin = drag % MapDragPlanner.OriginCount;
             context.Log($"「{point.Name}」当前推算屏幕点 ({projected.X:0}, {projected.Y:0}) 不在可点击范围，" +
                         $"第 {drag + 1}/{MaxDrags} 次拖动画布");
@@ -183,8 +189,25 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                     context.Log("推算目标已经靠近视口中心，不再拖动，重新取一次对齐结果");
                 else
                 {
-                    context.Log($"拖动地图：({fresh.From.X}, {fresh.From.Y}) → ({fresh.To.X}, {fresh.To.Y})");
-                    await DragOnMapAsync(fresh, token);
+                    var plan = fresh;
+                    // **连续 3 次拖动地图纹丝不动** → 多半是拖动起点正好压在某个图标/按钮上被挡住了
+                    // （用户 12-14 要求的设计）：把起点和终点一起随机偏移一点再拖，绕开那个图标。
+                    if (noMoveDrags >= 3)
+                    {
+                        // 偏移量 = **1/10 个屏幕宽度**（用户 12-14 明确："随机偏移一点点距离"指 1/10 屏宽）：
+                        // 1920/10 = 192 像素，横向纵向各取 ±192 内的随机值。
+                        var dx = Random.Shared.Next(-DragJitter, DragJitter + 1);
+                        var dy = Random.Shared.Next(-DragJitter, DragJitter + 1);
+                        if (Math.Abs(dx) < DragJitter / 3) dx = dx < 0 ? -DragJitter / 3 : DragJitter / 3;
+                        if (Math.Abs(dy) < DragJitter / 3) dy = dy < 0 ? -DragJitter / 3 : DragJitter / 3;
+                        plan = (Offset(plan.From, dx, dy), Offset(plan.To, dx, dy));
+                        context.Log($"连续 {noMoveDrags} 次拖动地图都没反应（起点大概被图标挡住了）→ 起点偏移 ({dx}, {dy}) 再拖："
+                            + $"({plan.From.X}, {plan.From.Y}) → ({plan.To.X}, {plan.To.Y})");
+                        noMoveDrags = 0;
+                    }
+                    else
+                        context.Log($"拖动地图：({plan.From.X}, {plan.From.Y}) → ({plan.To.X}, {plan.To.Y})");
+                    await DragOnMapAsync(plan, token);
                 }
             }
             catch (InterruptedDragException ex)
@@ -197,8 +220,19 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
             current = await WaitAsync(session,
                 o => o.Page == NavigationPage.LocalMap && Displayed(o, map) && o.Registration is not null,
                 "拖动后重新定位地图", token, stableMilliseconds: 0, stability: NavigationStability.Registration);
+            // 这次拖动到底有没有让画布动：把同一个地图坐标重新投影，屏幕点几乎没变 = 没动（被挡住了）。
+            var moved = current.Registration is { } after
+                ? after.Unproject(point.X, point.Y)
+                : projected;
+            noMoveDrags = Math.Abs(moved.X - projected.X) < 8 && Math.Abs(moved.Y - projected.Y) < 8
+                ? noMoveDrags + 1
+                : 0;
         }
     }
+
+    /// <summary>把地图上的点按像素偏移，并夹在画布安全区内（拖动起点不能跑到屏幕外）。</summary>
+    private static ClientPoint Offset(ClientPoint point, int dx, int dy) =>
+        new(Math.Clamp(point.X + dx, 60, 1860), Math.Clamp(point.Y + dy, 60, 1020));
 
     /// <summary>点击图标。点击前用现有对齐结果重新推算一次，再取一帧新鲜画面去点。</summary>
     private async Task ClickIconAsync(NavigationSession session, NavigationObservation current,
