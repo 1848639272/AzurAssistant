@@ -189,6 +189,22 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// <summary>降落之后走最后一段：短按 W 探测方向 → 修正镜头 → 走到 <see cref="FinalRadius"/> 以内。</summary>
     private async Task FinalApproachAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
     {
+        // **落地保险**：万一刚才那次降落被误判（"已不在骑乘状态"其实人还悬在天上），
+        // 走路这一段永远走不到 Boss 身边、也永远看不到血条。所以走路前再读一次骑乘状态，
+        // 还在骑着就再降一次（只有一次机会，不来回折腾）。
+        try
+        {
+            var mountNow = await MountStateAsync(await FreshFrameAsync(session, token), token);
+            if (mountNow is MountState.Flying or MountState.Mounted)
+            {
+                context.Log($"准备走最后一段时发现还在骑乘（{mountNow}）→ 再降一次");
+                await DismountAsync(session, mapId, token);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            context.Log("走路前复核骑乘状态失败（忽略）：" + ex.Message);
+        }
         var clock = Stopwatch.StartNew();
         var blocked = 0;
         var walkBlindRounds = 0;
@@ -371,19 +387,50 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         {
             var texts = await ocr.ReadAsync(frame, token, HintRegion, 2, OcrPreprocessing.WhiteText);
             var joined = string.Concat(texts.Select(t => t.Text));
-            if (joined.Length == 0) return MountState.Unknown;
-            // 「提升高度/降低高度」在站在地上时也可能出现（只要附近能召唤飞行坐骑），
-            // 所以真正能区分的是那行 T 键提示：骑着是「退出骑乘 T」，站在地上是「骑乘 T」。
-            if (joined.Contains("退出骑乘"))
-                return joined.Contains("提升高度") || joined.Contains("降低高度") ? MountState.Flying : MountState.Mounted;
-            if (joined.Contains("骑乘")) return MountState.OnFoot;
-            return MountState.Unknown;
+            var state = ClassifyMountHints(joined);
+            if (joined.Length > 0 && state != MountState.Flying)
+                context.Log($"读骑乘状态：提示文字「{joined}」→ {state}");
+            return state;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             context.Log("读骑乘状态失败：" + ex.Message);
             return MountState.Unknown;
         }
+    }
+
+    /// <summary>
+    /// 提示文字 → 骑乘状态。**飞在天上那组提示里有一行「开启骑乘轮盘 长按 T」，它本身就含「骑乘」两个字**：
+    /// OCR 只要漏掉「退出骑乘」那一行，旧写法（只判断"有没有出现 骑乘"）就会把"还在天上"读成"站在地上"。
+    /// 12-14 18:51 黄羽阿尔比就是这样：人还悬在 Boss 正上方，日志却写"已不在骑乘状态，降落完成"，
+    /// 于是没下坐骑、也没再按 T，最后因为高度太高看不到血条被判成"到达即完成"。
+    /// 所以：只要读到**只有骑着才会出现**的行（退出骑乘 / 开启骑乘轮盘），就先判成还骑着。
+    /// 「提升高度/降低高度」不能当判据——站在地上只要附近能召唤飞行坐骑也会出现。
+    /// </summary>
+    private static MountState ClassifyMountHints(string joined)
+    {
+        if (joined.Length == 0) return MountState.Unknown;
+        if (joined.Contains("退出骑乘"))
+            return joined.Contains("提升高度") || joined.Contains("降低高度") ? MountState.Flying : MountState.Mounted;
+        // 「开启骑乘轮盘 长按 T」只在骑着坐骑时显示（对应骑乘轮盘），是"还骑着"的独立证据。
+        if (joined.Contains("开启骑乘轮盘")) return MountState.Flying;
+        if (joined.Contains("骑乘")) return MountState.OnFoot;
+        return MountState.Unknown;
+    }
+
+    /// <summary>
+    /// 再取一帧新鲜画面复核"确实站在地上"：**两次独立读帧都判 OnFoot 才相信**。
+    /// 云游戏画面一糊，OCR 就可能漏掉「退出骑乘」那行，单次读帧不足以下结论。
+    /// </summary>
+    private async Task<bool> ConfirmOnFootAsync(NavigationSession session, CancellationToken token)
+    {
+        var frame = await FreshFrameAsync(session, token);
+        var state = await MountStateAsync(frame, token);
+        if (state is MountState.OnFoot) return true;
+        context.Log(state is MountState.Unknown
+            ? "复核骑乘状态没读到，按还骑着处理（宁可多点一次 T，也不悬在天上）"
+            : $"复核骑乘状态是 {state}，刚才那次 OnFoot 是误判 → 按还骑着处理");
+        return false;
     }
 
     // ───────────── 对准：以实测位移方向为准（关键） ─────────────
@@ -914,7 +961,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             var riding = byOcr switch
             {
                 MountState.Flying or MountState.Mounted => true,
-                MountState.OnFoot => false,
+                // **"站在地上"必须有两次独立读帧都这么说**才认：单次读到「骑乘」就收工，
+                // 一旦那帧 OCR 漏了「退出骑乘」那一行（云游戏画面糊一点就会漏），
+                // 人还在天上却被当成已经落地 → 悬在 Boss 正上方不下来，也永远看不到血条。
+                MountState.OnFoot => !await ConfirmOnFootAsync(session, token),
                 _ => attempt == 1 || _hud.IsRiding(frame) || _hud.IsFlying(frame),
             };
             if (!riding)
@@ -936,8 +986,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1000), token);
             var after = await FreshFrameAsync(session, token);
             var afterOcr = await MountStateAsync(after, token);
-            if (afterOcr is MountState.OnFoot || (afterOcr is MountState.Unknown
-                && !_hud.IsRiding(after) && !_hud.IsFlying(after)))
+            if ((afterOcr is MountState.OnFoot && await ConfirmOnFootAsync(session, token))
+                || (afterOcr is MountState.Unknown
+                    && !_hud.IsRiding(after) && !_hud.IsFlying(after)))
             {
                 context.Log($"降落完成（第 {attempt} 次后状态 {afterOcr}）");
                 session.SetMount(false);
