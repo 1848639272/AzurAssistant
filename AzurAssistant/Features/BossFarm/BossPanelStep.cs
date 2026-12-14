@@ -147,6 +147,10 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         if (current.Page != NavigationPage.LocalMap || current.Registration is null)
             throw new NavigationException("地区地图没能完成地形对齐，找不到这只 Boss 的图标位置。");
 
+    // 先把图标挪进可点击范围并点它（顺序不能乱：先点图标，再等待/轮询面板）。
+    current = await BringIconIntoViewAsync(session, current, point, map, token);
+    await ClickIconAsync(session, current, point, token);
+
     // ⚠ 不变量（用户反复强调、不要再改掉）：点完图标后**必须先等满 1 秒**再点追踪/传送。
     // 面板/详情页是异步弹出的，点太快会点到空地（表现为"没反应"或"点了取消追踪"）。
     // 任何"提前往下走"的优化都不许绕过这一秒：先睡满，再轮询。
