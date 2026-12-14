@@ -470,22 +470,48 @@ public sealed class BossFarmTask(
         }
     }
 
-    /// <summary>跳过红/蓝 Boss 的入场动画：点 SKIP，必要时勾选「本次登录不再提示」再点确认。</summary>
+    /// <summary>
+    /// 跳过红/蓝 Boss 的入场动画：点 SKIP，必要时勾选「本次登录不再提示」再点确认。
+    /// **只有"明确看到不在大世界"才点**：以前用 <see cref="ReadWorldAsync"/> 判"在不在世界"，
+    /// 它读不到合格帧就返回 null，而这里把 null 当成"动画还在" → 直接点 SKIP/勾选/确认，
+    /// 人其实早就在大世界里了 → 那几下点击就是**普通左键 = 平A**（21:10 铁鬓霸主连着平A了几下）。
+    /// 现在：拿到画面 → 用 <c>HasTravelHud</c> 判；读不出画面就**只等不点**。
+    /// </summary>
     private async Task SkipEntranceAsync(TaskContext fight, BossFarmAssets assets, CancellationToken token)
     {
         var skip = assets.SkipButton;
         if (skip is null) return;
-        var frame = await ReadWorldAsync(fight, Now, token);
-        if (frame is { } current && recognizer.HasTravelHud(current)) return; // 已经在世界里，没有动画
+        // 先确认到底在不在大世界；读不出画面就只等，绝不盲点。
+        var inWorld = false;
+        FrameSnapshot? target = null;
+        for (var probe = 0; probe < 10; probe++)
+        {
+            var raw = await fight.Frames.ReadForInputCheckAsync(Now, token);
+            if (raw is null)
+            {
+                await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(500), token);
+                continue;
+            }
+            if (recognizer.HasTravelHud(raw)) { inWorld = true; break; }
+            target = raw;   // 明确看到不在大世界（入场动画/对话框）→ 可以点
+            break;
+        }
+        if (inWorld) return;
+        if (target is null)
+        {
+            fight.Log("读不出画面，判断不了有没有入场动画 → 这次不点（免得在大世界里平A）");
+            return;
+        }
         fight.Log("跳过 Boss 入场动画");
         for (var attempt = 0; attempt < 3; attempt++)
         {
-            var shot = await ReadWorldAsync(fight, Now, token);
-            if (shot is { } screen && recognizer.HasTravelHud(screen)) return;
-            var target = shot ?? await fight.Frames.ReadForInputCheckAsync(Now, token);
             if (target is null) break;
             await fight.Input.ClickAsync(target, BossUiScale.Of(skip, target), token);
             await fight.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+            // 每次点完都重新判断：已经回到大世界就立刻收手，别再点。
+            var probeFrame = await fight.Frames.ReadForInputCheckAsync(Now, token);
+            target = probeFrame is { } probed && !recognizer.HasTravelHud(probed) ? probed : null;
+            if (target is null) return;
             // 「本次登录不再提示 + 确认」：先勾选（只勾一次，之后就不会再弹），再点确认。
             var again = await fight.Frames.ReadForInputCheckAsync(Now, token);
             if (again is { } dialog && !recognizer.HasTravelHud(dialog))
