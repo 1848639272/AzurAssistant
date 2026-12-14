@@ -830,6 +830,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         // （大地图只能救位置，救不了小地图识别）。用它来决定"要不要走短定位等待"，
         // 否则每次开完图 blind 归零 → 下一轮又去等 2 秒 + 完整识别 1.5 秒 → W 被松开 → 只飞 1.8 秒。
         var minimapDead = false;
+        // 大地图连续打不开的次数（小地图也瞎的时候，这是最后一个"能不能落地"的兜底）。
+        var mapFixFailures = 0;
         // 连续几次开大地图都没靠近（盲飞兜圈的判据，见 BlindStallFixes）。
         var stalledFixes = 0;
         var focusLosses = 0;
@@ -1066,6 +1068,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                             }
                         }
                         context.Log("地图也没读到位置，退回推算");
+                        // **大地图也打不开时不能一直悬着**：小地图读不到、大地图也读不到，
+                        // 而"没确认位置不落地"这条会把落地堵死（20:43 菇噜噜悬在 Boss 正上方 1 分多钟）。
+                        // 只要最后一次可信距离还在 160 米内、推算也已经到位，就落下去（Boss 点位是陆地）。
+                        mapFixFailures++;
                     }
                     // 推算已经到点位附近：**立刻落地**（不再等 blind>=2）。
                     // 实测菇噜噜就是这样飞过去的：定位黑掉时推算已经剩 0，但当时要求"连续 2 次"，
@@ -1080,9 +1086,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     // **没确认位置就不落地**：只有"刚黑掉第 1 次、推算还在刹车范围内"才允许落地；
                     // 之后就靠大地图定位恢复（真实坐标换算距离），确认已到 60 米内才落地。
                     // 这样不会再在湖/海面上空把马停掉（400 米那种门槛没有区分力）。
-                    if (estimate <= deadBrake && blind <= 1)
+                    var lastFixNear = lastFixDistance <= BlindLandRadius * 2;
+                    if (estimate <= deadBrake && (blind <= 1 || (mapFixFailures >= 2 && lastFixNear)))
                     {
-                        context.Log($"定位黑掉 {since:F0} 秒（推算约剩 {estimate:F0}）→ 松手落地，剩下的走路");
+                        context.Log(blind > 1
+                            ? $"小地图认不出地形、大地图连着 {mapFixFailures} 次也打不开（推算约剩 {estimate:F0}，上次可信距离 {lastFixDistance:F0}）→ 直接落地，剩下的走路"
+                            : $"定位黑掉 {since:F0} 秒（推算约剩 {estimate:F0}）→ 松手落地，剩下的走路");
                         try { hold.Dispose(); } catch (InvalidOperationException) { }
                         await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                         return;
@@ -1659,7 +1668,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             await context.Input.PressKeyAsync(open, GameKey.Map, token);
             var observed = await session.WaitAsync(
                 o => o.Page == NavigationPage.LocalMap && o.Position is not null, "地图上读自己位置", token,
-                10, 0, NavigationStability.MapPlayer, observationOnly: true);
+                // 地图正常 1.5 秒就开；等 10 秒只会让"按 M 没生效"这种情况白等 10 秒（20:43 菇噜噜就是这样）。
+                5, 0, NavigationStability.MapPlayer, observationOnly: true);
             var position = observed.Position;
             var close = await RawFrameAsync(token);
             await context.Input.PressKeyAsync(close, GameKey.Escape, token);
