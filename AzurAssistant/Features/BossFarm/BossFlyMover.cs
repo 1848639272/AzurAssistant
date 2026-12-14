@@ -86,7 +86,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// <summary>用大地图定位的冷却时间（开图/关图各一次，约 6~8 秒，别反复开）。</summary>
     private static readonly TimeSpan MapFixCooldown = TimeSpan.FromSeconds(5);
     /// <summary>降落时按 T 的时长：**0.1 秒**。长按会开骑乘轮盘（下不来），太短游戏又读不到。</summary>
-    private static readonly TimeSpan MountPressHold = TimeSpan.FromMilliseconds(100);
+    /// <summary>
+    /// 按 T 的按住时长。**100 毫秒在云游戏里也会送不到**（21:04 蓝晶刺：第 1 次 T 只有 106 毫秒，
+    /// 键确实发出去了但游戏没反应，白等 15 秒落地窗口，第 2 次才生效）→ 加到 150 毫秒。
+    /// 上限不能过 200：长按 T（约 300 毫秒）会打开骑乘轮盘，人反而下不来。
+    /// </summary>
+    private static readonly TimeSpan MountPressHold = TimeSpan.FromMilliseconds(150);
     /// <summary>降落时按 S 抵消前进的时长。</summary>
     private static readonly TimeSpan ReverseTap = TimeSpan.FromMilliseconds(500);
     /// <summary>后退后再爬升的时长。</summary>
