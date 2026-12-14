@@ -159,12 +159,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private MapPosition? _routeStart;
 
     /// <summary>
-    /// 按完 T 之后**最多等这么久**读状态读稳：飞行中按 T 是先俯冲落地（2~4 秒），落地后人还可能
-    /// 自己就下来了。以前只等 1.6 秒就读一次，读到"还在 Flying"就又按 T → 对着已经站在地上的人
-    /// 又招出坐骑（19:30 音霸蛙"下来之后又骑了一次"）。
+    /// 按完 T 之后**最多等这么久**再看状态：飞行中按 T 是先俯冲落地，落地后人还可能自己就下来了。
+    /// 以前只等 1.6 秒就读一次，读到"还在 Flying"就又按 T → 对着已经站在地上的人又招出坐骑
+    /// （19:30 音霸蛙"下来之后又骑了一次"）。
+    /// 用户 12-14：**飞行坐骑速度快的话（800+）落地要 6 秒甚至 10 秒**，所以窗口给到 15 秒；
+    /// 而且**"还在 Flying"绝不提前结束等待**，只有"I'm on foot / 落在地上了"才提前收工。
     /// </summary>
-    private static readonly TimeSpan MountKeySettleWindow = TimeSpan.FromSeconds(6);
-    /// <summary>等状态稳定时每隔多久读一帧。</summary>
+    private static readonly TimeSpan MountKeySettleWindow = TimeSpan.FromSeconds(15);
+    /// <summary>等落地稳定时每隔多久读一帧。</summary>
     private static readonly TimeSpan MountKeySettleStep = TimeSpan.FromMilliseconds(800);
 
     /// <summary>上一次按 T 的时刻（T 的冷却，跨阶段生效）。</summary>
@@ -539,31 +541,40 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     }
 
     /// <summary>
-    /// 按完 T 之后**等骑乘状态稳定**：每隔 <see cref="MountKeySettleStep"/> 读一次，
-    /// 连续两次读到同一个明确状态（OnFoot / Mounted / Flying）就返回它；最多等 <see cref="MountKeySettleWindow"/>。
-    /// 目的：别在"正在俯冲落地"的途中就把"还在 Flying"当成"这一记 T 没生效"。
+    /// 按完 T 之后**等落地这件事真的结束**：每隔 <see cref="MountKeySettleStep"/> 读一次骑乘状态，
+    /// 最多等 <see cref="MountKeySettleWindow"/>（15 秒）。
+    /// **提前收工的条件只有两个**：连续两次读到 OnFoot（人下来了）、或连续两次读到 Mounted（落在地上了还骑着）。
+    /// **读到 Flying 一律继续等**（坐骑快的时候俯冲落地要 6~10 秒），等满窗口还是 Flying 才认为这记 T 没生效。
     /// </summary>
-    private async Task<MountState> StabilizeMountStateAsync(NavigationSession session, CancellationToken token)
+    private async Task<MountState> WaitLandingSettledAsync(NavigationSession session, CancellationToken token)
     {
-        var deadline = Stopwatch.GetElapsedTime(0) + MountKeySettleWindow;
-        var previous = MountState.Unknown;
+        var clock = Stopwatch.StartNew();
+        var deadline = MountKeySettleWindow;
+        var onFoot = 0;
+        var mounted = 0;
         var last = MountState.Unknown;
         while (true)
         {
             token.ThrowIfCancellationRequested();
             var frame = await FreshFrameAsync(session, token);
             last = await MountStateAsync(frame, token);
-            if (last == previous && last is MountState.OnFoot or MountState.Mounted or MountState.Flying)
+            onFoot = last is MountState.OnFoot ? onFoot + 1 : 0;
+            mounted = last is MountState.Mounted ? mounted + 1 : 0;
+            if (onFoot >= 2)
             {
-                context.Log($"骑乘状态稳定：连续两次都是 {last}（这次读完用了 {MountKeySettleWindow.TotalSeconds:0} 秒窗口内）");
+                context.Log($"落地等待 {clock.Elapsed.TotalSeconds:F1} 秒后确认站在地上（连续两次 OnFoot）");
+                return MountState.OnFoot;
+            }
+            if (mounted >= 2)
+            {
+                context.Log($"落地等待 {clock.Elapsed.TotalSeconds:F1} 秒后确认落在地上了但还骑着（连续两次 Mounted）");
+                return MountState.Mounted;
+            }
+            if (clock.Elapsed >= deadline)
+            {
+                context.Log($"等了 {MountKeySettleWindow.TotalSeconds:0} 秒还是 {last}（没等到落地完成）");
                 return last;
             }
-            if (Stopwatch.GetElapsedTime(0) >= deadline)
-            {
-                context.Log($"等了 {MountKeySettleWindow.TotalSeconds:0} 秒骑乘状态还是没稳定（最后读到 {last}）");
-                return last;
-            }
-            previous = last;
             await context.Execution.DelayAsync(MountKeySettleStep, token);
         }
     }
@@ -1136,10 +1147,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(500), token);
             context.Log("按 0.5 秒 S 抵消前进");
             await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
-            // **按完 T 一定要等状态读稳**（最多 6 秒、连续两次一致）：飞行中按 T 是先俯冲落地，
-            // 落地后人还可能自己就下来了。只等 1.6 秒就判断会误认为"T 没生效" → 再按一次 T
-            // → 对着已经站在地上的人把坐骑又招出来（19:30 音霸蛙"下来之后又骑了一次"）。
-            var settled = await StabilizeMountStateAsync(session, token);
+            // **按完 T 一定要等到真的落地**（最长 15 秒）：飞行中按 T 是先俯冲落地，
+            // 飞得快的坐骑要 6~10 秒，落地后人还可能自己就下来了。只等 1.6 秒就判断会误认为
+            // "T 没生效" → 再按一次 T → 对着已经站在地上的人把坐骑又招出来
+            // （19:30 音霸蛙"下来之后又骑了一次"）。
+            var settled = await WaitLandingSettledAsync(session, token);
             var after = await FreshFrameAsync(session, token);
             if (settled is MountState.OnFoot
                 || (settled is MountState.Unknown && !_hud.IsRiding(after) && !_hud.IsFlying(after)))
