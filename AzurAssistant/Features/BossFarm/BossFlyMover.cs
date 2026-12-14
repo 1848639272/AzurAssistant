@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
@@ -403,6 +403,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         // 20:17 火岩卫的镜头刚被"地块位移修正"甩到反方向，接着盲走 10 步就 79→113 米（走反）。
                         // 3 步大约 10~15 米，之后必须重新探测方向/转镜头，走错也丢不了多远。
                         stepsAfterFix = 3;
+                        // 这次校准也记进"上一次校准"锚点：下一轮校准才能拿两次真实坐标的位移算方向
+                        // （不记的话这条路径走完 3 步后又变成"只看距离不看方向"的盲走）。
+                        lastCalibration = walkFix;
                         continue;
                     }
                 }
