@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
 using AzurAssistant.Vision;
@@ -48,7 +48,27 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     private static readonly TimeSpan DialogWait = TimeSpan.FromSeconds(1.6);
 
     /// <summary>走完「打开地图 → 点这只 Boss 的图标 → 读面板 → 点追踪/传送 → 确认」，返回面板读到的当日剩余次数（读不到为 null）。</summary>
+    /// <summary>
+    /// 打开地图 → 点图标 → （读次数）→ 追踪/传送 → 确认。
+    /// **瞬时失效（"观察帧已过期 / 输入不可用"）就地重来**（用户 12-14：不要为此放宽全局限帧龄，
+    /// 在面板这一步加容错即可）。以前这类瞬时异常直接让整步失败，外部"重试一次 → 改用直接传送"，
+    /// 红/蓝 Boss 没有可回退的传统传送点 → 整个点位重来，看着就是卡住不动（22:57 柯瑞夏）。
+    /// </summary>
     public async Task<int?> OpenAndTravelAsync(BossFarmPoint point, CancellationToken token, bool readCount = true)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return await OpenAndTravelCoreAsync(point, token, readCount); }
+            catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException
+                && !token.IsCancellationRequested && attempt < 4)
+            {
+                context.Log($"面板这一步遇到瞬时失效（第 {attempt}/3 次，{ex.Message}）→ 2 秒后重新来一遍");
+                await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+            }
+        }
+    }
+
+    private async Task<int?> OpenAndTravelCoreAsync(BossFarmPoint point, CancellationToken token, bool readCount = true)
     {
         ArgumentNullException.ThrowIfNull(point);
         token.ThrowIfCancellationRequested();

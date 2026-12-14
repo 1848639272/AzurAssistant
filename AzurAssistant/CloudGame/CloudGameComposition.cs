@@ -49,9 +49,9 @@ internal sealed class CloudGameComposition
         // 云端：码流分辨率抖动不再把任务判死，换成"换帧重采"。
         Game.Navigation.NavigationSession.TolerateViewportChange = true;
         // 云端编码缓冲后帧龄常见 700~1200ms：输入级帧龄放宽到 1200ms（只影响云模式）。
-        // **云游戏帧龄偶尔 1.3~1.6 秒**（22:57 柯瑞夏实测 1364ms / 1580ms），原来 1200ms 上限会把合格画面全丢掉，
-        // 表现成"识别后画面过期"→ 面板步骤反复失败、看着卡住。放宽到 2500ms（输入前的取帧仍是 300ms 内的新帧）。
-        Contracts.FrameSnapshot.NavigationInputMaxAge = TimeSpan.FromMilliseconds(2500);
+        // 输入帧龄上限保持 1200ms（用户 12-14：放宽到 2500ms 会让 ActAsync 拿 2.5 秒前的画面去点，
+        // 界面可能已经变了 → 点错位置。帧龄偶尔 1.3~1.6 秒的瞬时问题在面板步骤里加容错重试解决）。
+        Contracts.FrameSnapshot.NavigationInputMaxAge = TimeSpan.FromMilliseconds(1200);
         Launcher = new CloudGameLauncher(host, () => Math.Max(0, _settings().CloudMinFreeMinutes), log);
         Closer = new CloudGameCloser(host, log);
         RealtimeDiagnostics = new CloudRealtimeDiagnostics(host, () => _settings().CloudRealtimeSamples, log);
