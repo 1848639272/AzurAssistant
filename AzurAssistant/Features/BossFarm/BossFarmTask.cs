@@ -448,11 +448,14 @@ public sealed class BossFarmTask(
                     fight.Log($"已击杀 {progress.Kills}/{progress.Target} 次 → 步行回场地中心等复活（不开坐骑、不起飞）");
                     var walkedBack = await new BossFlyMover(fight, recognizer, 0.1, ocr)
                         .WalkBackToCentreAsync(map.Id, target, CentreRadius, token);
-                    // **读不到坐标不等于走远了**（用户 12-15：人就在点位上原地转圈，Boss 血条在点位上不会消失）：
-                    // 所以不重新飞点位，只停在原地等血条 —— 后面本来就是"读秒 80 秒等复活"，
-                    // 血条一出来就继续打；80 秒还没有才会走"重新飞这个点位"那条路。
-                    if (!walkedBack)
-                        fight.Log("击杀后读不到坐标（小地图认不出地形）→ 不再盲走，原地站着等 Boss 血条");
+                    // **注意返回值含义**（我一开始写反了）：WalkBackToCentreAsync 返回的是"被挡住/走不回去"，
+                    // 即 true = 没走成，false = 到了或者路上看到血条了（那是好情况！）。
+                    // 之前写成 if (!walkedBack) 就用"重新飞这个点位"处理，于是**一看到血条反而被传走**
+                    // （00:03 星鳐、00:09 菇噜噜：日志里明明写着"屏幕上已经出现 Boss 血条 → 到点位了"）。
+                    // 现在：走不回去 → 不再盲走，原地站着等血条（后面本来就是读秒 80 秒等复活）；
+                    // 走成了或者看到血条 → 直接往下走（血条在的话下面会立刻开打）。
+                    if (walkedBack)
+                        fight.Log("击杀后没能走回中心点（读不到坐标/被挡）→ 不再盲走，原地站着等 Boss 血条");
                     // **读秒等复活**（用户 12-14：1 分 20 秒没再看到 Boss 血条就判负、重飞这个点位）。
                     if (!await WaitBossBarAsync(fight, RespawnWait, token))
                     {
