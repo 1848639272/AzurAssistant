@@ -49,6 +49,9 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
     public const int MaxDescriptionLength = 100;
     /// <summary>单个等待步骤的上限秒数；更长的停留请拆成多个步骤。</summary>
     public const double WaitLimitSeconds = 600;
+    internal const string SweepAction = "seek-and-clear";
+    internal const string SweepNeedsCombat = "索敌清怪需要开启路线全局功能中的自动战斗";
+    internal bool HasEnemySweep => Points.Any(point => point.Action?.Kind == SweepAction);
     private string? _description;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Description
@@ -83,6 +86,11 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
                 "skill" => "技能步骤需要按键 Q、E 或 R，且不接受骑乘、栏位或时长参数",
                 "wait" when action.MountType is null && action.Slot is null && action.Key is null && action.Seconds is (> 0 and <= WaitLimitSeconds) => null,
                 "wait" => $"等待步骤需要 {WaitLimitSeconds} 秒以内的时长，且不接受其他参数",
+                SweepAction when AutoCombat != true => SweepNeedsCombat,
+                SweepAction when mount is not null => "请在索敌清怪前添加结束骑乘步骤",
+                SweepAction when action.MountType is not null || action.Slot is not null || action.Seconds is not null ||
+                    action.Key is not null => "索敌清怪步骤不接受附加参数",
+                SweepAction => null,
                 "mount" when map == "200000" => "夏露露村无法骑乘",
                 "mount" when mount is not null => "请先结束当前骑乘",
                 "mount" when action.MountType is not ("ground" or "flying") || action.Slot is not (>= 1 and <= 8) => "骑乘类型或栏位无效",
@@ -107,9 +115,20 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
 
     public const int LandingSchema = 3;
     public const int CurrentSchema = 4;
+    public const int CharacterSwitchSchema = 5;
+    public const int MaxCharacterSwitchSeconds = 3600;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? CharacterSwitchSeconds { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CharacterSwitchEnabled { get; init; }
     public NavigationMap Validate(IReadOnlyList<NavigationMap> maps)
     {
-        if (SchemaVersion is < 1 or > CurrentSchema) throw new InvalidDataException("不支持的路线文件版本，请使用蔚蓝助手路线 JSON。");
+        if (SchemaVersion is < 1 or > CharacterSwitchSchema) throw new InvalidDataException("不支持的路线文件版本，请使用蔚蓝助手路线 JSON。");
+        if (SchemaVersion < CharacterSwitchSchema && (CharacterSwitchEnabled.HasValue || CharacterSwitchSeconds.HasValue)
+            || CharacterSwitchSeconds is < 1 or > MaxCharacterSwitchSeconds
+            || CharacterSwitchEnabled == true && CharacterSwitchSeconds is null)
+            throw new InvalidDataException("定时切换角色需要使用新版路线，间隔必须为 1 至 3600 秒。");
         if (string.IsNullOrWhiteSpace(Name) || Name.Length > 80 || Map is null || Points is not { Count: > 0 and <= 2000 })
             throw new InvalidDataException("路线名称、地图或点位数量无效（1–2000点）。");
         if (Description is { } description && new System.Globalization.StringInfo(description).LengthInTextElements > MaxDescriptionLength)
@@ -234,6 +253,7 @@ public sealed class RouteStore(string directory, IReadOnlyList<NavigationMap> ma
     public string Save(RouteDefinition route)
     {
         route.Validate(maps);
+        if (route.HasEnemySweep && route.AutoCombat != true) throw new InvalidDataException(RouteDefinition.SweepNeedsCombat);
         using var library = LockLibrary();
         RequireUniqueName(route.Name);
         var name = string.Concat(route.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim().TrimEnd('.');
@@ -259,6 +279,7 @@ public sealed class RouteStore(string directory, IReadOnlyList<NavigationMap> ma
         if (JsonSerializer.Serialize(Read(path), Json) != JsonSerializer.Serialize(original, Json))
             throw new IOException("路线文件已在其他位置修改，请取消编辑并重新载入。");
         edited.Validate(maps);
+        if (edited.HasEnemySweep && edited.AutoCombat != true) throw new InvalidDataException(RouteDefinition.SweepNeedsCombat);
         RequireUniqueName(edited.Name, path);
         WriteAtomic(edited, path, WriteMode.Update);
     }

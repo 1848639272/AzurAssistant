@@ -16,10 +16,13 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     internal bool Mounted { get; private set; }
     internal bool Flying { get; private set; }
     internal Task<NavigationObservation> WorldPageReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveWorldPageAsync(frame, token);
+    internal Func<CancellationToken, ValueTask<IDisposable>>? SuspendAmbientInput { get; init; }
     internal Task<NavigationObservation> FlightHudReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveFlightHudAsync(frame, token);
     internal Task<NavigationObservation> MinimapReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveMinimapAsync(frame, token);
     internal void SetMount(bool mounted, bool flying = false) { Mounted = mounted; Flying = mounted && flying; }
     internal Action<NavigationObservation>? ObserveRouteWorld { get; set; }
+    internal Action<MapPosition>? ObserveConfirmedPosition { get; init; }
+    internal Action? LocalizationInterrupted { get; init; }
     internal Action<FrameSnapshot>? ObserveFrame { get; init; }
     private TimeSpan _after = Now;
     private long _lastId;
@@ -56,7 +59,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             {
                 await context.Execution.WaitAsync(deadline.Token);
                 if (generation != context.Execution.Generation)
-                { previous = null; _after = Now; generation = context.Execution.Generation; }
+                { LocalizationInterrupted?.Invoke(); previous = null; _after = Now; generation = context.Execution.Generation; }
                 var frame = requestFreshFrame
                     ? await context.Frames.ReadForInputCheckAsync(capturedAfter is { } boundary && boundary < _after ? _after : capturedAfter ?? Now, deadline.Token)
                     : await context.Frames.ReadAfterAsync(_after, deadline.Token);
@@ -81,16 +84,26 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 if (observation.Page == NavigationPage.World && observation.Position is not null) ObserveRouteWorld?.Invoke(observation);
                 report?.Invoke(observation);
                 diagnostic = $"{observation.Page}；{observation.Diagnostic}；位置{(observation.Position is null ? "未知" : "有效")}；节点{(observation.TeleportIcon is null ? "未见" : "可见")}";
-                if (acceptImmediately?.Invoke(observation) == true) return observation;
+                if (acceptImmediately?.Invoke(observation) == true) return Confirm(observation);
                 if (!accept(observation)) { previous = null; continue; }
-                if (stableMilliseconds <= 0) return observation;
+                if (stableMilliseconds <= 0) return Confirm(observation);
                 if (previous is null || !Same(previous, observation, stability))
                 { previous = observation; stableAt = frame.SystemTimestamp; }
-                else if (frame.SystemTimestamp - stableAt >= TimeSpan.FromMilliseconds(stableMilliseconds)) return observation;
+                else if (frame.SystemTimestamp - stableAt >= TimeSpan.FromMilliseconds(stableMilliseconds)) return Confirm(observation);
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        { throw new NavigationWaitTimeoutException($"{step}：{timeoutSeconds:0.#} 秒内未确认（{diagnostic}）"); }
+        {
+            LocalizationInterrupted?.Invoke();
+            throw new NavigationWaitTimeoutException($"{step}：{timeoutSeconds:0.#} 秒内未确认（{diagnostic}）");
+        }
+
+        NavigationObservation Confirm(NavigationObservation observation)
+        {
+            if (observation.Position is { } position && observation.Page is NavigationPage.World or NavigationPage.LocalMap)
+                ObserveConfirmedPosition?.Invoke(position);
+            return observation;
+        }
     }
 
     private bool AcceptFrame(FrameSnapshot frame)
@@ -164,6 +177,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     public async Task<NavigationObservation> RecoverTravelFixAsync(NavigationObservation last, double speed, bool pendingPosition,
         CancellationToken token, double? releaseRadius = null, MapPosition? flightTarget = null)
     {
+        LocalizationInterrupted?.Invoke();
         var origin = last.Position!;
         _after = Now;
         var radius = releaseRadius ?? TravelRecoveryRadius(last, speed);

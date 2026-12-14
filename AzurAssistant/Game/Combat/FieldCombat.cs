@@ -9,7 +9,7 @@ namespace AzurAssistant.Game.Combat;
 
 /// <summary>Executes the configured rotation using only the caller's input and fresh fight observations.</summary>
 internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, bool>? worldHud = null,
-    bool resetAfterGap = true)
+    bool resetAfterGap = true, Func<FrameSnapshot, bool>? lockedTarget = null)
 {
     private static readonly Lazy<InteractionAssets> DefaultHud = new(() =>
         InteractionAssets.Load(Path.Combine(AppContext.BaseDirectory, "assets", "realtime")));
@@ -26,7 +26,7 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
     public async Task<bool> ObserveAsync(FrameSnapshot frame, TaskContext context, CancellationToken token)
     {
         var shield = CombatHud.BreakPrompt(frame);
-        if (!shield && !EnemyHealthBars.Visible(frame))
+        if (!shield && !HasTarget(frame))
         {
             if (!resetAfterGap || _surface is null) return false;
             var previous = _lastClear ?? _last;
@@ -66,7 +66,7 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
         if (shield) { await BreakAsync(frame, context, token); return true; }
         if (_slots is not null)
         {
-            var action = _slots.Observe(CombatHud.Read(frame), context.Execution.Elapsed);
+            var action = _slots.Observe(CombatHud.Read(frame), context.Execution.Elapsed, context.Log);
             if (action is CombatAction.Attack) await context.Input.HoldCurrentMouseAsync(frame, TimeSpan.FromMilliseconds(30), token);
             else if (action is { } key) await context.Input.PressKeyAsync(frame, Enum.Parse<GameKey>(key.ToString()), token);
             return true;
@@ -91,7 +91,7 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
                         fresh.SystemTimestamp <= current.SystemTimestamp || !context.Execution.IsObservationCurrent(fresh) ||
                         !(worldHud?.Invoke(fresh) ?? DefaultHud.Value.HasWorldHud(fresh))) break;
                     if (CombatHud.BreakPrompt(fresh)) { await BreakAsync(fresh, context, token); return true; }
-                    if (!EnemyHealthBars.Visible(fresh)) break;
+                    if (!HasTarget(fresh)) break;
                     current = fresh;
                 }
                 if (context.Execution.Elapsed > finalTap) break;
@@ -122,6 +122,8 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
         await context.Input.MovePointerRelativeAsync(frame, 80, 0, token);
         _nextLook = frame.SystemTimestamp + TimeSpan.FromMilliseconds(180);
     }
+
+    private bool HasTarget(FrameSnapshot frame) => EnemyHealthBars.Visible(frame) || lockedTarget?.Invoke(frame) == true;
 
     private async Task BreakAsync(FrameSnapshot frame, TaskContext context, CancellationToken token)
     {

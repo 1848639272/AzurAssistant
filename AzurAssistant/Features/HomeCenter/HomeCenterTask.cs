@@ -378,7 +378,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
         if (incomplete.Count > 0 || seedIssues.Count > 0)
             return new(false, $"未完成并已继续后续步骤：{string.Join("；", seedIssues.Concat(incomplete))}；{message}")
             {
-                AllowPageRecovery = incomplete.Count == 0 && (endpoint is "已返回大世界" or "已保留主菜单")
+                AllowPageRecovery = endpoint is "已返回大世界" or "已保留主菜单"
             };
         return stayInHome
             ? new(true, message) { AllowPageRecovery = false }

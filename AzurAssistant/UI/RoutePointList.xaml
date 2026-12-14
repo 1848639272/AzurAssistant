@@ -1,0 +1,81 @@
+<UserControl x:Class="AzurAssistant.UI.RoutePointList"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:ui="clr-namespace:AzurAssistant.UI">
+ <UserControl.Resources>
+  <Style x:Key="RouteIcon" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"><Setter Property="Width" Value="30"/><Setter Property="MinHeight" Value="31"/><Setter Property="Padding" Value="4"/><Setter Property="ContentTemplate"><Setter.Value><DataTemplate><Path Data="{Binding}" Stroke="{DynamicResource Ink}" StrokeThickness="1.4" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="16" Height="16" Stretch="Uniform"/></DataTemplate></Setter.Value></Setter></Style>
+ </UserControl.Resources>
+       <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <StackPanel Margin="0,0,0,8">
+         <DockPanel><TextBlock Text="路线点位" FontWeight="SemiBold" FontSize="14"/><TextBlock Text="{Binding ElementName=RouteRows, Path=Items.Count, StringFormat={}{0} 个点}" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" FontSize="11"/></DockPanel>
+         <ui:SelectAllCheckBox x:Name="RouteSelectAllPoints" Content="全选" AutomationProperties.Name="全选路线点位"
+             HorizontalAlignment="Left" Margin="0,6,0,0" IsThreeState="True"
+             IsChecked="{Binding AllRoutePointsEnabled, Mode=TwoWay}" IsEnabled="{Binding CanSelectDraftPoints}"
+             Visibility="{Binding IsEditingSavedRoute, Converter={StaticResource BoolVisibility}}"
+             ToolTip="选择或取消本次试跑的所有点位"/>
+        </StackPanel>
+        <ui:RouteDragList x:Name="RouteRows" CanReorder="{Binding CanChangeDraft}" Grid.Row="1" ItemsSource="{Binding VisibleRoutePoints}" Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" VirtualizingPanel.VirtualizationMode="Recycling">
+         <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
+          <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+           <Border x:Name="RowBackground" Background="Transparent" CornerRadius="4"><ContentPresenter/></Border>
+           <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="RowBackground" Property="Background" Value="{DynamicResource HoverBackground}"/></Trigger>
+            <Trigger Property="IsSelected" Value="True"><Setter TargetName="RowBackground" Property="Background" Value="{DynamicResource SelectedBackground}"/></Trigger>
+           </ControlTemplate.Triggers>
+          </ControlTemplate></Setter.Value></Setter>
+         </Style></ListBox.ItemContainerStyle>
+         <ListBox.ItemTemplate><DataTemplate>
+          <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1" Padding="0,6"><Grid><Grid.Style><Style TargetType="Grid"><Style.Triggers><DataTrigger Binding="{Binding Invalid}" Value="True"><Setter Property="Opacity" Value="0.55"/></DataTrigger></Style.Triggers></Style></Grid.Style>
+           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+           <StackPanel Orientation="Horizontal">
+            <TextBlock Text="⠿" FontSize="16" Foreground="{DynamicResource HandleInk}" Cursor="SizeAll" ToolTip="拖动调整顺序"
+                       Margin="0,0,6,0" VerticalAlignment="Center"
+                       Visibility="{Binding DataContext.IsRouteDraftOpen, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolVisibility}}"/>
+            <CheckBox IsChecked="{Binding EnabledForRun}" ToolTip="仅本次试跑启用此点位" AutomationProperties.Name="本次试跑启用点位" Margin="0,0,5,0" VerticalAlignment="Center"
+            Visibility="{Binding DataContext.IsEditingSavedRoute, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolVisibility}}"
+            IsEnabled="{Binding DataContext.CanSelectDraftPoints, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+            <TextBlock Text="{Binding Number}" MinWidth="18" VerticalAlignment="Top" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,3,4,0"/></StackPanel>
+           <StackPanel Grid.Column="1">
+            <Grid>
+             <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"><TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding DataContext.IsRouteDraftOpen, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
+             <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Visibility="{Binding DataContext.IsRouteDraftOpen, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolVisibility}}" MaxLength="80" Padding="4,2" IsEnabled="{Binding DataContext.CanChangeDraft, RelativeSource={RelativeSource AncestorType=UserControl}}" AutomationProperties.Name="点位名称"/>
+            </Grid>
+            <TextBlock Text="{Binding Location}" ToolTip="{Binding Location}" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0,3,0,0"/>
+           </StackPanel>
+           <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+           <Button Content="M2,4 L14,4 M5,4 L5,2 11,2 11,4 M3.5,4 L4.5,14 11.5,14 12.5,4 M6.5,6.5 L7,11.5 M9.5,6.5 L9,11.5" Click="OnRemoveRoutePoint" Style="{StaticResource RouteIcon}" IsEnabled="{Binding DataContext.CanRemovePoint, RelativeSource={RelativeSource AncestorType=UserControl}}" Margin="4,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="删除点位" ToolTip="删除点位，保存路线后生效"/></StackPanel>
+          </Grid></Border>
+         </DataTemplate></ListBox.ItemTemplate>
+        </ui:RouteDragList>
+        <Border Grid.Row="2" Margin="0,8,0,0" Padding="8" CornerRadius="5" Background="{DynamicResource SidebarBackground}">
+         <Border.Style><Style TargetType="Border">
+          <Style.Triggers><DataTrigger Binding="{Binding SelectedDraftPoint}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+         </Style></Border.Style>
+         <StackPanel>
+          <DockPanel>
+           <Button DockPanel.Dock="Right" Content="取消选中" Click="OnClearSelection" Padding="6,2"/>
+           <TextBlock Text="{Binding SelectedDraftPoint.Number, StringFormat=已选中第 {0} 步}" VerticalAlignment="Center" FontWeight="SemiBold"/>
+          </DockPanel>
+          <StackPanel Visibility="{Binding SelectedDraftPoint.HasCoordinates, Converter={StaticResource BoolVisibility}}" IsEnabled="{Binding CanChangeDraft}">
+           <UniformGrid Columns="3" Margin="0,6,0,4">
+            <StackPanel Margin="0,0,5,0">
+             <TextBlock Text="X" Foreground="{DynamicResource Muted}"/>
+             <TextBox x:Name="PointX" Text="{Binding SelectedDraftPoint.CoordinateX, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="点位 X 坐标" MaxLength="25"/>
+            </StackPanel>
+            <StackPanel Margin="0,0,5,0">
+             <TextBlock Text="Y" Foreground="{DynamicResource Muted}"/>
+             <TextBox x:Name="PointY" Text="{Binding SelectedDraftPoint.CoordinateY, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="点位 Y 坐标" MaxLength="25"/>
+            </StackPanel>
+            <StackPanel Visibility="{Binding SelectedDraftPoint.HasFacing, Converter={StaticResource BoolVisibility}}">
+             <TextBlock Text="朝向（°）" Foreground="{DynamicResource Muted}"/>
+             <TextBox x:Name="PointFacing" Text="{Binding SelectedDraftPoint.Facing, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="点位朝向" MaxLength="25" ToolTip="北 0°，东 90°，南 180°，西 270°"/>
+            </StackPanel>
+           </UniformGrid>
+           <Button Content="应用" Click="OnApplyCoordinates" HorizontalAlignment="Left" Padding="10,3"/>
+           <TextBlock Text="{Binding PointCoordinateMessage}" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="11"/>
+          </StackPanel>
+          <TextBlock Text="新步骤将插入选中行下方" Margin="0,4,0,0" Foreground="{DynamicResource Muted}" FontSize="11"/>
+         </StackPanel>
+        </Border>
+       </Grid>
+</UserControl>

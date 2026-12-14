@@ -266,7 +266,7 @@ internal sealed class CloudGameComposition
     private void NotifyDailyEnd(TaskResult result)
     {
         var run = _lastRun;
-        if (result.Message == UserStoppedMessage) return;
+        if (result.Stopped || result.Message == UserStoppedMessage) return;
         if (result.Success)
             _host.Notify("一条龙完成", result.Message + (run?.Relaunches > 0 ? $"（中途自动重进 {run.Relaunches} 次）" : ""), CloudNotifyKind.Success);
         else if (run?.StopNotified != true) _host.Notify("一条龙没有全部完成", result.Message, CloudNotifyKind.Critical);
@@ -281,7 +281,7 @@ internal sealed class CloudGameComposition
         NotifyDailyEnd(result);
         if (result.Success || !_runWantsExit || !_host.RunTouchedGame) return result;
         var adjusted = result with { RequestApplicationExit = false };
-        if (result.Message == UserStoppedMessage)
+        if (result.Stopped || result.Message == UserStoppedMessage)
         {
             Log("一条龙被手动停止，按设计不结束云游戏");
             return adjusted;

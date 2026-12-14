@@ -47,10 +47,11 @@ internal sealed class RouteCombat(TaskContext owner, CombatTemplate template, Fu
         finally { Watching = false; }
     }
 
-    public async Task FightAsync(FrameSnapshot initial, CancellationToken token)
+    public async Task FightAsync(FrameSnapshot initial, CancellationToken token, bool locked = false)
     {
         // This rotation belongs to one confirmed encounter, including its HUD-less skill animations.
-        var rotation = new FieldCombat(template, worldHud, resetAfterGap: false);
+        var rotation = new FieldCombat(template, worldHud, resetAfterGap: false,
+            lockedTarget: locked ? frame => TargetLockMarker.Find(frame) is not null : null);
         var clear = new FieldClearConfirmation();
         var previous = initial;
         var generation = owner.Execution.Generation;
@@ -80,7 +81,7 @@ internal sealed class RouteCombat(TaskContext owner, CombatTemplate template, Fu
                     var fighting = world && await rotation.ObserveAsync(frame, owner, ct);
                     var clearWorld = world && !fighting && _signals.Value.Match(frame, "combat-combo") is null;
                     if (clear.Observe(frame.SystemTimestamp, clearWorld)) return;
-                    if (clearWorld) await rotation.SearchViewAsync(frame, owner, ct);
+                    if (clearWorld && !locked) await rotation.SearchViewAsync(frame, owner, ct);
                 }
                 await owner.Execution.DelayAsync(TimeSpan.FromMilliseconds(70), ct);
             }

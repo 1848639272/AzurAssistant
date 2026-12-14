@@ -1,4 +1,5 @@
 using System.IO;
+using AzurAssistant.Features.KiboFarm;
 using System.Text.Json;
 
 namespace AzurAssistant.Runtime;
@@ -91,9 +92,22 @@ public sealed class SettingsStore
         if (value.DailyRoutes is null || value.DailyRoutes.Any(r => r is null || string.IsNullOrWhiteSpace(r.Name) || string.IsNullOrWhiteSpace(r.File)
             || Path.GetFileName(r.File) != r.File || r.File.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !r.File.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("自定义路线列表格式无效。");
+        if (value.RouteTraceFiles?.Any(file => string.IsNullOrWhiteSpace(file) || Path.GetFileName(file) != file
+            || file.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !file.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) == true)
+            throw new InvalidDataException("轨迹报告的路线文件名无效。");
         if (value.GameExecutablePath.Length > 32767) throw new ArgumentException("游戏路径过长。");
         if (value.GameStatusLogScalePercent is < 50 or > 200) throw new InvalidDataException("悬浮状态栏缩放应为 50% 至 200%。");
         if (value.ExitGameDelaySeconds is < 0 or > 3600) throw new InvalidDataException("关闭游戏前的等待时间应为 0 至 3600 秒。");
+        // 未启用时不校验，避免历史遗留的无效速刷参数让整份设置回退默认值。
+        if (value.KiboFarmEnabled)
+        {
+            if (KiboFarmPlan.Validate(value.KiboStartPage, value.KiboStartSlot, value.KiboEndPage, value.KiboEndSlot,
+                value.KiboRounds) is { } kiboError) throw new InvalidDataException(kiboError);
+            var hasResume = value.KiboResumePage != 0 || value.KiboResumeSlot != 0;
+            if (hasResume && (value.KiboResumePage is < 1 or > KiboFarmPlan.MaxPage
+                || value.KiboResumeSlot is < 1 or > KiboFarmPlan.SlotsPerPage))
+                throw new InvalidDataException("速刷断点应同时给出有效的小屋号与栏位，或都为 0。");
+        }
         if (!HotkeyBinding.TryParsePair(value.PauseHotkey, value.StopHotkey, out _, out _, out var error))
             throw new InvalidDataException(error);
     }
@@ -103,6 +117,7 @@ public sealed class SettingsStore
         HotkeyBinding.TryParsePair(value.PauseHotkey, value.StopHotkey, out var pause, out var stop, out _);
         return value with { PauseHotkey = pause.Text, StopHotkey = stop.Text,
             PickupAllowlist = _normalizePickup?.Invoke(value.PickupAllowlist) ?? value.PickupAllowlist,
+            RouteTraceFiles = value.RouteTraceFiles is { Count: > 0 } files ? files.WithComparer(StringComparer.OrdinalIgnoreCase) : null,
             HomeDisabledRecipes = HomePreferences.Names(value.HomeDisabledRecipes),
             HomeDisabledBuildings = HomePreferences.Names(value.HomeDisabledBuildings),
             HomeRecipeLimits = HomePreferences.Limits(value.HomeRecipeLimits) };

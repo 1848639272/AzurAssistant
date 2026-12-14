@@ -13,6 +13,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
     private GameWindow? _target;
     private Task _automationFocus = Task.CompletedTask;
     private bool _leftHeld;
+    private bool _middleHeld;
     private readonly HashSet<ushort> _heldScans = [];
     private readonly object _holdGate = new();
     private ContinuousHold? _continuous;
@@ -406,6 +407,38 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
     public Task ClickCurrentAsync(FrameSnapshot frame, CancellationToken token)
         => HoldCurrentMouseAsync(frame, TimeSpan.FromMilliseconds(60), token);
 
+    public async Task ClickMiddleAsync(FrameSnapshot frame, CancellationToken token)
+    {
+        try
+        {
+            lock (_holdGate)
+            {
+                RequireNoContinuousHold();
+                token.ThrowIfCancellationRequested();
+                var target = ValidateObservation(frame);
+                if (!GetCursorPos(out var pointer) || pointer.X < frame.ClientLeft || pointer.X >= frame.ClientLeft + frame.ContentWidth ||
+                    pointer.Y < frame.ClientTop || pointer.Y >= frame.ClientTop + frame.ContentHeight ||
+                    GetAncestor(WindowFromPoint(pointer), 2) != target.Handle)
+                    throw new InputUnavailableException("鼠标不在游戏客户区或被遮挡，未发送中键。");
+                if (!_middleHeld && (GetAsyncKeyState(0x04) & 0x8000) != 0)
+                    throw new UserContentionException("检测到用户按住鼠标中键。");
+                token.ThrowIfCancellationRequested();
+                _middleHeld = SendInput(1, [MouseEvent(0x0020)], Marshal.SizeOf<Input>()) == 1;
+                if (!_middleHeld) throw new InputUnavailableException("Windows 拒绝鼠标中键输入。");
+            }
+            await Task.Delay(60, token);
+        }
+        finally
+        {
+            lock (_holdGate)
+            {
+                if (_middleHeld && SendInput(1, [MouseEvent(0x0040)], Marshal.SizeOf<Input>()) != 1)
+                    throw new InvalidOperationException("鼠标中键释放失败。");
+                _middleHeld = false;
+            }
+        }
+    }
+
     public async Task HoldCurrentMouseAsync(FrameSnapshot frame, TimeSpan duration, CancellationToken token)
     {
         if (duration < TimeSpan.FromMilliseconds(10) || duration > TimeSpan.FromSeconds(1))
@@ -536,6 +569,34 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         catch (InputUnavailableException error) when (_leftHeld)
         { throw new InterruptedDragException("拖动中窗口或观察失效，已松开鼠标。" + (string.IsNullOrEmpty(error.Message) ? "" : "；" + error.Message), error); }
         finally { ReleaseAll(); }
+    }
+
+    public async Task TapSlotKeyAsync(FrameSnapshot frame, int slot, CancellationToken token)
+    {
+        if (slot is < 1 or > 3) throw new ArgumentOutOfRangeException(nameof(slot));
+        var scan = checked((ushort)MapVirtualKey((uint)GameKey.Slot1 + (uint)slot - 1, 0));
+        lock (_holdGate)
+        {
+            token.ThrowIfCancellationRequested();
+            ValidateHoldFrame(frame);
+            if (scan == 0 || _heldScans.Contains(scan)
+                || SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
+                throw new InputUnavailableException("无法按下角色切换键。");
+            _heldScans.Add(scan);
+        }
+        try { await Task.Delay(45, token); }
+        finally
+        {
+            lock (_holdGate)
+            {
+                if (_heldScans.Contains(scan))
+                {
+                    if (SendInput(1, [KeyboardEvent(scan, true)], Marshal.SizeOf<Input>()) != 1)
+                        throw new InvalidOperationException("角色切换键释放失败。");
+                    _heldScans.Remove(scan);
+                }
+            }
+        }
     }
 
     public async Task PressKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
@@ -1038,11 +1099,13 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
     {
         var releases = new List<Input>();
         if (_leftHeld) releases.Add(MouseEvent(0x0004));
+        if (_middleHeld) releases.Add(MouseEvent(0x0040));
         releases.AddRange(_heldScans.Select(scan => KeyboardEvent(scan, true)));
         if (releases.Count == 0) return;
         if (SendInput((uint)releases.Count, releases.ToArray(), Marshal.SizeOf<Input>()) != releases.Count)
             throw new InvalidOperationException("键鼠释放失败，请手动松开按键并停止功能。");
         _leftHeld = false;
+        _middleHeld = false;
         _heldScans.Clear();
     }
     private static Input KeyboardEvent(ushort scan, bool release) => new()

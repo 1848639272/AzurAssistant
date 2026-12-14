@@ -4,11 +4,20 @@
  ShowInTaskbar="False" Background="{DynamicResource CardBackground}" Foreground="{DynamicResource Ink}" FontFamily="Microsoft YaHei UI">
  <StackPanel Margin="22">
   <TextBlock Text="目标地图" Margin="0,0,0,6" />
-  <ComboBox ItemsSource="{Binding NavigationMaps}" SelectedItem="{Binding SelectedTeleportMap}" DisplayMemberPath="Name"/>
+  <ComboBox x:Name="MapPicker" ItemsSource="{Binding NavigationMaps}" SelectedItem="{Binding SelectedTeleportMap}" DisplayMemberPath="Name"
+            AutomationProperties.Name="目标地图"/>
   <TextBlock Text="传送点" Margin="0,14,0,6" />
-  <ComboBox ItemsSource="{Binding TeleportChoices}" SelectedItem="{Binding SelectedTeleport}" DisplayMemberPath="Name"/>
+  <ComboBox x:Name="TeleportPicker" ItemsSource="{Binding TeleportChoices}" SelectedItem="{Binding SelectedTeleport}" DisplayMemberPath="Name"
+            AutomationProperties.Name="传送点"/>
   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
-   <Button Content="取消" IsCancel="True" Padding="14,6" Margin="0,0,8,0"/><Button Content="前往并记录" IsDefault="True" Click="OnConfirm" Padding="14,6"/>
+   <Button Content="取消" IsCancel="True" Padding="14,6" Margin="0,0,8,0"/>
+   <Button x:Name="ConfirmButton" Content="前往并记录" IsDefault="True" Click="OnConfirm" Padding="14,6">
+    <Button.Style>
+     <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Style.Triggers><DataTrigger Binding="{Binding SelectedTeleport}" Value="{x:Null}"><Setter Property="IsEnabled" Value="False"/></DataTrigger></Style.Triggers>
+     </Style>
+    </Button.Style>
+   </Button>
   </StackPanel>
  </StackPanel>
 </Window>

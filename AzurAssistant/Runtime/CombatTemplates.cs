@@ -13,6 +13,7 @@ public static class CombatTemplates
 {
     private static string DirectoryPath => Path.Combine(AppContext.BaseDirectory, "combat-templates");
     public const string BuiltInName = "默认战斗方案（1/2/3 轮换）";
+    internal const int MaxSteps = 128;
     public static readonly CombatTemplate Default = new(BuiltInName, [], Version: 2);
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
@@ -22,8 +23,8 @@ public static class CombatTemplates
         if (value is null || value.Version != 1 || string.IsNullOrWhiteSpace(value.Name) || value.Name.Length > 48 ||
             value.Name != value.Name.Trim() || value.Name.EndsWith('.') || value.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
             System.Text.RegularExpressions.Regex.IsMatch(value.Name, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)",System.Text.RegularExpressions.RegexOptions.IgnoreCase) ||
-            value.Steps is not { Length: >=1 and <=128 } || value.Steps.Any(x => x == null || !Enum.IsDefined(x.Action) || x.DelayMs is < 80 or > 10000))
-            throw new InvalidDataException("请填写有效名称，每个动作间隔须在 80–10000 毫秒之间，最多 128 步。");
+            value.Steps is not { Length: >= 1 and <= MaxSteps } || value.Steps.Any(x => x == null || !Enum.IsDefined(x.Action) || x.DelayMs is < 80 or > 10000))
+            throw new InvalidDataException($"请填写有效名称，每个动作间隔须在 80–10000 毫秒之间，最多 {MaxSteps} 步。");
     }
     public static CombatTemplate Read(string path)
     {
@@ -31,8 +32,13 @@ public static class CombatTemplates
         var value = JsonSerializer.Deserialize<CombatTemplate>(File.ReadAllText(path), Json);
         Validate(value); return value!;
     }
-    public static string[] Names() => (Directory.Exists(DirectoryPath) ? Directory.EnumerateFiles(DirectoryPath,"*.json").Select(p=>Path.GetFileNameWithoutExtension(p)) : [])
-        .Prepend(Default.Name).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
+    public static string[] Names() => CustomNames().Prepend(BuiltInName).Order().ToArray();
+
+    internal static string[] CustomNames() =>
+        (Directory.Exists(DirectoryPath) ? Directory.EnumerateFiles(DirectoryPath, "*.json") : [])
+        .Select(path => Path.GetFileNameWithoutExtension(path))
+        .Where(name => !string.Equals(name, BuiltInName, StringComparison.OrdinalIgnoreCase))
+        .Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
     public static string ResolveName(string name)
     {
         if (name == "基础轮换" && !File.Exists(Path.Combine(DirectoryPath, "基础轮换.json"))) name = "默认模板";
@@ -42,11 +48,24 @@ public static class CombatTemplates
     {
         name = ResolveName(name);
         if (name == BuiltInName) return Default;
-        Validate(new CombatTemplate(name, [new(CombatAction.Attack, 200)]));
-        var path=Path.Combine(DirectoryPath,name+".json");
-        var value=Read(path);
+        var value = Read(CustomPath(name));
         if (!string.Equals(value.Name,name,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("模板名称与文件不一致。");
         return value;
+    }
+
+    internal static void DeleteCustom(string name)
+    {
+        if (string.Equals(name, BuiltInName, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("内置默认战斗方案不可删除。");
+        var path = CustomPath(name);
+        if (!File.Exists(path)) throw new FileNotFoundException("这个自定义模板已经不存在。");
+        File.Delete(path);
+    }
+
+    private static string CustomPath(string name)
+    {
+        Validate(new CombatTemplate(name, [new(CombatAction.Attack, 200)]));
+        return Path.Combine(DirectoryPath, name + ".json");
     }
     public static void Save(CombatTemplate value,bool overwrite)
     {

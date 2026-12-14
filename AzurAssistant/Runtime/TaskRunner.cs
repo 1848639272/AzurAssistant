@@ -50,11 +50,23 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
         lock (_gate)
         {
             if (!_running) return;
-            Status = "正在取消…";
-            _session!.Cancellation.Cancel();
+            SignalStop(_session!, null, null);
             run = _run;
         }
         await run.ConfigureAwait(false);
+    }
+
+    private bool SignalStop(RunSession session, string? reason, Action? afterStop)
+    {
+        lock (_gate)
+        {
+            if (!_running || !ReferenceEquals(_session, session) || session.RunToken.IsCancellationRequested) return false;
+            session.StopMessage = reason;
+            session.AfterStop = afterStop;
+            Status = reason ?? "正在取消…";
+            session.Cancellation.Cancel();
+            return true;
+        }
     }
 
     public async Task<PauseToggleResult> TogglePauseAsync()
@@ -159,8 +171,9 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
                 }
                 await execution.WaitAsync(token);
                 var frames = new ExecutionFrameFeed(preview, execution, interruption);
-                taskResult = await Task.Run(() => task.ExecuteAsync(new TaskContext(frames, session.Lease,
-                    message => log.Write(message), failures, execution).ForTask(task.Name), token), token);
+                var context = new TaskContext(frames, session.Lease, message => log.Write(message), failures, execution)
+                { StopRequest = (message, afterStop) => SignalStop(session, message, afterStop) };
+                taskResult = await Task.Run(() => task.ExecuteAsync(context.ForTask(task.Name), token), token);
             }
             catch (Exception ex) { taskError = ex; }
 
@@ -224,11 +237,21 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
                 _running = false;
             }
         }
+        if (session.AfterStop is { } afterStop) _ = Task.Run(() =>
+        {
+            try { afterStop(); }
+            catch (Exception ex) { log.Write($"停止后的保存失败：{ex.Message}", LogLevel.Warning); }
+        });
         return completedResult;
 
-        TaskResult CancellationResult() => new(false, session.PauseFailure is { } pauseFailure
-            ? $"功能停止：暂停/继续失败：{pauseFailure.Message}"
-            : session.InterruptionFailure ?? (deadline.Token.IsCancellationRequested ? "功能已达到运行时限" : "功能已取消"));
+        TaskResult CancellationResult()
+        {
+            if (session.StopMessage is { } message) return new(false, message) { Stopped = true, AllowPageRecovery = false };
+            if (session.PauseFailure is { } pauseFailure) return new(false, $"功能停止：暂停/继续失败：{pauseFailure.Message}");
+            if (session.InterruptionFailure is { } interruptionReason) return new(false, interruptionReason);
+            if (deadline.Token.IsCancellationRequested) return new(false, "功能已达到运行时限");
+            return new(false, "功能已取消") { Stopped = true, AllowPageRecovery = false };
+        }
 
         async Task ReleaseBeforeDiagnosticsAsync()
         {
@@ -255,6 +278,8 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
         public CancellationToken RunToken;
         public Exception? PauseFailure;
         public string? InterruptionFailure;
+        public string? StopMessage;
+        public Action? AfterStop;
     }
 
     private sealed class ExecutionFrameFeed(CapturePreviewService frames, TaskExecution execution, FrameInterruption? interruption) : IFrameFeed

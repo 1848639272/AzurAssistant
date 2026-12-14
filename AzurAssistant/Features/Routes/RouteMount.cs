@@ -1,18 +1,14 @@
-using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
-using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.Routes;
 
 internal sealed class RouteMount(TaskContext context, NavigationSession session)
 {
     private static readonly TimeSpan TransitionDelay = TimeSpan.FromSeconds(3);
-    private readonly TemplateCatalog _icons = new(Path.Combine(AppContext.BaseDirectory, "assets", "route-actions"));
-    internal bool Riding(FrameSnapshot frame) => _icons.Match(frame, "leave-mount") is not null || _icons.Match(frame, "flying") is not null || _icons.Match(frame, "ground") is not null;
-
-    internal bool OnFoot(FrameSnapshot frame) => _icons.Match(frame, "on-foot") is not null
-        && !Riding(frame) && _icons.Match(frame, "wheel") is null;
+    private readonly MountHud _hud = new();
+    internal bool Riding(FrameSnapshot frame) => _hud.IsRiding(frame);
+    internal bool OnFoot(FrameSnapshot frame) => _hud.IsOnFoot(frame);
 
     internal async Task<NavigationObservation> EnsureOnFootAsync(NavigationObservation start, CancellationToken token)
     {
@@ -38,10 +34,11 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         var frame = (await session.WorldForInputAsync(world.Frame, ct)).Frame;
         if (action.Kind == "mount")
         {
-            var expected = action.MountType == "flying" ? "flying" : "ground";
-            if (mountSelected && _icons.Match(frame, expected) is not null)
+            var flying = action.MountType == "flying";
+            bool IsExpectedMount(FrameSnapshot sample) => flying ? _hud.IsFlying(sample) : _hud.IsGroundMount(sample);
+            if (mountSelected && IsExpectedMount(frame))
             {
-                session.SetMount(true, expected == "flying");
+                session.SetMount(true, flying);
                 return;
             }
             if (mountSelected && !OnFoot(frame)) throw new NavigationException("未确认上次选定的坐骑或步行状态。");
@@ -52,20 +49,20 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
                 do
                 {
                     frame = await RenewAsync(hold, frame, ct);
-                } while (context.Execution.Elapsed - start < TimeSpan.FromSeconds(2) || _icons.Match(frame, "wheel") is null);
+                } while (context.Execution.Elapsed - start < TimeSpan.FromSeconds(2) || !_hud.IsWheelOpen(frame));
                 var angle = (action.Slot!.Value - 1) * Math.PI / 4;
                 var point = new ClientPoint(960 + (int)Math.Round(222 * Math.Sin(angle)), 512 - (int)Math.Round(222 * Math.Cos(angle)));
                 await context.Input.ClickAsync(frame, point, ct);
                 selected?.Invoke();
             }
             await context.Execution.DelayAsync(TransitionDelay, ct);
-            await session.WaitAsync(o => o.Page == NavigationPage.World && _icons.Match(o.Frame, expected) is not null,
+            await session.WaitAsync(o => o.Page == NavigationPage.World && IsExpectedMount(o.Frame),
                 "确认骑乘及坐骑类型", ct, 7, 200, NavigationStability.Page, observationOnly: true);
-            session.SetMount(true, expected == "flying");
+            session.SetMount(true, flying);
         }
         else
         {
-            if (!session.Mounted || _icons.Match(frame, "flying") is null) throw new NavigationException("未确认飞行坐骑。");
+            if (!session.Mounted || !_hud.IsFlying(frame)) throw new NavigationException("未确认飞行坐骑。");
             var duration = TimeSpan.FromSeconds(action.Seconds!.Value);
             using var hold = await context.Input.BeginKeyHoldAsync(frame, action.Kind == "ascend" ? GameKey.Jump : GameKey.MovementMode, ct);
             var start = context.Execution.Elapsed;

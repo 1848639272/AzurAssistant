@@ -1,5 +1,7 @@
 {
-  "schemaVersion": 4,
+  "schemaVersion": 5,
+  "characterSwitchEnabled": true,
+  "characterSwitchSeconds": 11,
   "name": "【内置】夏露露村-采集测试",
   "map": {
     "id": "200000",

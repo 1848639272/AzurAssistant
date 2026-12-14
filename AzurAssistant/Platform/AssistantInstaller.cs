@@ -6,6 +6,9 @@ namespace AzurAssistant.Platform;
 
 public static class AssistantInstaller
 {
+    public static bool SupportsAutomaticInstall(string installer) =>
+        FileVersionInfo.GetVersionInfo(installer).FileDescription?.TrimEnd() == "蔚蓝助手完整安装包（支持应用内更新）";
+
     public static bool TryStart(string installer, string installDirectory, Action<string> log,
         Func<ProcessStartInfo, bool>? startProcess = null)
     {
@@ -17,6 +20,13 @@ public static class AssistantInstaller
             request.ArgumentList.Add("/DIR=" + Path.GetFullPath(installDirectory));
             request.ArgumentList.Add("/WAITPID=" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
             request.ArgumentList.Add("/FROMUPDATE=1");
+            if (SupportsAutomaticInstall(installer))
+            {
+                request.ArgumentList.Add("/SP-");
+                request.ArgumentList.Add("/SILENT");
+                request.ArgumentList.Add("/NORESTART");
+                request.ArgumentList.Add("/NOCLOSEAPPLICATIONS");
+            }
             var started = startProcess?.Invoke(request) ?? Process.Start(request) is not null;
             if (!started) log("安装程序未启动，当前窗口保持打开。");
             return started;

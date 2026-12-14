@@ -1,4 +1,4 @@
-﻿#ifndef ProductVersion
+#ifndef ProductVersion
   #error ProductVersion is required
 #endif
 #ifndef PayloadDir
@@ -23,8 +23,8 @@ AppName=蔚蓝助手
 AppVersion={#ProductVersion}
 AppVerName=蔚蓝助手 v{#ProductVersion}
 AppPublisher=AzurAssistant
-VersionInfoVersion=1.0.3.0
-VersionInfoDescription=蔚蓝助手完整安装包
+VersionInfoVersion=1.0.4.0
+VersionInfoDescription=蔚蓝助手完整安装包（支持应用内更新）
 DefaultDirName={autopf}\AzurAssistant
 DefaultGroupName=蔚蓝助手
 DisableProgramGroupPage=yes
@@ -61,6 +61,7 @@ Source: "{#VCRedist}"; DestName: "vc_redist.x64.exe"; Flags: dontcopy noencrypti
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Excludes: "\routes\*"; Flags: ignoreversion overwritereadonly recursesubdirs createallsubdirs
 Source: "{#PayloadDir}\assets\routes\【内置】夏露露村-采集测试-816f2d3b.json"; DestDir: "{app}\routes"; Flags: ignoreversion overwritereadonly uninsneveruninstall
 Source: "{#PayloadDir}\assets\routes\【内置】新芽山谷-特殊奇波扫图测试-c3509736.json"; DestDir: "{app}\routes"; Flags: ignoreversion overwritereadonly uninsneveruninstall
+Source: "{#PayloadDir}\assets\routes\【内置】弗利斯城邦-特殊奇波扫图测试-7412284e.json"; DestDir: "{app}\routes"; Flags: ignoreversion overwritereadonly uninsneveruninstall
 
 [InstallDelete]
 Type: files; Name: "{app}\assets\routes\夏露露村测试.json"
@@ -77,6 +78,7 @@ Name: "{autodesktop}\蔚蓝助手"; Filename: "{app}\{code:SelectedHost}"; Worki
 
 [Run]
 Filename: "{app}\{code:SelectedHost}"; Parameters: "--skip-startup-actions"; Description: "启动蔚蓝助手"; Flags: shellexec nowait postinstall skipifsilent
+Filename: "{app}\{code:SelectedHost}"; Parameters: "--skip-startup-actions"; WorkingDir: "{app}"; Flags: nowait postinstall runascurrentuser skipifnotsilent; Check: IsOnlineUpdate
 
 [UninstallDelete]
 Type: files; Name: "{app}\first-launch-notice.pending"
@@ -134,6 +136,11 @@ begin
   else Result := 'AzurAssistant.exe';
 end;
 
+function IsOnlineUpdate(): Boolean;
+begin
+  Result := WizardSilent() and (ExpandConstant('{param:FROMUPDATE|0}') = '1');
+end;
+
 function InitializeSetup(): Boolean;
 var
   Pid: Integer;
@@ -142,6 +149,10 @@ var
 begin
   Result := False;
   Pid := StrToIntDef(ExpandConstant('{param:WAITPID|0}'), 0);
+  if IsOnlineUpdate() and ((Pid <= 0) or (ExpandConstant('{param:DIR|}') = '')) then begin
+    MsgBox('缺少当前助手的安装目录或进程。请在助手中重新发起更新。', mbError, MB_OK);
+    exit;
+  end;
   if Pid > 0 then begin
     Handle := OpenProcess(SYNCHRONIZE, False, Pid);
     if Handle <> 0 then begin
@@ -267,12 +278,13 @@ begin
   else Log('.NET 10 桌面运行时启动检测失败：' + Host + '；' + Result);
 end;
 
-procedure SelectDesktopHost();
+function SelectDesktopHost(): String;
 var
   StandardIssue, CompatIssue, Issue: String;
   ErrorCode: Integer;
   Windows: TWindowsVersion;
 begin
+  Result := '';
   UseCompatHost := False;
   StandardIssue := TestDesktopHost('RuntimeCheck.exe', 'AzurAssistant.exe');
   if StandardIssue = '' then begin
@@ -290,6 +302,10 @@ begin
   if (Windows.Major < 10) or ((Windows.Major = 10) and (Windows.Build < 19041)) then
     Issue := Issue + #13#10 + '当前 Windows 低于助手支持的 Windows 10 2004。';
   Log('.NET 10 兼容性提示：' + Issue);
+  if IsOnlineUpdate() then begin
+    Result := '两个启动入口均未通过运行检查。' + #13#10 + Issue;
+    exit;
+  end;
   Log('两个入口均未通过；继续安装时使用默认入口 AzurAssistant.exe。');
   if WizardSilent() then exit;
   if TaskDialogMsgBox('蔚蓝助手在这台电脑上可能无法运行', Issue + #13#10#13#10 +
@@ -304,6 +320,11 @@ var
   Code: Integer;
   Issues: String;
 begin
+  if IsOnlineUpdate() and not FileExists(ExpandConstant('{app}\AzurAssistant.exe')) then begin
+    Result := '未在目标目录找到要更新的蔚蓝助手：' + ExpandConstant('{app}');
+    Log(Result);
+    exit;
+  end;
   Result := DirectoryIssue();
   if Result <> '' then begin
     Result := Result + #13#10 + '安装日志：' + ExpandConstant('{log}');
@@ -330,10 +351,12 @@ begin
       Result := '无法解压包内的 Visual C++ x64 运行库：' + GetExceptionMessage();
     end;
   end;
+  if Result = '' then Result := SelectDesktopHost()
+  else Result := Result + #13#10 + '检测到：' + Issues;
   if Result <> '' then begin
-    Result := Result + #13#10 + '检测到：' + Issues + #13#10 + '安装日志：' + ExpandConstant('{log}');
+    Result := Result + #13#10 + '安装日志：' + ExpandConstant('{log}');
     Log(Result);
-  end else SelectDesktopHost();
+  end;
 end;
 
 function ManagedPath(Path: String): Boolean;
@@ -395,8 +418,9 @@ begin
     LoadStringsFromFile(ExpandConstant('{app}\payload-files.txt'), OldFiles);
   end;
   if CurStep = ssPostInstall then begin
-    if not SaveStringToFile(ExpandConstant('{app}\enable-update-check.pending'), '1', False) then
-      Log('无法保存自动检查更新设置标记');
+    if not IsOnlineUpdate() then
+      if not SaveStringToFile(ExpandConstant('{app}\enable-update-check.pending'), '1', False) then
+        Log('无法保存自动检查更新设置标记');
     if not WasInstalled then
       if not SaveStringToFile(ExpandConstant('{app}\first-launch-notice.pending'), '1', False) then
         Log('无法保存首次启动使用说明标记');
