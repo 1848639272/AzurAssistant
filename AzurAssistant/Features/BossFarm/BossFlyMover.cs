@@ -113,6 +113,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private const double NoRemountRadius = 40;
     /// <summary>大地图确认的真实距离小于它就落地（用户定 30 米，避免落在水面/死角）。</summary>
     private const double MapLandRadius = 25;
+    /// <summary>
+    /// **小地图一直认不出地形时**的落地半径（大地图真实坐标）：放宽到 80 米。
+    /// 理由：那种地面上每轮循环只飞得动 0.8 秒（W 会被自动松开），死等 25 米的结果是在 Boss 上空来回打转、
+    /// 永远不落地（19:38 菇噜噜实测 36~61 米晃了 1 分多钟）。落到 80 米内再走过去，比在上面转圈强。
+    /// </summary>
+    private const double BlindLandRadius = 80;
     /// <summary>最后一段离目标超过这个距离时，走不动才跳一下（近处平坦不跳）。</summary>
     private const double JumpWalkRadius = 30;
     /// <summary>
@@ -729,6 +735,25 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var wSince = clock.Elapsed;
         context.Log("开始按住 W 连续飞行");
 
+        /// **保证"一直按住 W"**：输入层会因为"一段时间没收到新定位"自动松开 W（日志
+        /// 「持续移动未收到新定位，已自动松开W」），所以每次盲飞分支走完都来这里补一次。
+        async Task EnsureForwardHoldAsync()
+        {
+            var fresh = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
+            if (fresh is null || fresh.Id <= renewed.Id || !renewed.SameViewport(fresh)) return;
+            try { await hold.RefreshAsync(fresh, token); renewed = fresh; return; }
+            catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException
+                or InvalidOperationException)
+            {
+                try { hold.Dispose(); } catch (InvalidOperationException) { }
+                var frame = (await session.WorldForInputAsync(fresh, token)).Frame;
+                hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Forward, token);
+                renewed = frame;
+                wSince = clock.Elapsed;
+                context.Log("W 被自动松开了，重新按住继续飞");
+            }
+        }
+
         /// 卡住时的「左右摆头」：**不松 W**，快速交替补按 A / D，靠来回蹭把负角度的墙面爬上去。
         /// 不动鼠标 → 镜头方向不变，所以不会把已经对准的方向搞废。
         async Task WiggleAsync(int taps)
@@ -793,7 +818,15 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     : best < 250 ? TimeSpan.FromMilliseconds(350) : TimeSpan.FromSeconds(1.2);
                 if (clock.Elapsed - lastLocate < locateInterval) continue;
                 lastLocate = clock.Elapsed;
-                var now = await TryLocateAsync(session, mapId, token, allowFullFallback: blind < 2);
+                // **盲飞阶段必须用很短的定位等待**（0.6 秒、不做完整识别兜底）：
+                // 小地图认不出地形时，一次定位要等 3 秒、再加完整识别 3 秒 = 6 秒；
+                // 而"按住 W"要求 800 毫秒内必须有新帧续期，于是每轮循环只能飞 0.8 秒就被自动松键
+                // （19:37~19:39 菇噜噜：日志里"持续移动未收到新定位，已自动松开W"每分钟 5~6 次，
+                // 人物就在 Boss 上空 20 米蠕动 + 每 10 秒开一次地图）。
+                // 盲飞阶段本来也不指望小地图了，位置靠大地图（每 10 秒一次真实坐标）校正。
+                var now = blind == 0
+                    ? await TryLocateAsync(session, mapId, token, allowFullFallback: true, timeoutSeconds: 2, fallbackSeconds: 1.5)
+                    : await TryLocateAsync(session, mapId, token, allowFullFallback: false, timeoutSeconds: 0.6);
                 if (now?.Position is not { } moved)
                 {
                     // **读不到坐标也照样按住 W 飞**（用户要求：第一次定位成功后，就按 W 一直前进）。
@@ -826,18 +859,20 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                             context.Log("存诊断截图时没拿到画面：" + ex.Message);
                         }
                     }
+                    // **Boss 血条优先，且不受任何冷却/优先级限制**（用户反复强调：看见血条 = 已经在点位上）。
+                    // 以前这一支被塞在下面"开大地图"的冷却分支里，于是"刚开过图就不能看血条"，
+                    // 人就在 Boss 上空却只能接着盲飞（19:38 菇噜噜就是这么绕了 1 分多钟）。
+                    if (await BossBarShowingAsync(session, token))
+                    {
+                        context.Log("屏幕上已经出现 Boss 血条 → 直接落地");
+                        try { hold.Dispose(); } catch (InvalidOperationException) { }
+                        await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
+                        return;
+                    }
                     // **一黑掉就用大地图定位**（不再先猜推算：推算不准就会"落早了走不到/落晚了飞过头"，
-                    // 而且用户明确要求走地图这条路）。离目标还远时才值得开图，冷却 12 秒避免反复开图。
+                    // 而且用户明确要求走地图这条路）。离目标还远时才值得开图，冷却避免反复开图。
                     if (blind >= 1 && clock.Elapsed - lastMapFixAt >= MapFixCooldown)
                     {
-                        // 血条都出来了就别折腾定位了，直接落地。
-                        if (await BossBarShowingAsync(session, token))
-                        {
-                            context.Log("屏幕上已经出现 Boss 血条 → 直接落地");
-                            try { hold.Dispose(); } catch (InvalidOperationException) { }
-                            await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
-                            return;
-                        }
                         try { hold.Dispose(); } catch (InvalidOperationException) { }
                         lastMapFixAt = clock.Elapsed;
                         if (await LocateViaMapAsync(session, token) is { } fix)
@@ -855,15 +890,21 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                                 wSince = clock.Elapsed;
                                 lastGainAt = clock.Elapsed;
                                 context.Log($"地图定位成功，距目标 {best:F0}");
-                                if (best <= MapLandRadius)
+                                if (best <= MapLandRadius || (blind >= 1 && best <= BlindLandRadius))
                                 {
-                                    // **真实坐标确认已到 30 米内才落地**（防掉海里/犄角旮旯）。
-                                    context.Log($"真实坐标显示只剩 {best:F0} 米 → 松手落地");
+                                    // **真实坐标确认过才落地**（防掉海里/犄角旮旯）。
+                                    // 正常有定位时要求 ≤25 米（MapLandRadius）；**小地图一直认不出地形**时放宽到
+                                    // ≤80 米（BlindLandRadius）：19:38 菇噜噜就是死等 25 米，结果每轮只飞 0.8 秒、
+                                    // 距离在 36~61 米来回打转，人在 Boss 上空 20 米却永远不落地。
+                                    context.Log(best <= MapLandRadius
+                                        ? $"真实坐标显示只剩 {best:F0} 米 → 松手落地"
+                                        : $"小地图一直认不出地形，真实坐标剩 {best:F0} 米（≤{BlindLandRadius:F0}）→ 直接落地，剩下的走路");
                                     try { hold.Dispose(); } catch (InvalidOperationException) { }
                                     await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                                     return;
                                 }
                                 context.Log("继续按住 W 飞");
+                                await EnsureForwardHoldAsync();
                                 continue;
                             }
                             catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException
@@ -894,6 +935,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                         return;
                     }
+                    // 这一轮没开图（冷却里）也不能让 W 掉了：补一次续期再继续飞。
+                    await EnsureForwardHoldAsync();
                     continue;
                 }
                 // **看到 Boss 血条且还在天上飞 → 立刻停下落地**（用户要求）：
@@ -1285,9 +1328,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// 定位。安静模式（巡航中的采样）**不强制抓新帧**，直接用最新画面，
     /// 省掉一次抓帧 + 识别——这是降低游戏卡顿最直接的一环。
     /// </summary>
-    private Task<NavigationObservation> LocateAsync(NavigationSession session, string mapId, CancellationToken token, bool quiet = false) =>
+    private Task<NavigationObservation> LocateAsync(NavigationSession session, string mapId, CancellationToken token,
+        bool quiet = false, double timeoutSeconds = 3) =>
         session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is not null,
-            quiet ? "飞行中定位" : "飞行前定位", token, quiet ? 3 : 3, 0, NavigationStability.Position,
+            quiet ? "飞行中定位" : "飞行前定位", token, timeoutSeconds, 0, NavigationStability.Position,
             // observationOnly：飞行中定位只用来算距离/方向，不喂输入。飞行快、画面有动态模糊时
             // 小地图识别偶尔要 1 秒以上，按"输入级新鲜度"（600ms）卡会把有效结果全丢掉，
             // 表现就是飞着飞着突然「1.5 秒内未确认」，整个点位被跳过。
@@ -1361,9 +1405,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
 
     /// <summary>飞行中定位：读不到就返回 null（不抛异常），由调用方按"丢一次定位"处理。</summary>
     private async Task<NavigationObservation?> TryLocateAsync(NavigationSession session, string mapId, CancellationToken token,
-        bool allowFullFallback = true)
+        bool allowFullFallback = true, double timeoutSeconds = 3, double fallbackSeconds = 3)
     {
-        try { return await LocateAsync(session, mapId, token, quiet: true); }
+        try { return await LocateAsync(session, mapId, token, quiet: true, timeoutSeconds: timeoutSeconds); }
         catch (NavigationWaitTimeoutException ex)
         {
             context.Log("飞行中定位超时：" + ex.Message);
@@ -1372,7 +1416,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             try
             {
                 return await session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is not null,
-                    "飞行中定位（完整识别）", token, 3, 0, NavigationStability.Position, observationOnly: true);
+                    "飞行中定位（完整识别）", token, fallbackSeconds, 0, NavigationStability.Position, observationOnly: true);
             }
             catch (NavigationWaitTimeoutException again)
             {
