@@ -304,7 +304,6 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             catch (ObservationInvalidatedException) { }
         }
     }
-
     // ───────────── 起飞：短按 T → 2.5s → 空格 → 0.4s → 空格 → 长按空格 3s ─────────────
 
     private async Task MountAndTakeOffAsync(NavigationSession session, string mapId, CancellationToken token)
@@ -698,6 +697,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 }
                 blind = 0;
                 lastFixAt = clock.Elapsed;
+                // ⭐ 血条第一优先级：屏幕上出现 Boss 血条 → 直接判定"已到点位"，停止飞行。
+                if (await BossBarShowingAsync(session, token))
+                {
+                    context.Log("屏幕上已出现 Boss 血条 → 判定已到点位，停止飞行");
+                    return;
+                }
                 var travelled = position.DistanceTo(moved);
                 var distance = moved.DistanceTo(target);
                 var dt = Math.Max(.15, (clock.Elapsed - (lastSpeedAt == TimeSpan.Zero ? TimeSpan.Zero : lastSpeedAt)).TotalSeconds);
