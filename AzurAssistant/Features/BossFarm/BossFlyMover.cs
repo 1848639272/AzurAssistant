@@ -1670,6 +1670,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             {
                 // 开地图前后世界画面不在，**不能用世界画面校验**，只取新鲜帧。
                 var open = await RawFrameAsync(token);
+                // **诊断**：M 的短按在输入层不留日志，所以这里自己记一笔，
+                // 下次"地图打不开"时才分得清是"按了没反应"还是"根本没按出去"。
+                context.Log($"按下 M 打开地图（第 {press} 次）");
                 await context.Input.PressKeyAsync(open, GameKey.Map, token);
                 try
                 {
@@ -1685,7 +1688,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 }
                 catch (NavigationWaitTimeoutException ex)
                 {
-                    context.Log("按了两次 M 地图还是没打开：" + ex.Message);
+                    // 诊断：此刻屏幕正上方有没有 Boss 血条？有的话大概率是"在 Boss 领域里游戏不让开图"。
+                    var barNow = await BossBarShowingAsync(session, token);
+                    context.Log($"按了两次 M 地图还是没打开（此刻 Boss 血条：{(barNow ? "有" : "没有")}）：{ex.Message}");
                     throw;
                 }
             }
