@@ -122,9 +122,13 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
 
     private readonly MountHud _hud = new();
 
-    public async Task FlyRouteAsync(string mapId, IReadOnlyList<MapPosition> targets, CancellationToken token)
+    /// <summary>这一趟走位里**有没有看到过 Boss 血条**（看到了就是"已经到点位"的硬证据）。</summary>
+    private bool _barSeen;
+
+    /// <summary>走完整条航线。返回值：路上是否已经看到 Boss 血条（上层就不用再盯着等 8 秒了）。</summary>
+    public async Task<bool> FlyRouteAsync(string mapId, IReadOnlyList<MapPosition> targets, CancellationToken token)
     {
-        if (targets.Count == 0) return;
+        if (targets.Count == 0) return false;
         var session = new NavigationSession(context, recognizer);
         // 刚确认传送后游戏还在读条，这时候要坐标经常只能读到"Unknown"（加载画面）→ 直接判失败。
         // 这里给最多 6 次、每次间隔 1.5 秒的重试，等大世界真的出来。
@@ -184,6 +188,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         // 飞行落点总会差 20~40 单位，而 Boss 血条要贴近才出现（实测落在 27~35 时屏幕上看不到血条，
         // 手动往前挪十几米就出来了）。所以最后几十米用走的补上。
         await FinalApproachAsync(session, mapId, targets[^1], token);
+        return _barSeen;
     }
 
     /// <summary>降落之后走最后一段：短按 W 探测方向 → 修正镜头 → 走到 <see cref="FinalRadius"/> 以内。</summary>
@@ -406,15 +411,22 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// 于是没下坐骑、也没再按 T，最后因为高度太高看不到血条被判成"到达即完成"。
     /// 所以：只要读到**只有骑着才会出现**的行（退出骑乘 / 开启骑乘轮盘），就先判成还骑着。
     /// 「提升高度/降低高度」不能当判据——站在地上只要附近能召唤飞行坐骑也会出现。
+    /// 反过来，**真正站在地上时提示里根本没有「骑乘」两个字**（19:05 实测：「起飞双击Space / 星结奇波 G /
+    /// 动作表情 U / 唤回奇波」），只有「唤回奇波」可认；所以用「唤」当"没骑着"的正向证据，
+    /// 以前认不出就返回 Unknown → 第 1 轮一律当"还骑着" → 对着站着的人狂按 T，把坐骑招出来再下来，
+    /// 用户看到的就是"落地之后反复骑坐骑"。
     /// </summary>
     private static MountState ClassifyMountHints(string joined)
     {
         if (joined.Length == 0) return MountState.Unknown;
-        if (joined.Contains("退出骑乘"))
-            return joined.Contains("提升高度") || joined.Contains("降低高度") ? MountState.Flying : MountState.Mounted;
-        // 「开启骑乘轮盘 长按 T」只在骑着坐骑时显示（对应骑乘轮盘），是"还骑着"的独立证据。
-        if (joined.Contains("开启骑乘轮盘")) return MountState.Flying;
+        var airborne = joined.Contains("提升高度") || joined.Contains("降低高度");
+        // 「退出骑乘 T」「开启骑乘轮盘 长按 T」都只在骑着坐骑时显示。
+        if (joined.Contains("退出骑乘") || joined.Contains("开启骑乘轮盘"))
+            return airborne ? MountState.Flying : MountState.Mounted;
+        // 地上：「骑乘 T」（旧版本 HUD）。
         if (joined.Contains("骑乘")) return MountState.OnFoot;
+        // 地上：「唤回奇波」（实测 12-14 19:05；OCR 常把「回」读成「目/日」，所以只认「唤」）。
+        if (joined.Contains("唤")) return MountState.OnFoot;
         return MountState.Unknown;
     }
 
@@ -1020,7 +1032,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         try
         {
             var frame = await FreshFrameAsync(session, token);
-            return EnemyHealthBars.BossFrameOnly(frame);
+            var visible = EnemyHealthBars.BossFrameOnly(frame);
+            if (visible) _barSeen = true;
+            return visible;
         }
         catch (Exception ex) when (ex is NavigationException or InputUnavailableException
             or ObservationInvalidatedException or NavigationWaitTimeoutException)

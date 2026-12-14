@@ -54,7 +54,7 @@ public sealed class BossFarmTask(
     /// <summary>只做走位（给「测走位」用）：不传送、不打怪、不下坐骑。</summary>
     public async Task WalkOnlyAsync(NavigationMap map, MapPosition target, TaskContext context, CancellationToken token)
     {
-        try { await WalkToPointAsync(context, map, target, token); }
+        try { await WalkToPointAsync(context, map, target, token); }   // 只测走位，不用它的返回值
         finally { context.Input.ReleaseAll(); }
     }
 
@@ -220,20 +220,33 @@ public sealed class BossFarmTask(
         // 正式版本走下面的战斗循环，所以这段是纯测试用的逻辑。
         if (walkOnly)
         {
-            await WalkToPointAsync(fight, map, target, token, point);
+            var (_, barSeenOnTheWay) = await WalkToPointAsync(fight, map, target, token, point);
             // 到达后再盯 8 秒**正上方那条 Boss 血条框**：血条要等 Boss 靠近才出现。
             // 用 Visible() 会把野外普通怪的浮动血条也算进来（炎晶甲就是 Boss 没亮血条就被判"见到"）。
-            var sawBoss = false;
+            // **走位那段已经看到血条就别再等了**：19:02 菜鸡那一场，血条 19:02:58 就认出来了，
+            // 这里又老老实实盯满 8 秒 —— 用户看到的就是"落地后有血条，却迟迟不切下一个 Boss"。
+            var sawBoss = barSeenOnTheWay;
+            var frames = 0;
+            var hudMiss = 0;
+            var stale = 0;
+            var after = Now;
             var deadline = Now + TimeSpan.FromSeconds(8);
-            while (Now < deadline && !token.IsCancellationRequested)
+            while (!sawBoss && Now < deadline && !token.IsCancellationRequested)
             {
-                if (await ReadWorldAsync(fight, Now, token) is { } shot && EnemyHealthBars.BossFrameOnly(shot))
+                // 这里刻意**不要求"HUD 认得出大世界"**才看血条：血条本身就是一条只在世界里出现的东西，
+                // 多一层门只会把"血条明明在屏幕上"的帧挡掉（8 秒一帧都没看成，日志里却是空白）。
+                if (await fight.Frames.ReadForInputCheckAsync(after, token) is { } probe)
                 {
-                    sawBoss = true;
-                    break;
+                    after = probe.SystemTimestamp;
+                    frames++;
+                    if (EnemyHealthBars.BossFrameOnly(probe)) { sawBoss = true; break; }
+                    if (!recognizer.HasTravelHud(probe)) hudMiss++;
+                    else if (!NavigationSession.Fresh(probe)) stale++;
                 }
                 await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(200), token);
             }
+            if (!sawBoss && (hudMiss > 0 || stale > 0))
+                fight.Log($"盯血条这 8 秒看了 {frames} 帧：{hudMiss} 帧认不出世界 HUD、{stale} 帧画面太旧，都没看到 Boss 血条");
             fight.Log(sawBoss
                 ? $"纯跑图模式：「{point.Name}」识别到 Boss 血条 → 跑图完成，换下一个点位"
                 : $"纯跑图模式：「{point.Name}」已走到战位（没看到血条）→ 换下一个点位");
@@ -249,7 +262,7 @@ public sealed class BossFarmTask(
             token.ThrowIfCancellationRequested();
             // walks==0：首次从传送点走到 Boss（按点位配置的爬升秒数）；
             // walks>0 ：打完一场回中心（只起飞 0.1 秒，别爬到天上绕圈）。
-            var arrivedAt = await WalkToPointAsync(fight, map, target, token, point, backToCentre: walks > 0);
+            var (arrivedAt, _) = await WalkToPointAsync(fight, map, target, token, point, backToCentre: walks > 0);
             walks++;
             // 走位本身要几十秒，这段时间不算"看不到血条"的等待窗口，否则会被误判成今天刷完了。
             progress.Rearmed();
@@ -294,8 +307,8 @@ public sealed class BossFarmTask(
     /// 飞不起来或对不准就跳过这个点位并写清原因，不再混用步行兜底——
     /// 混用会让现象变成"飞一下、蠕动几下、又传送走"，根本看不出问题在哪。
     /// </summary>
-    private async Task<TimeSpan> WalkToPointAsync(TaskContext fight, NavigationMap map, MapPosition target, CancellationToken token,
-        BossFarmPoint? point = null, bool backToCentre = false)
+    private async Task<(TimeSpan ArrivedAt, bool BarSeen)> WalkToPointAsync(TaskContext fight, NavigationMap map,
+        MapPosition target, CancellationToken token, BossFarmPoint? point = null, bool backToCentre = false)
     {
         // 打完 Boss 回中心：按用户要求**只起飞 0.1 秒**（反正是贴地飞几步，不用爬升）。
         var takeOff = backToCentre ? 0.1 : point?.TakeOff ?? 6;
@@ -303,8 +316,8 @@ public sealed class BossFarmTask(
             .Select(step => map.Position(step.X, step.Y)).ToList();
         fight.Log("走位方式：飞行坐骑");
         fight.Log($"起飞爬升：{takeOff:0.#} 秒");
-        await new BossFlyMover(fight, recognizer, takeOff, ocr).FlyRouteAsync(map.Id, route, token);
-        return Now;
+        var barSeen = await new BossFlyMover(fight, recognizer, takeOff, ocr).FlyRouteAsync(map.Id, route, token);
+        return (Now, barSeen);
     }
 
     /// <summary>走一站：先试自带寻路的分段走法；失败就退回直接走位。返回到达后距目标的距离。</summary>
