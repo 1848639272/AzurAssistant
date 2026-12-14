@@ -1,4 +1,4 @@
-namespace AzurAssistant.Features.BossFarm;
+﻿namespace AzurAssistant.Features.BossFarm;
 
 /// <summary>到达战位后每一步该做什么。</summary>
 public enum BossWaitVerdict
@@ -23,6 +23,11 @@ public sealed class BossPointProgress
     /// <summary>每天每点位可击杀次数。</summary>
     public const int DailyKills = 5;
     /// <summary>
+    /// **测试用的击杀上限**（用户 12-14 要求，用于测试战斗流程）：一次只打到 3 次就换下一个 Boss 点位。
+    /// 正式跑的时候把它改回 <see cref="DailyKills"/>（或删掉这一行和构造函数里的 Math.Min）。
+    /// </summary>
+    public const int TestKillTarget = 3;
+    /// <summary>
     /// 到达后多少秒看不到血条就判定「本来就已经刷完」。
     /// 12-14 按用户要求从 10 秒放宽到 30 秒（"落地后 30 秒内不许切下个点位"）：
     /// 云游戏帧慢一点、Boss 飘远一点，10 秒就判走会白白漏点位。
@@ -39,6 +44,8 @@ public sealed class BossPointProgress
     public BossPointProgress(int? remaining = null)
     {
         if (remaining is > 0 and var value && value <= DailyKills) _target = value;
+        // 测试模式：不管面板读到几次，最多只打 3 次就换下一个点位。
+        _target = Math.Min(_target, TestKillTarget);
     }
 
     /// <summary>这个点位本次要打到几次（面板读到的剩余次数，或每天 5 次）。</summary>
