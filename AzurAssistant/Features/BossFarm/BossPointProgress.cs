@@ -57,6 +57,8 @@ public sealed class BossPointProgress
 
     /// <summary>本次运行在这个点位上的击杀次数。</summary>
     public int Kills { get; private set; }
+    /// <summary>击杀这么多次之后，面板上还剩几次（"面板剩余 N/5"）。</summary>
+    public int RemainingAfterKills => Math.Max(0, _startRemaining - Kills);
     /// <summary>判定完成的原因，日志用。</summary>
     public string Reason { get; private set; } = "";
 

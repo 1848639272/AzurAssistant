@@ -182,6 +182,25 @@ public sealed class BossFarmTask(
     private void Progress(int index, BossFarmPoint point, int kills, string message) =>
         report?.Invoke(new BossFarmStatus(index + 1, points.Count, point.Display, kills, message));
 
+    /// <summary>击杀之后等 Boss 复活的上限（用户 12-14：1 分 20 秒）。超时 = 判负 → 重新飞这个点位。</summary>
+    private static readonly TimeSpan RespawnWait = TimeSpan.FromSeconds(80);
+    /// <summary>步行回中心点时"到点"的半径：离中心 &lt; 5 米就原地站住不再移动（用户 12-14）。</summary>
+    private const double CentreRadius = 5;
+
+    /// <summary>读秒等 Boss 血条（归一化世界帧上判断）。返回 true = 期间看到了血条。</summary>
+    private async Task<bool> WaitBossBarAsync(TaskContext fight, TimeSpan window, CancellationToken token)
+    {
+        var deadline = Now + window;
+        while (Now < deadline && !token.IsCancellationRequested)
+        {
+            // 用**正上方那条 Boss 血条**判断（不是野外小怪的浮动血条）：否则旁边一只小怪
+            // 就会被当成"Boss 复活了"，白打一场。走位阶段盯血条用的也是这个。
+            if (await ReadCombatWorldAsync(fight, token) is { } frame && EnemyHealthBars.BossFrameOnly(frame)) return true;
+            await fight.Execution.DelayAsync(PollInterval, token);
+        }
+        return false;
+    }
+
     /// <summary>
     /// 战斗里取一帧**归一化后的世界画面**（1920×1080）。
     /// 不能直接用 <see cref="ReadWorldAsync"/>：它要求 <c>HasTravelHud</c>，而云游戏原始帧是 1918×1080，
@@ -401,10 +420,29 @@ public sealed class BossFarmTask(
                 {
                     progress.Kill();
                     defeats = 0;
-                    fight.Log($"已击杀 {progress.Kills}/{progress.Target} 次，走回场地中心再等复活");
                     Progress(index, point, progress.Kills, $"已击杀 {progress.Kills} 次");
-                    // 打完会离场地中心很远（被击退、追着打），所以每杀一次都走回战位再等。
-                    break;
+                    // **最后一次击杀**：本次目标已达成 → 直接结束这个点位（外层去下一个 Boss），不再走位过场。
+                    if (progress.Kills >= progress.Target)
+                    {
+                        fight.Log($"已击杀 {progress.Kills} 次，达到本次目标（面板剩余到 {BossPointProgress.StopRemaining}/{BossPointProgress.DailyKills}）→ 换下一个点位");
+                        return new PointResult(progress.Kills,
+                            $"已击杀 {progress.Kills} 次（面板剩余 {Math.Max(0, progress.RemainingAfterKills)}/{BossPointProgress.DailyKills}，"
+                            + $"到 {BossPointProgress.StopRemaining}/{BossPointProgress.DailyKills} 就换点位）");
+                    }
+                    // **不是最后一次**：用户要求**步行**回中心点等复活，不许再起飞乱跑
+                    // （以前这里走 WalkToPointAsync(backToCentre) → 开坐骑贴地飞，看着就是"到处乱跑"）。
+                    fight.Log($"已击杀 {progress.Kills}/{progress.Target} 次 → 步行回场地中心等复活（不开坐骑、不起飞）");
+                    await new BossFlyMover(fight, recognizer, 0.1, ocr)
+                        .WalkBackToCentreAsync(map.Id, target, CentreRadius, token);
+                    // **读秒等复活**（用户 12-14：1 分 20 秒没再看到 Boss 血条就判负、重飞这个点位）。
+                    if (!await WaitBossBarAsync(fight, RespawnWait, token))
+                    {
+                        fight.Log($"{RespawnWait.TotalSeconds:0} 秒没再看到 Boss 血条 → 判负，重新飞这个点位");
+                        return new PointResult(progress.Kills, "等待 Boss 复活超时", true);
+                    }
+                    fight.Log("Boss 血条又出现了 → 继续打");
+                    progress.Rearmed();
+                    continue;   // 回到内层观察循环：血条可见 → 直接开打
                 }
                 defeats++;
                 var reason = outcome == FightOutcome.Defeated ? "战败" : "战斗超时";

@@ -314,7 +314,19 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// 降落之后走最后一段：短按 W 探测方向 → 修正镜头 → 走到 <see cref="FinalRadius"/> 以内。
     /// 返回值：**没走到战位就被挡住了**（上层据此"重新传送这个点位再来一次"，见 <see cref="BlockedWalkRadius"/>）。
     /// </summary>
-    private async Task<bool> FinalApproachAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
+    /// <summary>
+    /// **步行回到 Boss 点位中心**（用户 12-14 要求）：击杀之后不再开坐骑、不再起飞乱跑，
+    /// 就靠走路 + 大地图校准走回中心；离中心 <paramref name="radius"/> 米就原地站住不再移动。
+    /// 中途会开大地图读真实坐标（<see cref="LocateViaMapAsync"/> 自己会关图）。
+    /// </summary>
+    public async Task WalkBackToCentreAsync(string mapId, MapPosition target, double radius, CancellationToken token)
+    {
+        var session = new NavigationSession(context, recognizer);
+        await FinalApproachAsync(session, mapId, target, token, radius);
+    }
+
+    private async Task<bool> FinalApproachAsync(NavigationSession session, string mapId, MapPosition target,
+        CancellationToken token, double stopRadius = FinalRadius)
     {
         // **落地保险**：万一刚才那次降落被误判（"已不在骑乘状态"其实人还悬在天上），
         // 走路这一段永远走不到 Boss 身边、也永远看不到血条。所以走路前再读一次骑乘状态，
@@ -413,7 +425,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                             }
                         }
                         lastCalibration = calibrated;
-                        if (calibratedDistance <= FinalRadius)
+                        if (calibratedDistance <= stopRadius)
                         {
                             context.Log("校准后确认已到战位");
                             return false;
@@ -455,7 +467,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             }
             walkBlindRounds = 0;
             var distance = here.DistanceTo(target);
-            if (distance <= FinalRadius)
+            if (distance <= stopRadius)
             {
                 context.Log($"已走到战位（剩 {distance:F0}）");
                 return distance > BlockedWalkRadius;
