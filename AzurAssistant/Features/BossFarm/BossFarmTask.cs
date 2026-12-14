@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.Routes;
@@ -125,6 +125,8 @@ public sealed class BossFarmTask(
                         if (result.Blocked && blockRetries < BlockRetries)
                         {
                             blockRetries++;
+                            // **落地后 30 秒内先别判失败**（用户 12-14 硬规定，修正版）：压一次再决定重传。
+                            await HoldFailureVerdictAsync(fight, token);
                             context.Log($"点位 {point.Display} 落地后走不到战位（{result.Message}）→ 第 {blockRetries}/{BlockRetries} 次重新传送这个点位再来");
                             Progress(index, point, 0, $"走位被挡，重传（{blockRetries}/{BlockRetries}）");
                             await fight.Execution.DelayAsync(TimeSpan.FromSeconds(3), token);
@@ -139,6 +141,9 @@ public sealed class BossFarmTask(
                     }
                     catch (Exception ex) when (ex is NavigationException or InputUnavailableException && !token.IsCancellationRequested)
                     {
+                        // **落地后 30 秒内先别判失败**（用户 12-14 硬规定，修正版）：等够再决定重来/跳过，
+                        // 等待期间照常看 Boss 血条。刚落地就被异常判死、整点重传，是最气人的一种失败。
+                        await HoldFailureVerdictAsync(fight, token);
                         if (attempt < PointRetries)
                         {
                             context.Log($"点位 {point.Display} 第 {attempt} 次没走通（{ex.Message}），重来一遍");
@@ -173,6 +178,30 @@ public sealed class BossFarmTask(
     private void Progress(int index, BossFarmPoint point, int kills, string message) =>
         report?.Invoke(new BossFarmStatus(index + 1, points.Count, point.Display, kills, message));
 
+    /// <summary>
+    /// **落地后 30 秒内的"失败判定"先压一次**（用户 12-14 硬规定，修正版）：
+    /// 传送只发生在"这个点位结束"之后，成功时不需要拦；**要拦的是"判定失败 / 重跑 / 跳过"的那一刻**——
+    /// 好几次刚落地、马上要进战斗，就因为一次异常被判"点位没走通"而整点重传，人直接被传走。
+    /// 等待期间照常看 Boss 血条（出现就说明还在点位上，立刻结束等待）。
+    /// </summary>
+    private async Task HoldFailureVerdictAsync(TaskContext fight, CancellationToken token)
+    {
+        if (Now - lastLandingAt >= ArrivalGuard) return;
+        var held = ArrivalGuard - (Now - lastLandingAt);
+        fight.Log($"上次落地才 {(Now - lastLandingAt).TotalSeconds:F0} 秒 → 落地后 {ArrivalGuard.TotalSeconds:0} 秒内先不判失败，"
+            + $"等 {held.TotalSeconds:F0} 秒（期间照常看血条）");
+        var deadline = Now + held;
+        while (Now < deadline && !token.IsCancellationRequested)
+        {
+            if (await ReadWorldAsync(fight, Now, token) is { } shot && EnemyHealthBars.Visible(shot))
+            {
+                fight.Log("等待期间屏幕上出现 Boss 血条 → 说明还在点位上");
+                break;
+            }
+            await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
+        }
+    }
+
     /// <summary>回退路径：直接传送到这个点位登记的传统传送点（老实现，已验证可用）。</summary>
     private async Task<int?> FallbackTeleportAsync(TaskContext fight, BossFarmPoint point, CancellationToken token)
     {
@@ -195,14 +224,6 @@ public sealed class BossFarmTask(
     private async Task<PointResult> RunPointAsync(int index, BossFarmPoint point, TaskContext fight,
         RouteCombat watch, BossFarmAssets assets, CancellationToken token)
     {
-        // **硬规定（用户 12-14）：落地之后 30 秒内禁止传送。** 好几次刚落地、马上就要进战斗，
-        // 结果因为一次异常被"整点重传"打断。这里在传送前把关：距上次落地不到 30 秒就先等够。
-        if (Now - lastLandingAt < ArrivalGuard)
-        {
-            var held = ArrivalGuard - (Now - lastLandingAt);
-            fight.Log($"上次落地才 {(Now - lastLandingAt).TotalSeconds:F0} 秒 → 落地后 {ArrivalGuard.TotalSeconds:0} 秒内不传送，先等 {held.TotalSeconds:F0} 秒");
-            await fight.Execution.DelayAsync(held, token);
-        }
         var map = recognizer.Maps.Single(m => m.Id == point.MapId);
         var target = map.Position(point.X, point.Y);
         // 首选正确路径：开地图 → 点这只 Boss 的图标 → 读面板剩余次数 → 黄色点「追踪」、红蓝点「传送」。
