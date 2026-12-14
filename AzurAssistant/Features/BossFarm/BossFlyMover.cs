@@ -989,7 +989,6 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     {
                         context.Log("屏幕上已经出现 Boss 血条 → 直接落地");
                         try { hold.Dispose(); } catch (InvalidOperationException) { }
-                        await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                         return;
                     }
                     // **一黑掉就用大地图定位**（不再先猜推算：推算不准就会"落早了走不到/落晚了飞过头"，
@@ -1039,7 +1038,6 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                                 {
                                     context.Log($"连续 {stalledFixes} 次开图都没靠近（剩 {best:F0} 米）→ 不再兜圈，就地落地走过去");
                                     try { hold.Dispose(); } catch (InvalidOperationException) { }
-                                    await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                                     return;
                                 }
                                 // **注意用 minimapDead，不能用 blind**：上面刚把 blind 清成 0（它只表示"这一轮没读出位置"），
@@ -1054,7 +1052,6 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                                         ? $"真实坐标显示只剩 {best:F0} 米 → 松手落地"
                                         : $"小地图一直认不出地形，真实坐标剩 {best:F0} 米（≤{BlindLandRadius:F0}）→ 直接落地，剩下的走路");
                                     try { hold.Dispose(); } catch (InvalidOperationException) { }
-                                    await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                                     return;
                                 }
                                 context.Log("继续按住 W 飞");
@@ -1093,7 +1090,6 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                             ? $"小地图认不出地形、大地图连着 {mapFixFailures} 次也打不开（推算约剩 {estimate:F0}，上次可信距离 {lastFixDistance:F0}）→ 直接落地，剩下的走路"
                             : $"定位黑掉 {since:F0} 秒（推算约剩 {estimate:F0}）→ 松手落地，剩下的走路");
                         try { hold.Dispose(); } catch (InvalidOperationException) { }
-                        await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                         return;
                     }
                     // 这一轮没开图（冷却里）也不能让 W 掉了：补一次续期再继续飞。
@@ -1106,7 +1102,6 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 {
                     context.Log("飞行中已经看到 Boss 血条 → 停止飞行，落地");
                     try { hold.Dispose(); } catch (InvalidOperationException) { }
-                    await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                     return;
                 }
                 blind = 0;
@@ -1143,7 +1138,6 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     context.Log($"到点位附近了（剩 {distance:F1}，速度 {speed:F0}px/s，提前 {brake:F0} 收工）→ 落地走过去");
                     // 按 S 之前必须先松开 W 的长按（输入层不允许长按期间补按其它键）。
                     try { hold.Dispose(); } catch (InvalidOperationException) { }
-                    await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                     return;
                 }
                 // 冲过头兜底：最近进过 220 以内、现在反而更远 → 就地降落，别再往前飞。
@@ -1269,7 +1263,6 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         {
                             context.Log($"连续 {StuckGiveUpAfter.TotalSeconds:0} 秒都撞不过去（卡在距目标 {stuckAt.DistanceTo(target):F0} 米）→ 不磨了，就地降落走过去");
                             try { hold.Dispose(); } catch (InvalidOperationException) { }
-                            await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                             return;
                         }
                     }
@@ -1361,9 +1354,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     {
         context.Input.ReleaseAll();
         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
-        // **先按 S 刹住前进**：松开 W 之后坐骑还会往前飘（实测松手时剩 25 米，
-        // 下坐骑这一两秒又飘出去 100 多米，落地一看剩 133 米）。
-        await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
+        // **落地前不再按 S 刹车**（用户 12-14 要求关掉这个设计：松手直接落地就行）。
+        // 以前"松手前先按 0.5 秒 S 刹住前进"这一步（以及巡航各种落地分支里的那一下）已经删掉；
+        // 只剩"下坐骑之后按 0.5 秒 S 抵消前进"那一处保留。
         // 按用户要求：**不降高度，原地停 1 秒直接下坐骑**（Ctrl 降高度的 3 次步骤删掉）。
         context.Log($"原地停 {HoverBeforeDismount.TotalSeconds:0.#} 秒，然后直接下坐骑");
         await context.Execution.DelayAsync(HoverBeforeDismount, token);
@@ -1410,9 +1403,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 return;
             }
             // T 之后等 0.5 秒，再按 0.5 秒 S：把可能残留的"前进状态"抵消掉，人不会继续往前飘。
+            // （用户 12-14：只关掉"落地**前**按 S"那一下；下坐骑之后这一下保留。）
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(500), token);
             context.Log("按 0.5 秒 S 抵消前进");
             await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
+
             // **按完 T 一定要等到真的落地**（最长 15 秒）：飞行中按 T 是先俯冲落地，
             // 飞得快的坐骑要 6~10 秒，落地后人还可能自己就下来了。只等 1.6 秒就判断会误认为
             // "T 没生效" → 再按一次 T → 对着已经站在地上的人把坐骑又招出来
