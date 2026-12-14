@@ -210,6 +210,13 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// <summary>**已经在 Boss 点位落过地**（用户铁律：落地之后不再骑坐骑 → 再也不按 T）。</summary>
     private bool _landedAtBoss;
 
+    /// <summary>
+    /// **落地的时刻**（和 <c>BossFarmTask.Now</c> 同一时钟）。上层拿它做"落地后 30 秒内不判失败"的把关。
+    /// 必须在这里记而不是等整趟走位返回：异常常常发生在走位**内部**（最后一段转镜头），
+    /// 那时上层那行赋值根本没执行，30 秒保护就完全失效（21:40 铁鬓霸主就是这样被重传的）。
+    /// </summary>
+    public TimeSpan? LandedAt { get; private set; }
+
     /// <summary>这一趟起飞时的位置（用来判断"还在起点附近"）。</summary>
     private MapPosition? _routeStart;
 
@@ -1403,6 +1410,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     ? "人已经在地上（还骑着，按规则落地后不再按 T）→ 就这样走路"
                     : "已不在骑乘状态，降落完成");
                 _landedAtBoss = true;
+                LandedAt = Stopwatch.GetElapsedTime(0);
                 session.SetMount(false);
                 return;
             }
@@ -1436,6 +1444,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     ? $"已经落到地面（第 {attempt} 次 T 后状态 Mounted），按规则不再按 T，就这样走路"
                     : $"降落完成（第 {attempt} 次后状态 {settled}）");
                 _landedAtBoss = true;
+                LandedAt = Stopwatch.GetElapsedTime(0);
                 session.SetMount(false);
                 return;
             }

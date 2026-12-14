@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.Routes;
@@ -397,10 +397,14 @@ public sealed class BossFarmTask(
             .Select(step => map.Position(step.X, step.Y)).ToList();
         fight.Log("走位方式：飞行坐骑");
         fight.Log($"起飞爬升：{takeOff:0.#} 秒");
-        var outcome = await new BossFlyMover(fight, recognizer, takeOff, ocr).FlyRouteAsync(map.Id, route, token);
-        // 这一趟走完 = 已经在点位上落地/到战位了：记下时刻，供"落地后 30 秒内禁止传送"把关。
-        lastLandingAt = Now;
-        return (Now, outcome.BarSeen, outcome.Blocked);
+        var mover = new BossFlyMover(fight, recognizer, takeOff, ocr);
+        try { var outcome = await mover.FlyRouteAsync(map.Id, route, token); return (Now, outcome.BarSeen, outcome.Blocked); }
+        finally
+        {
+            // **落地时刻从 mover 内部取**（用 finally 保证异常时也记下来）：
+            // 异常经常发生在走位内部，只有这样才能让"落地后 30 秒内不判失败"真正生效。
+            lastLandingAt = mover.LandedAt ?? Now;
+        }
     }
 
     /// <summary>走一站：先试自带寻路的分段走法；失败就退回直接走位。返回到达后距目标的距离。</summary>
