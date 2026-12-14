@@ -84,7 +84,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// <summary>连续认不出地形超过这个秒数就落地（后面靠走路），绝不盲飞更久。</summary>
     private const double BlindMaxSeconds = 10;
     /// <summary>用大地图定位的冷却时间（开图/关图各一次，约 6~8 秒，别反复开）。</summary>
-    private static readonly TimeSpan MapFixCooldown = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MapFixFallback = TimeSpan.FromSeconds(12);
+    /// <summary>上次地图校正后推进这么多米再开一次地图（用户定的 50 米）。</summary>
+    private const double MapFixAdvance = 50;
     /// <summary>降落时按 T 的时长：**0.1 秒**。长按会开骑乘轮盘（下不来），太短游戏又读不到。</summary>
     private static readonly TimeSpan MountPressHold = TimeSpan.FromMilliseconds(100);
     /// <summary>降落时按 S 抵消前进的时长。</summary>
@@ -216,7 +218,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             {
                 walkBlindRounds++;
                 // 走路阶段认不出位置也一样：**开大地图读一次自己的位置**（冷却 12 秒）。
-                if (clock.Elapsed - lastMapFix >= MapFixCooldown)
+                if (clock.Elapsed - lastMapFix >= MapFixFallback)
                 {
                     lastMapFix = clock.Elapsed;
                     if (await LocateViaMapAsync(session, token) is { } walkFix)
@@ -504,6 +506,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         // 推算用的锚点：最后一次可信坐标的时间，和最近一次有效的实际前进方向。
         var lastFixAt = clock.Elapsed;
         var lastMapFixAt = TimeSpan.FromSeconds(-120);
+        var lastMapFixDistance = double.MaxValue;
         var flyingHeading = double.NaN;
         var lastFixDistance = best;
         // 精细靠近模式已取消（见下方"到位就落地"的注释）；保留字段只为兼容旧的续期分支判断。
@@ -617,9 +620,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                             context.Log("存诊断截图时没拿到画面：" + ex.Message);
                         }
                     }
-                    // **一黑掉就用大地图定位**（不再先猜推算：推算不准就会"落早了走不到/落晚了飞过头"，
-                    // 而且用户明确要求走地图这条路）。离目标还远时才值得开图，冷却 12 秒避免反复开图。
-                    if (blind >= 1 && clock.Elapsed - lastMapFixAt >= MapFixCooldown)
+                    // **推进 50 米就开一次大地图校正**（用户定的节奏）：比"每 5 秒开一次"省一半以上的开图动作，
+                    // 又能在漂移变大之前拿真实坐标纠回来；时间上也留了兜底（12 秒），避免"原地没推进却一直不开图"。
+                    var advanced = lastMapFixDistance < double.MaxValue && lastMapFixDistance - estimate >= MapFixAdvance;
+                    if (blind >= 1 && (advanced || clock.Elapsed - lastMapFixAt >= MapFixFallback))
                     {
                         // 血条都出来了就别折腾定位了，直接落地。
                         if (await BossBarShowingAsync(session, token))
@@ -629,14 +633,16 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                             await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
                             return;
                         }
-                        try { hold.Dispose(); } catch (InvalidOperationException) { }
+                        // 只在真正要开图时记录时刻；拿到坐标后更新“上次校正距离”。
                         lastMapFixAt = clock.Elapsed;
                         if (await LocateViaMapAsync(session, token) is { } fix)
                         {
                             position = fix;
                             best = fix.DistanceTo(target);
                             lastFixDistance = best;
+                            lastMapFixDistance = best;
                             lastFixAt = clock.Elapsed;
+                            blind = 0;
                             blind = 0;
                             try
                             {
