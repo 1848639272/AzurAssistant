@@ -353,14 +353,14 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     /// <summary>黄色点「追踪」再确认；红/蓝直接点「传送」。</summary>
     private async Task TrackOrTeleportAsync(NavigationSession session, BossFarmPoint point, int? remaining, CancellationToken token)
     {
-        // **"次数够了就别传"的判断必须在点传送之前**（用户 12-14：柯瑞夏已是 3/5，命中"剩余到 3/5 就换点位"
-        // 的规则，本该直接跳过）。以前这里只判断 <c>remaining == 0</c>，而 `剩余 &lt;= 3 → 跳过` 的规则在外层、
-        // 要等这一步返回后才判 —— 于是先把人传送过去、再判定"该跳过"，白传一次（23:24 柯瑞夏）。
+        // **"次数够了就别传"的判断必须在点传送之前**：以前这里只判断 <c>remaining == 0</c>，
+        // 而 `剩余 &lt;= StopRemaining → 跳过` 的规则在外层、要等这一步返回后才判 ——
+        // 于是先把人传送过去、再判定"该跳过"，白传一次（23:24 柯瑞夏）。
         if (remaining is { } leftNow && leftNow <= BossPointProgress.StopRemaining)
         {
             context.Log(leftNow == 0
                 ? "面板显示今日次数已用完，按 ESC 关掉面板，跳过这个点位（不传送）"
-                : $"面板显示今日剩余 {leftNow}/5（已到 {BossPointProgress.StopRemaining}/5 的换点位线）→ 不传送，直接换下一个点位");
+                : $"面板显示今日剩余 {leftNow}/5（<= {BossPointProgress.StopRemaining}/5）→ 不传送，直接换下一个点位");
             // **关面板只是收尾，绝不能把点位判死**：这一步以前会因"画面过期/帧龄大"抛异常 →
             // 上层当成"地图面板那条路没走通"→ 红/蓝没有可回退的传统传送点 → 整点重来 → 又读成 0/5 →
             // 又关面板失败 → 死循环（23:03 柯瑞夏）。关不掉就算了：下一个点位的面板步骤开头本来就会

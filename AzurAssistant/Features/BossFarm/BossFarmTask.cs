@@ -37,8 +37,9 @@ public sealed class BossFarmTask(
     /// <summary>连续多少次判负就跳过这个点位。</summary>
     public const int MaxConsecutiveDefeats = 2;
     /// <summary>同一个点位出错后最多重来几次（先不做放弃：一次异常不跳过整只 Boss）。</summary>
-    /// <summary>面板剩余次数低于等于它就换下一个点位（正式应为 0，测试期设为 3）。</summary>
-    public const int StopRemaining = 3;
+    /// <summary>面板剩余次数低于等于它就换下一个点位。正式版 = 0（今天的次数刷完才换）。</summary>
+    /// <summary>面板剩余次数 &lt;= 这个值就跳过这个点位。正式版 = 0（到 0/5 才算刷完）。</summary>
+    public const int StopRemaining = BossPointProgress.StopRemaining;
     public const int PointRetries = 3;
     /// <summary>整点重来的额外轮数（焦点被抢/画面失效这类外部原因，云端常见）。</summary>
     public const int OutsideRetries = 2;
@@ -332,7 +333,7 @@ public sealed class BossFarmTask(
         {
             remaining = await FallbackTeleportAsync(fight, point, token);
         }
-        // 测试用：剩余次数 <= StopRemaining 就换下一个点位（原本是 == 0，先临时改成 3 方便验证）。
+        // 剩余次数 <= StopRemaining（正式版 = 0）就跳过这个点位。
         if (remaining is { } left && left <= StopRemaining)
             return new PointResult(0, $"面板显示本日剩余次数 {left}/5（<= {StopRemaining}），跳过这个点位");
         // **入场动画的 SKIP 逻辑已整体删除**（用户 12-14 要求）：那几下点击一旦落在大世界里就是普通左键（平A）。
@@ -438,10 +439,9 @@ public sealed class BossFarmTask(
                     // **最后一次击杀**：本次目标已达成 → 直接结束这个点位（外层去下一个 Boss），不再走位过场。
                     if (progress.Kills >= progress.Target)
                     {
-                        fight.Log($"已击杀 {progress.Kills} 次，达到本次目标（面板剩余到 {BossPointProgress.StopRemaining}/{BossPointProgress.DailyKills}）→ 换下一个点位");
+                        fight.Log($"已击杀 {progress.Kills} 次，这个点位的次数刷完了（面板剩余 {Math.Max(0, progress.RemainingAfterKills)}/{BossPointProgress.DailyKills}）→ 换下一个点位");
                         return new PointResult(progress.Kills,
-                            $"已击杀 {progress.Kills} 次（面板剩余 {Math.Max(0, progress.RemainingAfterKills)}/{BossPointProgress.DailyKills}，"
-                            + $"到 {BossPointProgress.StopRemaining}/{BossPointProgress.DailyKills} 就换点位）");
+                            $"已击杀 {progress.Kills} 次（面板剩余 {Math.Max(0, progress.RemainingAfterKills)}/{BossPointProgress.DailyKills}，已刷完）");
                     }
                     // **不是最后一次**：用户要求**步行**回中心点等复活，不许再起飞乱跑
                     // （以前这里走 WalkToPointAsync(backToCentre) → 开坐骑贴地飞，看着就是"到处乱跑"）。

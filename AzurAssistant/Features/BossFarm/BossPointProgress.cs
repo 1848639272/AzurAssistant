@@ -23,11 +23,11 @@ public sealed class BossPointProgress
     /// <summary>每天每点位可击杀次数。</summary>
     public const int DailyKills = 5;
     /// <summary>
-    /// **测试用：面板"今日剩余次数"降到这个数就换下一个 Boss 点位**（用户 12-14 要求，用来测战斗流程）。
-    /// 这是**剩余**而不是击杀数：5/5 打 2 次就走、4/5 打 1 次就走、3/5 一次都不打直接换。
-    /// 正式跑的时候把它改成 0（= 打到 0/5 才走）。
+    /// **面板"今日剩余次数"降到这个数就换下一个 Boss 点位**。
+    /// 正式版必须是 **0**：打到 0/5（今天的次数刷完）才换下一个点位。
+    /// （曾经为了测战斗流程临时改成过 3 —— "剩余 3/5 就走"，**发版/提 PR 时一定要保持 0**。）
     /// </summary>
-    public const int StopRemaining = 3;
+    public const int StopRemaining = 0;
     /// <summary>
     /// 到达后多少秒看不到血条就判定「本来就已经刷完」。
     /// 12-14 按用户要求从 10 秒放宽到 30 秒（"落地后 30 秒内不许切下个点位"）：
@@ -48,7 +48,7 @@ public sealed class BossPointProgress
     public BossPointProgress(int? remaining = null)
     {
         if (remaining is > 0 and var value && value <= DailyKills) _startRemaining = value;
-        // **剩余 3/5 就换点位**：5/5 → 打 2 次，4/5 → 打 1 次，3/5 → 打 0 次（直接换）。
+        // 从"面板剩余"打到"剩余 StopRemaining（正式 = 0）"所需的次数：5/5 → 打 5 次。
         _target = Math.Max(0, _startRemaining - StopRemaining);
     }
 
@@ -81,7 +81,7 @@ public sealed class BossPointProgress
         // 又进了 Fight，一路打到 3/2、5/2（22:35 菜鸡）。
         if (Kills >= _target)
         {
-            Reason = $"已击杀 {Kills} 次（面板剩余 {Math.Max(0, _startRemaining - Kills)}/{DailyKills}，到 {StopRemaining}/{DailyKills} 就换点位）";
+            Reason = $"已击杀 {Kills} 次（面板剩余 {Math.Max(0, _startRemaining - Kills)}/{DailyKills}，已刷完）";
             return BossWaitVerdict.Done;
         }
         if (bossVisible)
