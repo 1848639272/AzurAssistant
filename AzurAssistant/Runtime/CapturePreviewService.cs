@@ -152,6 +152,10 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
     internal async Task<FrameSnapshot> ReadAfterAsync(TimeSpan timestamp, bool expedite, CancellationToken token)
     {
         var requestedAtId = long.MinValue;
+        // 采集线程可能卡在读帧上（窗口被遮挡/独占/DWM 异常），这里给等待设硬上限：
+        // 超过 STALL_SECONDS 仍没有新画面就抛超时，让导航任务以明确原因结束，而不是无限挂住。
+        const double StallSeconds = 8;
+        var waitedFrom = TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
         while (true)
         {
             token.ThrowIfCancellationRequested();
@@ -165,6 +169,9 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
                 requestedAtId = snapshot.Frame?.Id ?? -1;
                 lock (_gate) if (_captureRequested.CurrentCount == 0) _captureRequested.Release();
             }
+            var waitedNow = TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
+            if (waitedNow - waitedFrom > TimeSpan.FromSeconds(StallSeconds))
+                throw new TimeoutException($"帧采集超过 {StallSeconds:0} 秒没有新画面（{snapshot.Message}）；请确认游戏窗口可见且未被最小化。");
             await Task.Delay(expedite ? 3 : 30, token).ConfigureAwait(false);
         }
     }

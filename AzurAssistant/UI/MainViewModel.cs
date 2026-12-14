@@ -1,5 +1,6 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Globalization;
@@ -9,6 +10,7 @@ using AzurAssistant.Contracts;
 using AzurAssistant.Runtime;
 using System.Diagnostics;
 using AzurAssistant.Composition;
+using AzurAssistant.Vision;
 using AzurAssistant.Features.Commissions;
 using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.NavigationTest;
@@ -80,14 +82,756 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool IsCloudPage => SelectedPage == "cloud";
     public bool IsToolsPage => SelectedPage == "tools";
     public bool IsSettingsPage => SelectedPage == "settings";
-    private static bool IsAvailablePage(string page) => page is "home" or "daily" or "realtime" or "routes" or "route-editor" or "cloud" or "tools" or "settings";
-    public string PageTitle => SelectedPage switch { "daily" => "一条龙", "realtime" => "实时辅助", "routes" => "路线运行", "route-editor" => "路线编辑", "cloud" => "云游戏", "tools" => "实用工具", "settings" => "设置", _ => "控制台" };
+    public bool IsNavTuningPage => SelectedPage == "navtuning";
+    private static bool IsAvailablePage(string page) => page is "home" or "daily" or "realtime" or "routes" or "route-editor" or "cloud" or "tools" or "settings" or "navtuning";
+    public string PageTitle => SelectedPage switch { "daily" => "一条龙", "realtime" => "实时辅助", "routes" => "路线运行", "route-editor" => "路线编辑", "cloud" => "云游戏", "tools" => "实用工具", "settings" => "设置", "navtuning" => "定位调参", _ => "控制台" };
     public bool CanConfigure => !IsBusy && !IsRestarting && !IsUpdateBusy;
     public bool IsUpdateBusy { get; private set; }
     public string UpdateStatus { get; private set; } = "GitHub 更新仓库尚未配置";
     public string? PendingUpdateVersion { get; private set; }
     public bool HasPendingUpdate => PendingUpdateVersion is not null;
     public string PendingUpdateLabel => $"安装更新 v{PendingUpdateVersion}";
+    // ── 定位调参页（Runtime/NavigationTuning）──────────────────────────
+    private static Runtime.NavigationTuning Tuning => Runtime.NavigationTuning.Current;
+
+    public string NavPanoramaMode
+    {
+        get => Tuning.PanoramaMode;
+        set { Tuning.PanoramaMode = value; Notify(); }
+    }
+
+    private string Matcher => (Tuning.LocateMatcher ?? "ai").Trim().ToLowerInvariant();
+
+    /// <summary>识别模型：混用（小地图定粗位、天际线+特征边精修，默认）。</summary>
+    public bool LocateHybridMode
+    {
+        get => Matcher is "hybrid" or "terrain" or "";
+        set
+        {
+            if (!value) return;
+            Tuning.LocateMatcher = "hybrid";
+            NotifyMatcher();
+        }
+    }
+
+    /// <summary>识别模型：仅天际线（精度优先；遮挡/树林下可能长时间不出结果）。</summary>
+    public bool LocateSkylineOnlyMode
+    {
+        get => Matcher == "skyline";
+        set
+        {
+            if (!value) return;
+            Tuning.LocateMatcher = "skyline";
+            NotifyMatcher();
+        }
+    }
+
+    /// <summary>识别模型：仅小地图（省 CPU，完全依赖小地图）。</summary>
+    public bool LocateMinimapMode
+    {
+        get => Matcher == "minimap";
+        set
+        {
+            if (!value) return;
+            Tuning.LocateMatcher = "minimap";
+            PersistTuning();
+            NotifyMatcher();
+        }
+    }
+
+    /// <summary>AI 视觉模型：当前版本未提供，界面上禁用。</summary>
+    private void NotifyMatcher()
+    {
+        Notify(nameof(LocateHybridMode));
+        Notify(nameof(LocateSkylineOnlyMode));
+        Notify(nameof(LocateMinimapMode));
+        Notify(nameof(LocateAiMode));
+    }
+
+    /// <summary>高度识别：true = 高精度 1 m 高度场（内置 valley-heightfield-hi.bin，缺图时回落 2 m）。</summary>
+    public bool HeightQualityHigh
+    {
+        get => !string.Equals(Tuning.HeightQuality, "fast", StringComparison.OrdinalIgnoreCase);
+        set
+        {
+            if (!value) return;
+            Tuning.HeightQuality = "high";
+            PersistTuning();
+            Notify(); Notify(nameof(HeightQualityFast)); Notify(nameof(HeightQualitySummary));
+        }
+    }
+
+    /// <summary>高度识别：true = 内置 2 m 高度场（不依赖模型包）。</summary>
+    public bool HeightQualityFast
+    {
+        get => string.Equals(Tuning.HeightQuality, "fast", StringComparison.OrdinalIgnoreCase);
+        set
+        {
+            if (!value) return;
+            Tuning.HeightQuality = "fast";
+            PersistTuning();
+            Notify(); Notify(nameof(HeightQualityHigh)); Notify(nameof(HeightQualitySummary));
+        }
+    }
+
+    /// <summary>当前高度识别档位的实际数据来源（装没装模型包）。</summary>
+    public string HeightQualitySummary
+    {
+        get
+        {
+            var high = !string.Equals(Tuning.HeightQuality, "fast", StringComparison.OrdinalIgnoreCase);
+            var pack = LocateModelPack.Inspect();
+            if (!high) return "当前：快速 2 m（内置 2 m 高度场）。";
+            return "当前：高精度 1 m（内置 1 m 高度场；该图没有 1 m 数据时自动回落 2 m）。";
+        }
+    }
+
+    /// <summary>可选定位模型包的安装状态（按地图替换高度场/特征边）。</summary>
+    public string LocateModelPackStatus => LocateModelPack.Inspect().Describe();
+
+    public string LocateModelPackHint =>
+        "装了才能用「高精度 1 m」；已装则自动切换，不用再点。来源：GitHub Release 附件 locate-model-pack.zip。";
+
+    public bool IsDownloadingModelPack { get; private set; }
+
+    public double LocateModelPackProgress { get; private set; }
+
+    /// <summary>上一次下载/安装模型包失败的原因（空表示没有错误）；直接显示在「下载模型包」下面。</summary>
+    public string LocateModelPackError { get; private set; } = string.Empty;
+
+    public bool CanDownloadModelPack => CanConfigure && !IsDownloadingModelPack;
+
+    private CancellationTokenSource? _modelPackCts;
+    private bool _modelPackPauseRequested;
+
+    /// <summary>下载是否处于「暂停」状态（暂停后保留断点文件，点「继续」续传）。</summary>
+    public bool IsModelPackPaused { get; private set; }
+
+    public bool CanPauseModelPack => IsDownloadingModelPack;
+
+    public string PauseModelPackText => IsModelPackPaused ? "继续" : "暂停";
+
+    /// <summary>暂停/继续当前下载（暂停不丢已下字节，续传走 HTTP Range）。</summary>
+    public void TogglePauseModelPack()
+    {
+        if (!IsDownloadingModelPack)
+        {
+            if (!IsModelPackPaused) return;
+            _ = DownloadModelPackAsync();
+            return;
+        }
+        _modelPackPauseRequested = true;
+        try { _modelPackCts?.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    public async Task DownloadModelPackAsync()
+    {
+        if (IsDownloadingModelPack) return;
+        _modelPackPauseRequested = false;
+        _modelPackCts?.Dispose();
+        _modelPackCts = new CancellationTokenSource();
+        IsDownloadingModelPack = true;
+        IsModelPackPaused = false;
+        LocateModelPackProgress = 0;
+        LocateModelPackError = string.Empty;
+        Notify(nameof(IsDownloadingModelPack));
+        Notify(nameof(CanDownloadModelPack));
+        Notify(nameof(CanPauseModelPack));
+        Notify(nameof(IsModelPackPaused));
+        Notify(nameof(PauseModelPackText));
+        Notify(nameof(LocateModelPackProgress));
+        Notify(nameof(LocateModelPackError));
+        var progress = new Progress<double>(value =>
+        {
+            LocateModelPackProgress = value;
+            Notify(nameof(LocateModelPackProgress));
+        });
+        string? error;
+        try
+        {
+            error = await LocateModelPack.DownloadAsync(progress, _modelPackCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            error = "已暂停；点「继续」会从断点续传。";
+        }
+        var paused = _modelPackPauseRequested;
+        _modelPackPauseRequested = false;
+        IsDownloadingModelPack = false;
+        IsModelPackPaused = paused;
+        LocateModelPackError = paused ? string.Empty : error ?? string.Empty;
+        Notify(nameof(IsDownloadingModelPack));
+        Notify(nameof(CanDownloadModelPack));
+        Notify(nameof(CanPauseModelPack));
+        Notify(nameof(IsModelPackPaused));
+        Notify(nameof(PauseModelPackText));
+        Notify(nameof(LocateModelPackError));
+        Notify(nameof(LocateModelPackStatus));
+        NavTuningStatus = paused
+            ? $"模型包下载已暂停（已下 {LocateModelPack.PartialBytes / 1024.0 / 1024.0:F1} MB），点「继续」从断点续传。"
+            : error ?? $"定位模型包：{LocateModelPack.Inspect().Describe()}";
+        Notify(nameof(NavTuningStatus));
+    }
+
+    /// <summary>打开模型包目录（不存在就先建），供「打开目录」按钮用。</summary>
+    public string EnsureModelPackDirectory()
+    {
+        Directory.CreateDirectory(LocateModelPack.DirectoryPath);
+        return LocateModelPack.DirectoryPath;
+    }
+
+    /// <summary>把模型包下载/安装的异常原因显示到页面（不吞）。</summary>
+    /// <summary>从本地 zip 安装定位模型包（GitHub 连不上时的备选）。</summary>
+    public async Task InstallModelPackFromFileAsync(string zipPath)
+    {
+        if (IsDownloadingModelPack) return;
+        IsDownloadingModelPack = true;
+        LocateModelPackProgress = 0;
+        LocateModelPackError = string.Empty;
+        Notify(nameof(IsDownloadingModelPack));
+        Notify(nameof(CanDownloadModelPack));
+        Notify(nameof(LocateModelPackError));
+        var error = await Task.Run(() => LocateModelPack.InstallFromFile(zipPath));
+        LocateModelPackError = error ?? string.Empty;
+        IsDownloadingModelPack = false;
+        Notify(nameof(IsDownloadingModelPack));
+        Notify(nameof(CanDownloadModelPack));
+        Notify(nameof(LocateModelPackError));
+        Notify(nameof(LocateModelPackStatus));
+        NavTuningStatus = error is null ? $"定位模型包：{LocateModelPack.Inspect().Describe()}" : error;
+        Notify(nameof(NavTuningStatus));
+    }
+
+    public void ReportLocateModelPackError(string message)
+    {
+        NavTuningStatus = $"下载定位模型包失败：{message}";
+        Notify(nameof(NavTuningStatus));
+        LocateModelPackError = message;
+        Notify(nameof(LocateModelPackError));
+    }
+
+    // ── AI 视觉定位模型（只有它会下载；高度场/特征边已内置）──────────
+    public string AiModelStatus => AiModelPack.Inspect().Describe();
+
+    public bool IsAiModelInstalled => AiModelPack.Inspect().AnyInstalled;
+
+    /// <summary>AI 视觉模型模式：模型装好后可选；推理未接入前在跟踪器里按混用执行并写一条说明日志。</summary>
+    public bool LocateAiMode
+    {
+        get => Matcher == "ai";
+        set
+        {
+            if (!value) return;
+            Tuning.LocateMatcher = "ai";
+            PersistTuning();
+            NotifyMatcher();
+        }
+    }
+
+    /// <summary>AI 视觉模型装好后才允许选；没装就一直是灰色并引导下载。</summary>
+    public bool AiModelAvailable => IsAiModelInstalled;
+
+    public string AiModelHint => IsAiModelInstalled
+        ? "已安装 AI 模型，可选用。"
+        : "AI 视觉模型：需先下载（模型文件较大）；不下载就一直用上面的混用/天际线/小地图。";
+
+    // ── AI 深度模型档位（ViT-S 内置 / ViT-L 可选）────────────────────
+    public bool DepthVitsMode
+    {
+        get => Tuning.DepthModel != "vitl";
+        set
+        {
+            if (!value) return;
+            Tuning.DepthModel = "vits";
+            PersistTuning();
+            Notify(nameof(DepthVitsMode)); Notify(nameof(DepthVitlMode));
+            Notify(nameof(DepthModelStatus));
+        }
+    }
+
+    public bool DepthVitlMode
+    {
+        get => Tuning.DepthModel == "vitl";
+        set
+        {
+            if (!value) return;
+            Tuning.DepthModel = "vitl";
+            PersistTuning();
+            Notify(nameof(DepthVitsMode)); Notify(nameof(DepthVitlMode));
+            Notify(nameof(DepthModelStatus));
+        }
+    }
+
+    public bool DepthVitlAvailable => Vision.DepthEstimator.IsAvailable("vitl");
+
+    public string DepthModelStatus => DepthVitlAvailable
+        ? "ViT-L 已安装（348 MB 量化版），下次定位生效"
+        : "ViT-L 未安装：可从本地选 depth_anything_v2_vitl_quantized.onnx（约 348 MB）";
+
+    /// <summary>把用户选的 .onnx 拷进 assets/ai-model 并切成 ViT-L。</summary>
+    public async Task InstallDepthVitlAsync(string sourcePath)
+    {
+        if (!File.Exists(sourcePath)) throw new FileNotFoundException("模型文件不存在", sourcePath);
+        var target = Vision.DepthEstimator.PathFor("vitl");
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        await Task.Run(() => File.Copy(sourcePath, target, overwrite: true));
+        Tuning.DepthModel = "vitl";
+        Notify(nameof(DepthVitsMode)); Notify(nameof(DepthVitlMode));
+        Notify(nameof(DepthModelStatus)); Notify(nameof(DepthVitlAvailable));
+        NavTuningStatus = "ViT-L 模型已安装并启用";
+        Notify(nameof(NavTuningStatus));
+    }
+
+    // ── 帧间特征模型（ORB / XFeat / SuperPoint / LoFTR / DINOv2）──────────
+    public bool FeatureOrbMode
+    {
+        get => Vision.FeatureModelCatalog.Parse(Tuning.FeatureModel) == Vision.FeatureModelKind.Orb;
+        set { if (!value) return; SetFeatureModel("orb"); }
+    }
+
+    public bool FeatureXFeatMode
+    {
+        get => Vision.FeatureModelCatalog.Parse(Tuning.FeatureModel) == Vision.FeatureModelKind.XFeat;
+        set { if (!value) return; SetFeatureModel("xfeat"); }
+    }
+
+    public bool FeatureSuperPointMode
+    {
+        get => Vision.FeatureModelCatalog.Parse(Tuning.FeatureModel) == Vision.FeatureModelKind.SuperPoint;
+        set { if (!value) return; SetFeatureModel("superpoint"); }
+    }
+
+    public bool FeatureLoftrMode
+    {
+        get => Vision.FeatureModelCatalog.Parse(Tuning.FeatureModel) == Vision.FeatureModelKind.LoFTR;
+        set { if (!value) return; SetFeatureModel("loftr"); }
+    }
+
+    /// <summary>AKAZE 是 OpenCV 内置、免模型文件的经典匹配器，比 ORB 稳。</summary>
+    public bool FeatureAkazeMode
+    {
+        get => NavigationTuning.Current.FeatureModel == "akaze";
+        set { if (!value) return; SetFeatureModel("akaze"); }
+    }
+
+    public bool FeatureDinoMode
+    {
+        get => Vision.FeatureModelCatalog.Parse(Tuning.FeatureModel) == Vision.FeatureModelKind.DinoV2;
+        set { if (!value) return; SetFeatureModel("dinov2"); }
+    }
+
+    public string FeatureModelStatus
+    {
+        get
+        {
+            var kind = Vision.FeatureModelCatalog.Parse(Tuning.FeatureModel);
+            var info = Vision.FeatureModelCatalog.Get(kind);
+            var installed = Vision.FeatureModelCatalog.Available(kind);
+            var extra = kind != Vision.FeatureModelKind.Orb && !installed ? "（当前回落 ORB）" : string.Empty;
+            return $"{info.Name}：{Vision.FeatureModelCatalog.StatusText(kind)}{extra}";
+        }
+    }
+
+    private void SetFeatureModel(string id)
+    {
+        Tuning.FeatureModel = id;
+        PersistTuning();
+        Notify(nameof(FeatureOrbMode)); Notify(nameof(FeatureAkazeMode)); Notify(nameof(FeatureXFeatMode));
+        Notify(nameof(FeatureSuperPointMode)); Notify(nameof(FeatureLoftrMode));
+        Notify(nameof(FeatureDinoMode)); Notify(nameof(FeatureModelStatus));
+    }
+
+    /// <summary>把本地 .onnx 按当前所选模型的名字拷进 assets/ai-model/feature。</summary>
+    public async Task InstallFeatureModelAsync(string sourcePath, string? kindId = null)
+    {
+        if (!File.Exists(sourcePath)) throw new FileNotFoundException("模型文件不存在", sourcePath);
+        var kind = Vision.FeatureModelCatalog.Parse(kindId ?? Tuning.FeatureModel);
+        if (kind == Vision.FeatureModelKind.Orb) throw new InvalidOperationException("ORB 是内置的，不需要安装模型文件");
+        var target = Vision.FeatureModelCatalog.PathFor(kind);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        await Task.Run(() => File.Copy(sourcePath, target, overwrite: true));
+        Notify(nameof(FeatureModelStatus));
+        NavTuningStatus = $"{Vision.FeatureModelCatalog.Get(kind).Name} 模型已安装";
+        Notify(nameof(NavTuningStatus));
+    }
+
+    public bool IsDownloadingAiModel { get; private set; }
+
+    public double AiModelProgress { get; private set; }
+
+    public string AiModelError { get; private set; } = string.Empty;
+
+    public bool CanDownloadAiModel => CanConfigure && !IsDownloadingAiModel;
+
+    private CancellationTokenSource? _aiModelCts;
+    private bool _aiModelPauseRequested;
+
+    public bool IsAiModelPaused { get; private set; }
+
+    public bool CanPauseAiModel => IsDownloadingAiModel;
+
+    public string PauseAiModelText => IsAiModelPaused ? "继续" : "暂停";
+
+    public void TogglePauseAiModel()
+    {
+        if (!IsDownloadingAiModel)
+        {
+            if (!IsAiModelPaused) return;
+            _ = DownloadAiModelAsync();
+            return;
+        }
+        _aiModelPauseRequested = true;
+        try { _aiModelCts?.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    public async Task DownloadAiModelAsync()
+    {
+        if (IsDownloadingAiModel) return;
+        _aiModelPauseRequested = false;
+        _aiModelCts?.Dispose();
+        _aiModelCts = new CancellationTokenSource();
+        IsDownloadingAiModel = true;
+        IsAiModelPaused = false;
+        AiModelProgress = 0;
+        AiModelError = string.Empty;
+        Notify(nameof(IsDownloadingAiModel));
+        Notify(nameof(CanDownloadAiModel));
+        Notify(nameof(CanPauseAiModel));
+        Notify(nameof(IsAiModelPaused));
+        Notify(nameof(PauseAiModelText));
+        Notify(nameof(AiModelProgress));
+        Notify(nameof(AiModelError));
+        var progress = new Progress<double>(value =>
+        {
+            AiModelProgress = value;
+            Notify(nameof(AiModelProgress));
+        });
+        string? error;
+        try
+        {
+            error = await AiModelPack.DownloadAsync(progress, _aiModelCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            error = "已暂停；点「继续」会从断点续传。";
+        }
+        var paused = _aiModelPauseRequested;
+        _aiModelPauseRequested = false;
+        IsDownloadingAiModel = false;
+        IsAiModelPaused = paused;
+        AiModelError = paused ? string.Empty : error ?? string.Empty;
+        Notify(nameof(IsDownloadingAiModel));
+        Notify(nameof(CanDownloadAiModel));
+        Notify(nameof(CanPauseAiModel));
+        Notify(nameof(IsAiModelPaused));
+        Notify(nameof(PauseAiModelText));
+        Notify(nameof(AiModelError));
+        Notify(nameof(AiModelStatus));
+        Notify(nameof(IsAiModelInstalled));
+        Notify(nameof(AiModelHint));
+        Notify(nameof(AiModelAvailable));
+        NavTuningStatus = paused
+            ? $"AI 模型下载已暂停（已下 {AiModelPack.PartialBytes / 1024.0 / 1024.0:F1} MB），点「继续」从断点续传。"
+            : error ?? $"AI 模型：{AiModelPack.Inspect().Describe()}";
+        Notify(nameof(NavTuningStatus));
+    }
+
+    public async Task InstallAiModelFromFileAsync(string zipPath)
+    {
+        if (IsDownloadingAiModel) return;
+        IsDownloadingAiModel = true;
+        AiModelError = string.Empty;
+        Notify(nameof(IsDownloadingAiModel));
+        Notify(nameof(CanDownloadAiModel));
+        var error = await Task.Run(() => AiModelPack.InstallFromFile(zipPath));
+        AiModelError = error ?? string.Empty;
+        IsDownloadingAiModel = false;
+        Notify(nameof(IsDownloadingAiModel));
+        Notify(nameof(CanDownloadAiModel));
+        Notify(nameof(AiModelError));
+        Notify(nameof(AiModelStatus));
+        Notify(nameof(IsAiModelInstalled));
+        Notify(nameof(AiModelHint));
+        Notify(nameof(AiModelAvailable));
+    }
+
+    public void ReportAiModelError(string message)
+    {
+        AiModelError = message;
+        Notify(nameof(AiModelError));
+        NavTuningStatus = $"AI 模型处理失败：{message}";
+        Notify(nameof(NavTuningStatus));
+    }
+
+    public string EnsureAiModelDirectory()
+    {
+        Directory.CreateDirectory(AiModelPack.DirectoryPath);
+        return AiModelPack.DirectoryPath;
+    }
+
+    public string NavLightRefreshText
+    {
+        get => Tuning.LightRefreshMs.ToString();
+        set { if (long.TryParse(value, out var v) && v > 0) { Tuning.LightRefreshMs = v; Notify(); } }
+    }
+
+    public string NavHeavyRefreshText
+    {
+        get => Tuning.HeavyRefreshMs.ToString();
+        set { if (long.TryParse(value, out var v) && v > 0) { Tuning.HeavyRefreshMs = v; Notify(); } }
+    }
+
+    public string NavSelfCheckText
+    {
+        get => Tuning.SelfCheckMs.ToString();
+        set { if (long.TryParse(value, out var v)) { Tuning.SelfCheckMs = v; Notify(); } }
+    }
+
+    public string NavMountPauseText
+    {
+        get => Tuning.MountPauseMs.ToString();
+        set { if (long.TryParse(value, out var v) && v >= 0) { Tuning.MountPauseMs = v; Notify(); } }
+    }
+
+    public bool NavEscalateEnabled
+    {
+        get => Tuning.EscalateEnabled;
+        set { Tuning.EscalateEnabled = value; Notify(); }
+    }
+
+    public string NavEscalateWindowText
+    {
+        get => Tuning.EscalateWindowMs.ToString();
+        set { if (long.TryParse(value, out var v) && v > 0) { Tuning.EscalateWindowMs = v; Notify(); } }
+    }
+
+    public string NavEscalateCooldownText
+    {
+        get => Tuning.EscalateCooldownMs.ToString();
+        set { if (long.TryParse(value, out var v) && v > 0) { Tuning.EscalateCooldownMs = v; Notify(); } }
+    }
+
+    // ── 3D 地图（定位调参页新增一块）────────────────────────────────
+    /// <summary>3D 地图可选的地图（第一项是"自动"）。</summary>
+    public sealed record Map3DChoice(string Id, string Name);
+
+    public IReadOnlyList<Map3DChoice> Map3DChoices
+    {
+        get
+        {
+            var list = new List<Map3DChoice> { new("auto", "自动（跟随当前地图）") };
+            foreach (var map in NavigationMaps) list.Add(new Map3DChoice(map.Id, map.Name));
+            return list;
+        }
+    }
+
+    public Map3DChoice? SelectedMap3D
+    {
+        get => Map3DChoices.FirstOrDefault(c => c.Id == Tuning.Map3DLoad) ?? Map3DChoices[0];
+        set
+        {
+            if (value is null) return;
+            Tuning.Map3DLoad = value.Id;
+            PersistTuning();
+            Notify();
+            Map3DRefreshRequested?.Invoke();
+        }
+    }
+
+    /// <summary>朝向跟随：0 = 固定正北朝上，1 = 完全跟摄像头转。</summary>
+    public double ViewYawFollow
+    {
+        get => Tuning.ViewYawFollow;
+        set { Tuning.ViewYawFollow = Runtime.NavigationTuning.Clamp01(value); PersistTuning(); Notify(); Map3DRefreshRequested?.Invoke(); }
+    }
+
+    /// <summary>俯仰倾角：0 = 接近正俯视，1 = 贴身斜视。</summary>
+    public double ViewPitchTilt
+    {
+        get => Tuning.ViewPitchTilt;
+        set { Tuning.ViewPitchTilt = Runtime.NavigationTuning.Clamp01(value); PersistTuning(); Notify(); Map3DRefreshRequested?.Invoke(); }
+    }
+
+    /// <summary>「固定正北」选项（与 ViewYawFollowIsCamera 二选一）。</summary>
+    public bool ViewYawFixedNorth
+    {
+        get => Tuning.ViewYawFollow < 0.5;
+        set { if (value) SetViewYawFollow(0.0); }
+    }
+
+    /// <summary>「跟摄像头」选项。</summary>
+    public bool ViewYawFollowIsCamera
+    {
+        get => Tuning.ViewYawFollow >= 0.5;
+        set { if (value) SetViewYawFollow(1.0); }
+    }
+
+    /// <summary>「正俯视」选项（与 ViewPitchOblique 二选一）。</summary>
+    public bool ViewPitchTopDown
+    {
+        get => Tuning.ViewPitchTilt < 0.5;
+        set { if (value) SetViewPitchTilt(0.0); }
+    }
+
+    /// <summary>「斜视」选项。</summary>
+    public bool ViewPitchOblique
+    {
+        get => Tuning.ViewPitchTilt >= 0.5;
+        set { if (value) SetViewPitchTilt(1.0); }
+    }
+
+    private void SetViewYawFollow(double value)
+    {
+        Tuning.ViewYawFollow = Runtime.NavigationTuning.Clamp01(value);
+        Notify(nameof(ViewYawFollow));
+        Notify(nameof(ViewYawFixedNorth));
+        Notify(nameof(ViewYawFollowIsCamera));
+        Notify(nameof(View3DSummary));
+        Map3DRefreshRequested?.Invoke();
+    }
+
+    private void SetViewPitchTilt(double value)
+    {
+        Tuning.ViewPitchTilt = Runtime.NavigationTuning.Clamp01(value);
+        Notify(nameof(ViewPitchTilt));
+        Notify(nameof(ViewPitchTopDown));
+        Notify(nameof(ViewPitchOblique));
+        Notify(nameof(View3DSummary));
+        Map3DRefreshRequested?.Invoke();
+    }
+
+    /// <summary>3D 浮窗开关（界面切换就立即开/关，不用点保存）。</summary>
+    public bool Overlay3DOpen
+    {
+        get => Tuning.Overlay3DOpen;
+        set
+        {
+            if (Tuning.Overlay3DOpen == value) return;
+            Tuning.Overlay3DOpen = value;
+            Notify();
+            Map3DToggleRequested?.Invoke(value);
+        }
+    }
+
+    /// <summary>请求 3D 浮窗按新参数重画（由窗口订阅）。</summary>
+    public event Action? Map3DRefreshRequested;
+
+    /// <summary>请求开/关 3D 浮窗（由窗口订阅）。</summary>
+    public event Action<bool>? Map3DToggleRequested;
+
+    public string View3DSummary =>
+        $"朝向跟随 {ViewYawFollow:P0} / 俯仰倾角 {ViewPitchTilt:P0}（{map3dNote}）";
+
+    private string map3dNote => Tuning.Map3DLoad == "auto" ? "自动选图" : $"固定 {Tuning.Map3DLoad}";
+
+    /// <summary>调参页的保存结果提示（成功/失败原因）。</summary>
+    public string NavTuningStatus { get; private set; } = "改完点保存才会落盘；改完立即生效的只有页面里的值。";
+
+    public bool CanSaveNavTuning => CanConfigure;
+
+    /// <summary>把页面上的调参写盘（失败时把真实原因显示出来，不吞）。</summary>
+    public void SaveNavTuning()
+    {
+        var error = Tuning.Save();
+        NavTuningStatus = error ?? $"已保存到 nav-tuning.json（{Tuning.PanoramaMode}，轻型 {Tuning.LightRefreshMs}ms，"
+                                   + $"重型 {Tuning.HeavyRefreshMs}ms，自检 {Tuning.SelfCheckMs}ms）";
+        Notify(nameof(NavTuningStatus));
+    }
+
+    /// <summary>选项改动即存盘：别让用户每次重开助手都要重选一遍。</summary>
+    private void PersistTuning()
+    {
+        try
+        {
+            var error = Tuning.Save();
+            if (error is { Length: > 0 }) Console.WriteLine("[tuning] 保存失败：" + error);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("[tuning] 保存异常：" + ex.Message);
+        }
+    }
+
+    /// <summary>运行时真实解出的位姿（x/y/z/yaw），本页只读，不做本地解算。</summary>
+    public string NavPoseText { get; private set; } = "x=—  y=—  z=—  yaw=—";
+
+    /// <summary>位姿连续输出速率（键鼠积分把锚点补连续）。</summary>
+    public string NavPoseCadenceText { get; private set; } = "连续输出：—";
+
+    private DateTimeOffset _lastCadenceAt;
+    private double _cadenceMs;
+
+    /// <summary>小地图识别出的地图名（id 兜底）。</summary>
+    public string NavPoseMapText { get; private set; } = "小地图识别：—";
+
+    private IReadOnlyDictionary<string, string>? _mapNames;
+
+    private string MapNameOf(string mapId)
+    {
+        try
+        {
+            _mapNames ??= Game.Navigation.NavigationMapCatalog
+                .Load(verifyFiles: false)
+                .Maps.ToDictionary(m => m.Id, m => m.Name);
+            return _mapNames.TryGetValue(mapId, out var name) ? name : mapId;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("[nav] 地图名读取失败 " + ex.Message);
+            return mapId;
+        }
+    }
+
+    /// <summary>位姿细节或"为什么还没有位姿"。</summary>
+    public string NavPoseDetail { get; private set; } = "还没有收到定位结果（需要小地图先出坐标）。";
+
+    private string _navPoseSignature = string.Empty;
+
+    private void RefreshNavPose()
+    {
+        var snapshot = LocalizationReadout.Current;
+        var note = LocalizationReadout.Note;
+        var text = snapshot is { } p
+            ? $"x={p.X:F1}  y={p.Y:F1}  z={p.Z:F1}  yaw={p.Yaw:F1}°"
+            : "x=—  y=—  z=—  yaw=—";
+        var detail = snapshot is { } q
+            ? $"{q.Source}  pitch={q.Pitch:F1}°  离地 {q.Height:F1}m  更新于 {q.At:HH:mm:ss}"
+              + (note is { Length: > 0 } ? $"；当前：{note}" : string.Empty)
+            : note is { Length: > 0 } ? note : "还没有收到定位结果（需要小地图先出坐标）。";
+
+        // Refresh() 很频繁，值没变就不通知，避免无谓重绘。
+        if (snapshot is { } cad)
+        {
+            if (_lastCadenceAt != default && cad.At > _lastCadenceAt)
+            {
+                var ms = (cad.At - _lastCadenceAt).TotalMilliseconds;
+                if (ms is > 1 and < 5000)
+                {
+                    _cadenceMs = _cadenceMs == 0 ? ms : _cadenceMs * 0.8 + ms * 0.2;
+                }
+            }
+            _lastCadenceAt = cad.At;
+        }
+        var cadenceText = _cadenceMs > 0
+            ? $"连续输出：{1000.0 / _cadenceMs:F1} 次/秒（键鼠积分补间）"
+            : "连续输出：—";
+
+        var mapText = LocalizationReadout.MapId is { Length: > 0 } mapId
+            ? $"小地图识别：{MapNameOf(mapId)}（{mapId}）"
+            : "小地图识别：—";
+        var signature = text + "|" + detail + "|" + mapText + "|" + cadenceText;
+        if (signature == _navPoseSignature) return;
+        _navPoseSignature = signature;
+        NavPoseText = text;
+        NavPoseDetail = detail;
+        NavPoseMapText = mapText;
+        NavPoseCadenceText = cadenceText;
+        Notify(nameof(NavPoseText));
+        Notify(nameof(NavPoseDetail));
+        Notify(nameof(NavPoseMapText));
+        Notify(nameof(NavPoseCadenceText));
+    }
+
     public double DownloadPercent { get; private set; }
     public bool IsDownloading { get; private set; }
     internal void SetPendingVersion(string? version)
@@ -159,6 +903,15 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             && double.TryParse(NavigationY, NumberStyles.Float, CultureInfo.InvariantCulture, out y)
             && double.IsFinite(x) && double.IsFinite(y) && x >= 0 && y >= 0 && x < 8192 && y < 8192;
     }
+    /// <summary>3D 浮窗打开时自动挂一个只读观察循环：只识别、不发输入；已有任务在跑就不打扰。</summary>
+    public void EnsureNavigationObserve()
+    {
+        Map3DDiag.Write("observe request");
+        if (!CanStartNavigation || IsBusy) return;
+        automation?.StartNavigation(new(NavigationTestMode.Observe));
+        Refresh();
+    }
+
     public void StartNavigation(NavigationTestMode mode)
     {
         if (!CanStartNavigation) return;
@@ -717,6 +1470,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
 
     public void Refresh()
     {
+        RefreshNavPose();
         foreach (var group in AllHomeBuildings())
             group.Refresh();
         Refresh(DateTimeOffset.UtcNow);

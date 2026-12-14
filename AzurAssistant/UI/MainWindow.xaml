@@ -324,6 +324,9 @@
      <RadioButton x:Name="CloudNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="cloud" Checked="OnNavigate" IsChecked="{Binding IsCloudPage, Mode=OneWay}" AutomationProperties.Name="云游戏">
       <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE753;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="云游戏" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
      </RadioButton>
+     <RadioButton x:Name="NavTuningNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="navtuning" Checked="OnNavigate" IsChecked="{Binding IsNavTuningPage, Mode=OneWay}" AutomationProperties.Name="定位调参">
+      <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="定位" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
+     </RadioButton>
      <RadioButton x:Name="SettingsNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="settings" Checked="OnNavigate" IsChecked="{Binding IsSettingsPage, Mode=OneWay}" AutomationProperties.Name="设置">
       <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="设置" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
      </RadioButton>
@@ -513,6 +516,124 @@
         </Border>
         <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8"><CheckBox x:Name="AutoTeleportOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoTeleport}" AutomationProperties.Name="自动点击传送"><StackPanel><TextBlock Text="自动点击传送" FontWeight="SemiBold" /><TextBlock Text="在地图上手动选中传送点后，自动点击详情页的传送按钮" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
         <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10"><CheckBox x:Name="HideUidOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding HideUid}" AutomationProperties.Name="隐藏 UID"><StackPanel><TextBlock Text="隐藏 UID" FontWeight="SemiBold" /><TextBlock Text="用边缘渐隐的圆角矩形遮住游戏左下角的 UID" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" /></StackPanel></CheckBox></Border>
+       </StackPanel>
+       <StackPanel x:Name="NavTuningPage" Visibility="{Binding IsNavTuningPage, Converter={StaticResource BoolVisibility}}">
+        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel>
+          <TextBlock Text="识别模型" FontWeight="SemiBold" />
+          <TextBlock Text="决定位姿从哪来。推荐 AI 深度整图比对：小地图给平面、深度图解高度/俯仰；只开小地图则不解高度。天际线比对已弃用。"
+                     Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+          <RadioButton GroupName="LocateMatcherMode" Content="AI 深度整图比对（推荐，内置 ViT-S）" Margin="0,10,0,0"
+                       IsChecked="{Binding LocateAiMode, Mode=TwoWay}" IsEnabled="{Binding AiModelAvailable}"
+                       ToolTip="{Binding AiModelHint}" FontSize="12" />
+          <RadioButton GroupName="LocateMatcherMode" Content="仅小地图（省 CPU，不解高度）" Margin="0,6,0,0"
+                       IsChecked="{Binding LocateMinimapMode, Mode=TwoWay}" FontSize="12" />
+          <StackPanel Orientation="Horizontal" Margin="20,6,0,0">
+           <TextBlock Text="模型档位" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource Muted}" />
+           <RadioButton GroupName="DepthModelMode" Content="ViT-S（内置，快）" Margin="10,0,0,0"
+                        IsChecked="{Binding DepthVitsMode, Mode=TwoWay}" FontSize="12" />
+           <RadioButton GroupName="DepthModelMode" Content="ViT-L（细，约 348 MB）" Margin="12,0,0,0"
+                        IsChecked="{Binding DepthVitlMode, Mode=TwoWay}" FontSize="12" />
+           <Button Content="从本地安装…" Click="OnInstallDepthVitl" Margin="12,0,0,0" MinWidth="96" />
+          </StackPanel>
+          <TextBlock Text="{Binding DepthModelStatus}" Margin="20,4,0,0" FontSize="11"
+                     Foreground="{DynamicResource Muted}" TextWrapping="Wrap" AutomationProperties.Name="深度模型档位状态" />
+          <StackPanel Orientation="Horizontal" Margin="20,2,0,0">
+           <TextBlock Text="状态" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource Muted}" />
+           <TextBlock Text="{Binding AiModelStatus}" Margin="6,0,0,0" VerticalAlignment="Center" FontSize="11"
+                      Foreground="{DynamicResource Muted}" AutomationProperties.Name="AI 模型安装状态" />
+           <Button Content="下载 AI 模型" Click="OnDownloadAiModel" Margin="10,0,0,0" MinWidth="96"
+                   IsEnabled="{Binding CanDownloadAiModel}" AutomationProperties.Name="下载 AI 视觉模型" />
+           <Button Content="{Binding PauseAiModelText}" Click="OnPauseAiModel" Margin="8,0,0,0" MinWidth="56"
+                   IsEnabled="{Binding CanPauseAiModel}" AutomationProperties.Name="暂停或继续下载 AI 模型"
+                   Visibility="{Binding IsDownloadingAiModel, Converter={StaticResource BoolVisibility}}" />
+           <Button Content="打开目录" Click="OnOpenAiModelFolder" Margin="8,0,0,0" MinWidth="72"
+                   AutomationProperties.Name="打开 AI 模型目录" />
+           <Button Content="从本地安装…" Click="OnInstallAiModelFromFile" Margin="8,0,0,0" MinWidth="96"
+                   IsEnabled="{Binding CanDownloadAiModel}" AutomationProperties.Name="从本地 zip 安装 AI 模型" />
+          </StackPanel>
+          <ProgressBar Width="320" Height="6" Minimum="0" Maximum="100" HorizontalAlignment="Left" Margin="20,6,0,0"
+                       Value="{Binding AiModelProgress, Mode=OneWay}"
+                       Visibility="{Binding IsDownloadingAiModel, Converter={StaticResource BoolVisibility}}" />
+          <TextBlock Text="{Binding AiModelError}" Foreground="#C0392B" FontSize="11"
+                     Margin="20,6,0,0" TextWrapping="Wrap" AutomationProperties.Name="AI 模型下载失败原因">
+           <TextBlock.Style>
+            <Style TargetType="TextBlock">
+             <Setter Property="Visibility" Value="Visible" />
+             <Style.Triggers>
+              <DataTrigger Binding="{Binding AiModelError}" Value="">
+               <Setter Property="Visibility" Value="Collapsed" />
+              </DataTrigger>
+             </Style.Triggers>
+            </Style>
+           </TextBlock.Style>
+          </TextBlock>
+          <TextBlock Text="开销：混用单次校准约 0.5–1 s、单核 10–20%、内存约 300 MB；仅小地图几乎不占 CPU、内存约 120 MB。切换后立即生效。"
+                     Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap" />
+         </StackPanel>
+        </Border>
+        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel>
+          <TextBlock Text="定位精度" FontWeight="SemiBold" />
+          <TextBlock Text="地形高度场越精细，高度与俯仰解算越稳。不确定就保持推荐值；切换后立即生效，点上方「保存」写入配置。"
+                     Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Margin="0,10,0,0" AutomationProperties.Name="高度识别精度">
+           <RadioButton GroupName="HeightQuality" Content="高精度 1 m（推荐）"
+                        IsChecked="{Binding HeightQualityHigh, Mode=TwoWay}" VerticalAlignment="Center" FontSize="12" />
+           <TextBlock Text="内置 1 m 高度场 · 磁盘 17.7 MB · 内存 +34 MB · 加载 +0.3 s（无需下载）"
+                      Foreground="{DynamicResource Muted}" FontSize="11" Margin="10,0,0,0" VerticalAlignment="Center" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+           <RadioButton GroupName="HeightQuality" Content="快速 2 m（内置）"
+                        IsChecked="{Binding HeightQualityFast, Mode=TwoWay}" VerticalAlignment="Center" FontSize="12" />
+           <TextBlock Text="零下载 · 磁盘 4.5 MB · 内存约 9 MB"
+                      Foreground="{DynamicResource Muted}" FontSize="11" Margin="10,0,0,0" VerticalAlignment="Center" />
+          </StackPanel>
+          <TextBlock Text="{Binding HeightQualitySummary}" Foreground="{DynamicResource Muted}" FontSize="11"
+                     Margin="0,8,0,0" TextWrapping="Wrap" AutomationProperties.Name="高度识别当前数据" />
+         </StackPanel>
+        </Border>
+        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel>
+          <TextBlock Text="3D 地图" FontWeight="SemiBold" />
+          <TextBlock Text="用当前地图的三角网画一张 3D 俯视图：朝向跟随/俯仰倾角可拉动，浮窗打开后跟随定位结果移动；浮窗跑在本进程里，主程序退出就一起关。"
+                     Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+           <TextBlock Text="加载地图" Width="86" VerticalAlignment="Center" FontSize="12" />
+           <ComboBox Width="190" ItemsSource="{Binding Map3DChoices}" SelectedItem="{Binding SelectedMap3D, Mode=TwoWay}"
+                     DisplayMemberPath="Name" AutomationProperties.Name="3D 地图选择" />
+           <CheckBox Content="打开 3D 浮窗" IsChecked="{Binding Overlay3DOpen, Mode=TwoWay}" Margin="18,0,0,0"
+                     VerticalAlignment="Center" FontSize="12" AutomationProperties.Name="打开 3D 浮窗" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,10,0,0" AutomationProperties.Name="3D 朝向选项">
+           <TextBlock Text="朝向" Width="86" VerticalAlignment="Center" FontSize="12" />
+           <RadioButton GroupName="Map3DYawMode" Content="固定正北" IsChecked="{Binding ViewYawFixedNorth, Mode=TwoWay}"
+                        VerticalAlignment="Center" FontSize="12" />
+           <RadioButton GroupName="Map3DYawMode" Content="跟摄像头" IsChecked="{Binding ViewYawFollowIsCamera, Mode=TwoWay}"
+                        Margin="18,0,0,0" VerticalAlignment="Center" FontSize="12" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,8,0,0" AutomationProperties.Name="3D 俯仰选项">
+           <TextBlock Text="俯仰" Width="86" VerticalAlignment="Center" FontSize="12" />
+           <RadioButton GroupName="Map3DPitchMode" Content="正俯视" IsChecked="{Binding ViewPitchTopDown, Mode=TwoWay}"
+                        VerticalAlignment="Center" FontSize="12" />
+           <RadioButton GroupName="Map3DPitchMode" Content="斜视" IsChecked="{Binding ViewPitchOblique, Mode=TwoWay}"
+                        Margin="18,0,0,0" VerticalAlignment="Center" FontSize="12" />
+          </StackPanel>
+          <TextBlock Text="选项立即生效；「打开 3D 浮窗」也立即生效，位置和大小关窗口时记住。" Foreground="{DynamicResource Muted}"
+                     FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap" />
+         </StackPanel>
+        </Border>
+        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel>
+          <TextBlock Text="实时定位（运行时结果）" FontWeight="SemiBold" />
+          <TextBlock Text="这是跟踪器在小地图配准后真实解出来的位姿，本页只读、不做任何本地解算；没有结果时下面的说明会写清楚卡在哪一步。"
+                     Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+          <TextBlock Text="{Binding NavPoseMapText}" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,10,0,0" AutomationProperties.Name="小地图识别地图" />
+          <TextBlock Text="{Binding NavPoseText}" FontFamily="Consolas" FontSize="16" FontWeight="SemiBold" Margin="0,6,0,0" AutomationProperties.Name="实时位姿" />
+          <TextBlock Text="{Binding NavPoseCadenceText}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,2,0,0" />
+          <TextBlock Text="{Binding NavPoseDetail}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+         </StackPanel>
+        </Border>
        </StackPanel>
        <StackPanel x:Name="ToolsPage" Visibility="{Binding IsToolsPage, Converter={StaticResource BoolVisibility}}">
         <Border x:Name="KiboFarmCard" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">

@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Media;
@@ -40,6 +40,7 @@ public partial class MainWindow : Window
         ("cabbird-wave-64.png", "cabbird-wave-gray-leaf-64.png", "招手"), ("cabbird-peek-64.png", "cabbird-peek-gray-leaf-64.png", "探头")
     ];
     public MainViewModel ViewModel { get; }
+    private Map3DWindow? _map3D;
 
     public MainWindow(MainViewModel viewModel, Action<string>? showHotkeyMessage = null)
     {
@@ -53,6 +54,9 @@ public partial class MainWindow : Window
         Deactivated += (_, _) => { ViewModel.CommitHotkeyEdit(); SetHotkeyCapture(false); };
         _refresh = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background,
             (_, _) => RefreshPresentation(), Dispatcher);
+        ViewModel.Map3DToggleRequested += SetMap3DOpen;
+        ViewModel.Map3DRefreshRequested += () => _map3D?.Refresh();
+        Closed += (_, _) => _map3D?.Close();
     }
 
     private void RefreshPresentation()
@@ -71,8 +75,26 @@ public partial class MainWindow : Window
         if (_closing || _closedCleanly) return;
         if (_updateLaunched || ViewModel.RestartRequested) return;
         ViewModel.Initialize();
+        _ = StartObserveWhenReadyAsync();
+        RestoreMap3D();
         await RestoreDownloadedUpdateAsync();
         if (!firstInstall && !_closing && !ViewModel.RestartRequested) await CheckUpdatesAsync(automatic: true);
+    }
+    /// <summary>
+    /// 连上游戏后自动挂只读观察（让「实时定位」不用先开 3D 浮窗也能出数）。
+    /// </summary>
+    private async Task StartObserveWhenReadyAsync()
+    {
+        for (var i = 0; i < 45 && !_closing && !_closedCleanly; i++)
+        {
+            if (_updateLaunched || ViewModel.RestartRequested) return;
+            if (ViewModel.CanStartNavigation)
+            {
+                ViewModel.EnsureNavigationObserve();
+                return;
+            }
+            await Task.Delay(2000);
+        }
     }
     private void OnAddTaskGroup(object sender, RoutedEventArgs e)
     {
@@ -279,6 +301,157 @@ public partial class MainWindow : Window
     }
     private void OnActionMenu(object sender, RoutedEventArgs e)
     { if (sender is Button { ContextMenu: { } menu } button) { menu.PlacementTarget = button; menu.IsOpen = true; } }
+    /// <summary>定位调参页的「保存」：把页面上的值写进 nav-tuning.json（失败原因会显示在页面上）。</summary>
+    private void OnSaveNavTuning(object sender, RoutedEventArgs e) => ViewModel?.SaveNavTuning();
+
+    /// <summary>从本地 zip 安装定位模型包（GitHub 连不上时的备选）。</summary>
+    private async void OnInstallLocateModelPackFromFile(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择 locate-model-pack.zip",
+            Filter = "定位模型包 (*.zip)|*.zip",
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            await ViewModel.InstallModelPackFromFileAsync(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ReportLocateModelPackError(ex.Message);
+        }
+    }
+
+    /// <summary>下载可选的定位模型包（GitHub Release 附件）；进度和状态都显示在「定位调参」页。</summary>
+    private async void OnDownloadLocateModelPack(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        try
+        {
+            await ViewModel.DownloadModelPackAsync();
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ReportLocateModelPackError(ex.Message);
+        }
+    }
+
+    /// <summary>暂停/继续模型包下载（暂停保留断点，继续走 Range 续传）。</summary>
+    private void OnPauseLocateModelPack(object sender, RoutedEventArgs e)
+    {
+        ViewModel?.TogglePauseModelPack();
+    }
+
+    /// <summary>打开模型包目录（不存在就先建）。</summary>
+    private void OnOpenLocateModelPackFolder(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        try
+        {
+            var dir = ViewModel.EnsureModelPackDirectory();
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = dir,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ReportLocateModelPackError(ex.Message);
+        }
+    }
+
+    /// <summary>下载 AI 视觉模型（唯一需要下载的东西；高度场/特征边已内置）。</summary>
+    private async void OnDownloadAiModel(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        try { await ViewModel.DownloadAiModelAsync(); }
+        catch (Exception ex) { ViewModel.ReportAiModelError(ex.Message); }
+    }
+
+    private void OnPauseAiModel(object sender, RoutedEventArgs e) => ViewModel?.TogglePauseAiModel();
+
+    private void OnOpenAiModelFolder(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        try
+        {
+            var dir = ViewModel.EnsureAiModelDirectory();
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = dir, UseShellExecute = true });
+        }
+        catch (Exception ex) { ViewModel.ReportAiModelError(ex.Message); }
+    }
+
+    private async void OnInstallAiModelFromFile(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择 AI 模型包 zip（ai-locate-model.zip）",
+            Filter = "AI 模型包 (*.zip)|*.zip",
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try { await ViewModel.InstallAiModelFromFileAsync(dialog.FileName); }
+        catch (Exception ex) { ViewModel.ReportAiModelError(ex.Message); }
+    }
+
+    /// <summary>把用户选的 .onnx 装进当前所选的帧间特征模型档位（XFeat / SuperPoint / LoFTR / DINOv2）。</summary>
+    private async void OnInstallFeatureModel(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择帧间特征模型（.onnx）",
+            Filter = "ONNX 模型 (*.onnx)|*.onnx",
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try { await ViewModel.InstallFeatureModelAsync(dialog.FileName); }
+        catch (Exception ex) { ViewModel.ReportAiModelError(ex.Message); }
+    }
+
+    private async void OnInstallDepthVitl(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is null) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择 depth_anything_v2_vitl_quantized.onnx",
+            Filter = "ONNX 模型 (*.onnx)|*.onnx",
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try { await ViewModel.InstallDepthVitlAsync(dialog.FileName); }
+        catch (Exception ex) { ViewModel.ReportAiModelError(ex.Message); }
+    }
+
+    /// <summary>
+    /// 打开/关闭 3D 地图浮窗。窗口是**本进程**里的 WPF 窗口，主程序退出它自然一起消失，
+    /// 不需要额外看护进程；开关状态落盘，下次启动按保存的偏好恢复。
+    /// </summary>
+    private void SetMap3DOpen(bool open)
+    {
+        if (open)
+        {
+            if (_map3D is { IsLoaded: true }) { _map3D.Activate(); return; }
+            _map3D = new Map3DWindow();
+            _map3D.Closed += (_, _) => { _map3D = null; ViewModel.Overlay3DOpen = false; };
+            _map3D.Show();
+            // 打开浮窗就顺手挂只读观察循环，否则地图只能显示预览占位位姿
+            Map3DWindow.AutoObserve = ViewModel.EnsureNavigationObserve;
+            ViewModel.EnsureNavigationObserve();
+            return;
+        }
+        _map3D?.Close();
+        _map3D = null;
+    }
+
+    /// <summary>启动时按调参文件恢复 3D 浮窗（默认关闭，所以多数情况这里什么都不做）。</summary>
+    private void RestoreMap3D()
+    {
+        if (!Runtime.NavigationTuning.Current.Overlay3DOpen) return;
+        SetMap3DOpen(true);
+    }
+
     private void OnRunKiboFarm(object sender, RoutedEventArgs e)
     {
         if (ViewModel.CanRunKiboFarm && new KiboFarmStartWindow(this, ViewModel.EffectiveDarkMode).ShowDialog() == true)

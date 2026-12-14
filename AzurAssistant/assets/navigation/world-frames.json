@@ -1,0 +1,46 @@
+{
+  "SchemaVersion": 2,
+  "Source": "tools/apbettermap-up176/bsm/patrol_data/world_planes.json (map_offset / map_px_per_m / map_size / rotation)",
+  "Note": "Heightfield/FeatureEdges 是 assets/navigation/ 下的文件名；null = 还没产出，融合定位会自己跳过而不是拿错图凑数。",
+  "Frames": {
+    "200000": {
+      "Name": "夏露露村",
+      "Canvas": 2048,
+      "PxPerMeter": 5.851429,
+      "OffsetX": 20.0,
+      "OffsetZ": -2.289,
+      "RotationDeg": 180.0,
+      "Heightfield": "village-heightfield.bin",
+      "FeatureEdges": "village-feat-edges.bin",
+      "Note": "底图相对世界 rotated 180°（rotation=180 / north_angle=180）。像素 x 向右、y 向下；世界 x 向东、z 向北。village-heightfield.bin 由 charluluvillage_scene.glb 三角面栅格化（2m，屋顶=天际线，平地填地面高度），不是官方地形碰撞体，海拔只保证相对形状；拿到 ast_terrain_*_collison 瓦片后应重生成。",
+      "Mesh": "village-mesh.azm",
+      "Glb": "glb/village_scene.glb"
+    },
+    "100000": {
+      "Name": "新芽山谷",
+      "Canvas": 8192,
+      "PxPerMeter": 3.900952,
+      "OffsetX": 11.0,
+      "OffsetZ": -44.0,
+      "RotationDeg": 0.0,
+      "Heightfield": "valley-heightfield.bin",
+      "FeatureEdges": "valley-feat-edges.bin",
+      "Note": "底图不旋转（rotation=0）。像素↔世界来自 world_planes.json(id=100000)。valley-heightfield.bin 由 pydata/forestfield_heightmap_2048.npz（1m/2048²，森林原野真实地形，与 forestfield_scene.glb 地形网格 |Δ| 中位 0.54m）双线性重采样到 2m/1051²，覆盖 x[-1039,1061]/z[-1094,1006]（与 8192 底图完全对齐）；源外约 1.5% 边缘用最近值补齐。valley-feat-edges.bin 是 forestfield_scene.glb 导出的 517,127 条特征边（6m/60°，50m 桶），与旧 city-feat-edges.bin 字节一致——后者实际就是山谷边、此前被误登记给 101000。✅ 三角网已换 forestfield-mesh.azm（forestfield_scene.glb 重烘：terrain 全保留 + 距中心 (11,-44) 300m 内道具，201 mesh / 558,897 顶点 / 2,423,946 展开三角 / 22.08MB；300m 外只有地形、无道具；旧 valley-mesh.azm 是 neutralfield，已不再引用但保留文件）。 已内置高精度高度场 valley-heightfield-hi.bin（1m/2101²，17.7MB），「定位精度 高精度」直接用它，不必下载任何包。",
+      "Mesh": "forestfield-mesh.azm",
+      "Glb": "glb/forestfield_scene.glb",
+      "HeightfieldHigh": "valley-heightfield-hi.bin"
+    },
+    "101000": {
+      "Name": "弗利斯城邦",
+      "Canvas": 8192,
+      "PxPerMeter": 3.2768,
+      "OffsetX": 600.0,
+      "OffsetZ": 600.0,
+      "RotationDeg": 0.0,
+      "Heightfield": "city-heightfield.bin",
+      "FeatureEdges": "city-feat-edges-correct.bin",
+      "Note": "底图不旋转。像素↔世界来自 world_planes.json(id=101000)。高度场来自 deliverables/visual-locator/heightfield_101000.npz（2m 栅格 1151×1111）。三角网 city-mesh.azm 由 pydata/city_101000_buildings.glb 烘出（4.03M 三角形 / 3.6 万实例），重型全景可用。✅ 特征边已重导：city-feat-edges-correct.bin 由 city_101000_buildings.glb（与 city-mesh.azm 同源的 collider 建筑网格）按 6m/60° 导出，600,449 条 / 59×56 桶 / 23.42MB；旧 city-feat-edges.bin（517,127 条）字节等于 valley-feat-edges.bin，是 forestfield 边，已弃用但保留文件。",
+      "Mesh": "city-mesh.azm"
+    }
+  }
+}

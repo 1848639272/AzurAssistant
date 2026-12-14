@@ -226,35 +226,64 @@ public sealed partial class MainViewModel
         SaveSettings(Settings with { DailyRoutes = new(choices) });
     }
 
+    private int _routeLoadGeneration;
+
     public void LoadRoutes()
     {
         if (IsRouteDraftOpen || _capturingPoint) return;
+        // 路线目录可能是网络共享（UNC）；在 UI 线程上 Directory.GetFiles 会卡住整个界面，
+        // 所以目录枚举 + 文件读取全部丢到后台线程，用代际号丢弃过期结果。
         var previous = SelectedRoute;
-        SavedRoutes.Clear();
-        Notify(nameof(DailyRouteHint));
-        Notify(nameof(DailyRouteRows));
-        if (!Directory.Exists(Routes.DirectoryPath)) { SelectedRoute = null; return; }
-        string[] paths;
-        try { paths = Directory.GetFiles(Routes.DirectoryPath, "*.json"); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        { SelectedRoute = null; SetRouteMessage("无法读取路线目录：" + ex.Message); return; }
-        var invalid = 0;
-        foreach (var path in paths.OrderBy(p => p))
+        var generation = ++_routeLoadGeneration;
+        var directory = Routes.DirectoryPath;
+        if (!Directory.Exists(directory) && !directory.StartsWith(@"\\", StringComparison.Ordinal))
+        { SavedRoutes.Clear(); SelectedRoute = null; return; }
+        SetRouteMessage("正在读取路线目录…");
+        _ = Task.Run(() =>
         {
-            try { SavedRoutes.Add(new(path, Routes.Read(path))); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException) { invalid++; Report("路线读取失败：" + Path.GetFileName(path) + "；" + ex.Message); }
-        }
-        SelectedRoute = SavedRoutes.FirstOrDefault(r => r.Path == previous?.Path) ?? SavedRoutes.FirstOrDefault();
-        for (var i = 0; i < RouteQueue.Count; i++)
-        {
-            var queued = RouteQueue[i];
-            var current = SavedRoutes.FirstOrDefault(r => string.Equals(r.Path, queued.Path, StringComparison.OrdinalIgnoreCase));
-            if (current is not null && (current.Description != queued.Description || current.Name != queued.Name ||
-                current.DefaultsToPickup != queued.DefaultsToPickup || current.MarksEggs != queued.MarksEggs ||
-                current.MarksKibo != queued.MarksKibo || current.Invalid != queued.Invalid)) RouteQueue[i] = current;
-        }
-        Notify(nameof(DailyRouteHint)); Notify(nameof(DailyRouteRows));
-        if (invalid > 0) SetRouteMessage($"有 {invalid} 个无效路线文件，已跳过并保留原文件，详见日志。");
+            var loaded = new List<SavedRoute>();
+            var notes = new List<string>();
+            var invalid = 0;
+            try
+            {
+                if (Directory.Exists(directory))
+                {
+                    foreach (var path in Directory.GetFiles(directory, "*.json").OrderBy(p => p))
+                    {
+                        try { loaded.Add(new SavedRoute(path, Routes.Read(path))); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException)
+                        { invalid++; notes.Add("路线读取失败：" + Path.GetFileName(path) + "；" + ex.Message); }
+                    }
+                }
+                else
+                {
+                    notes.Add("路线目录不可达，已跳过：" + directory);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                notes.Add("无法读取路线目录：" + ex.Message);
+            }
+            System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+            {
+                if (generation != _routeLoadGeneration) return;
+                SavedRoutes.Clear();
+                foreach (var item in loaded) SavedRoutes.Add(item);
+                Notify(nameof(DailyRouteHint));
+                Notify(nameof(DailyRouteRows));
+                SelectedRoute = SavedRoutes.FirstOrDefault(r => r.Path == previous?.Path) ?? SavedRoutes.FirstOrDefault();
+                for (var i = 0; i < RouteQueue.Count; i++)
+                {
+                    var queued = RouteQueue[i];
+                    var current = SavedRoutes.FirstOrDefault(r => string.Equals(r.Path, queued.Path, StringComparison.OrdinalIgnoreCase));
+                    if (current is not null && (current.Description != queued.Description || current.Name != queued.Name ||
+                        current.DefaultsToPickup != queued.DefaultsToPickup || current.MarksEggs != queued.MarksEggs ||
+                        current.MarksKibo != queued.MarksKibo || current.Invalid != queued.Invalid)) RouteQueue[i] = current;
+                }
+                foreach (var note in notes) Report(note);
+                if (invalid > 0) SetRouteMessage($"有 {invalid} 个无效路线文件，已跳过并保留原文件，详见日志。");
+            });
+        });
     }
     public void BeginRouteRecording()
     {
