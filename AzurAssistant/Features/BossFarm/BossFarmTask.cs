@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.Routes;
@@ -223,7 +223,7 @@ public sealed class BossFarmTask(
         var deadline = Now + held;
         while (Now < deadline && !token.IsCancellationRequested)
         {
-            if (await ReadWorldAsync(fight, Now, token) is { } shot && EnemyHealthBars.Visible(shot))
+            if (await ReadCombatWorldAsync(fight, token) is { } shot && EnemyHealthBars.Visible(shot))
             {
                 fight.Log("等待期间屏幕上出现 Boss 血条 → 说明还在点位上");
                 break;
@@ -372,7 +372,10 @@ public sealed class BossFarmTask(
                 token.ThrowIfCancellationRequested();
                 await fight.Execution.WaitAsync(token);
                 var now = Now;
-                var frame = await ReadWorldAsync(fight, now, token);
+                // **这里必须用归一化帧**（ReadCombatWorldAsync）：ReadWorldAsync 要求 HasTravelHud，
+                // 云游戏原始 1918×1080 帧上认不出世界 → 一直返回 null → 这个循环只会空转等待，
+                // 永远走不到 FightAsync（22:24 菜鸡"进入战斗但不会攻击"就是卡在这一行）。
+                var frame = await ReadCombatWorldAsync(fight, token);
                 var visible = frame is { } current && EnemyHealthBars.Visible(current);
                 if (!visible && assumeBar)
                 {
