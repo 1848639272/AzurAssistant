@@ -1663,17 +1663,37 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         try
         {
             context.Log("小地图认不出地形：打开地图读一次自己的位置");
-            // 开地图前后世界画面不在，**不能用世界画面校验**，只取新鲜帧。
-            var open = await RawFrameAsync(token);
-            await context.Input.PressKeyAsync(open, GameKey.Map, token);
-            var observed = await session.WaitAsync(
-                o => o.Page == NavigationPage.LocalMap && o.Position is not null, "地图上读自己位置", token,
-                // 地图正常 1.5 秒就开；等 10 秒只会让"按 M 没生效"这种情况白等 10 秒（20:43 菇噜噜就是这样）。
-                5, 0, NavigationStability.MapPlayer, observationOnly: true);
-            var position = observed.Position;
+            // **按 M 可能被吞掉**（20:43 菇噜噜：上一次关图只隔了 2 秒，再按 M 页面还是 World，
+            // 白白等 10 秒 ×3 次）。所以：按下 → 等页面出来；没出来就再按一次 M（最多两次）。
+            NavigationObservation? observed = null;
+            for (var press = 1; press <= 2 && observed is null; press++)
+            {
+                // 开地图前后世界画面不在，**不能用世界画面校验**，只取新鲜帧。
+                var open = await RawFrameAsync(token);
+                await context.Input.PressKeyAsync(open, GameKey.Map, token);
+                try
+                {
+                    observed = await session.WaitAsync(
+                        o => o.Page == NavigationPage.LocalMap && o.Position is not null, "地图上读自己位置", token,
+                        // 地图正常 1.5 秒就开；等太久只会让"按 M 没生效"白等。
+                        5, 0, NavigationStability.MapPlayer, observationOnly: true);
+                }
+                catch (NavigationWaitTimeoutException ex) when (press == 1)
+                {
+                    context.Log($"地图没打开（{ex.Message}）→ 再按一次 M 试试");
+                    await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(800), token);
+                }
+                catch (NavigationWaitTimeoutException ex)
+                {
+                    context.Log("按了两次 M 地图还是没打开：" + ex.Message);
+                    throw;
+                }
+            }
+            var position = observed!.Position;
             var close = await RawFrameAsync(token);
             await context.Input.PressKeyAsync(close, GameKey.Escape, token);
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1200), token);
+            // 关图动画要时间：等久一点，免得下一次按 M 又被吞掉。
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1800), token);
             if (position is not null) context.Log($"地图读到位置 ({position.X:0}, {position.Y:0})");
             return position;
         }
