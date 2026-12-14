@@ -12,8 +12,7 @@ public sealed record FrameSnapshot(long Id, TimeSpan SystemTimestamp, DateTimeOf
 {
     internal bool IsJapaneseClient { get; init; }
 
-    // 云端编码缓冲会让帧龄到 700~1200ms，云模式下由 CloudGameComposition 调大（本地保持 600ms）。
-    internal static TimeSpan NavigationInputMaxAge { get; set; } = TimeSpan.FromMilliseconds(600);
+    internal static readonly TimeSpan NavigationInputMaxAge = TimeSpan.FromMilliseconds(600);
     internal bool IsFreshForNavigation(TimeSpan now)
     {
         var age = now - SystemTimestamp;

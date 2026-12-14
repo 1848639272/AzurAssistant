@@ -25,8 +25,6 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     internal Action? LocalizationInterrupted { get; init; }
     internal Action<FrameSnapshot>? ObserveFrame { get; init; }
     private TimeSpan _after = Now;
-    /// <summary>云模式下容忍码流分辨率抖动（不把一次视口变化当成任务失败）。</summary>
-    internal static bool TolerateViewportChange { get; set; }
     private long _lastId;
     private FrameSnapshot? _identity;
     private bool _started;
@@ -117,13 +115,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         _identity ??= frame;
         if ((_identity.WindowHandle, _identity.ProcessId, _identity.ViewportVersion, _identity.ClientLeft, _identity.ClientTop,
             _identity.Width, _identity.Height) != (frame.WindowHandle, frame.ProcessId, frame.ViewportVersion, frame.ClientLeft,
-            frame.ClientTop, frame.Width, frame.Height))
-        {
-            // 云端码流会在 1920×1080 / 1280×720 之间抖动：直接抛异常等于把任务作废，
-            // 云模式（TolerateViewportChange）下改成“换一帧重新采样”，让任务自己接上。
-            if (!TolerateViewportChange) throw new InputUnavailableException("导航期间窗口或视口改变，请重新开始定位。");
-            _identity = frame; return false;
-        }
+            frame.ClientTop, frame.Width, frame.Height)) throw new InputUnavailableException("导航期间窗口或视口改变，请重新开始定位。");
         _after = frame.SystemTimestamp; _lastId = frame.Id;
         return true;
     }
