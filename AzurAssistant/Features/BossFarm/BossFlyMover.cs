@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
@@ -169,6 +169,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static readonly TimeSpan CorrectionBaselineGap = TimeSpan.FromMilliseconds(1200);
     /// <summary>连续这么久没有靠近、但位移又很大 → 不是撞墙而是**飞偏/飞过头**（要转镜头，不是摆头爬升）。</summary>
     private const double WrongWayTravel = 40;
+    /// <summary>走位阶段"两次大地图校准之间走的方向"偏多少度才转镜头（走路方向是真实坐标算的，噪声小）。</summary>
+    private const double FinalWalkCorrectionThreshold = 20;
 
     /// <summary>
     /// **两次按 T 之间至少隔这么久**（用户要求："可以慢一些，但是别犯错"，并提议给 T 加最小间隔）。
@@ -320,6 +322,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var walkBlindRounds = 0;
         var lastMapFix = TimeSpan.FromSeconds(-120);
         var stepsAfterFix = 0;
+        // 走位阶段上一次大地图校准得到的真实坐标（用来算"这 3 步走的方向对不对"）。
+        MapPosition? lastCalibration = null;
         for (var round = 1; round <= FinalApproachRounds; round++)
         {
             token.ThrowIfCancellationRequested();
@@ -351,6 +355,29 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     {
                         var calibratedDistance = calibrated.DistanceTo(target);
                         context.Log($"盲走 3 步后的校准：({calibrated.X:0}, {calibrated.Y:0})，距目标 {calibratedDistance:F0}");
+                        // **校准之后必须按"两次校准之间的真实位移"修镜头方向**：这 3 步到底走的是不是朝目标，
+                        // 只有比较两次真实坐标才知道。以前只比距离、不修方向，于是镜头偏 90° 就一路"保持错误方向"
+                        // 盲走下去（20:36 菇噜噜：72 → 75 → 88 → 105，一直朝错的方向走）。
+                        if (lastCalibration is { } previousCalibration)
+                        {
+                            var walked = previousCalibration.DistanceTo(calibrated);
+                            if (walked >= 6)
+                            {
+                                var walkedBearing = CameraSteering.Bearing(previousCalibration, calibrated);
+                                var wantedBearing = CameraSteering.Bearing(calibrated, target);
+                                var walkError = CameraSteering.Difference(wantedBearing, walkedBearing);
+                                if (Math.Abs(walkError) > FinalWalkCorrectionThreshold)
+                                {
+                                    var turn = Math.Clamp((int)Math.Round(walkError / _gain * .6),
+                                        -CorrectionMaxPixels, CorrectionMaxPixels);
+                                    context.Log($"走位方向偏了 {walkError:F0}°（这 3 步走了 {walked:F0}，方向 {walkedBearing:F0}°，"
+                                        + $"到目标 {wantedBearing:F0}°）→ 转镜头 {turn} 像素");
+                                    try { await RotateAsync(session, await FreshFrameAsync(session, token), turn, token); }
+                                    catch (ObservationInvalidatedException) { }
+                                }
+                            }
+                        }
+                        lastCalibration = calibrated;
                         if (calibratedDistance <= FinalRadius)
                         {
                             context.Log("校准后确认已到战位");
