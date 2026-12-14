@@ -42,6 +42,17 @@ public sealed class BossFarmTask(
 
     /// <summary>单段接力走的距离：CoordinateMover 只吃 250 参考像素内的短距离，留足余量。</summary>
     public const double WalkHopDistance = 200;
+    /// <summary>
+    /// **到点位（落地）之后，至少这么多秒之内不许切下一个点位**（用户 12-14 的要求：
+    /// "在 boss 场景落地后，限制 AI 30 秒内不允许去做切下个点位的操作，这能避免很多奇怪的问题，开销还很低"）。
+    /// 纯跑图模式用它当"盯血条"的窗口，战斗模式用同一数值当"到达后一直没血条 → 判定今天刷完"的窗口。
+    /// </summary>
+    public static readonly TimeSpan ArrivalGuard = TimeSpan.FromSeconds(30);
+    /// <summary>
+    /// 落地后被挡住走不到战位 → **重新传送这个点位重跑几次**（用户 12-14：第一次被阻塞就重试，
+    /// 第二次才去切下一个点位；对所有 Boss 一视同仁）。
+    /// </summary>
+    private const int BlockRetries = 1;
     /// <summary>离战位多近算走到了。</summary>
     public const double WalkArrivalRadius = 30;
     /// <summary>最多接几段（200 × 16 = 3200 像素，覆盖全部已知点位）。</summary>
@@ -97,12 +108,25 @@ public sealed class BossFarmTask(
                 Progress(index, point, 0, "开始");
                 // 先不做放弃：同一点位出错就重来（最多 3 次），别因为一次异常把整只 Boss 跳过。
                 var outsideRetries = 0;
+                var blockRetries = 0;
                 for (var attempt = 1; ; attempt++)
                 {
                     try
                     {
                         var result = await RunPointAsync(index, point, fight, watch, assets, token);
+                        // **落地后被挡住、走不到战位**：先重新传送这个点位再跑一次（第一次被阻塞就重试），
+                        // 第二次还是被挡住才认了、换下一个点位。所有 Boss 都走这条，不特殊对待。
+                        if (result.Blocked && blockRetries < BlockRetries)
+                        {
+                            blockRetries++;
+                            context.Log($"点位 {point.Display} 落地后走不到战位（{result.Message}）→ 第 {blockRetries}/{BlockRetries} 次重新传送这个点位再来");
+                            Progress(index, point, 0, $"走位被挡，重传（{blockRetries}/{BlockRetries}）");
+                            await fight.Execution.DelayAsync(TimeSpan.FromSeconds(3), token);
+                            continue;
+                        }
                         finished++;
+                        if (result.Blocked)
+                            context.Log($"点位 {point.Display} 重传后仍然走不到战位，这次先换下一个点位");
                         context.Log($"点位 {point.Display} 结束：{result.Message}");
                         Progress(index, point, result.Kills, result.Message);
                         break;
@@ -154,7 +178,7 @@ public sealed class BossFarmTask(
         return null;
     }
 
-    private sealed record PointResult(int Kills, string Message);
+    private sealed record PointResult(int Kills, string Message, bool Blocked = false);
 
     private enum FightOutcome { Killed, Defeated, Timeout }
 
@@ -220,8 +244,11 @@ public sealed class BossFarmTask(
         // 正式版本走下面的战斗循环，所以这段是纯测试用的逻辑。
         if (walkOnly)
         {
-            var (_, barSeenOnTheWay) = await WalkToPointAsync(fight, map, target, token, point);
-            // 到达后再盯 8 秒**正上方那条 Boss 血条框**：血条要等 Boss 靠近才出现。
+            var (_, barSeenOnTheWay, walkBlocked) = await WalkToPointAsync(fight, map, target, token, point);
+            // **落地后走不到战位（被挡住）**：不在原地磨，交给上层"重新传送这个点位再来一次"。
+            if (walkBlocked)
+                return new PointResult(0, "落地后走不到战位（被挡住）", true);
+            // 到达后再盯**至少 30 秒**（<see cref="ArrivalGuard"/>）：血条要等 Boss 靠近才出现。
             // 用 Visible() 会把野外普通怪的浮动血条也算进来（炎晶甲就是 Boss 没亮血条就被判"见到"）。
             // **走位那段已经看到血条就别再等了**：19:02 菜鸡那一场，血条 19:02:58 就认出来了，
             // 这里又老老实实盯满 8 秒 —— 用户看到的就是"落地后有血条，却迟迟不切下一个 Boss"。
@@ -230,7 +257,7 @@ public sealed class BossFarmTask(
             var hudMiss = 0;
             var stale = 0;
             var after = Now;
-            var deadline = Now + TimeSpan.FromSeconds(8);
+            var deadline = Now + ArrivalGuard;
             while (!sawBoss && Now < deadline && !token.IsCancellationRequested)
             {
                 // 这里刻意**不要求"HUD 认得出大世界"**才看血条：血条本身就是一条只在世界里出现的东西，
@@ -246,10 +273,10 @@ public sealed class BossFarmTask(
                 await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(200), token);
             }
             if (!sawBoss && (hudMiss > 0 || stale > 0))
-                fight.Log($"盯血条这 8 秒看了 {frames} 帧：{hudMiss} 帧认不出世界 HUD、{stale} 帧画面太旧，都没看到 Boss 血条");
+                fight.Log($"盯血条这 {ArrivalGuard.TotalSeconds:0} 秒看了 {frames} 帧：{hudMiss} 帧认不出世界 HUD、{stale} 帧画面太旧，都没看到 Boss 血条");
             fight.Log(sawBoss
                 ? $"纯跑图模式：「{point.Name}」识别到 Boss 血条 → 跑图完成，换下一个点位"
-                : $"纯跑图模式：「{point.Name}」已走到战位（没看到血条）→ 换下一个点位");
+                : $"纯跑图模式：「{point.Name}」已走到战位（{ArrivalGuard.TotalSeconds:0} 秒没看到血条）→ 换下一个点位");
             Progress(index, point, 0, sawBoss ? "跑图完成（见到血条）" : "跑图完成（未见到血条）");
             return new PointResult(0, sawBoss ? "纯跑图模式：见到血条即完成" : "纯跑图模式：到达即完成");
         }
@@ -262,11 +289,20 @@ public sealed class BossFarmTask(
             token.ThrowIfCancellationRequested();
             // walks==0：首次从传送点走到 Boss（按点位配置的爬升秒数）；
             // walks>0 ：打完一场回中心（只起飞 0.1 秒，别爬到天上绕圈）。
-            var (arrivedAt, _) = await WalkToPointAsync(fight, map, target, token, point, backToCentre: walks > 0);
+            var (arrivedAt, barSeenOnTheWay, walkBlocked) = await WalkToPointAsync(fight, map, target, token, point, backToCentre: walks > 0);
             walks++;
+            // 落地后走不到战位（被挡住）：第一次重新传送这个点位重跑（还没有击杀记录时才算"被挡"），
+            // 已经打过几只的就继续在当前位置打，别把战果丢了。
+            if (walkBlocked && progress.Kills == 0)
+                return new PointResult(0, "落地后走不到战位（被挡住）", true);
             // 走位本身要几十秒，这段时间不算"看不到血条"的等待窗口，否则会被误判成今天刷完了。
             progress.Rearmed();
             Progress(index, point, progress.Kills, "已到达战位");
+            // **走位期间已经看到过 Boss 血条 = 已经到点位**：按用户规则，这时候要立刻放弃跑图逻辑、
+            // 进入战斗逻辑（只有纯跑图那种测试分支才会"见到血条即完成"）。
+            // 所以第一轮观察时把"已确认看到血条"算进去，绝不允许因为读帧失败又退回去等。
+            var assumeBar = barSeenOnTheWay;
+            if (assumeBar) fight.Log("走位期间已经出现 Boss 血条 → 放弃跑图逻辑，直接进入战斗");
             while (true)
             {
                 token.ThrowIfCancellationRequested();
@@ -274,6 +310,17 @@ public sealed class BossFarmTask(
                 var now = Now;
                 var frame = await ReadWorldAsync(fight, now, token);
                 var visible = frame is { } current && EnemyHealthBars.Visible(current);
+                if (!visible && assumeBar)
+                {
+                    // 血条确认过了，但这一帧没读成"世界画面"：那就再要一帧，不许当作"没看见"。
+                    if (frame is null)
+                    {
+                        await fight.Execution.DelayAsync(PollInterval, token);
+                        continue;
+                    }
+                    visible = true;
+                }
+                assumeBar = false;
                 var verdict = progress.Observe(visible, now, arrivedAt);
                 if (verdict == BossWaitVerdict.Done)
                     return new PointResult(progress.Kills, progress.Reason);
@@ -307,8 +354,8 @@ public sealed class BossFarmTask(
     /// 飞不起来或对不准就跳过这个点位并写清原因，不再混用步行兜底——
     /// 混用会让现象变成"飞一下、蠕动几下、又传送走"，根本看不出问题在哪。
     /// </summary>
-    private async Task<(TimeSpan ArrivedAt, bool BarSeen)> WalkToPointAsync(TaskContext fight, NavigationMap map,
-        MapPosition target, CancellationToken token, BossFarmPoint? point = null, bool backToCentre = false)
+    private async Task<(TimeSpan ArrivedAt, bool BarSeen, bool Blocked)> WalkToPointAsync(TaskContext fight,
+        NavigationMap map, MapPosition target, CancellationToken token, BossFarmPoint? point = null, bool backToCentre = false)
     {
         // 打完 Boss 回中心：按用户要求**只起飞 0.1 秒**（反正是贴地飞几步，不用爬升）。
         var takeOff = backToCentre ? 0.1 : point?.TakeOff ?? 6;
@@ -316,8 +363,8 @@ public sealed class BossFarmTask(
             .Select(step => map.Position(step.X, step.Y)).ToList();
         fight.Log("走位方式：飞行坐骑");
         fight.Log($"起飞爬升：{takeOff:0.#} 秒");
-        var barSeen = await new BossFlyMover(fight, recognizer, takeOff, ocr).FlyRouteAsync(map.Id, route, token);
-        return (Now, barSeen);
+        var outcome = await new BossFlyMover(fight, recognizer, takeOff, ocr).FlyRouteAsync(map.Id, route, token);
+        return (Now, outcome.BarSeen, outcome.Blocked);
     }
 
     /// <summary>走一站：先试自带寻路的分段走法；失败就退回直接走位。返回到达后距目标的距离。</summary>

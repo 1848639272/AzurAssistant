@@ -22,8 +22,12 @@ public sealed class BossPointProgress
 {
     /// <summary>每天每点位可击杀次数。</summary>
     public const int DailyKills = 5;
-    /// <summary>到达后多少秒看不到血条就判定「本来就已经刷完」。</summary>
-    public static readonly TimeSpan ArrivalWindow = TimeSpan.FromSeconds(10);
+    /// <summary>
+    /// 到达后多少秒看不到血条就判定「本来就已经刷完」。
+    /// 12-14 按用户要求从 10 秒放宽到 30 秒（"落地后 30 秒内不许切下个点位"）：
+    /// 云游戏帧慢一点、Boss 飘远一点，10 秒就判走会白白漏点位。
+    /// </summary>
+    public static readonly TimeSpan ArrivalWindow = BossFarmTask.ArrivalGuard;
     /// <summary>击杀后等复活的窗口：复活 60 秒 + 15 秒余量。</summary>
     public static readonly TimeSpan RespawnWindow = TimeSpan.FromSeconds(75);
 

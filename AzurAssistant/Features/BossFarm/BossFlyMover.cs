@@ -115,7 +115,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private const double MapLandRadius = 25;
     /// <summary>最后一段离目标超过这个距离时，走不动才跳一下（近处平坦不跳）。</summary>
     private const double JumpWalkRadius = 30;
-    private static readonly TimeSpan FinalApproachLimit = TimeSpan.FromSeconds(45);
+    /// <summary>
+    /// 最后一段走路的时限。**跟着 <see cref="MaxBlockDetours"/> 一起放宽**（用户 12-14：
+    /// "容错能不能高一点"）：10 次绕路每次约 3~4 秒，加上正常走路，给到 2 分钟。
+    /// 反正超时也只是"没走到战位"→ 上层重新传送这个点位，不会乱跑。
+    /// </summary>
+    private static readonly TimeSpan FinalApproachLimit = TimeSpan.FromSeconds(120);
     private const int FinalApproachRounds = 24;
     private const int SmoothPacket = 80;
     private static readonly TimeSpan SmoothGap = TimeSpan.FromMilliseconds(25);
@@ -127,23 +132,42 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// </summary>
     private static readonly TimeSpan MountKeyCooldown = TimeSpan.FromSeconds(6);
     /// <summary>一个点位走位里最多按几次 T（正常：上坐骑 1 次 + 降落 2 次）。超了就一次都不再按。</summary>
-    private const int MaxMountKeyPresses = 5;
-    /// <summary>最后一段连续被挡时最多绕几次路（只绕路，**绝不重新起飞**）。</summary>
-    private const int MaxBlockDetours = 4;
+    /// <summary>
+    /// 最后一段连续被挡时最多绕几次路（只绕路，**绝不重新起飞**）。
+    /// 用户 12-14：4 次太少，"一次被挡检测才几秒，你多设计几次不行吗" → 10 次。
+    /// </summary>
+    private const int MaxBlockDetours = 10;
+    /// <summary>
+    /// 离 Boss 多远算"已经进了 Boss 场景"：**这个圈里只允许 WASD 走路，不许跳跃、不许骑乘**。
+    /// （按用户 12-14 的规则：Boss 附近 25 米内乱按空格/T 就是"乱飞"的唯一来源。）
+    /// </summary>
+    public const double BossZoneRadius = 25;
+    /// <summary>
+    /// 离起飞点（传送落点）多远算"还在起点附近"：**这个圈里按空格不设限**，
+    /// 保证"掉进水里/踩空"时一定能重新起飞（起飞点附近起飞本来就是正常动作）。
+    /// </summary>
+    public const double StartZoneRadius = 25;
+    /// <summary>最后一段结束时离目标还超过这个距离，就认为"被挡住了、没走到战位" → 上层重新传送这个点位。</summary>
+    public const double BlockedWalkRadius = 30;
 
     private readonly MountHud _hud = new();
 
     /// <summary>这一趟走位里**有没有看到过 Boss 血条**（看到了就是"已经到点位"的硬证据）。</summary>
     private bool _barSeen;
 
-    /// <summary>上一次按 T 的时刻、以及这一趟一共按了几次 T。</summary>
-    private TimeSpan _lastMountKeyAt = TimeSpan.FromSeconds(-120);
-    private int _mountKeyPresses;
+    /// <summary>这一趟起飞时的位置（用来判断"还在起点附近"）。</summary>
+    private MapPosition? _routeStart;
 
-    /// <summary>走完整条航线。返回值：路上是否已经看到 Boss 血条（上层就不用再盯着等 8 秒了）。</summary>
-    public async Task<bool> FlyRouteAsync(string mapId, IReadOnlyList<MapPosition> targets, CancellationToken token)
+    /// <summary>上一次按 T 的时刻（T 的冷却，跨阶段生效）。</summary>
+    private TimeSpan _lastMountKeyAt = TimeSpan.FromSeconds(-120);
+
+    /// <summary>走完整条航线的结果：路上是否已经看到 Boss 血条、以及最后一段是否被挡住没走到战位。</summary>
+    public readonly record struct FlyOutcome(bool BarSeen, bool Blocked);
+
+    /// <summary>走完整条航线。返回值见 <see cref="FlyOutcome"/>。</summary>
+    public async Task<FlyOutcome> FlyRouteAsync(string mapId, IReadOnlyList<MapPosition> targets, CancellationToken token)
     {
-        if (targets.Count == 0) return false;
+        if (targets.Count == 0) return new FlyOutcome(false, false);
         var session = new NavigationSession(context, recognizer);
         // 刚确认传送后游戏还在读条，这时候要坐标经常只能读到"Unknown"（加载画面）→ 直接判失败。
         // 这里给最多 6 次、每次间隔 1.5 秒的重试，等大世界真的出来。
@@ -159,6 +183,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             }
         }
         if (world.Position is not { } start) throw new NavigationException("没能读出当前位置，无法开始飞行。");
+        _routeStart = start;
         context.Log(targets.Count > 1
             ? $"飞行开始（{targets.Count} 站，含 {targets.Count - 1} 个中转点）：从 ({start.X:0}, {start.Y:0}) 到 ({targets[^1].X:0}, {targets[^1].Y:0})，直线 {start.DistanceTo(targets[^1]):0}"
             : $"飞行开始：从 ({start.X:0}, {start.Y:0}) 到 ({targets[0].X:0}, {targets[0].Y:0})，直线 {start.DistanceTo(targets[0]):0}");
@@ -202,12 +227,15 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         await DismountAsync(session, mapId, token);
         // 飞行落点总会差 20~40 单位，而 Boss 血条要贴近才出现（实测落在 27~35 时屏幕上看不到血条，
         // 手动往前挪十几米就出来了）。所以最后几十米用走的补上。
-        await FinalApproachAsync(session, mapId, targets[^1], token);
-        return _barSeen;
+        var walkBlocked = await FinalApproachAsync(session, mapId, targets[^1], token);
+        return new FlyOutcome(_barSeen, walkBlocked);
     }
 
-    /// <summary>降落之后走最后一段：短按 W 探测方向 → 修正镜头 → 走到 <see cref="FinalRadius"/> 以内。</summary>
-    private async Task FinalApproachAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
+    /// <summary>
+    /// 降落之后走最后一段：短按 W 探测方向 → 修正镜头 → 走到 <see cref="FinalRadius"/> 以内。
+    /// 返回值：**没走到战位就被挡住了**（上层据此"重新传送这个点位再来一次"，见 <see cref="BlockedWalkRadius"/>）。
+    /// </summary>
+    private async Task<bool> FinalApproachAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
     {
         // **落地保险**：万一刚才那次降落被误判（"已不在骑乘状态"其实人还悬在天上），
         // 走路这一段永远走不到 Boss 身边、也永远看不到血条。所以走路前再读一次骑乘状态，
@@ -239,7 +267,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             if (await BossBarShowingAsync(session, token))
             {
                 context.Log("屏幕上已经出现 Boss 血条 → 到点位了");
-                return;
+                return false;
             }
             // 刚用地图拿到过位置：先照着那个方向连走几步，别每一步都去开地图（开一次要 12 秒）。
             if (stepsAfterFix > 0)
@@ -268,7 +296,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 if (walkBlindRounds >= MaxBlindWalkSteps)
                 {
                     context.Log($"盲走 {walkBlindRounds} 步仍认不出位置，先按当前站位处理");
-                    return;
+                    return true;
                 }
                 continue;
             }
@@ -277,12 +305,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             if (distance <= FinalRadius)
             {
                 context.Log($"已走到战位（剩 {distance:F0}）");
-                return;
+                return distance > BlockedWalkRadius;
             }
             if (clock.Elapsed > FinalApproachLimit)
             {
                 context.Log($"走最后一段超时（{FinalApproachLimit.TotalSeconds:0} 秒，仍剩 {distance:F0}），先用当前站位");
-                return;
+                return true;
             }
             await PressForAsync(session, mapId, GameKey.Forward, FootProbe, token);
             var after = await TryLocateAsync(session, mapId, token);
@@ -294,10 +322,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 // 再左右换个方向重试；实在不行就重新骑上飞一段再落。
                 blocked++;
                 context.Log($"最后一段走不动（剩 {distance:F0}，第 {blocked} 次）：换方向重试");
-                // 跳一下只在"确定站在地上"时做：**招出了飞行坐骑时按空格等于起飞**
-                // （19:07 音霸蛙就是这样：误按 T 把坐骑招出来，走不动时跳了一下 → 人又飞起来了）。
-                // 认不出骑乘状态就干脆不跳，宁可多绕几步。
-                if (distance > JumpWalkRadius && await OnFootConfirmedAsync(session, token))
+                // 跳一下只在"允许跳"时做（分区规则见 JumpAllowedAsync）：**Boss 25 米内一律不跳**，
+                // 起点 25 米内一律可跳（保证踩空/落水后一定能起飞），中间地带要 OCR 确认站在地上
+                // （招出了飞行坐骑时按空格等于起飞——19:07 音霸蛙就是这样又飞起来的）。
+                if (distance > JumpWalkRadius && await JumpAllowedAsync(session, here, target, token))
                     await PressForAsync(session, mapId, GameKey.Jump, FootJump, token);
                 var turn = (blocked % 2 == 0 ? 1 : -1) * (int)Math.Round(50 / _gain);
                 try { await RotateAsync(session, after.Frame, Math.Clamp(turn, -CorrectionMaxPixels, CorrectionMaxPixels), token); }
@@ -310,7 +338,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     if (distance <= NoRemountRadius)
                     {
                         context.Log($"离点位只剩 {distance:F0} 米、走路被挡，但不再重飞（会绕着点位飞走），按当前站位收工");
-                        return;
+                        return true;
                     }
                     // **远端连续被挡也不再重新起飞**：以前这里会重新骑上飞一小段换个落点，实测一骑上去
                     // 就再也落不利索（音霸蛙整段又飞起来了），而且"起飞爬升秒数"是按从传送点起飞定的，
@@ -319,7 +347,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     if (detours > MaxBlockDetours)
                     {
                         context.Log($"最后一段绕路 {MaxBlockDetours} 次还是走不动（剩 {distance:F0}），按当前站位收工，不再重飞");
-                        return;
+                        return true;
                     }
                     context.Log($"最后一段连续被挡（剩 {distance:F0}）：不重飞，绕第 {detours}/{MaxBlockDetours} 次继续走");
                 }
@@ -334,6 +362,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             try { await RotateAsync(session, after.Frame, dx, token); }
             catch (ObservationInvalidatedException) { }
         }
+        context.Log($"最后一段 {FinalApproachRounds} 轮走完还没到战位，按当前站位处理");
+        return true;
     }
     // ───────────── 起飞：短按 T → 2.5s → 空格 → 0.4s → 空格 → 长按空格 3s ─────────────
 
@@ -442,8 +472,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     }
 
     /// <summary>
-    /// **唯一允许按 T 的地方**：上坐骑和下坐骑都走这里，带两个硬约束——
-    /// 两次按 T 之间至少隔 <see cref="MountKeyCooldown"/>，一个点位最多按 <see cref="MaxMountKeyPresses"/> 次。
+    /// **唯一允许按 T 的地方**：上坐骑和下坐骑都走这里，硬约束只有一条——
+    /// **两次按 T 之间至少隔 <see cref="MountKeyCooldown"/>（6 秒）**，不够就先等。
+    /// （用户 12-14：次数上限"没什么实际意义"，关键是别连着按；落地之后本来就不该再起飞。）
     /// 按法固定是「长按 + <see cref="MountPressHold"/> 后立刻松开」（短按 60ms 常常读不到，
     /// 长按 T 又会打开骑乘轮盘，人下不来）。返回 false = 这次根本没按。
     /// </summary>
@@ -456,12 +487,6 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             context.Log($"距上次按 T 才 {since.TotalSeconds:F1} 秒，先等 {wait.TotalSeconds:F1} 秒再按（防止来回骑坐骑）");
             await context.Execution.DelayAsync(wait, token);
         }
-        if (_mountKeyPresses >= MaxMountKeyPresses)
-        {
-            context.Log($"这个点位已经按了 {_mountKeyPresses} 次 T（上限 {MaxMountKeyPresses} 次），这次不按了");
-            return false;
-        }
-        _mountKeyPresses++;
         _lastMountKeyAt = Stopwatch.GetElapsedTime(0);
         var frame = await FreshFrameAsync(session, token);
         var press = await context.Input.BeginKeyHoldAsync(frame, GameKey.Mount, token);
@@ -485,6 +510,23 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// 最后一段**能不能按空格（跳跃）**，按用户 12-14 的分区规则：
+    /// 1. 离 Boss ≤ <see cref="BossZoneRadius"/>（25 米）→ **一律不许**：Boss 场景乱按空格就是"乱飞"的来源；
+    /// 2. 离起飞点 ≤ <see cref="StartZoneRadius"/>（25 米）→ **一律允许**，不读骑乘状态，保证踩空/落水后一定能起飞；
+    /// 3. 中间地带 → 必须 OCR 明确读到"站在地上"才跳，读不出来就不跳。
+    /// </summary>
+    private async Task<bool> JumpAllowedAsync(NavigationSession session, MapPosition? here, MapPosition boss,
+        CancellationToken token)
+    {
+        if (here is { } position)
+        {
+            if (position.DistanceTo(boss) <= BossZoneRadius) return false;
+            if (_routeStart is { } start && position.DistanceTo(start) <= StartZoneRadius) return true;
+        }
+        return await OnFootConfirmedAsync(session, token);
     }
 
     /// <summary>
