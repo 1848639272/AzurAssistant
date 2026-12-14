@@ -1530,6 +1530,18 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         }
     }
 
+    /// <summary>
+    /// 按 M / ESC 这类"开关式"键：**按住 120 毫秒再松**。
+    /// 不用 <c>PressKeyAsync</c> 的 60 毫秒短按：云游戏下 60ms 经常送不进游戏
+    /// （和 T 键同一个坑；T 早就改成 100ms 了）。调用前必须保证没有其它长按在手。
+    /// </summary>
+    private async Task TapMapKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
+    {
+        var press = await context.Input.BeginKeyHoldAsync(frame, key, token);
+        try { await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(120), token); }
+        finally { press.Dispose(); }
+    }
+
     /// <summary>取一帧"可以发按键"的新鲜画面（**不做坐标识别**，定位黑掉时也能用）。</summary>
     private async Task<FrameSnapshot> FreshFrameAsync(NavigationSession session, CancellationToken token)
     {
@@ -1673,13 +1685,26 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 // **诊断**：M 的短按在输入层不留日志，所以这里自己记一笔，
                 // 下次"地图打不开"时才分得清是"按了没反应"还是"根本没按出去"。
                 context.Log($"按下 M 打开地图（第 {press} 次）");
-                await context.Input.PressKeyAsync(open, GameKey.Map, token);
+                // **M 不能用 60 毫秒短按**：云游戏输入层的短按固定 60ms（CloudGameInput.PressDuration），
+                // 实测经常送不到游戏里（20:43 菇噜噜：同一秒内上一次 M 生效、下一次就没反应，用户盯着屏幕确认地图没开）。
+                // 和 T 一样改成「长按 120 毫秒再松」。
+                await TapMapKeyAsync(open, GameKey.Map, token);
                 try
                 {
-                    observed = await session.WaitAsync(
-                        o => o.Page == NavigationPage.LocalMap && o.Position is not null, "地图上读自己位置", token,
-                        // 地图正常 1.5 秒就开；等太久只会让"按 M 没生效"白等。
-                        5, 0, NavigationStability.MapPlayer, observationOnly: true);
+                    // **分两步**：先等"地图页出现"（这才是"M 有没有生效"的判据），
+                    // 再单独去读自己的位置。以前合成一个条件（LocalMap && Position != null），
+                    // 于是"地图开着、只是地形对不上读不出位置"会被误报成"地图没打开"。
+                    var mapOpen = await session.WaitAsync(
+                        o => o.Page == NavigationPage.LocalMap, "地图打开", token,
+                        5, 0, NavigationStability.Page, observationOnly: true);
+                    if (mapOpen.Position is not null) observed = mapOpen;
+                    else
+                    {
+                        context.Log("地图开了，但读不出自己在地图上的位置（地形对不上）→ 再等一会儿");
+                        observed = await session.WaitAsync(
+                            o => o.Page == NavigationPage.LocalMap && o.Position is not null, "地图上读自己位置", token,
+                            4, 0, NavigationStability.MapPlayer, observationOnly: true);
+                    }
                 }
                 catch (NavigationWaitTimeoutException ex) when (press == 1)
                 {
@@ -1688,7 +1713,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 }
                 catch (NavigationWaitTimeoutException ex)
                 {
-                    // 诊断：此刻屏幕正上方有没有 Boss 血条？有的话大概率是"在 Boss 领域里游戏不让开图"。
+                    // 诊断：此刻屏幕正上方有没有 Boss 血条？（血条在 = 人已经到点位上空）
                     var barNow = await BossBarShowingAsync(session, token);
                     context.Log($"按了两次 M 地图还是没打开（此刻 Boss 血条：{(barNow ? "有" : "没有")}）：{ex.Message}");
                     throw;
@@ -1696,7 +1721,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             }
             var position = observed!.Position;
             var close = await RawFrameAsync(token);
-            await context.Input.PressKeyAsync(close, GameKey.Escape, token);
+            await TapMapKeyAsync(close, GameKey.Escape, token);
             // 关图动画要时间：等久一点，免得下一次按 M 又被吞掉。
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1800), token);
             if (position is not null) context.Log($"地图读到位置 ({position.X:0}, {position.Y:0})");
