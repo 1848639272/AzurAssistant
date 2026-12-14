@@ -7,8 +7,8 @@ internal static class EnemyHealthBars
 {
     public static bool Visible(FrameSnapshot frame)
     {
-        if (frame.Width != 1920 || frame.Height != 1080) return false;
-        return Boss(frame) || Floating(frame);
+        if (!TryScale(frame, out var sx, out var sy)) return false;
+        return Boss(frame, sx, sy) || Floating(frame);
     }
 
     /// <summary>
@@ -18,18 +18,35 @@ internal static class EnemyHealthBars
     /// </summary>
     public static bool BossFrameOnly(FrameSnapshot frame)
     {
-        if (frame.Width != 1920 || frame.Height != 1080) return false;
-        return Boss(frame);
+        if (!TryScale(frame, out var sx, out var sy)) return false;
+        return Boss(frame, sx, sy);
     }
 
-    private static bool Boss(FrameSnapshot frame)
+    /// <summary>
+    /// 云端串流的画面常常是 1918×1080 这种"差两像素"的尺寸（浏览器取整），
+    /// 以前这里要求 **恰好** 1920×1080，导致云端永远判不到血条（实测：走位阶段认到了、任务层却报"没看到血条"）。
+    /// 允许 ±40 像素，并按实际尺寸等比换算坐标。
+    /// </summary>
+    private static bool TryScale(FrameSnapshot frame, out double sx, out double sy)
+    {
+        sx = sy = 1;
+        if (frame.Width <= 0 || frame.Height <= 0) return false;
+        if (Math.Abs(frame.Width - 1920) > 40 || Math.Abs(frame.Height - 1080) > 40) return false;
+        sx = frame.Width / 1920.0;
+        sy = frame.Height / 1080.0;
+        return true;
+    }
+
+    private static bool Boss(FrameSnapshot frame, double sx, double sy)
     {
         // Both bevels extend across the empty part of the gauge even when only a few HP remain.
         var pixels = frame.Pixels.Span;
         int stride = frame.Stride, rails = 0;
         for (int x = 672; x < 1260; x += 32)
         {
-            int top = 89 * stride + 4 * x, bottom = top + 17 * stride;
+            int px = (int)Math.Round(x * sx), py = (int)Math.Round(89 * sy);
+            int top = py * stride + 4 * px, bottom = top + (int)Math.Round(17 * sy) * stride;
+            if (top < 0 || bottom + 2 * stride + 1 >= pixels.Length) return false;
             if (pixels[top + 1] - pixels[top + 2 * stride + 1] >= 16 &&
                 pixels[bottom + 1] - pixels[bottom - 2 * stride + 1] >= 16) rails++;
         }
@@ -37,7 +54,7 @@ internal static class EnemyHealthBars
         int filled = 0;
         for (int x = 655; x <= 692; x += 2)
         {
-            int i = 97 * stride + 4 * x;
+            int i = (int)Math.Round(97 * sy) * stride + 4 * (int)Math.Round(x * sx);
             if (BossRed(pixels, i) && BossRed(pixels, i + 2 * stride)) filled++;
         }
         return filled >= 4;
