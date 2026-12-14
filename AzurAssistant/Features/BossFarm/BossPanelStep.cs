@@ -146,9 +146,19 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
             else if (current.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices)
             {
                 context.Log("按 ESC 关掉上一次留下的目标详情");
-                await session.ActAsync(current, o => o.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices,
-                    (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Escape, ct), "关闭原目标详情", token,
-                    stability: NavigationStability.Target);
+                // **关掉上一个详情面板也只是收尾**：这一步以前会因为"识别后画面过期（帧龄 1.5 秒）"抛异常 →
+                // 整个点位被判"地图面板那条路没走通" → 红/蓝没有可回退传送点 → 整点重来（23:03 柯瑞夏）。
+                // 关不掉就继续往下走（后面还会再等目标状态/重试），别把它当失败。
+                try
+                {
+                    await session.ActAsync(current, o => o.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices,
+                        (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Escape, ct), "关闭原目标详情", token,
+                        stability: NavigationStability.Target);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    context.Log("关上一次的目标详情没成功（忽略，继续）：" + ex.Message);
+                }
             }
             else throw new NavigationException("当前页面没有可确认的地图切换入口。");
             // 页面变了不代表切换完成，必须等到目标状态。
@@ -347,12 +357,23 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         {
             // 今天次数已经用完：直接关面板走人，别再白传一次。
             context.Log("面板显示今日次数已用完，按 ESC 关掉面板，跳过这个点位（不传送）");
-            var world = await WaitAsync(session, o => o.Page != NavigationPage.Unknown, "准备关闭面板", token,
-                stableMilliseconds: 0, observationOnly: true);
-            await session.ActAsync(world, o => o.Page != NavigationPage.Unknown,
-                (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Escape, ct), "关闭地图面板", token,
-                stability: NavigationStability.Page, stableMilliseconds: 0);
-            await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
+            // **关面板只是收尾，绝不能把点位判死**：这一步以前会因"画面过期/帧龄大"抛异常 →
+            // 上层当成"地图面板那条路没走通"→ 红/蓝没有可回退的传统传送点 → 整点重来 → 又读成 0/5 →
+            // 又关面板失败 → 死循环（23:03 柯瑞夏）。关不掉就算了：下一个点位的面板步骤开头本来就会
+            // "按 ESC 关掉上一次留下的目标详情"。
+            try
+            {
+                var world = await WaitAsync(session, o => o.Page != NavigationPage.Unknown, "准备关闭面板", token,
+                    stableMilliseconds: 0, observationOnly: true);
+                await session.ActAsync(world, o => o.Page != NavigationPage.Unknown,
+                    (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Escape, ct), "关闭地图面板", token,
+                    stability: NavigationStability.Page, stableMilliseconds: 0);
+                await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                context.Log("关面板没成功（忽略，接着跳过这个点位）：" + ex.Message);
+            }
             return;
         }
         if (point.Color == "yellow")
