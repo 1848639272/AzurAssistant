@@ -157,11 +157,16 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// 位移太小（&lt;60px）时算出来的方向全是噪声，直接不修；偏差 &gt;25° 才算真偏；
     /// 两次修正至少间隔 3 秒（原来是 1 秒，噪声一起就来回甩）。
     /// </summary>
-    private const double CorrectionNoiseFloor = 60;
-    private const double CorrectionThreshold = 25;
-    private static readonly TimeSpan CorrectionMinGap = TimeSpan.FromSeconds(3);
-    /// <summary>方向修正用的"长基线"：至少隔这么久、位移 ≥ 60px 才拿两个坐标算方向（噪声远小于单帧）。</summary>
-    private static readonly TimeSpan CorrectionBaselineGap = TimeSpan.FromMilliseconds(1500);
+    /// <summary>
+    /// 方向修正的门槛（用户 12-14 调参：10px→60px 那一步太大，60px 直接让修正不触发）。
+    /// 现在噪声靠"长基线"压（两个坐标至少隔 <see cref="CorrectionBaselineGap"/>），
+    /// 所以门槛只要 30px 就够，阈值 18°，两次修正至少隔 2 秒。
+    /// </summary>
+    private const double CorrectionNoiseFloor = 30;
+    private const double CorrectionThreshold = 18;
+    private static readonly TimeSpan CorrectionMinGap = TimeSpan.FromSeconds(2);
+    /// <summary>方向修正用的"长基线"：至少隔这么久、位移 ≥ 30px 才拿两个坐标算方向（噪声远小于单帧）。</summary>
+    private static readonly TimeSpan CorrectionBaselineGap = TimeSpan.FromMilliseconds(1200);
     /// <summary>连续这么久没有靠近、但位移又很大 → 不是撞墙而是**飞偏/飞过头**（要转镜头，不是摆头爬升）。</summary>
     private const double WrongWayTravel = 40;
 
@@ -1153,7 +1158,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     {
                         lastCorrection = clock.Elapsed;
                         pendingError = null;
-                        var dx = Math.Clamp((int)Math.Round(error / _gain * .5), -CorrectionMaxPixels, CorrectionMaxPixels);
+                        var dx = Math.Clamp((int)Math.Round(error / _gain * .55), -CorrectionMaxPixels, CorrectionMaxPixels);
                         context.Log($"飞行中修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（{clock.Elapsed.TotalSeconds - directionAnchorAt.TotalSeconds:F1} 秒前进 {directionAnchor.DistanceTo(position):F0}）");
                         try { await RotateAsync(session, renewed, dx, token); }
                         catch (ObservationInvalidatedException) { }
