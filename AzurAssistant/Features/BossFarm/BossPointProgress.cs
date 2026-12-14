@@ -74,6 +74,14 @@ public sealed class BossPointProgress
     /// <param name="arrivedAt">精确到达战位的时刻。</param>
     public BossWaitVerdict Observe(bool bossVisible, TimeSpan now, TimeSpan arrivedAt)
     {
+        // **先看击杀目标**：达到本次要打的次数就收工（换下一个点位），**不管血条还在不在**。
+        // 以前"血条可见 → Fight"排在前面，于是打完第 2 次（目标 2 次已达）之后血条又亮，
+        // 又进了 Fight，一路打到 3/2、5/2（22:35 菜鸡）。
+        if (Kills >= _target)
+        {
+            Reason = $"已击杀 {Kills} 次（面板剩余 {Math.Max(0, _startRemaining - Kills)}/{DailyKills}，到 {StopRemaining}/{DailyKills} 就换点位）";
+            return BossWaitVerdict.Done;
+        }
         if (bossVisible)
         {
             _barSeen = true;
@@ -81,11 +89,6 @@ public sealed class BossPointProgress
             return BossWaitVerdict.Fight;
         }
         _absentSince ??= now;
-        if (Kills >= _target)
-        {
-            Reason = $"已击杀 {Kills} 次（面板剩余 {Math.Max(0, _startRemaining - Kills)}/{DailyKills}，到 {StopRemaining}/{DailyKills} 就换点位）";
-            return BossWaitVerdict.Done;
-        }
         if (Kills == 0 && !_barSeen && now - arrivedAt >= ArrivalWindow)
         {
             Reason = $"到达后 {ArrivalWindow.TotalSeconds:0} 秒内没有 Boss 血条";
