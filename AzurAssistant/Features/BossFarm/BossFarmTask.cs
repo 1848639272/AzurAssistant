@@ -560,10 +560,32 @@ public sealed class BossFarmTask(
         {
             var nextProbe = Now + TimeSpan.FromSeconds(3);
             var clearSince = TimeSpan.Zero;
+            var noWorldSince = TimeSpan.Zero;
             while (true)
             {
                 if (fighting.IsCompleted) break;
                 var frame = await ReadCombatWorldAsync(fight, deadline.Token);
+                if (frame is null)
+                {
+                    // **读不到大世界画面**（页面一直是 Unknown）→ 多半是团灭/战败页（23:27 阿玛尔蒂亚）。
+                    // 先用**原始帧**查战败模板（战败页本来就不是大世界，用世界帧永远查不到）；
+                    // 没校模板就按"连续 8 秒读不到世界"兜底：点一次「复苏」坐标，然后重跑这个点位。
+                    noWorldSince = noWorldSince == TimeSpan.Zero ? Now : noWorldSince;
+                    var defeat = await fight.Frames.ReadForInputCheckAsync(Now, token) is { } raw && assets.IsDefeat(raw);
+                    if (defeat || Now - noWorldSince >= TimeSpan.FromSeconds(8))
+                    {
+                        fight.Log(defeat
+                            ? "原始帧命中战败模板 → 点「复苏」重跑这个点位"
+                            : "连续 8 秒读不到大世界画面（疑似团灭/战败页）→ 点一次「复苏」重跑这个点位");
+                        await RecoverFromDefeatAsync(fight, assets, token);
+                        try { stop.Cancel(); } catch (ObjectDisposedException) { }
+                        try { await fighting; } catch (Exception) { /* 被打断，忽略 */ }
+                        return FightOutcome.Defeated;
+                    }
+                    await fight.Execution.DelayAsync(PollInterval, deadline.Token);
+                    continue;
+                }
+                noWorldSince = TimeSpan.Zero;
                 if (frame is { } seen)
                 {
                     if (EnemyHealthBars.Visible(seen)) clearSince = TimeSpan.Zero;
@@ -617,9 +639,17 @@ public sealed class BossFarmTask(
             return;
         }
         fight.Log("检测到战败窗口，点「复苏」回到出生点");
-        var frame = await ReadWorldAsync(fight, Now, token);
+        // **点复苏不能要求"已经是世界画面"**：战败页本来就不是大世界，以前用 ReadWorldAsync 取帧 →
+        // 永远拿不到帧 → 一下都点不出去。这里只要一帧新鲜画面就行。
+        var frame = await fight.Frames.ReadForInputCheckAsync(Now, token);
         if (frame is { } current)
-            await fight.Input.ClickAsync(current, new ClientPoint(revive.X, revive.Y), token);
+        {
+            try { await fight.Input.ClickAsync(current, new ClientPoint(revive.X, revive.Y), token); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                fight.Log("点「复苏」失败：" + ex.Message);
+            }
+        }
         await fight.Execution.DelayAsync(TimeSpan.FromSeconds(3), token);
     }
 }

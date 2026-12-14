@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 using AzurAssistant.Contracts;
 using AzurAssistant.Vision;
@@ -72,7 +72,10 @@ public sealed class BossFarmAssets
     public BossFarmPoint2? EntranceCheckbox => _layout.EntranceCheckbox;
 
     /// <summary>「复苏」按钮位置；未配置返回 null。</summary>
-    public BossFarmPoint2? ReviveButton => _layout.Configured ? _layout.ReviveButton : null;
+    // **不再被 Configured 挡住**：layout.json 里已经写好了「复苏」坐标 (960,700)，
+    // 但 Configured 一直是 false（校准流程没跑过）→ 团灭后拿不到按钮 → 只会打印"请手动处理"然后空转
+    // （23:27 阿玛尔蒂亚团灭就卡在战败页）。坐标在就能用，缺了才返回 null。
+    public BossFarmPoint2? ReviveButton => _layout.ReviveButton;
 
     /// <summary>这一帧是不是战败结算窗口。</summary>
     public bool IsDefeat(FrameSnapshot frame)
