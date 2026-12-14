@@ -591,7 +591,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         //    → 「提升高度/降低高度」**绝不能单独**当作"在天上"的判据，「退出骑乘」才是关键。
         // ② **「起飞双击 Space」一定在地面**（这时是骑乘的"爬行/待命"态，不是在天上）。
         // ③ 有些坐骑**没有爬行中间态**：按 T 直接起飞、落地直接变站地 —— 两种都要认。
-        var exitHint = joined.Contains("退出骑乘") || joined.Contains("开启骑乘轮盘");
+        // **只有「退出骑乘」才是"正在骑"的标志**：用户 12-14 实测，站在地上（没骑坐骑）时
+        // 屏幕上照样有「骑乘 T」和「开启骑乘轮盘 长按 T」——把「开启骑乘轮盘」当证据就会误判成
+        // "已经在骑乘" → 跳过按 T 上坐骑 → 人一直步行到 Boss（21:40 铁鬓霸主就是这样）。
+        var exitHint = joined.Contains("退出骑乘");
         var groundTakeOff = joined.Contains("起飞双击");
         var airborneHint = joined.Contains("提升高度") || joined.Contains("降低高度");
         if (exitHint)
