@@ -842,7 +842,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     // 游戏窗口被别的程序抢了前台（实测浏览器/QQ 一抢，输入层就拒绝按键），
                     // **不能因此把这一段飞行作废**：松开 W，等游戏回到前台，再接着飞。
                     focusLosses++;
-                    context.Log($"飞行中输入被拒（游戏窗口被切走，第 {focusLosses} 次）：{ex.Message}");
+                    // 只在第 1 次和每 5 次记一行，别把日志刷爆（云端抖一次就会连报几十行）。
+                    if (focusLosses == 1 || focusLosses % 5 == 0)
+                        context.Log($"飞行中输入被拒（画面抖动/失焦，第 {focusLosses} 次）：{ex.Message}");
+                    if (focusLosses >= 60)
+                    {
+                        context.Log($"连续 {focusLosses} 次输入被拒：放弃本段飞行，交给后续流程");
+                        return;
+                    }
                     try { hold.Dispose(); } catch (InvalidOperationException) { }
                     await WaitForegroundAsync("巡航", token);
                     try

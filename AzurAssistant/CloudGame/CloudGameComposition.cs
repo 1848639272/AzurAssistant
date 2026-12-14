@@ -46,6 +46,8 @@ internal sealed class CloudGameComposition
         _preview = preview;
         _settings = settings;
         _log = log;
+        // 云端：码流分辨率抖动不再把任务判死，换成"换帧重采"。
+        Game.Navigation.NavigationSession.TolerateViewportChange = true;
         Launcher = new CloudGameLauncher(host, () => Math.Max(0, _settings().CloudMinFreeMinutes), log);
         Closer = new CloudGameCloser(host, log);
         RealtimeDiagnostics = new CloudRealtimeDiagnostics(host, () => _settings().CloudRealtimeSamples, log);
