@@ -100,8 +100,12 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static readonly TimeSpan WiggleClimbHold = TimeSpan.FromMilliseconds(2000);
     /// <summary>对准最多试多少次（到上限不放弃点位，只按当前朝向起飞，巡航里继续修）。</summary>
     private const int AlignMaxAttempts = 24;
-    /// <summary>单段飞行的时长上限：到了就地降落按当前位置处理，**不放弃点位**。</summary>
-    private static readonly TimeSpan CruiseLimit = TimeSpan.FromMinutes(12);
+    /// <summary>
+    /// **单段飞行**（一次巡航：起飞点→中转点，或中转点→Boss）的时长上限：到了就地降落按当前位置处理，
+    /// **不放弃点位**。正常一段只要 10~60 秒，所以这只是"绝不允许无限悬空飞"的兜底。
+    /// 用户 12-14：12 分钟太长（出问题时会白看它转 12 分钟），改成 **4 分钟**。
+    /// </summary>
+    private static readonly TimeSpan CruiseLimit = TimeSpan.FromMinutes(4);
     /// <summary>降落之后走最后一段：目标半径、单步探测时长、总时限、最多几轮。</summary>
     public const double FinalRadius = 12;
     private static readonly TimeSpan FootProbe = TimeSpan.FromMilliseconds(600);
@@ -130,6 +134,14 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private const int FinalApproachRounds = 24;
     private const int SmoothPacket = 80;
     private static readonly TimeSpan SmoothGap = TimeSpan.FromMilliseconds(25);
+    /// <summary>
+    /// 巡航中"用实测位移方向纠正镜头"的三个门槛（用户 12-14：明明对准了还在修）：
+    /// 位移太小（&lt;60px）时算出来的方向全是噪声，直接不修；偏差 &gt;25° 才算真偏；
+    /// 两次修正至少间隔 3 秒（原来是 1 秒，噪声一起就来回甩）。
+    /// </summary>
+    private const double CorrectionNoiseFloor = 60;
+    private const double CorrectionThreshold = 25;
+    private static readonly TimeSpan CorrectionMinGap = TimeSpan.FromSeconds(3);
 
     /// <summary>
     /// **两次按 T 之间至少隔这么久**（用户要求："可以慢一些，但是别犯错"，并提议给 T 加最小间隔）。
@@ -715,6 +727,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var lastSpeedAt = TimeSpan.Zero;
         var speed = 0d;
         var blind = 0;
+        // **小地图这段时间一直认不出地形**：和 blind 不同，大地图定位成功不会把它清掉
+        // （大地图只能救位置，救不了小地图识别）。用它来决定"要不要走短定位等待"，
+        // 否则每次开完图 blind 归零 → 下一轮又去等 2 秒 + 完整识别 1.5 秒 → W 被松开 → 只飞 1.8 秒。
+        var minimapDead = false;
         var focusLosses = 0;
         // 推算用的锚点：最后一次可信坐标的时间，和最近一次有效的实际前进方向。
         var lastFixAt = clock.Elapsed;
@@ -824,9 +840,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 // （19:37~19:39 菇噜噜：日志里"持续移动未收到新定位，已自动松开W"每分钟 5~6 次，
                 // 人物就在 Boss 上空 20 米蠕动 + 每 10 秒开一次地图）。
                 // 盲飞阶段本来也不指望小地图了，位置靠大地图（每 10 秒一次真实坐标）校正。
-                var now = blind == 0
-                    ? await TryLocateAsync(session, mapId, token, allowFullFallback: true, timeoutSeconds: 2, fallbackSeconds: 1.5)
-                    : await TryLocateAsync(session, mapId, token, allowFullFallback: false, timeoutSeconds: 0.6);
+                var now = minimapDead
+                    ? await TryLocateAsync(session, mapId, token, allowFullFallback: false, timeoutSeconds: 0.6)
+                    : await TryLocateAsync(session, mapId, token, allowFullFallback: true, timeoutSeconds: 2, fallbackSeconds: 1.5);
                 if (now?.Position is not { } moved)
                 {
                     // **读不到坐标也照样按住 W 飞**（用户要求：第一次定位成功后，就按 W 一直前进）。
@@ -834,6 +850,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     // 只会让飞行变成"走两步停三秒"。改成按「上次可信坐标 + 朝向 × 速度 × 时间」推算距离，
                     // 定位一恢复立刻用真实坐标校正。
                     blind++;
+                    // 小地图这一轮又没认出来：从现在起一直走"短等待"（大地图定位成功也不解除）。
+                    minimapDead = true;
                     var since = (clock.Elapsed - lastFixAt).TotalSeconds;
                     // 沿"最后一段可信方向"把距离线性缩短：比二维外推稳得多
                     // （二维外推在飞过目标后会算出"越来越远"这种离谱数字，日志里出现过 994）。
@@ -890,8 +908,9 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                                 wSince = clock.Elapsed;
                                 lastGainAt = clock.Elapsed;
                                 context.Log($"地图定位成功，距目标 {best:F0}");
-                                if (best <= MapLandRadius || (blind >= 1 && best <= BlindLandRadius))
-                                {
+                                // **注意用 minimapDead，不能用 blind**：上面刚把 blind 清成 0（它只表示"这一轮没读出位置"），
+                                // 用 blind 的话这个"小地图一直盲"的落地放宽恒为 false（19:47 菇噜噜 64 米就是不落地）。
+                                if (best <= MapLandRadius || (minimapDead && best <= BlindLandRadius))                                {
                                     // **真实坐标确认过才落地**（防掉海里/犄角旮旯）。
                                     // 正常有定位时要求 ≤25 米（MapLandRadius）；**小地图一直认不出地形**时放宽到
                                     // ≤80 米（BlindLandRadius）：19:38 菇噜噜就是死等 25 米，结果每轮只飞 0.8 秒、
@@ -949,6 +968,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     return;
                 }
                 blind = 0;
+                minimapDead = false;   // 小地图又能认出地形了，回到正常节奏
                 lastFixAt = clock.Elapsed;
                 // ⭐ 血条第一优先级：屏幕上出现 Boss 血条 → 直接判定"已到点位"，停止飞行。
                 if (await BossBarShowingAsync(session, token))
@@ -1018,17 +1038,22 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     }
                 }
                 // 途中偏了：用实测位移方向算偏差。**连续两次同号才修**，单次噪声会让镜头来回甩。
-                if (!double.IsNaN(motionHeading) && clock.Elapsed - lastCorrection >= TimeSpan.FromSeconds(1))
+                // 用户 12-14：「有几次我认为都已经完美对准了，还在修正」——实测位移只有 25px 时，
+                // 方向噪声就有 ±15~20°，刚对准（≤12°）立刻又被判成"偏了"。所以：
+                // **位移 < CorrectionNoiseFloor（60px）时根本不做方向修正**（那种帧只用来算距离），
+                // 阈值从 15° 提到 25°，两次修正至少间隔 3 秒，增益也从 0.6 降到 0.5（宁可少修、别来回甩）。
+                if (!double.IsNaN(motionHeading) && travelled >= CorrectionNoiseFloor
+                    && clock.Elapsed - lastCorrection >= CorrectionMinGap)
                 {
                     var error = CameraSteering.Difference(CameraSteering.Bearing(position, target), motionHeading);
                     var consistent = pendingError is { } previous && Math.Sign(previous) == Math.Sign(error);
                     pendingError = error;
-                    if (Math.Abs(error) > 15 && consistent)
+                    if (Math.Abs(error) > CorrectionThreshold && consistent)
                     {
                         lastCorrection = clock.Elapsed;
                         pendingError = null;
-                        var dx = Math.Clamp((int)Math.Round(error / _gain * .6), -CorrectionMaxPixels, CorrectionMaxPixels);
-                        context.Log($"飞行中修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（1.2 秒前进 {travelled:F0}）");
+                        var dx = Math.Clamp((int)Math.Round(error / _gain * .5), -CorrectionMaxPixels, CorrectionMaxPixels);
+                        context.Log($"飞行中修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（这 1.2 秒前进 {travelled:F0}）");
                         try { await RotateAsync(session, renewed, dx, token); }
                         catch (ObservationInvalidatedException) { }
                         motionHeading = double.NaN;
