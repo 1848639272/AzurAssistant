@@ -405,11 +405,30 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         double? lastError = null;
         int? lastTurn = null;
         var gainUpdates = 0;
+        var alignBlind = 0;
         for (var attempt = 1; attempt <= AlignMaxAttempts; attempt++)
         {
             token.ThrowIfCancellationRequested();
             var before = await TryLocateAsync(session, mapId, token);
-            if (before?.Position is not { } from) continue;
+            if (before?.Position is not { } from)
+            {
+                // 连着认不出位置：先用大地图定位救一次；还不行就按当前朝向直接进入巡航
+                // （巡航里有"推进 50 米开图校正"的兜底，比在这里干等强）。
+                alignBlind++;
+                if (alignBlind >= 3 && await LocateViaMapAsync(session, token) is { } mapFix)
+                {
+                    context.Log($"对准阶段地图读到位置 ({mapFix.X:0}, {mapFix.Y:0})，继续对准");
+                    alignBlind = 0;
+                    continue;
+                }
+                if (alignBlind >= 4)
+                {
+                    context.Log("对准阶段连续认不出位置，按当前朝向进入巡航（巡航里会开地图校正）");
+                    return;
+                }
+                continue;
+            }
+            alignBlind = 0;
             if (from.DistanceTo(target) <= ArrivalRadius) return;
 
             // 先短按探测；位移太小（可能被地形挡住）就用长一点的探测再量一次。
