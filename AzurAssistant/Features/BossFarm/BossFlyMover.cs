@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
@@ -579,15 +579,18 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static MountState ClassifyMountHints(string joined)
     {
         if (joined.Length == 0) return MountState.Unknown;
-        // **「起飞双击 Space」只在"站在地上"时出现**（在天上是「提升高度 / 降低高度」那一组）：
-        // 它才是"已经在地面"的硬证据。而「提升高度/降低高度」站在地上只要附近能召唤坐骑也会出现，
-        // 所以只要看到「起飞双击」就是地面——21:04 蓝晶刺落地后被判成 Flying 整整 15 秒，
-        // 就是因为只看了「提升高度」，于是又按了一次 T 把坐骑招出来（用户看到"又骑坐骑"）。
-        var onGround = joined.Contains("起飞双击");
-        var airborne = !onGround && (joined.Contains("提升高度") || joined.Contains("降低高度"));
-        // 「退出骑乘 T」「开启骑乘轮盘 长按 T」都只在骑着坐骑时显示。
-        if (joined.Contains("退出骑乘") || joined.Contains("开启骑乘轮盘"))
-            return airborne ? MountState.Flying : MountState.Mounted;
+        // 用户 12-14 实测的三条游戏 HUD 事实（判断全靠它们）：
+        // ① **站在地上时也会冒出「提升高度 Space / 降低高度 Ctrl」，但那时没有「退出骑乘 T」**（游戏小 bug）
+        //    → 「提升高度/降低高度」**绝不能单独**当作"在天上"的判据，「退出骑乘」才是关键。
+        // ② **「起飞双击 Space」一定在地面**（这时是骑乘的"爬行/待命"态，不是在天上）。
+        // ③ 有些坐骑**没有爬行中间态**：按 T 直接起飞、落地直接变站地 —— 两种都要认。
+        var exitHint = joined.Contains("退出骑乘") || joined.Contains("开启骑乘轮盘");
+        var groundTakeOff = joined.Contains("起飞双击");
+        var airborneHint = joined.Contains("提升高度") || joined.Contains("降低高度");
+        if (exitHint)
+            return groundTakeOff ? MountState.Mounted : airborneHint ? MountState.Flying : MountState.Mounted;
+        // 没有骑乘提示、但看到「起飞双击」= 在地面（站地/坐着爬行，后续动作都一样：不按 T、直接走）。
+        if (groundTakeOff) return MountState.OnFoot;
         // 地上：「骑乘 T」（旧版本 HUD）。
         if (joined.Contains("骑乘")) return MountState.OnFoot;
         // 地上：「唤回奇波」（实测 12-14 19:05；OCR 常把「回」读成「目/日」，所以只认「唤」）。
