@@ -220,7 +220,16 @@
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToolTip">
    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
     BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
-    <ContentPresenter />
+    <!-- **长提示必须换行**：上面 MaxWidth=440，而字符串提示自动生成的 TextBlock 默认不换行，
+         于是长提示被硬截断（用户 12-14 截图：「中转点模式：…每停稳 1.2」后面没了）。 -->
+    <ContentPresenter>
+     <ContentPresenter.Resources>
+      <Style TargetType="TextBlock">
+       <Setter Property="TextWrapping" Value="Wrap" />
+       <Setter Property="MaxWidth" Value="420" />
+      </Style>
+     </ContentPresenter.Resources>
+    </ContentPresenter>
    </Border>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
