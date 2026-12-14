@@ -484,10 +484,20 @@ public sealed class BossFarmTask(
         var fighting = watch.FightAsync(initial, deadline.Token);
         try
         {
+            var nextProbe = Now + TimeSpan.FromSeconds(3);
             while (true)
             {
                 if (fighting.IsCompleted) break;
                 var frame = await ReadWorldAsync(fight, Now, deadline.Token);
+                // **诊断**：每 3 秒报一次"战斗观察"，用来查"进了战斗却不出手"到底卡在哪一环
+                // （世界 HUD 认不出 / 读不到槽位 / 没看到血条）。
+                if (frame is { } probe && Now >= nextProbe)
+                {
+                    nextProbe = Now + TimeSpan.FromSeconds(3);
+                    var panel = CombatHud.Read(probe);
+                    fight.Log($"战斗观察：画面 {probe.Width}×{probe.Height}，世界 HUD={(recognizer.HasTravelHud(probe) ? "有" : "无")}，"
+                        + $"Boss 血条={(EnemyHealthBars.Visible(probe) ? "有" : "无")}，槽位={panel.Slot}，技能 R={(panel.R?.ToString() ?? "未知")} E={(panel.E?.ToString() ?? "未知")} Q={(panel.Q?.ToString() ?? "未知")}");
+                }
                 if (frame is { } current && assets.IsDefeat(current))
                 {
                     await RecoverFromDefeatAsync(fight, assets, token);

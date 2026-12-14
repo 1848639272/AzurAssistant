@@ -352,6 +352,23 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 context.Log("屏幕上已经出现 Boss 血条 → 到点位了");
                 return false;
             }
+            // **走路途中每 5 轮复查一次骑乘状态**：万一刚才那次"降落完成"是 OCR 读错（把"退出骑乘"读成
+            // "退出跨乘"之类），人其实还在天上，那整段走路都是白做——用户看到的是"在 Boss 头顶原地摇摆、不下坐骑"。
+            if (round % 5 == 0)
+            {
+                try
+                {
+                    if (await MountStateAsync(await FreshFrameAsync(session, token), token) is MountState.Flying)
+                    {
+                        context.Log("走路途中发现人还在天上飞 → 再降一次");
+                        await DismountAsync(session, mapId, token);
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    context.Log("走路途中复查骑乘状态失败（忽略）：" + ex.Message);
+                }
+            }
             // 刚用地图拿到过位置：先照着那个方向连走几步，别每一步都去开地图（开一次要 12 秒）。
             if (stepsAfterFix > 0)
             {
@@ -600,7 +617,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         // **只有「退出骑乘」才是"正在骑"的标志**：用户 12-14 实测，站在地上（没骑坐骑）时
         // 屏幕上照样有「骑乘 T」和「开启骑乘轮盘 长按 T」——把「开启骑乘轮盘」当证据就会误判成
         // "已经在骑乘" → 跳过按 T 上坐骑 → 人一直步行到 Boss（21:40 铁鬓霸主就是这样）。
-        var exitHint = joined.Contains("退出骑乘");
+        // **OCR 会把「退出骑乘」读错**（实测 22:05 读成「退出發乘」「退出跨乘」「退出騎乖」），
+        // 于是 exitHint 为 false → 被当成"站在地上" → 判成已落地，人其实还在天上（之后整段走路都在空中做，
+        // 用户看到的就是"在 Boss 头顶左右摇摆、不下坐骑"）。所以只要「退出」+「乘」同时出现就算。
+        var exitHint = joined.Contains("退出骑乘")
+            || (joined.Contains("退出") && joined.Contains("乘"));
         var groundTakeOff = joined.Contains("起飞双击");
         var airborneHint = joined.Contains("提升高度") || joined.Contains("降低高度");
         if (exitHint)
