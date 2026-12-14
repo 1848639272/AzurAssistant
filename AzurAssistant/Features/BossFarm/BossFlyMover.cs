@@ -92,6 +92,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     /// <summary>后退后再爬升的时长。</summary>
     private static readonly TimeSpan RetreatClimb = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan StuckWindow = TimeSpan.FromSeconds(3);
+    /// <summary>
+    /// **撞不过去就别再撞**：连续这么久没有"靠近 3 米以上"的进展（摆头/抬升都试过了），
+    /// 就松手落地，剩下的走路补（用户在 20:19 火岩卫上实测：磨了一分多钟还蹭到地图外）。
+    /// </summary>
+    private static readonly TimeSpan StuckGiveUpAfter = TimeSpan.FromSeconds(35);
     /// <summary>卡住时左右摆头：每次 A/D 按住时长、两次之间的间隔、一共几下。</summary>
     private static readonly TimeSpan WiggleTap = TimeSpan.FromMilliseconds(130);
     private static readonly TimeSpan WiggleGap = TimeSpan.FromMilliseconds(60);
@@ -112,6 +117,11 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private static readonly TimeSpan FootJump = TimeSpan.FromMilliseconds(300);
     /// <summary>最后一段认不出位置时，朝当前朝向盲走的单步时长与最多步数。</summary>
     private static readonly TimeSpan BlindWalkStep = TimeSpan.FromMilliseconds(600);
+    /// <summary>
+    /// 盲走 3 步之后**停下来看多久**（用户 12-14 的循环：盲走 3 步 → 等 5 秒 → 还没进战斗就
+    /// 开大地图校准 → 再盲走 3 步）。这 5 秒里只要屏幕上出现 Boss 血条就算到点位。
+    /// </summary>
+    private static readonly TimeSpan FootHoldAfterFix = TimeSpan.FromSeconds(5);
     private const int MaxBlindWalkSteps = 10;
     /// <summary>离目标这么近就不允许再起飞重找落点（否则会绕着点位飞走）。</summary>
     private const double NoRemountRadius = 40;
@@ -316,6 +326,30 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
             {
                 stepsAfterFix--;
                 await PressForAsync(session, mapId, GameKey.Forward, BlindWalkStep, token);
+                if (stepsAfterFix == 0)
+                {
+                    // **盲走 3 步之后停 5 秒看看到没到**（用户 12-14 定的循环：
+                    // 盲走 3 步 → 等 5 秒 → 还没进战斗就开大地图校准 → 再盲走 3 步，如此循环）。
+                    // 走太远/走偏的风险都靠这个"停一下 + 强制校准"压住。
+                    context.Log($"盲走 3 步走完，停 {FootHoldAfterFix.TotalSeconds:0} 秒看有没有进战斗");
+                    if (await WaitForBossBarAsync(session, token, FootHoldAfterFix))
+                    {
+                        context.Log("屏幕上已经出现 Boss 血条 → 到点位了");
+                        return false;
+                    }
+                    lastMapFix = clock.Elapsed;
+                    if (await LocateViaMapAsync(session, token) is { } calibrated)
+                    {
+                        var calibratedDistance = calibrated.DistanceTo(target);
+                        context.Log($"盲走 3 步后的校准：({calibrated.X:0}, {calibrated.Y:0})，距目标 {calibratedDistance:F0}");
+                        if (calibratedDistance <= FinalRadius)
+                        {
+                            context.Log("校准后确认已到战位");
+                            return false;
+                        }
+                        stepsAfterFix = 3;
+                    }
+                }
                 continue;
             }
             var now = await TryLocateAsync(session, mapId, token);
@@ -329,7 +363,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     if (await LocateViaMapAsync(session, token) is { } walkFix)
                     {
                         context.Log($"走位阶段地图读到位置 ({walkFix.X:0}, {walkFix.Y:0})，距目标 {walkFix.DistanceTo(target):F0}");
-                        stepsAfterFix = 10;
+                        // **拿到真实坐标后只盲走 3 步**（以前是 10 步 = 6 秒不看方向 ≈ 30 米）：
+                        // 20:17 火岩卫的镜头刚被"地块位移修正"甩到反方向，接着盲走 10 步就 79→113 米（走反）。
+                        // 3 步大约 10~15 米，之后必须重新探测方向/转镜头，走错也丢不了多远。
+                        stepsAfterFix = 3;
                         continue;
                     }
                 }
@@ -737,6 +774,8 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var best = positionKnown ? position.DistanceTo(target) : double.MaxValue;
         var lastBoost = TimeSpan.Zero;
         var lastGainAt = clock.Elapsed;
+        // 卡死救援的计时锚点（见 StuckGiveUpAfter）。
+        var lastStuckRescue = TimeSpan.Zero;
         var climbs = 0;
         var lastCorrection = TimeSpan.Zero;
         var lastLocate = clock.Elapsed;
@@ -1134,6 +1173,21 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     }
                     var afterWiggle = await TryLocateAsync(session, mapId, token);
                     var progressed = afterWiggle?.Position is { } moved2 && moved2.DistanceTo(target) < distance - 3;
+                    // **卡死上限**：连续 35 秒左右都没法靠近，就说明撞不过去（山壁/地图边界）。
+                    // 以前这里会一直摆头+抬升磨下去，实测 20:19 火岩卫磨了 1 分多钟只前进 30 米，
+                    // 还一路蹭到地图外。用户原则：宁可慢别犯错 → 到点就松手落地，剩下的交给走路。
+                    if (afterWiggle?.Position is { } stuckAt)
+                    {
+                        if (lastStuckRescue == TimeSpan.Zero) lastStuckRescue = clock.Elapsed;
+                        else if (clock.Elapsed - lastStuckRescue >= StuckGiveUpAfter)
+                        {
+                            context.Log($"连续 {StuckGiveUpAfter.TotalSeconds:0} 秒都撞不过去（卡在距目标 {stuckAt.DistanceTo(target):F0} 米）→ 不磨了，就地降落走过去");
+                            try { hold.Dispose(); } catch (InvalidOperationException) { }
+                            await PressForAsync(session, mapId, GameKey.Backward, ReverseTap, token);
+                            return;
+                        }
+                    }
+                    if (progressed) lastStuckRescue = clock.Elapsed;
                     if (!progressed && climbs >= 2)
                     {
                         try { hold.Dispose(); } catch (InvalidOperationException) { }
@@ -1372,6 +1426,21 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// 停下来等一小会儿，期间反复看屏幕正上方有没有 Boss 血条（有 = 已经到点位 / 进战斗）。
+    /// 用在"盲走 3 步之后停 5 秒"那段。
+    /// </summary>
+    private async Task<bool> WaitForBossBarAsync(NavigationSession session, CancellationToken token, TimeSpan window)
+    {
+        var deadline = Stopwatch.GetElapsedTime(0) + window;
+        while (true)
+        {
+            if (await BossBarShowingAsync(session, token)) return true;
+            if (Stopwatch.GetElapsedTime(0) >= deadline) return false;
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
         }
     }
 
