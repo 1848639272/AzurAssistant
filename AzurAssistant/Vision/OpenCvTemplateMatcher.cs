@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using AzurAssistant.Contracts;
 using OpenCvSharp;
 
@@ -28,6 +28,11 @@ public static class OpenCvTemplateMatcher
 
     public static TemplateMatch Match(FrameSnapshot frame, ImageTemplate template, PixelRegion search, bool allowInvertedContrast = false)
     {
+        // **云游戏 canvas 常是 1918×1080（宽度差 1~2 px）**：搜索区域以前直接按 1920×1080 的坐标去
+        // Validate(frame.Width…)，差 2 px 就"识别区域超出画面"或认不出来 —— 世界 HUD 模板（world-menu /
+        // world-hud）在云游戏原始帧上就是这么失效的，连带战斗流程整段瞎掉（读不到帧、不出手）。
+        // 现在把区域按实际画幅等比缩放并夹进画面：1920±40 的画幅都按 1920×1080 的坐标来解释。
+        search = FitRegion(search, template, frame.Width, frame.Height);
         search.Validate(frame.Width, frame.Height);
         if (template.Width > search.Width || template.Height > search.Height)
             throw new ArgumentException("模板超出搜索区域。");
@@ -49,6 +54,24 @@ public static class OpenCvTemplateMatcher
         if (allowInvertedContrast && -minimum > best) { best = -minimum; point = minimumPoint; }
         return new(double.IsFinite(best) ? best : 0,
             new ClientPoint(search.X + point.X + template.Width / 2, search.Y + point.Y + template.Height / 2));
+    }
+
+    /// <summary>把按 1920×1080 定义的模板搜索区域映射到实际画幅（1920±40 / 1080±40 才缩放，其余原样返回）。</summary>
+    private static PixelRegion FitRegion(PixelRegion region, ImageTemplate template, int width, int height)
+    {
+        if (width <= 0 || height <= 0) return region;
+        if (Math.Abs(width - 1920) > 40 || Math.Abs(height - 1080) > 40) return region;
+        if (width == 1920 && height == 1080) return region;
+        double sx = width / 1920.0, sy = height / 1080.0;
+        int x = (int)Math.Round(region.X * sx), y = (int)Math.Round(region.Y * sy);
+        int w = Math.Max(template.Width, (int)Math.Round(region.Width * sx));
+        int h = Math.Max(template.Height, (int)Math.Round(region.Height * sy));
+        // 夹进画面（右边/下边贴边），否则 Validate 会抛"识别区域超出画面"。
+        x = Math.Clamp(x, 0, Math.Max(0, width - w));
+        y = Math.Clamp(y, 0, Math.Max(0, height - h));
+        w = Math.Min(w, width);
+        h = Math.Min(h, height);
+        return new(x, y, w, h);
     }
 
     private static void ConvertChannel(Mat source, Mat target, TemplateChannel channel)
