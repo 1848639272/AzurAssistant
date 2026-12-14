@@ -23,10 +23,11 @@ public sealed class BossPointProgress
     /// <summary>每天每点位可击杀次数。</summary>
     public const int DailyKills = 5;
     /// <summary>
-    /// **测试用的击杀上限**（用户 12-14 要求，用于测试战斗流程）：一次只打到 3 次就换下一个 Boss 点位。
-    /// 正式跑的时候把它改回 <see cref="DailyKills"/>（或删掉这一行和构造函数里的 Math.Min）。
+    /// **测试用：面板"今日剩余次数"降到这个数就换下一个 Boss 点位**（用户 12-14 要求，用来测战斗流程）。
+    /// 这是**剩余**而不是击杀数：5/5 打 2 次就走、4/5 打 1 次就走、3/5 一次都不打直接换。
+    /// 正式跑的时候把它改成 0（= 打到 0/5 才走）。
     /// </summary>
-    public const int TestKillTarget = 3;
+    public const int StopRemaining = 3;
     /// <summary>
     /// 到达后多少秒看不到血条就判定「本来就已经刷完」。
     /// 12-14 按用户要求从 10 秒放宽到 30 秒（"落地后 30 秒内不许切下个点位"）：
@@ -38,14 +39,17 @@ public sealed class BossPointProgress
 
     private TimeSpan? _absentSince;
     private bool _barSeen;
-    private readonly int _target = DailyKills;
+    /// <summary>开始打之前面板上的剩余次数（读不到就按 <see cref="DailyKills"/> 兜底）。</summary>
+    private readonly int _startRemaining = DailyKills;
+    /// <summary>本次要打几次：从"面板剩余"打到"剩余 <see cref="StopRemaining"/>"所需次数。</summary>
+    private readonly int _target;
 
     /// <param name="remaining">面板上读到的当日剩余次数；读到就按它来，读不到按 <see cref="DailyKills"/> 兜底。</param>
     public BossPointProgress(int? remaining = null)
     {
-        if (remaining is > 0 and var value && value <= DailyKills) _target = value;
-        // 测试模式：不管面板读到几次，最多只打 3 次就换下一个点位。
-        _target = Math.Min(_target, TestKillTarget);
+        if (remaining is > 0 and var value && value <= DailyKills) _startRemaining = value;
+        // **剩余 3/5 就换点位**：5/5 → 打 2 次，4/5 → 打 1 次，3/5 → 打 0 次（直接换）。
+        _target = Math.Max(0, _startRemaining - StopRemaining);
     }
 
     /// <summary>这个点位本次要打到几次（面板读到的剩余次数，或每天 5 次）。</summary>
@@ -79,7 +83,7 @@ public sealed class BossPointProgress
         _absentSince ??= now;
         if (Kills >= _target)
         {
-            Reason = $"已击杀 {Kills}/{_target} 次";
+            Reason = $"已击杀 {Kills} 次（面板剩余 {Math.Max(0, _startRemaining - Kills)}/{DailyKills}，到 {StopRemaining}/{DailyKills} 就换点位）";
             return BossWaitVerdict.Done;
         }
         if (Kills == 0 && !_barSeen && now - arrivedAt >= ArrivalWindow)
