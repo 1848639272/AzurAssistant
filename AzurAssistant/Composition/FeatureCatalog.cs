@@ -141,7 +141,7 @@ public sealed class FeatureCatalog : IDisposable
         {
             scheduled[i] = menuTasks[i].Id switch
             {
-                "claim-mail" => new ClaimMailTask(_daily.Value, timing, keepMenuOpen, combat.Value),
+                "claim-mail" => new ClaimMailTask(_daily.Value, timing, keepMenuOpen, combat.Value, _ocr),
                 "shop" => new ShopTask(_shop.Value, timing, keepMenuOpen, combat.Value),
                 "home-center" => CreateHomeCenter(settings, timing, keepMenuOpen, combat.Value),
                 "claim-activity" => new ActivityClaimsTask(_activity.Value, timing, keepMenuOpen, combat.Value),
