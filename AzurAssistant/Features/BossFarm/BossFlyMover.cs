@@ -160,6 +160,10 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
     private const double CorrectionNoiseFloor = 60;
     private const double CorrectionThreshold = 25;
     private static readonly TimeSpan CorrectionMinGap = TimeSpan.FromSeconds(3);
+    /// <summary>方向修正用的"长基线"：至少隔这么久、位移 ≥ 60px 才拿两个坐标算方向（噪声远小于单帧）。</summary>
+    private static readonly TimeSpan CorrectionBaselineGap = TimeSpan.FromMilliseconds(1500);
+    /// <summary>连续这么久没有靠近、但位移又很大 → 不是撞墙而是**飞偏/飞过头**（要转镜头，不是摆头爬升）。</summary>
+    private const double WrongWayTravel = 40;
 
     /// <summary>
     /// **两次按 T 之间至少隔这么久**（用户要求："可以慢一些，但是别犯错"，并提议给 T 加最小间隔）。
@@ -774,8 +778,13 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
         var best = positionKnown ? position.DistanceTo(target) : double.MaxValue;
         var lastBoost = TimeSpan.Zero;
         var lastGainAt = clock.Elapsed;
+        // 上一次"靠近"时的坐标：用来区分"撞墙"（位移小）和"飞偏"（位移大却没靠近）。
+        var lastGainPosition = position;
         // 卡死救援的计时锚点（见 StuckGiveUpAfter）。
         var lastStuckRescue = TimeSpan.Zero;
+        // 方向修正的长基线锚点（见 CorrectionBaselineGap）。
+        var directionAnchor = position;
+        var directionAnchorAt = clock.Elapsed;
         var climbs = 0;
         var lastCorrection = TimeSpan.Zero;
         var lastLocate = clock.Elapsed;
@@ -1103,6 +1112,7 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                 {
                     best = distance;
                     lastGainAt = clock.Elapsed;
+                    lastGainPosition = position;
                     climbs = 0;
                     if (distance < 120) continue; // 接近时不再加速，专心降落
                     if (Math.Round(clock.Elapsed.TotalSeconds) % 5 == 0)
@@ -1127,14 +1137,16 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                     }
                 }
                 // 途中偏了：用实测位移方向算偏差。**连续两次同号才修**，单次噪声会让镜头来回甩。
-                // 用户 12-14：「有几次我认为都已经完美对准了，还在修正」——实测位移只有 25px 时，
-                // 方向噪声就有 ±15~20°，刚对准（≤12°）立刻又被判成"偏了"。所以：
-                // **位移 < CorrectionNoiseFloor（60px）时根本不做方向修正**（那种帧只用来算距离），
-                // 阈值从 15° 提到 25°，两次修正至少间隔 3 秒，增益也从 0.6 降到 0.5（宁可少修、别来回甩）。
-                if (!double.IsNaN(motionHeading) && travelled >= CorrectionNoiseFloor
-                    && clock.Elapsed - lastCorrection >= CorrectionMinGap)
+                // **必须用"长基线"位移**（最近 1.5~2 秒前的坐标 → 现在）：单帧位移在近处只有 14~25px
+                // （0.35 秒一帧 × 40px/s），方向噪声 ±15~20°；但把门槛直接提到 60px 又会让修正
+                // **永远不触发**（20:24 森境鹿就是这么一路飞偏、一次都没修，371→650）。
+                // 所以：位移用长基线算（噪声小），门槛仍是 60px，但这里比的是基线位移而不是单帧位移。
+                if (!double.IsNaN(motionHeading) && clock.Elapsed - lastCorrection >= CorrectionMinGap
+                    && clock.Elapsed - directionAnchorAt >= CorrectionBaselineGap
+                    && directionAnchor.DistanceTo(position) >= CorrectionNoiseFloor)
                 {
-                    var error = CameraSteering.Difference(CameraSteering.Bearing(position, target), motionHeading);
+                    var measured = CameraSteering.Bearing(directionAnchor, position);
+                    var error = CameraSteering.Difference(CameraSteering.Bearing(position, target), measured);
                     var consistent = pendingError is { } previous && Math.Sign(previous) == Math.Sign(error);
                     pendingError = error;
                     if (Math.Abs(error) > CorrectionThreshold && consistent)
@@ -1142,15 +1154,45 @@ public sealed class BossFlyMover(TaskContext context, INavigationRecognizer reco
                         lastCorrection = clock.Elapsed;
                         pendingError = null;
                         var dx = Math.Clamp((int)Math.Round(error / _gain * .5), -CorrectionMaxPixels, CorrectionMaxPixels);
-                        context.Log($"飞行中修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（这 1.2 秒前进 {travelled:F0}）");
+                        context.Log($"飞行中修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（{clock.Elapsed.TotalSeconds - directionAnchorAt.TotalSeconds:F1} 秒前进 {directionAnchor.DistanceTo(position):F0}）");
                         try { await RotateAsync(session, renewed, dx, token); }
                         catch (ObservationInvalidatedException) { }
                         motionHeading = double.NaN;
+                        directionAnchor = position;
+                        directionAnchorAt = clock.Elapsed;
                     }
+                }
+                // 基线太久没刷新（一直没修/一直在靠近）就跟着走，别拿一个 10 秒前的坐标算方向。
+                if (clock.Elapsed - directionAnchorAt >= CorrectionBaselineGap * 2)
+                {
+                    directionAnchor = position;
+                    directionAnchorAt = clock.Elapsed;
                 }
                 // 连续 3 秒没靠近：**按住 W 快速交替点 A/D 左右摆头**（用户要求）——
                 // 这样负角度的墙面也能蹭上去，而且不用动鼠标，镜头方向不会变。
                 // 摆头还没进展时才额外长按空格抬升（撞的是一整片山壁时只摆头上不去）。
+                if (clock.Elapsed - lastGainAt >= StuckWindow)
+                {
+                    // **先分清"撞墙"还是"飞偏"**：这段时间位移很大（≥40）却没靠近 → 是在往反方向飞，
+                    // 该转镜头；只有位移很小才是真的撞在墙上（摆头+爬升）。
+                    // 20:24 森境鹿就是一路飞偏 371→650，却每 3 秒做一次摆头爬升，越折腾越远。
+                    var drift = lastGainPosition.DistanceTo(position);
+                    if (drift >= WrongWayTravel)
+                    {
+                        var wrongWay = CameraSteering.Difference(CameraSteering.Bearing(position, target),
+                            CameraSteering.Bearing(lastGainPosition, position));
+                        context.Log($"最近 {drift:F0} 的位移却没靠近（剩 {distance:F0}），偏差 {wrongWay:F0}° → 不是撞墙，是飞偏了，转镜头");
+                        var fixDx = Math.Clamp((int)Math.Round(wrongWay / _gain * .6), -CorrectionMaxPixels, CorrectionMaxPixels);
+                        try { await RotateAsync(session, renewed, fixDx, token); }
+                        catch (ObservationInvalidatedException) { }
+                        lastGainAt = clock.Elapsed;
+                        lastGainPosition = position;
+                        directionAnchor = position;
+                        directionAnchorAt = clock.Elapsed;
+                        climbs = 0;
+                        continue;
+                    }
+                }
                 if (clock.Elapsed - lastGainAt >= StuckWindow)
                 {
                     climbs++;
