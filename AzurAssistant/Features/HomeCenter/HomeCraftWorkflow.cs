@@ -160,18 +160,21 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
         OpenedFacility opened;
         try
         {
-            opened = await session.OpenAndIdentifyAsync(listNumber, label, token, saveDiagnosticShot: true);
+            opened = await session.OpenAndIdentifyAsync(listNumber, label, token);
         }
         catch (UiStepException error)
         {
-            context.Log($"{step}未确认结果：{error.Message}；尝试关闭后继续查找");
+            var failure = navigator.LastObservedUi ?? buildings;
+            context.Log($"{step}未确认结果：{error.Message}；当前页面 {failure.Ui.Page}；"
+                + SaveProductionShot(failure, label, $"NO-{listNumber}", "open-failed") + "；尝试关闭后继续查找");
             navigator.ForgetFailedAction(DailyPage.Buildings, "building-open:" + listNumber);
             return await session.CloseUnexpectedOrRethrowAsync(label, token, error);
         }
 
         if (opened.Page.Ui.Page == DailyPage.Buildings)
         {
-            context.Log($"{step}后仍在建筑列表，未进入设施，继续查找");
+            context.Log($"{step}后仍在建筑列表，未进入设施，继续查找；"
+                + SaveProductionShot(opened.Page, label, $"NO-{listNumber}", "open-failed"));
             context.SetSubLog("制作");
             return opened.Page;
         }
@@ -186,11 +189,13 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
         }
 
         if (string.IsNullOrEmpty(title))
-            context.Log($"NO.{listNumber} 打开后当前页为{opened.Page.Ui.Page}，未读到页内标题，已关闭并继续查找");
+            context.Log($"NO.{listNumber} 打开后当前页为{opened.Page.Ui.Page}，未读到页内标题；"
+                + SaveProductionShot(opened.Page, label, $"NO-{listNumber}", "title-unreadable"));
         else if (matched is null)
             context.Log($"NO.{listNumber} 页内标题「{title}」不是待制作建筑，已关闭并继续查找");
         else
-            context.Log($"NO.{listNumber} 页内标题像「{matched.Name}」，但当前页不是制作页（{opened.Page.Ui.Page}），已关闭并继续查找");
+            context.Log($"NO.{listNumber} 页内标题像「{matched.Name}」，但当前页不是制作页（{opened.Page.Ui.Page}）；"
+                + SaveProductionShot(opened.Page, matched.Name, $"NO-{listNumber}", "unexpected-page"));
         context.SetSubLog("制作");
         return await session.CloseFacilityAsync(opened.Page, label, token);
     }
@@ -214,7 +219,8 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
             if (!categoryReady)
             {
                 skipped.Add($"未确认{building.CategoryTab}分类，未查找配方");
-                context.Log($"未确认分类「{building.CategoryTab}」，未查找配方");
+                context.Log($"未确认分类「{building.CategoryTab}」，未查找配方；"
+                    + SaveProductionShot(production, building.Name, building.CategoryTab!, "category-unconfirmed"));
             }
             else foreach (var recipe in building.Recipes)
             {
@@ -241,7 +247,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
                 if (dimmed.Dimmed)
                 {
                     skipped.Add(recipe + "变暗，当前不可制作");
-                    context.Log($"跳过「{recipe}」：配方变暗，当前不可制作，不点击；{dimmed.Describe()}；{SaveProductionShot(production, building.Name, recipe, "dimmed")}");
+                    context.Log($"跳过「{recipe}」：配方变暗，当前不可制作，不点击；{dimmed.Describe()}");
                     continue;
                 }
                 var skippedBefore = skipped.Count;
@@ -271,7 +277,10 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
         }
         catch (UiStepException error)
         {
-            context.Log($"{building.Name}未完成：{error.Message}；关闭后继续查找其他生产建筑");
+            var failure = navigator.LastObservedUi ?? production;
+            context.Log($"{building.Name}未完成：{error.Message}；"
+                + SaveProductionShot(failure, building.Name, failure.Ui.Page.ToString(), "production-failed")
+                + "；关闭后继续查找其他生产建筑");
             if (!_outcomes.Exists(entry => entry.StartsWith(building.Name + "：", StringComparison.Ordinal)))
                 _outcomes.Add($"{building.Name}：未完成（{error.Message}）");
             remaining.Remove(building.Name);
@@ -321,7 +330,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
             if (relocatedDimmed.Dimmed)
             {
                 skipped.Add(recipe + "变暗，当前不可制作");
-                context.Log($"跳过「{recipe}」：配方变暗，当前不可制作，不点击；{relocatedDimmed.Describe()}；{SaveProductionShot(production, building.Name, recipe, "dimmed")}");
+                context.Log($"跳过「{recipe}」：配方变暗，当前不可制作，不点击；{relocatedDimmed.Describe()}");
                 return production;
             }
             var recipeTarget = "recipe:" + building.RecipeKey(recipe);
@@ -333,8 +342,8 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
             context.Log($"开始确认配方「{recipe}」，超时 {confirmTimeout.TotalSeconds:0.#} 秒");
             string Elapsed() => $"{Stopwatch.GetElapsedTime(confirmStarted).TotalSeconds:0.00} 秒";
             string DetailText() => !sawDetailOcr ? "无详情 OCR" : string.IsNullOrEmpty(lastDetail) ? "（空）" : lastDetail;
-            string EndNote(string result, ObservedUi page)
-                => $"确认配方「{recipe}」结束，已耗时 {Elapsed()}，结果={result}；{navigator.DescribeLastSend()}；详情 OCR={DetailText()}；{SaveProductionShot(page, building.Name, recipe, "select-failed")}";
+            string EndNote(string result)
+                => $"确认配方「{recipe}」结束，已耗时 {Elapsed()}，结果={result}；{navigator.DescribeLastSend()}；详情 OCR={DetailText()}";
             try
             {
                 var confirmed = await navigator.TransitionAsync(withTarget, recipeTarget, "选择配方「" + recipe + "」", token,
@@ -358,13 +367,14 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
             }
             catch (UiStepException ex) when (ex.Message.Contains("识别帧已过期", StringComparison.Ordinal) && attempt == 0)
             {
-                context.Log("选择配方时识别帧已过期，重新取帧后再试一次；" + EndNote("识别帧已过期，将重试", navigator.LastObservedUi ?? withTarget));
+                context.Log("选择配方时识别帧已过期，重新取帧后再试一次；" + EndNote("识别帧已过期，将重试"));
                 last = ex;
             }
             catch (UiStepException ex)
             {
                 skipped.Add(recipe + "选择未能确认");
-                context.Log($"选择配方「{recipe}」未能确认，跳过该配方：{ex.Message}；" + EndNote("未能确认", navigator.LastObservedUi ?? withTarget));
+                context.Log($"选择配方「{recipe}」未能确认，跳过该配方：{ex.Message}；" + EndNote("未能确认") + "；"
+                    + SaveProductionShot(navigator.LastObservedUi ?? withTarget, building.Name, recipe, "select-failed"));
                 return await navigator.WaitAsync("确认仍在制作界面", token, "close", DailyPage.HomeProduction);
             }
         }
@@ -630,7 +640,8 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
             return (production, false);
         }
         if (owned is null)
-            context.Log($"未能识别「{recipe}」的拥有数量，本轮不按上限跳过");
+            context.Log($"未能识别「{recipe}」的拥有数量，本轮不按上限跳过；"
+                + SaveProductionShot(production, building.Name, recipe, "inventory-unreadable"));
 
         // Owned-count OCR ages the incoming frame. Click MAX / 开始生产 on a fresh
         // observation of those already-recognized buttons, not the OCR frame.
@@ -640,7 +651,8 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
 
         var quantity = await ReadCraftQuantityAsync(production, token);
         if (quantity is null)
-            context.Log($"未能识别「{recipe}」点击 MAX 后的可制作数量，本轮不按该数字做上限判断");
+            context.Log($"未能识别「{recipe}」点击 MAX 后的可制作数量，本轮不按该数字做上限判断；"
+                + SaveProductionShot(production, building.Name, recipe, "quantity-unreadable"));
         else
             context.Log($"「{recipe}」点击 MAX 后可制作数量 {quantity}");
 
@@ -671,6 +683,8 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
         }
         catch (UiStepException error)
         {
+            context.Log($"开始生产「{recipe}」未确认：{error.Message}；{navigator.DescribeLastSend()}；"
+                + SaveProductionShot(navigator.LastObservedUi ?? production, building.Name, recipe, "start-unconfirmed"));
             if (navigator.LastSendClickIssued)
             {
                 skipped.Add(recipe + "已点击开始生产，但队列未增加");

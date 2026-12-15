@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 1,
-  "AssetVersion": "2026.11.29",
+  "AssetVersion": "2026.12.15",
   "ReferenceWidth": 1920,
   "ReferenceHeight": 1080,
   "Templates": {
@@ -1644,6 +1644,44 @@
         "Y": 584,
         "Width": 63,
         "Height": 57
+      },
+      "Search": {
+        "X": 55,
+        "Y": 146,
+        "Width": 86,
+        "Height": 650
+      }
+    },
+    "crisis-selected-five-public": {
+      "File": "crisis-selected-five-public.png",
+      "Threshold": 0.9,
+      "Source": "游戏界面 · 公测",
+      "Version": "2026.12.15",
+      "Sha256": "FE343F31D66D8A7B68A592D36A8F86645C8B2F298033613CF07CBC65C21C8492",
+      "Crop": {
+        "X": 65,
+        "Y": 584,
+        "Width": 64,
+        "Height": 60
+      },
+      "Search": {
+        "X": 54,
+        "Y": 143,
+        "Width": 87,
+        "Height": 650
+      }
+    },
+    "crisis-choice-six-public": {
+      "File": "crisis-choice-six-public.png",
+      "Threshold": 0.9,
+      "Source": "游戏界面 · 公测",
+      "Version": "2026.12.15",
+      "Sha256": "02359BA53E970665919C2A2149AB830E9EE1C16A4158E6D253DDED543C61D91A",
+      "Crop": {
+        "X": 66,
+        "Y": 704,
+        "Width": 62,
+        "Height": 54
       },
       "Search": {
         "X": 55,

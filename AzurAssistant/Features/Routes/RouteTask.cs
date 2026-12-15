@@ -10,6 +10,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
 {
     internal const string SpecialKiboStopMessage = "已发现特殊奇波，任务已停止";
     internal static readonly TimeSpan SpecialKiboMapSettle = TimeSpan.FromMilliseconds(300);
+    internal FlightTurnCalibration? FlightCalibration { get; init; }
     internal bool ScreenshotOnSpecialKibo { get; init; } = true;
     internal bool StopOnSpecialKibo { get; init; }
     internal RouteTraceRecording? Trace { get; init; }
@@ -55,6 +56,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
         NavigationObservation? latestWorldFix = null;
         NavigationSession CreateSession() => new(context, recognizer, ObserveStatus)
         {
+            FlightCalibration = FlightCalibration,
             SuspendAmbientInput = switchGate is null ? null : switchGate.SuspendAsync,
             ObserveConfirmedPosition = Trace is null ? null : ObservePosition,
             LocalizationInterrupted = Trace is { } recording ? recording.Break : null
@@ -77,6 +79,8 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
         var pulse = switchGate is null ? null : new RouteSwitchPulse(navigationContext,
             TimeSpan.FromSeconds(route.CharacterSwitchSeconds!.Value), switchGate, recognizer.HasTravelHud).RunAsync(pulseStop!.Token);
         var kiboStopped = false;
+        var liftScreenshots = route.MarkKibo == true && ScreenshotOnSpecialKibo && !StopOnSpecialKibo
+            ? new RouteMarkers.LiftScreenshots() : null;
         MapPosition? kiboStopPosition = null;
         var kiboMonitor = route.MarkKibo == true && (StopOnSpecialKibo || ScreenshotOnSpecialKibo)
             ? new RouteKiboMonitor(navigationContext, recognizer.HasTravelHud, OnAmbientKibo) : null;
@@ -181,6 +185,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             async Task RunPointAsync(int i)
             {
                 var point = route.Points[i];
+                session.RouteStep = $"{route.Name} {i + 1 + TracePointOffset}/{route.Points.Count + TracePointOffset}";
                 Trace?.BeginPoint(i + 1 + TracePointOffset, point.TeleportId is not null);
                 context.Log($"路线 {route.Name}：{i + 1}/{route.Points.Count}，{point.Name}");
                 var map = point.Map is { } owner ? recognizer.Maps.Single(m => m.Id == owner.Id) : firstMap;
@@ -199,14 +204,13 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     finalArrival = null;
                     return;
                 }
-                if (point.Action?.Kind is "attack" or "switch" or "skill")
+                if (point.Action?.Kind is "attack" or RouteDefinition.HeavyAttackAction or "switch" or "skill")
                 {
                     using var suspended = await SuspendSwitchAsync(token);
                     var settle = TimeSpan.FromMilliseconds(500);
                     await context.Execution.DelayAsync(settle, token);
                     var world = await session.WaitAsync(o => o.Page == NavigationPage.World, "角色操作前确认大世界",
                         token, stableMilliseconds: 0, requestFreshFrame: true, observe: session.WorldPageReader);
-                    // Use the combat input path for a single tap at the current cursor position.
                     if (point.Action.Kind == "switch")
                     {
                         var key = point.Action.Slot switch { 1 => GameKey.Slot1, 2 => GameKey.Slot2, 3 => GameKey.Slot3,
@@ -227,10 +231,12 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     }
                     else
                     {
+                        var heavy = point.Action.Kind == RouteDefinition.HeavyAttackAction;
                         if (session.Mounted || riding.Riding(world.Frame))
-                            throw new NavigationException("当前正在骑乘，无法执行普攻。");
+                            throw new NavigationException(heavy ? "当前正在骑乘，无法执行重击。" : "当前正在骑乘，无法执行普攻。");
                         singleInputStarted = true;
-                        await context.Input.HoldCurrentMouseAsync(world.Frame, TimeSpan.FromMilliseconds(60), token);
+                        var duration = heavy ? TimeSpan.FromSeconds(1) : TimeSpan.FromMilliseconds(60);
+                        await context.Input.HoldCurrentMouseAsync(world.Frame, duration, token);
                     }
                     await context.Execution.DelayAsync(settle, token);
                     mover = null;
@@ -258,8 +264,26 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     {
                         var remaining = TimeSpan.FromSeconds(action.Seconds!.Value) - liftApplied;
                         if (remaining > TimeSpan.Zero)
-                            await riding.ExecuteAsync(action with { Seconds = remaining.TotalSeconds }, activeMapId, token, prepared,
-                                elapsed => liftApplied += elapsed);
+                        {
+                            liftScreenshots?.Begin();
+                            List<(RouteMarkers.Pictures Scene, FrameSnapshot Frame, int Generation)>? saved;
+                            try
+                            {
+                                await riding.ExecuteAsync(action with { Seconds = remaining.TotalSeconds }, activeMapId, token, prepared,
+                                    elapsed => liftApplied += elapsed);
+                            }
+                            finally { saved = liftScreenshots?.Finish(); }
+                            if (saved is { Count: > 0 })
+                            {
+                                liftApplied = TimeSpan.FromSeconds(action.Seconds.Value);
+                                await markers!.CaptureLiftMapAsync(context, session, recognizer, activeMapId, saved, token);
+                            }
+                        }
+                        else if (stepRetries > 0)
+                        {
+                            // Recovery may start on the map after the lift has already finished.
+                            await session.PrepareRouteAsync(token, activeMapId, recoveringStep: true);
+                        }
                     }
                     else await riding.ExecuteAsync(action, activeMapId, token, prepared,
                         mountSelected: mountSelected, selected: () => mountSelected = true);
@@ -406,7 +430,8 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             }
             try
             {
-                var saved = RouteMarkers.SaveWorld(logDirectory, found);
+                var saved = liftScreenshots?.SaveScene(logDirectory, found, navigationContext.Execution.Generation)
+                    ?? RouteMarkers.SaveWorld(logDirectory, found);
                 navigationContext.Log($"已保存标记截图：{string.Join("、", saved.Stems)}（现场）");
             }
             catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)

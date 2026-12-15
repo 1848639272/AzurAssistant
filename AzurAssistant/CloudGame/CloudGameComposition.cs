@@ -39,9 +39,11 @@ internal sealed class CloudGameComposition
     private readonly Action<string> _log;
     private bool _runWantsExit;
 
-    public CloudGameComposition(CloudGameHost host, CapturePreviewService preview, Func<AssistantSettings> settings, Action<string> log)
+    public CloudGameComposition(CloudGameHost host, CapturePreviewService preview, Func<AssistantSettings> settings, Action<string> log,
+        string? routesDirectory = null)
     {
         _host = host;
+        _routesDirectory = routesDirectory ?? System.IO.Path.Combine(AssistantPaths.Current.LibraryDirectory, "routes");
         _preview = preview;
         _settings = settings;
         _log = log;
@@ -102,7 +104,7 @@ internal sealed class CloudGameComposition
     /// <summary>OfflineReplay network-resume: route definitions without route files.</summary>
     internal Func<DailyRouteChoice, Features.Routes.RouteDefinition?>? RouteReaderOverride { get; set; }
 
-    private static readonly string RoutesDirectory = System.IO.Path.Combine(AppContext.BaseDirectory, "routes");
+    private readonly string _routesDirectory;
 
     /// <summary>One 一条龙 custom route as upstream reads it (null when the file cannot be read any more).</summary>
     internal Features.Routes.RouteDefinition? ReadDailyRoute(DailyRouteChoice choice)
@@ -110,8 +112,8 @@ internal sealed class CloudGameComposition
         if (RouteReaderOverride is { } reader) return reader(choice);
         try
         {
-            var store = new Features.Routes.RouteStore(RoutesDirectory, Maps.Value);
-            return store.Read(System.IO.Path.Combine(store.DirectoryPath, choice.File));
+            var store = new Features.Routes.RouteStore(_routesDirectory, Maps.Value);
+            return store.Read(System.IO.Path.Combine(store.DirectoryPath, Features.Routes.BuiltInRoutes.ResolveLibraryFile(store.DirectoryPath, choice.File)));
         }
         catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
         { Log($"续做时读取路线“{choice.Name}”失败：{ex.Message}"); return null; }

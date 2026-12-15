@@ -229,9 +229,12 @@ public static partial class KiboAtlasParser
 
             if (fraction is { } frac)
             {
-                var stageTarget = frac.Target > 0 ? frac.Target : parsedTargetFromTitle ?? defaultMaxTarget;
-                var maxTarget = Math.Max(defaultMaxTarget, stageTarget);
-                var current = Math.Clamp(frac.Current, 0, maxTarget);
+                // Invalid OCR must not turn into a completed skill, even on a bright badge.
+                if (frac.Target <= 0 || frac.Target > defaultMaxTarget || frac.Current > frac.Target)
+                    return new KiboEcoTask(kind, rawTitle);
+                var stageTarget = frac.Target;
+                var maxTarget = defaultMaxTarget;
+                var current = frac.Current;
                 var completed = current >= maxTarget;
                 return new KiboEcoTask(
                     Kind: kind,

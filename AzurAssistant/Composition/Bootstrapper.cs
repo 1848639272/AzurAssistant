@@ -20,12 +20,13 @@ public static class Bootstrapper
     public static MainWindow CreateWindow(bool runDailyFromCommandLine = false, bool enableStartupActions = true, string? settingsPath = null,
         bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true, string? startupTaskGroup = null)
     {
-        var log = startupLog ?? new DailyLogStore(Path.Combine(DataRoot(), "logs"));
-        log.Write("蔚蓝助手 v1.0.4 已就绪");
-        var settings = new SettingsStore(settingsPath ?? Path.Combine(DataRoot(), "settings.json"),
+        var dataDirectory = settingsPath is null ? DataRoot() : Path.GetDirectoryName(Path.GetFullPath(settingsPath))!;
+        var log = startupLog ?? new DailyLogStore(Path.Combine(dataDirectory, "logs"));
+        log.Write("蔚蓝助手 v1.0.5 已就绪");
+        var settings = new SettingsStore(settingsPath ?? Path.Combine(dataDirectory, "settings.json"),
             preferences => PickupAllowlistCatalog.Default.Normalize(preferences));
         // The game mode is fixed at start-up; the local client path is unchanged.
-        var cloud = settings.Current.IsCloudMode ? new CloudGameHost(DataRoot(), log.Write) : null;
+        var cloud = settings.Current.IsCloudMode ? new CloudGameHost(dataDirectory, log.Write) : null;
         if (cloud is not null) log.Write("运行模式：云游戏（官方网页）");
         Func<IFrameSource> frameSource = cloud is not null ? () => new CloudFrameSource(cloud)
             : () => new ReferenceSpaceFrameSource(new WindowsGraphicsFrameSource(GameWindow.FindGame(), log.Write));
@@ -42,7 +43,6 @@ public static class Bootstrapper
         log.Write(settings.Error is null
             ? HomeSettingsLog.Describe(settings.Current)
             : settings.Error + "；" + HomeSettingsLog.Describe(settings.Current));
-        var dataDirectory = Path.GetDirectoryName(settingsPath ?? Path.Combine(DataRoot(), "settings.json"))!;
         var commissionSettings = new CommissionSettingsStore(Path.Combine(dataDirectory, "commissions.json"));
         if (settings.Error is null && commissionSettings.Error is null)
         {
@@ -61,13 +61,13 @@ public static class Bootstrapper
         var weekly = new WeeklyProgressStore(Path.Combine(dataDirectory, "weekly-progress.json"));
         var kiboAtlasStore = new KiboAtlasStore(Path.Combine(dataDirectory, "data", "kibo-atlas.json"));
         var kiboFarmHistoryStore = new KiboFarmHistoryStore(Path.Combine(dataDirectory, "data", "kibo-farm-history.json"));
-        var routesDirectory = Path.Combine(AppContext.BaseDirectory, "routes");
+        var routesDirectory = Path.Combine(settingsPath is null ? AssistantPaths.Current.LibraryDirectory : dataDirectory, "routes");
         try { Features.Routes.BuiltInRoutes.Install(Path.Combine(AppContext.BaseDirectory, "assets", "routes"), routesDirectory); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             log.Write("内置路线未能全部更新，下次启动时会重试：" + ex.Message, LogLevel.Warning);
         }
-        var cloudDaily = cloud is null ? null : new CloudGameComposition(cloud, preview, () => settings.Current, log.Write);
+        var cloudDaily = cloud is null ? null : new CloudGameComposition(cloud, preview, () => settings.Current, log.Write, routesDirectory);
         // Cloud mode closes and restarts the game through the web page instead of AzurPromilia.exe.
         var features = new FeatureCatalog(commissionSettings, weekly, cloudDaily is not null ? cloudDaily.CloseGameAsync : async (timeout, token) =>
         {
@@ -88,7 +88,7 @@ public static class Bootstrapper
                 timing.Scale(TimeSpan.FromMilliseconds(250)), token);
         }).ReconnectAsync, routesDirectory, pickupPreferences: () => settings.Current.PickupAllowlist,
             logDirectory: log.DirectoryPath, exitGameMessage: cloudDaily is null ? null : CloudGameCloser.DoneMessage,
-            cloudTolerances: cloudDaily?.Tolerances);
+            cloudTolerances: cloudDaily?.Tolerances, calibrationDirectory: Path.Combine(dataDirectory, "data"));
         var runner = new TaskRunner(preview, input, log, frameInterruption: new FrameInterruptionPolicy(
             features.IsSpecialDungeonNoticeVisible, TimeSpan.FromSeconds(10), "特殊副本提醒挡住当前目标，10 秒后复查")
             { Locate = features.LocateSpecialDungeonNotice });
@@ -151,6 +151,8 @@ public static class Bootstrapper
         {
             if (AssistantRestarter.TryRestart(log.Write, elevated: true)) System.Windows.Application.Current.MainWindow?.Close();
         }, automation, runDailyFromCommandLine, applyHotkeys: (pause, stop) => hotkeys?.TryRebind(pause, stop), routesDirectory: routesDirectory));
+        if (settingsPath is null && LoginStartup.IsAssistant(Environment.ProcessPath))
+            window.ViewModel.AttachLoginStartup(LoginStartup.ForCurrentUser(refreshHost: !enableStartupActions));
         window.AttachGamePresentation(cloud is null ? () => GameWindow.FindGameIfPresent() : () => null,
             enableStartupActions && !runDailyFromCommandLine);
         window.AttachCloudGame(cloud, log.DirectoryPath, log.Write, preview);
@@ -166,7 +168,7 @@ public static class Bootstrapper
             window.Closed += (_, _) => mirrorApi.Dispose();
             var updates = new AssistantUpdate(source, release, client.CheckAsync, Path.Combine(dataDirectory, "update-state.json"), log.Write);
             var packages = new UpdatePackageStore(settingsPath is null ? null : Path.Combine(dataDirectory, "update-packages"),
-                installDirectory: DataRoot());
+                installDirectory: AppContext.BaseDirectory);
             window.AttachUpdates(updates, client, packages, release, http, source.IsConfigured
                 ? $"GitHub · 当前构建 {release.BuildNumber}" : "GitHub 更新仓库尚未配置",
                 mirror: mirror);
@@ -228,18 +230,5 @@ public static class Bootstrapper
         exit(exitCode);
     }
 
-    internal static string DataRoot()
-    {
-        // A packaged application can be extracted inside a checkout; its data still belongs beside its executable.
-        try
-        {
-            var releasePath = Path.Combine(AppContext.BaseDirectory, "release.json");
-            if (File.Exists(releasePath) && JsonSerializer.Deserialize<AssistantRelease>(File.ReadAllText(releasePath))?.BuildNumber > 0)
-                return AppContext.BaseDirectory;
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "AzurAssistant.sln"))) return directory.FullName;
-        return AppContext.BaseDirectory;
-    }
+    internal static string DataRoot() => AssistantPaths.Current.UserDirectory;
 }

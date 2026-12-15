@@ -129,7 +129,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
     public async Task<ObservedUi> TransitionAsync(ObservedUi source, string? actionTarget, string step,
         CancellationToken token, string? resultTarget = null, int offsetY = 0, bool allowRetry = true,
         Func<ObservedUi, CancellationToken, Task<bool>>? accept = null, TimeSpan? timeout = null,
-        TimeSpan? settle = null, params DailyPage[] pages)
+        TimeSpan? settle = null, bool allowSourceRefresh = true, params DailyPage[] pages)
     {
         if (_failedActions.Contains((source.Ui.Page, actionTarget))) throw new UiStepException($"{step}：此前操作未完成");
         LastSendFrameAge = null;
@@ -137,7 +137,8 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         LastObservedUi = source;
         var watch = combat is not null && (source.Ui.Page == DailyPage.Menu && actionTarget is not null
             || source.Ui.Page == DailyPage.World && actionTarget is null && pages.Contains(DailyPage.Menu));
-        source = await SendAsync(source, actionTarget, step, token, offsetY);
+        // Some actions depend on evidence outside the page targets. Let their caller revalidate it after invalidation.
+        source = await SendAsync(source, actionTarget, step, token, offsetY, permitRefresh: allowSourceRefresh);
         try { return await WaitCoreAsync(step, token, resultTarget, pages, source, actionTarget, offsetY, allowRetry, accept, watch, timeout, settle); }
         catch (UiStepException) { _failedActions.Add((source.Ui.Page, actionTarget)); throw; }
     }
@@ -265,7 +266,11 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         if (source.Ui.Page == DailyPage.Menu && target is not null && permitRefresh)
         {
             if (source.Frame.SystemTimestamp > _after) _after = source.Frame.SystemTimestamp;
+            var beforeRefresh = source;
             source = await WaitAsync("核对主菜单入口", token, target, DailyPage.Menu);
+            if (!context.Execution.IsObservationCurrent(beforeRefresh.Frame)
+                && (!beforeRefresh.Frame.SameClientSurface(source.Frame) || !SameEvidence(beforeRefresh, source)))
+                throw new UiStepException("恢复后主菜单入口已变化，未点击。");
         }
         while (true)
         {

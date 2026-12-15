@@ -54,7 +54,7 @@ $releaseId = "v$productVersion.$BuildNumber"
 $metadata = [ordered]@{ SchemaVersion=1; Product='AzurAssistant'; ProductVersion=$productVersion; BuildNumber=$BuildNumber; ReleaseId=$releaseId; Architecture='win-x64' }
 $metadata | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $buildSource 'release.json') -Encoding utf8
 $cache = [IO.Path]::GetFullPath($PackageCacheDirectory)
-& dotnet publish (Join-Path $buildSource 'AzurAssistant.csproj') -c Release -r win-x64 --self-contained true -o $program '-p:DebugType=None' "-p:RestorePackagesPath=$cache" "-p:RestoreConfigFile=$(Join-Path $projectRoot 'NuGet.config')"
+& dotnet publish (Join-Path $buildSource 'AzurAssistant.csproj') -c Release -r win-x64 --self-contained true --artifacts-path (Join-Path $stage 'app-build') -o $program '-p:DebugType=None' "-p:RestorePackagesPath=$cache" "-p:RestoreConfigFile=$(Join-Path $projectRoot 'NuGet.config')"
 if ($LASTEXITCODE -ne 0) { throw 'Self-contained publish failed; original workspace and output are unchanged.' }
 # Publish contains only runtime files, no source guides or native import libraries.
 foreach ($file in Get-ChildItem -LiteralPath $program -Recurse -File) {
@@ -74,7 +74,8 @@ Windows 10 2004+ x64。启动 AzurAssistant.exe 时允许管理员权限；首�
 全新安装默认开启自动更新。初次启动显示使用须知，以后每天首次启动时检查更新。也可在设置中点击「检查更新」，或在设置页底部打开「使用须知」及「版本更新说明」。__UPDATE_SOURCE__
 手动更新：关闭助手，运行最新完整 EXE。安装器会读取相同安装模式下登记的旧版目录。便携副本可手动选择原目录。保留用户配置、委托记录、周本记录、routes 和 logs。
 安装后首次启动跳过自动连接/一条龙；以后正常启动按保存的设置执行。
-故障日志位于 logs。配置、路线保存在本程序目录；卸载不会主动删除用户生成的数据。
+安装版设置、路线和 logs 等用户数据保存在 %LOCALAPPDATA%\AzurAssistant。首次运行保留程序目录内的旧数据并复制缺失文件。卸载保留个人数据。
+管理员账户可在设置中开启开机自启动，登录 Windows 后自动打开助手。请将程序安装在受保护的目录。是否运行一条龙由另一项设置控制。
 请使用中文游戏界面。支持 1600×900、1920×1080、2560×1440 和 3840×2160 客户区，统一按 1920×1080 识别并将点击位置映射回游戏。HDR 和独占全屏仍待验证。
 使用路线前请先下坐骑。在路线管理中可选择内置的夏露露村采集测试、新芽山谷特殊奇波扫图测试或弗利斯城邦特殊奇波扫图测试，单独运行前请阅读路线说明。编辑内置路线后可另存为个人路线。
 蔚蓝助手的自有代码与构建脚本采用 GNU GPL 第 3 版（GPL-3.0-only）。Copyright © 2026 o柴v柴o、jinitaimei-114514（各自贡献的部分）。画面缩放与坐标映射由 jinitaimei-114514 贡献。许可全文见本目录 LICENSE。

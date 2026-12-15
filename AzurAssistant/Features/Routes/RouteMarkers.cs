@@ -81,12 +81,12 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
         _reading = Task.Run(() => _reader.Count(frame));
     }
     internal sealed record Pictures(string Folder, string[] Stems);
-    private readonly string _root = Path.GetFullPath(logDirectory ?? Path.Combine(AppContext.BaseDirectory, "logs"));
+    private readonly string _root = Path.GetFullPath(logDirectory ?? Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs"));
 
     public Pictures SaveWorld(RouteMarkerFound found) => SaveWorldIn(_root, found);
 
     internal static Pictures SaveWorld(string? logDirectory, RouteMarkerFound found)
-        => SaveWorldIn(Path.GetFullPath(logDirectory ?? Path.Combine(AppContext.BaseDirectory, "logs")), found);
+        => SaveWorldIn(Path.GetFullPath(logDirectory ?? Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs")), found);
 
     private static Pictures SaveWorldIn(string root, RouteMarkerFound found)
     {
@@ -110,6 +110,92 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
         foreach (var stem in pictures.Stems)
             SaveImage(image, pictures.Folder, stem, map.CapturedAt.ToLocalTime(), isMap: true);
         new DailyLogStore(_root).Maintain();
+    }
+
+    // The monitor owns the scene capture. Only the route may open the map, after the hold has ended.
+    internal sealed class LiftScreenshots
+    {
+        private readonly object _gate = new();
+        private List<(Pictures Scene, FrameSnapshot Frame, int Generation)>? _pending;
+
+        public void Begin()
+        {
+            lock (_gate) _pending = [];
+        }
+
+        public Pictures SaveScene(string? directory, RouteMarkerFound found, int generation)
+        {
+            lock (_gate)
+            {
+                var scene = SaveWorld(directory, found);
+                _pending?.Add((scene, found.Detected, generation));
+                return scene;
+            }
+        }
+
+        public List<(Pictures Scene, FrameSnapshot Frame, int Generation)> Finish()
+        {
+            lock (_gate)
+            {
+                var saved = _pending ?? [];
+                _pending = null;
+                return saved;
+            }
+        }
+    }
+
+    internal async Task CaptureLiftMapAsync(TaskContext context, NavigationSession session,
+        INavigationRecognizer recognizer, string mapId,
+        IReadOnlyList<(Pictures Scene, FrameSnapshot Frame, int Generation)> saved, CancellationToken token)
+    {
+        if (saved.Count == 0) return;
+        token.ThrowIfCancellationRequested();
+        var generation = context.Execution.Generation;
+        var world = await session.WaitAsync(o => o.Page == NavigationPage.World, "升降结束后确认大世界", token,
+            4, 0, NavigationStability.Page, requestFreshFrame: true, observe: session.WorldPageReader);
+        var valid = saved.Where(entry => entry.Generation == generation && entry.Frame.SameViewport(world.Frame)
+            && context.Execution.IsObservationCurrent(entry.Frame)).ToArray();
+        if (valid.Length == 0 || generation != context.Execution.Generation)
+        {
+            context.Log("升降期间任务或视口已变化，仅保留特殊奇波现场截图");
+            return;
+        }
+
+        bool SamePage(NavigationObservation o) => world.Frame.SameViewport(o.Frame) && generation == context.Execution.Generation;
+        bool Map(NavigationObservation o) => SamePage(o) && o.DisplayedMapId == mapId
+            && o.Page is NavigationPage.LocalMap or NavigationPage.TeleportDetail;
+        await session.ActAsync(world, o => SamePage(o) && o.Page == NavigationPage.World,
+            (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Map, ct), "打开特殊奇波标记地图", token,
+            NavigationStability.Page, observeForInput: session.WorldPageReader);
+        var page = await session.WaitAsync(Map, "等待特殊奇波标记地图稳定", token, 7,
+            RouteTask.SpecialKiboMapSettle.TotalMilliseconds, NavigationStability.Page,
+            observationOnly: true, observe: recognizer.ObserveMapAnchorAsync);
+        foreach (var entry in valid)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                SaveMap(entry.Scene, page.Frame);
+                context.Log($"已补拍升降标记地图：{string.Join("、", entry.Scene.Stems)}（大世界、地区地图）");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            { context.Log("特殊奇波的地区地图截图保存失败：" + e.Message); }
+        }
+
+        // The retained detail panel, if present, closes before the map itself.
+        for (var i = 0; i < 2; i++)
+        {
+            var source = page.Page;
+            await session.ActAsync(page, o => Map(o) && o.Page == source,
+                (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Escape, ct), "关闭特殊奇波标记地图", token,
+                NavigationStability.Page, observeForInput: recognizer.ObserveTeleportAsync);
+            page = await session.WaitAsync(o => SamePage(o) && (o.Page == NavigationPage.World ||
+                source == NavigationPage.TeleportDetail && o.Page == NavigationPage.LocalMap && Map(o)),
+                "确认标记后返回大世界", token, 4, 300, NavigationStability.Page, observationOnly: true,
+                observe: source == NavigationPage.LocalMap ? recognizer.ObserveWorldPageAsync : recognizer.ObserveMapAnchorAsync);
+            if (page.Page == NavigationPage.World) return;
+        }
+        throw new NavigationException("未确认特殊奇波标记地图已关闭。");
     }
 
     private static string Reserve(string folder, string kind)

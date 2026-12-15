@@ -266,6 +266,9 @@ internal sealed class CloudNavigationDiagnostics(CloudGameHost host, Func<bool> 
         public NavigationLayout Layout => inner.Layout;
         public IReadOnlyList<NavigationMap> Maps => inner.Maps;
         public void SelectTeleport(string mapId, string teleportId) => inner.SelectTeleport(mapId, teleportId);
+        public bool HasTravelHud(FrameSnapshot frame) => inner.HasTravelHud(frame);
+        public string? ProbeAnchorTerrain(FrameSnapshot frame, MapPosition anchor, CancellationToken token) =>
+            inner.ProbeAnchorTerrain(frame, anchor, token);
         public void BeginLocalization(MapPosition? landingHint = null) => inner.BeginLocalization(landingHint);
         public void FinishLanding() => inner.FinishLanding();
         public TimeSpan? TeleportArrivalTimeout => CloudTolerances.Cloud.TeleportArrivalTimeout;
@@ -283,6 +286,12 @@ internal sealed class CloudNavigationDiagnostics(CloudGameHost host, Func<bool> 
             var watch = Stopwatch.StartNew();
             var o = await inner.ObserveMinimapAsync(frame, token);
             return owner.WithCloudFacing(o, Center, "minimap", watch.Elapsed.TotalMilliseconds);
+        }
+
+        public async Task<NavigationObservation> ObserveFlightHudAsync(FrameSnapshot frame, CancellationToken token)
+        {
+            var o = await inner.ObserveFlightHudAsync(frame, token);
+            return owner.WithCloudFacing(o, Center, "flight", 0);
         }
 
         public async Task<NavigationObservation> ObserveWorldPageAsync(FrameSnapshot frame, CancellationToken token)

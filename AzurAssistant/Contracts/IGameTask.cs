@@ -35,6 +35,7 @@ public sealed record TaskContext(IFrameFeed Frames, IGameInput Input, Action<str
     ITaskFailureReporter? Failures = null, TaskExecution? ExecutionControl = null)
 {
     public TaskExecution Execution => ExecutionControl ?? TaskExecution.Uncontrolled;
+    internal Action<string>? Diagnostic { get; init; }
     internal Func<string, Action?, bool>? StopRequest { get; init; }
     internal bool RequestStop(string message, Action? afterStop = null) => StopRequest?.Invoke(message, afterStop) == true;
     public string? TaskPath { get; private init; }
@@ -96,6 +97,9 @@ public enum GameKey { Escape = 0x1B, Interact = 0x46, AutoBattle = 0x70, Slot1 =
 /// <summary>A single held movement key that expires without fresh observations; pause, cancellation and disposal release it.</summary>
 public interface IContinuousKeyHold : IDisposable
 {
+    // Only an already active forward hold can enter sustained flight.
+    void BeginFlightCruise() { }
+    bool CloudWatchdogReleased => false;
     Task RefreshAsync(FrameSnapshot observation, CancellationToken token);
     /// <summary>Taps Space once during the forward hold, or twice 50 ms apart for a confirmed retry.</summary>
     Task JumpAsync(FrameSnapshot observation, CancellationToken token, bool doubleJump = false) => throw new NotSupportedException("当前输入不支持向前跳跃。");

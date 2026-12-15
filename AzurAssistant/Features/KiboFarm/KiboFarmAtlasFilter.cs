@@ -11,23 +11,44 @@ public sealed class KiboFarmAtlasFilter
     private readonly KiboAtlasSnapshot _atlas;
     private readonly KiboFarmHistoryStore _historyStore;
     private readonly Dictionary<string, int> _addedCasts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string?> _uniqueNames = new(StringComparer.Ordinal);
+
+    private static string Simplified(string name) => Platform.NativeMethods.SimplifyChinese(name);
+
+    // Use the original atlas spelling as the key. Never merge different recorded forms on conversion alone.
+    private string ResolveName(string raw)
+    {
+        var name = raw.Trim();
+        return _uniqueNames.GetValueOrDefault(Simplified(name)) ?? name;
+    }
 
     public KiboFarmAtlasFilter(KiboAtlasSnapshot atlas, KiboFarmHistoryStore historyStore)
     {
         _atlas = atlas ?? throw new ArgumentNullException(nameof(atlas));
         _historyStore = historyStore ?? throw new ArgumentNullException(nameof(historyStore));
 
+        foreach (var entry in atlas.Entries)
+        {
+            if (string.IsNullOrWhiteSpace(entry.Name)) continue;
+            var original = entry.Name.Trim();
+            var key = Simplified(original);
+            if (!_uniqueNames.TryAdd(key, original) && _uniqueNames[key] != original)
+                _uniqueNames[key] = null;
+        }
+
         var existing = _historyStore.Load();
         if (existing is { AtlasScannedAt: { } histAt } && histAt >= _atlas.ScannedAt)
         {
             foreach (var (name, entry) in existing.Records)
             {
-                var trimmed = name.Trim();
+                var trimmed = ResolveName(name);
                 if (trimmed.Length == 0 || entry.AddedCasts <= 0) continue;
                 _addedCasts[trimmed] = _addedCasts.GetValueOrDefault(trimmed) + entry.AddedCasts;
             }
         }
     }
+
+    internal string? HistoryError => _historyStore.Error;
 
     public int SkillMaxCount => _atlas.SkillMaxCount > 0
         ? _atlas.SkillMaxCount
@@ -41,7 +62,7 @@ public sealed class KiboFarmAtlasFilter
     public int? GetRemainingCasts(string? kiboName)
     {
         if (string.IsNullOrWhiteSpace(kiboName)) return null;
-        var trimmed = kiboName.Trim();
+        var trimmed = ResolveName(kiboName);
 
         var matches = _atlas.Entries
             .Where(e => e.Unlocked && string.Equals(e.Name?.Trim(), trimmed, StringComparison.Ordinal))
@@ -54,7 +75,8 @@ public sealed class KiboFarmAtlasFilter
         foreach (var entry in matches)
         {
             var skill = entry.SkillTask;
-            if (skill is null) return null;
+            if (skill is null || skill.Current < 0 || skill.Current > SkillMaxCount ||
+                skill.Target <= 0 || skill.Target > SkillMaxCount || skill.Current > skill.Target) return null;
             if (skill.Completed != true && skill.Current is null) return null;
 
             var baseCurrent = skill.Completed == true ? SkillMaxCount : skill.Current!.Value;
@@ -86,7 +108,7 @@ public sealed class KiboFarmAtlasFilter
         foreach (var raw in batchNames)
         {
             if (string.IsNullOrWhiteSpace(raw)) return configuredRounds;
-            var name = raw.Trim();
+            var name = ResolveName(raw);
             counts[name] = counts.GetValueOrDefault(name) + 1;
         }
 
@@ -103,7 +125,7 @@ public sealed class KiboFarmAtlasFilter
         return Math.Clamp(Math.Min(configuredRounds, maxNeeded), 1, configuredRounds);
     }
 
-    /// <summary>将本组正常完成的轮次写入内存并整体覆盖保存速刷历史文件。</summary>
+    /// <summary>先原子保存正常完成的轮次，成功后才更新本次速刷的过滤依据。</summary>
     public bool RecordBatchCompleted(IReadOnlyList<string?> batchNames, int completedRounds)
     {
         if (completedRounds <= 0) return true;
@@ -112,6 +134,7 @@ public sealed class KiboFarmAtlasFilter
         var existingRecords = _historyStore.Load() is { AtlasScannedAt: { } histAt } prev && histAt >= _atlas.ScannedAt
             ? prev.Records
             : null;
+        if (_historyStore.Error is not null) return false;
 
         var updated = new Dictionary<string, KiboFarmHistoryEntry>(StringComparer.Ordinal);
         foreach (var (name, totalAdded) in _addedCasts)
@@ -125,9 +148,8 @@ public sealed class KiboFarmAtlasFilter
         foreach (var raw in batchNames)
         {
             if (string.IsNullOrWhiteSpace(raw)) continue;
-            var name = raw.Trim();
-            var next = _addedCasts.GetValueOrDefault(name) + completedRounds;
-            _addedCasts[name] = next;
+            var name = ResolveName(raw);
+            var next = (updated.GetValueOrDefault(name)?.AddedCasts ?? 0) + completedRounds;
             updated[name] = new KiboFarmHistoryEntry(next, now);
         }
 
@@ -136,6 +158,9 @@ public sealed class KiboFarmAtlasFilter
             _atlas.ScannedAt,
             now,
             updated);
-        return _historyStore.Save(snapshot);
+        if (!_historyStore.Save(snapshot)) return false;
+        foreach (var (name, entry) in updated)
+            _addedCasts[name] = entry.AddedCasts;
+        return true;
     }
 }

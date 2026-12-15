@@ -83,7 +83,8 @@ public sealed class RoutePointDraft(RoutePoint point, string mapName, string? de
     }
     public string Location => Point.Action is { } action ? Error ?? (action.Kind switch
     {
-        "attack" => "原地普攻一次", "switch" => $"切换到队伍位置 {action.Slot}",
+        "attack" => "原地普攻一次", RouteDefinition.HeavyAttackAction => "原地重击一次（长按左键 1 秒）",
+        "switch" => $"切换到队伍位置 {action.Slot}",
         "skill" => $"按下技能键 {action.SkillKey ?? action.Key}",
         "wait" => $"原地等待 {action.Seconds:g} 秒",
         RouteDefinition.SweepAction => "原地用中键索敌并自动战斗",
@@ -100,7 +101,7 @@ public sealed record DailyRouteRow(int Index, string Name, bool DefaultsToPickup
 public sealed partial class MainViewModel
 {
     private RouteStore? _routeStore;
-    private RouteStore Routes => _routeStore ??= new(routesDirectory ?? Path.Combine(AppContext.BaseDirectory, "routes"), NavigationMaps);
+    private RouteStore Routes => _routeStore ??= new(routesDirectory ?? Path.Combine(AssistantPaths.Current.LibraryDirectory, "routes"), NavigationMaps);
     private bool _capturingPoint;
     private CancellationTokenSource? _importCancellation;
     private SavedRoute? _editing;
@@ -213,7 +214,8 @@ public sealed partial class MainViewModel
         if (map is null) { SetRouteMessage("请先记录一个位置或选择起始地图。"); return; }
         var name = action.Kind switch
         {
-            "attack" => "普攻", "switch" => $"切换角色 {action.Slot}", "skill" => $"技能 {action.SkillKey ?? action.Key}",
+            "attack" => "普攻", RouteDefinition.HeavyAttackAction => "重击",
+            "switch" => $"切换角色 {action.Slot}", "skill" => $"技能 {action.SkillKey ?? action.Key}",
             "wait" => $"等待 {action.Seconds:g} 秒", RouteDefinition.SweepAction => "索敌清怪",
             "mount" => "骑乘奇波", "dismount" => "结束骑乘", "ascend" => "飞行上升", _ => "飞行下降"
         };

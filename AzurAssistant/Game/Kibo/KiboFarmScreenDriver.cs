@@ -131,7 +131,7 @@ public sealed class KiboFarmScreenDriver(
         if (_dumped >= MaxDumps) return;
         try
         {
-            _dumpDirectory ??= Path.Combine(AppContext.BaseDirectory, "logs",
+            _dumpDirectory ??= Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs",
                 "kibo-" + DateTime.Now.ToString("MMdd-HHmmss", CultureInfo.InvariantCulture));
             Directory.CreateDirectory(_dumpDirectory);
             _dumped++;
@@ -515,10 +515,7 @@ public sealed class KiboFarmScreenDriver(
                 await ClickAsync(layout.EntryPoint("plasticShadow"), Expected, token);
                 break;
             case KiboFarmPage.PlasticShadow:
-                // 列表默认停在 III 之后，先要把左侧的第一关拉出来。
-                await SwipeLevelListAsync(token);
-                await ClickAsync(layout.EntryPoint("levelDetail"),
-                    frame => Expected(frame) && templates.Match(frame, "level-first-card") is not null, token);
+                await OpenFirstLevelAsync(token);
                 break;
             default:
                 throw new InputUnavailableException($"页面 {page} 没有登记的下一步。");
@@ -635,24 +632,76 @@ public sealed class KiboFarmScreenDriver(
         await DumpAsync(page.ToString(), frame);
     }
 
-    private async Task SwipeLevelListAsync(CancellationToken token)
+    // The list title appears before the cards accept drags. Sample the card faces,
+    // excluding the moving line and the controls underneath.
+    internal static bool LevelCardsStable(FrameSnapshot first, FrameSnapshot current)
     {
-        // 「向左滑动」指把内容往左拉出，也就是要把屏幕左侧没显示出来的关卡拉出来，
-        // 所以指针轨迹是从左往右。layout 里 SwipeFrom 在左、SwipeTo 在右。
-        await ActAsync("向右拖动关卡列表以露出左侧关卡", async frame =>
+        if (first.Width != 1920 || first.Height != 1080 || !first.SameViewport(current) ||
+            current.Width != first.Width || current.Height != first.Height) return false;
+        var a = first.Pixels.Span;
+        var b = current.Pixels.Span;
+        int changed = 0, samples = 0;
+        for (int y = 320; y < 640; y += 12)
+        for (int x = 160; x < 1760; x += 12)
         {
-            RequirePage(frame, current => DetectPage(current) == KiboFarmPage.PlasticShadow);
-            try
+            if (Math.Abs(a[y * first.Stride + x * 4 + 1] - b[y * current.Stride + x * 4 + 1]) > 18)
+                changed++;
+            samples++;
+        }
+        return changed * 20 <= samples;
+    }
+
+    internal async Task OpenFirstLevelAsync(CancellationToken token)
+    {
+        const int maxDrags = 3;
+        int drags = 0;
+        FrameSnapshot? anchor = null;
+        var generation = context.Execution.Generation;
+        for (int poll = 0; poll < 36; poll++)
+        {
+            var frame = await FrameAsync(token);
+            var page = DetectPage(frame);
+            if (page == KiboFarmPage.LevelDetail) return;
+            if (page != KiboFarmPage.PlasticShadow)
             {
-                await context.Input.DragAsync(frame, new ClientPoint(layout.SwipeFrom.X, layout.SwipeFrom.Y),
-                    new ClientPoint(layout.SwipeTo.X, layout.SwipeTo.Y), token);
+                if (page is not null) return;
+                anchor = null;
             }
-            catch (NotSupportedException ex)
+            else if (anchor is null || generation != context.Execution.Generation || !LevelCardsStable(anchor, frame))
             {
-                throw new InputUnavailableException("当前输入后端不支持拖动，无法滑动关卡列表：" + ex.Message);
+                generation = context.Execution.Generation;
+                anchor = frame;
             }
-            await context.Execution.DelayAsync(ActionSettle, token);
-        }, token);
+            else if (frame.SystemTimestamp - anchor.SystemTimestamp >= TimeSpan.FromMilliseconds(500))
+            {
+                if (templates.Match(frame, "level-first-card") is not null)
+                {
+                    await ClickAsync(layout.EntryPoint("levelDetail"),
+                        fresh => DetectPage(fresh) == KiboFarmPage.PlasticShadow &&
+                            templates.Match(fresh, "level-first-card") is not null, token);
+                    return;
+                }
+                if (drags >= maxDrags)
+                    throw new InputUnavailableException("关卡列表拖动 3 次仍未找到第一关，已停止。");
+                anchor = null;
+                try
+                {
+                    context.Log($"向右拖动关卡列表以露出左侧关卡（{++drags}/{maxDrags}）");
+                    await context.Input.DragAsync(frame, new ClientPoint(layout.SwipeFrom.X, layout.SwipeFrom.Y),
+                        new ClientPoint(layout.SwipeTo.X, layout.SwipeTo.Y), token);
+                    await context.Execution.DelayAsync(ActionSettle, token);
+                    continue;
+                }
+                catch (ObservationInvalidatedException) when (!token.IsCancellationRequested) { }
+                catch (InputUnavailableException ex) when (IsObservationProblem(ex) && !token.IsCancellationRequested) { }
+                catch (NotSupportedException ex)
+                {
+                    throw new InputUnavailableException("当前输入后端不支持拖动，无法滑动关卡列表：" + ex.Message);
+                }
+            }
+            await context.Execution.DelayAsync(PollInterval, token);
+        }
+        throw new InputUnavailableException("关卡列表未稳定，未选择关卡。");
     }
 
     public async Task<int?> ReadKiboPageNumberAsync(CancellationToken token)

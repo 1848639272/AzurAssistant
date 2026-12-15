@@ -52,7 +52,11 @@ internal static class EnemyHealthBars
                     !(PinkEdge(p, i, stride) || PinkEdge(p, i, 3 * stride) || PinkEdge(p, i, 5 * stride)))
                 { run = 0; continue; }
                 run++;
-                if (run >= 8 && run % 8 == 0 && HasLabelInk(p, stride, x - (run - 1) * 2, y)) return true;
+                if (run < 8 || run % 4 != 0) continue;
+                int left = x - (run - 1) * 2;
+                if (HasGaugeEdge(p, i, stride, 8) && HasLabelInk(p, stride, left, y, 31, 78)) return true;
+                // At close range the level label is taller and farther from the top of the fill.
+                if (run >= 20 && HasGaugeEdge(p, i, stride, 20) && HasLabelInk(p, stride, left, y, 53, 148)) return true;
             }
         }
         return false;
@@ -66,11 +70,34 @@ internal static class EnemyHealthBars
             Math.Abs(p[i + 2] - p[j + 2]) <= 66;
     }
 
-    private static bool HasLabelInk(ReadOnlySpan<byte> p, int stride, int left, int top)
+    // A depleted gauge can have a short fill. Its lower border still cuts across the fill at one height.
+    private static bool HasGaugeEdge(ReadOnlySpan<byte> p, int right, int stride, int samples)
+    {
+        bool wide = samples == 20;
+        for (int depth = 1; depth <= 12; depth++)
+        {
+            int matches = 0;
+            for (int x = 0; x < samples; x++)
+            {
+                int top = right - x * 8;
+                int bottom = top + depth * stride;
+                if (Math.Abs(p[top + 1] - p[right + 1]) > 26 || !PinkEdge(p, top, depth * stride) ||
+                    Math.Abs(p[bottom + 1] - p[bottom]) > (wide ? 22 : 12) ||
+                    (!wide && p[bottom + 2] - p[bottom + 1] < 102) ||
+                    Math.Abs(p[bottom + 2] - p[right + depth * stride + 2]) > 18) continue;
+                int below = bottom + (wide ? 2 : 1) * stride;
+                if (p[bottom + 2] - p[below + 2] >= 32 || p[below + 1] - p[bottom + 1] >= 32) matches++;
+            }
+            if (matches >= samples - 1) return true;
+        }
+        return false;
+    }
+
+    private static bool HasLabelInk(ReadOnlySpan<byte> p, int stride, int left, int top, int height, int width)
     {
         int strokes = 0;
-        for (int y = top - 31; y <= top - 3; y += 2)
-        for (int x = left - 6; x < Math.Min(1918, left + 78); x += 2)
+        for (int y = top - height; y <= top - 3; y += 2)
+        for (int x = left - 6; x < Math.Min(1918, left + width); x += 2)
         {
             int i = y * stride + 4 * x;
             int dim = Math.Min(p[i], Math.Min(p[i + 1], p[i + 2]));

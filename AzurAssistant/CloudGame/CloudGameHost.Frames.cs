@@ -37,12 +37,20 @@ public sealed partial class CloudGameHost
         try
         {
             RequireCore();
+            // NavigationCompleted applies a new scale after the first page report. Wait for the current viewport.
+            var started = Now;
+            while (IsScaleSettling)
+            {
+                if (Now - started >= TimeSpan.FromSeconds(2)) throw new CloudCaptureException("网页缩放尚未稳定");
+                await Task.Delay(40, token);
+            }
             if (_useScreenshot) return await CaptureScreenshotAsync(token);
             var completion = new TaskCompletionSource<CloudCapture>(TaskCreationOptions.RunContinuationsAsynchronously);
             var id = Interlocked.Increment(ref _captureId);
             await OnUi(() =>
             {
                 _pendingId = id;
+                _pendingViewportVersion = ViewportVersion;
                 _pendingStarted = Now;
                 _pending = completion;
                 _core!.PostWebMessageAsJson($"{{\"type\":\"capture\",\"id\":{id}}}");
@@ -84,17 +92,23 @@ public sealed partial class CloudGameHost
         }
         var w = m.TryGetProperty("w", out var wv) ? wv.GetInt32() : 0;
         var h = m.TryGetProperty("h", out var hv) ? hv.GetInt32() : 0;
+        // A worker may return pixels from the previous stream after a resize or a page change.
+        if (game is null || _pendingViewportVersion != ViewportVersion || ViewportKey(game) != _viewportKey)
+        {
+            pending.TrySetException(new CloudCaptureException("截图期间画面区域已变化，等待新帧"));
+            return;
+        }
         var bytes = (long)w * h * 4;
         if (w <= 0 || h <= 0 || bytes > MaxFrameBytes || _buffer is null)
         {
-            pending.TrySetException(new CloudCaptureException($"画面尺寸 {w}×{h} 超出支持范围（最大 1920×1080）"));
+            pending.TrySetException(new CloudCaptureException($"画面尺寸 {w}×{h} 超出截图缓冲区范围"));
             return;
         }
         _bridgeFailures = 0;
         var pixels = new byte[bytes];
         Marshal.Copy(_buffer.Buffer, pixels, 0, pixels.Length);
         NoteCapture(m, (Now - _pendingStarted).TotalMilliseconds);
-        pending.TrySetResult(new CloudCapture(pixels, false, w, h, ViewportVersion, Now));
+        pending.TrySetResult(new CloudCapture(pixels, false, w, h, _pendingViewportVersion, Now));
     }
 
     private async Task<CloudCapture> CaptureScreenshotAsync(CancellationToken token)
@@ -117,6 +131,7 @@ public sealed partial class CloudGameHost
             throw new CloudCaptureException($"截图尺寸 {bitmap.PixelWidth}×{bitmap.PixelHeight} 超出支持范围");
         var pixels = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 4];
         bitmap.CopyPixels(pixels, bitmap.PixelWidth * 4, 0);
+        if (version != ViewportVersion) throw new CloudCaptureException("截图期间画面区域已变化，等待新帧");
         return new CloudCapture(pixels, true, bitmap.PixelWidth, bitmap.PixelHeight, version, timestamp);
     }
 }

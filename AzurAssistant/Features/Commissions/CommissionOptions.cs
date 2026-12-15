@@ -86,8 +86,8 @@ public sealed record CommissionOptions
             [2] = Array.AsReadOnly(new[] { "管管奇波，救救草药", "被阻截的路线" }),
             [3] = Array.AsReadOnly(new[] { "迷幻之舞", "顺路帮个忙", "猪王争霸", "好机会", "我踩错地方了" }),
             [4] = Array.AsReadOnly(new[] { "新人的第一次", "锤子啊！！！", "吓唬一下就好", "抓住机会", "想去那边" }),
-            [5] = Array.AsReadOnly(new[] { "像样的猎物", "前段勘路", "……能不能留几只", "影响训练", "谁准你们乱跑", "机会难得", "太多光点", "本来想带点藤蔓回去", "我就是笑了它一下", "安静处理" }),
-            [6] = Array.AsReadOnly(new[] { "拿蝶练手", "太烫了，但我想吃", "……本来想捡海草", "别怪我没拦着", "暗焰兽太坏了", "锤子啊！！！", "卷土重来", "别惊扰太多", "外围清扫", "顺便采点草" })
+            [5] = Array.AsReadOnly(new[] { "像样的猎物", "前段勘路", "……能不能留几只", "影响训练", "谁准你们乱跑", "机会难得", "太多光点", "按照书上所说", "本来想带点藤蔓回去", "我就是笑了它一下", "安静处理" }),
+            [6] = Array.AsReadOnly(new[] { "拿蝶练手", "太烫了，但我想吃", "……本来想捡海草", "别怪我没拦着", "暗焰兽太坏了", "白费了阳光", "锤子啊！！！", "卷土重来", "别惊扰太多", "外围清扫", "顺便采点草" })
         };
     private static readonly IReadOnlyList<string>[] SpecialByDifficulty =
     [
@@ -106,11 +106,18 @@ public sealed record CommissionOptions
 
     public static CommissionOptions ForGroup(JsonElement? stored, CommissionOptions fallback, bool dailyEnabled = true)
     {
+        var value = ForEditing(stored, fallback, dailyEnabled);
+        value.ValidateCrisisChoices();
+        return value;
+    }
+
+    internal static CommissionOptions ForEditing(JsonElement? stored, CommissionOptions fallback, bool dailyEnabled = true)
+    {
         var value = stored is { } document ? System.Text.Json.JsonSerializer.Deserialize<CommissionOptions>(document) ??
             throw new InvalidDataException("任务组的委托配置为空。") : fallback;
         if (value.SchemaVersion is >= 1 and <= 3)
             value = value.Upgrade(dailyEnabled);
-        value.Validate();
+        value.ValidateFields();
         return value;
     }
 
@@ -146,6 +153,12 @@ public sealed record CommissionOptions
 
     public void Validate()
     {
+        ValidateFields();
+        ValidateCrisisChoices();
+    }
+
+    private void ValidateFields()
+    {
         if (SchemaVersion != 4) throw new InvalidDataException("委托设置版本不受支持。");
         if (DailyEntries is null || DailyEntries.Any(entry => entry is null || string.IsNullOrWhiteSpace(entry.Id))
             || DailyEntries.Select(entry => entry.Id).Distinct(StringComparer.Ordinal).Count() != DailyEntries.Count)
@@ -158,14 +171,18 @@ public sealed record CommissionOptions
             if (value is null || value.Length > 80 || value.Any(char.IsControl)) throw new InvalidDataException("队伍或副本名称无效。");
         if (!GetStoryChoices(StoryChapter).Contains(StoryDungeon))
             throw new InvalidDataException("请选择当前主线章节下的关卡，原关卡不会自动替换。");
-        if (CrisisNormalEnabled && !GetCrisisChoices(CrisisDifficulty).Contains(CrisisNormal))
-            throw new InvalidDataException("请选择当前危机讨伐难度下的普通副本，原副本不会自动替换。");
-        if (CrisisSpecialEnabled && !GetSpecialChoices(CrisisDifficulty).Contains(CrisisSpecial))
-            throw new InvalidDataException("请从当前难度的惊喜副本列表重新选择并保存。");
         ValidateClaimLimit(WeeklyClaimLimitEnabled, WeeklyClaimLimit, "往厄残影");
         ValidateClaimLimit(CrisisSpecialEnabled && CrisisSpecialClaimLimitEnabled, CrisisSpecialClaimLimit, "危机惊喜副本");
         ValidateClaimLimit(CrisisNormalEnabled && CrisisNormalClaimLimitEnabled, CrisisNormalClaimLimit, "危机普通副本");
         ValidateClaimLimit(StoryClaimLimitEnabled, StoryClaimLimit, "主线委托");
+    }
+
+    internal void ValidateCrisisChoices()
+    {
+        if (CrisisNormalEnabled && !GetCrisisChoices(CrisisDifficulty).Contains(CrisisNormal))
+            throw new InvalidDataException($"危机讨伐难度 {CrisisDifficulty} 下没有普通副本「{CrisisNormal}」，请重新选择并保存。");
+        if (CrisisSpecialEnabled && !GetSpecialChoices(CrisisDifficulty).Contains(CrisisSpecial))
+            throw new InvalidDataException($"危机讨伐难度 {CrisisDifficulty} 下没有惊喜副本「{CrisisSpecial}」，请重新选择并保存。");
     }
 
     private static void ValidateDailyEntry(DailyCommissionEntry entry)
@@ -208,8 +225,10 @@ public sealed class CommissionSettingsStore
                         ? loaded.CrisisSpecialEnabled : !string.IsNullOrWhiteSpace(loaded.CrisisSpecial)
                 };
             loaded = loaded with { SchemaVersion = sourceSchema };
-            CommissionOptions.ForGroup(null, loaded).Validate();
+            var editable = CommissionOptions.ForEditing(null, loaded);
+            // Keep the saved selection visible for correction. Execution and saving still require valid choices.
             Current = loaded;
+            editable.ValidateCrisisChoices();
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidDataException)
         { Error = "委托设置读取失败：" + ex.Message; }

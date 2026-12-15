@@ -12,7 +12,7 @@ public sealed class ClaimMailTask(IDailyUiRecognizer recognizer, DailyUiTiming? 
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        var inboxReader = new InboxResultRecognizer(recognizer, context.Execution, ocr);
+        var inboxReader = new InboxResultRecognizer(recognizer, context.Execution, ocr, context.Log);
         var navigator = new UiNavigator(context, inboxReader, timing ?? DailyUiTiming.Default, combat);
         var claimed = false;
         var emptyDialogObserved = false;
@@ -25,11 +25,12 @@ public sealed class ClaimMailTask(IDailyUiRecognizer recognizer, DailyUiTiming? 
                 pages: [DailyPage.Mail, DailyPage.MailEmpty]);
             if (mail.Ui.Page == DailyPage.MailEmpty) return await CompleteEmptyAsync(mail);
             claimed = true;
-            inboxReader.AwaitingReceipt = true;
+            // A refreshed inbox may be observed before the first click has actually been sent.
+            inboxReader.ClaimIssued = () => navigator.LastSendClickIssued;
             var outcome = await navigator.TransitionAsync(mail, "mail-claim", "领取邮件附件", token, allowRetry: false,
                 accept: (next, _) => Task.FromResult(next.Ui.Page != DailyPage.Mail || ExtraRewardTask.ReturnedAfter(context, mail.Frame)),
                 pages: [DailyPage.MailReward, DailyPage.MailEmpty, DailyPage.Mail]);
-            inboxReader.AwaitingReceipt = false;
+            inboxReader.ClaimIssued = null;
             if (outcome.Ui.Page == DailyPage.MailEmpty) return await CompleteEmptyAsync(outcome);
             if (outcome.Ui.Page == DailyPage.MailReward)
             {
@@ -67,19 +68,20 @@ public sealed class ClaimMailTask(IDailyUiRecognizer recognizer, DailyUiTiming? 
         }
     }
 
-    private sealed class InboxResultRecognizer(IDailyUiRecognizer inner, TaskExecution execution, PpOcrReader? ocr) : IDailyUiRecognizer
+    private sealed class InboxResultRecognizer(IDailyUiRecognizer inner, TaskExecution execution,
+        PpOcrReader? ocr, Action<string> log) : IDailyUiRecognizer
     {
         public const string EmptyReceipt = "mail-attachments-empty";
         private FrameSnapshot? _receipt;
         private int _generation;
-        public bool AwaitingReceipt { get; set; }
+        public Func<bool>? ClaimIssued { get; set; }
 
         private async Task<bool> HasEmptyBannerAsync(FrameSnapshot frame, CancellationToken token)
         {
             if (ocr is null) return false;
             var lines = await ocr.ReadAsync(frame, token, new(710, 70, 500, 160), 2);
             return lines.Any(line => line.Confidence >= .85 &&
-                line.Text.Replace(" ", "").TrimEnd('。', '！', '!') == "所有邮件附件都已被领取");
+                line.Text.Replace(" ", "").TrimEnd('。', '.', '！', '!') == "所有邮件附件都已被领取");
         }
 
         public async Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
@@ -92,11 +94,14 @@ public sealed class ClaimMailTask(IDailyUiRecognizer recognizer, DailyUiTiming? 
             _generation = generation;
             if (ui.Page == DailyPage.MailEmpty && ui.Has("mail-empty-banner") && ui.Has("mail-close"))
                 _receipt = frame;
-            else if (AwaitingReceipt && _receipt is null && ui.Page == DailyPage.Mail && ui.Has("mail-close")
+            else if (ClaimIssued?.Invoke() == true && _receipt is null && ui.Page == DailyPage.Mail && ui.Has("mail-close")
                 && await HasEmptyBannerAsync(frame, token))
             {
-                if (!execution.IsObservationCurrent(frame) || generation != execution.Generation) return ui;
+                var age = System.Diagnostics.Stopwatch.GetElapsedTime(0) - frame.SystemTimestamp;
+                if (!execution.IsObservationCurrent(frame) || generation != execution.Generation
+                    || age < TimeSpan.Zero || age >= TimeSpan.FromSeconds(1)) return ui;
                 _receipt = frame;
+                log($"OCR 已确认所有邮件附件都已被领取（帧龄 {age.TotalMilliseconds:F0} 毫秒）");
             }
             else if (ui.Page != DailyPage.Mail)
                 _receipt = null;

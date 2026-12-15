@@ -105,7 +105,60 @@ public static class KiboAtlasImageMetrics
                 total++;
             }
         }
-        return total > 0 && (double)paper / total >= 0.45;
+        if (total == 0 || (double)paper / total < 0.45) return false;
+
+        // The last page can show a bright sky in empty cells. Look for strokes in the
+        // fixed number header as well as paper, excluding the border and status badge.
+        var strokes = 0;
+        for (var y = y0 + 1; y < y1; y++)
+        {
+            var offset = y * frame.Stride + x0 * 4 + 1;
+            for (var x = x0; x < x1 - 8; x++, offset += 4)
+                if (x >= 2 && Math.Abs(pixels[offset] - pixels[offset - 8]) > 30 && ++strokes >= 32)
+                    return true;
+        }
+        return false;
+    }
+
+    // 翻页时标题和左右箭头不动，但两页卡片会同时出现在网格内。
+    // 非末页应铺满网格，末页只允许末尾留空。
+    internal static bool IsOverviewAligned(FrameSnapshot frame, KiboAtlasOverviewGrid grid, bool hasNext)
+    {
+        var count = 0;
+        for (var row = 0; row < grid.Rows; row++)
+        for (var col = 0; col < grid.Columns; col++)
+        {
+            if (DoesOverviewCardExist(frame, grid, row, col))
+            {
+                if (row * grid.Columns + col != count) return false;
+                count++;
+            }
+            else if (hasNext) return false;
+        }
+        return count != 0;
+    }
+
+    // 只比对编号区域，避开动态徽章、角色图案和鼠标所在的翻页箭头。
+    internal static bool SameOverviewHeaders(FrameSnapshot before, FrameSnapshot after, KiboAtlasOverviewGrid grid)
+    {
+        if (!before.SameClientSurface(after)) return false;
+        var a = before.Pixels.Span;
+        var b = after.Pixels.Span;
+        for (var row = 0; row < grid.Rows; row++)
+        for (var col = 0; col < grid.Columns; col++)
+        {
+            var box = grid.NoRegion(row, col);
+            var width = Math.Min(box.Width, 112);
+            var changed = 0;
+            for (var y = box.Y; y < box.Y + box.Height; y++)
+            {
+                var offset = y * before.Stride + box.X * 4 + 1;
+                for (var x = 0; x < width; x++, offset += 4)
+                    if (Math.Abs(a[offset] - b[offset]) > 32) changed++;
+            }
+            if (changed * 20 > width * box.Height) return false;
+        }
+        return true;
     }
 
     public static double OverviewCardCyanRatio(FrameSnapshot frame, KiboAtlasOverviewGrid grid, int row, int col)

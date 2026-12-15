@@ -20,7 +20,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
     {
         var delays = timing ?? DailyUiTiming.Default;
         var navigator = new UiNavigator(context, recognizer, delays, combat);
-        var buildingSession = new HomeBuildingSession(navigator, buildingReader, ocr, context, logDirectory);
+        var buildingSession = new HomeBuildingSession(navigator, buildingReader, ocr, context);
         var pendingClaim = "";
         var diningDiagnostic = "";
         var collectionOutcomes = new List<string>();

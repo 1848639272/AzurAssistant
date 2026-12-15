@@ -395,8 +395,7 @@ public partial class MainWindow : Window
         if (kind is null || !ViewModel.CanChangeDraft) return;
         if (kind is "1" or "2" or "3") ViewModel.AddAction(new("switch", Slot: kind[0] - '0'));
         else if (kind is "Q" or "E" or "R") ViewModel.AddAction(new("skill", Key: kind));
-        else if (kind == "attack") ViewModel.AddAction(new(kind));
-        else if (kind == RouteDefinition.SweepAction) ViewModel.AddAction(new(kind));
+        else if (kind is "attack" or RouteDefinition.HeavyAttackAction or RouteDefinition.SweepAction) ViewModel.AddAction(new(kind));
         else if (kind == "wait") AddTimedRouteStep(kind, "原地等待", RouteDefinition.WaitLimitSeconds, "60");
     }
 

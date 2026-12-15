@@ -175,6 +175,8 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
         private sealed class ContinuousLease(Lease owner, IContinuousKeyHold backendHold, int generation) : IContinuousKeyHold
         {
             private bool _disposed;
+            public void BeginFlightCruise() => backendHold.BeginFlightCruise();
+            public bool CloudWatchdogReleased => backendHold.CloudWatchdogReleased;
             public Task JumpAsync(FrameSnapshot frame, CancellationToken token, bool doubleJump = false)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);

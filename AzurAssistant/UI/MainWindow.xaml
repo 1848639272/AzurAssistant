@@ -346,7 +346,7 @@
     <StackPanel Grid.Row="3" Margin="5,0,0,0">
      <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,0,0,16" />
      <TextBlock Text="AZUR ASSISTANT" Foreground="{DynamicResource Subtle}" FontSize="10" FontWeight="SemiBold" />
-     <TextBlock Text="v1.0.4" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
+     <TextBlock Text="v1.0.5" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
     </StackPanel>
    </Grid>
   </Border>
@@ -574,7 +574,7 @@
            <CheckBox x:Name="KiboAtlasFilterOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding KiboAtlasFilterEnabled}" Margin="0,10,0,0" AutomationProperties.Name="图鉴过滤模式">
             <StackPanel>
              <TextBlock Text="图鉴过滤模式" FontWeight="SemiBold"/>
-             <TextBlock Text="根据图鉴和速刷历史跳过已完成的奇波，首次启动需要扫描星临图志。多只同类奇波只会刷取一轮。刷取记录data/kibo-farm-history.json" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"/>
+             <TextBlock Text="跳过已完成的奇波，按剩余次数和同组同名数量缩减轮次。进度不明时按设置刷取。首次使用请在本地扫描星临图志。" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"/>
             </StackPanel>
            </CheckBox>
           </StackPanel>
@@ -607,6 +607,9 @@
          <Border Background="{DynamicResource TileBackground}" BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,9" Margin="0,0,8,0"><TextBox x:Name="GameExecutablePathBox" Text="{Binding GameExecutablePath, Mode=OneWay}" IsReadOnly="True" BorderThickness="0" Background="Transparent" Padding="0" FontSize="12" VerticalContentAlignment="Center" ToolTip="{Binding GameExecutablePath}" AutomationProperties.Name="游戏启动器路径" /></Border>
          <Button x:Name="ChooseGameExecutableButton" Grid.Column="1" Content="选择文件" Click="OnChooseGameExecutable" Padding="14,9" />
         </Grid>
+        <CheckBox x:Name="StartAtLoginOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding StartAtLogin}" Margin="0,0,0,18">
+         <StackPanel><TextBlock Text="开机自启动" FontWeight="SemiBold" /><TextBlock Text="{Binding LoginStartupHint}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" TextWrapping="Wrap" MaxWidth="360" /></StackPanel>
+        </CheckBox>
         <CheckBox x:Name="AutoConnectOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoConnect}" Content="启动助手后自动连接游戏画面" Margin="0,0,0,18" />
         <CheckBox x:Name="AutoRunDailyOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoRunDaily}" Content="启动助手后自动运行一条龙" Margin="0,0,0,18" />
         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,4,0,20" />
@@ -963,6 +966,7 @@
                        IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource RouteActionPicker}" AutomationProperties.Name="添加角色操作">
               <ComboBoxItem Content="添加角色操作" IsEnabled="False"/>
               <ComboBoxItem Content="普攻" Tag="attack"/>
+              <ComboBoxItem Content="重击" Tag="heavy-attack" ToolTip="原地长按鼠标左键 1 秒"/>
               <ComboBoxItem Content="切换角色 1 号" Tag="1"/>
               <ComboBoxItem Content="切换角色 2 号" Tag="2"/>
               <ComboBoxItem Content="切换角色 3 号" Tag="3"/>

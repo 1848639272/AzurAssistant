@@ -350,6 +350,7 @@ public sealed class KiboFarmTask : IGameTask
     {
         var completed = 0;
         var anomalies = 0;
+        string? saveError = null;
         try
         {
             while (completed < targetRounds)
@@ -379,13 +380,22 @@ public sealed class KiboFarmTask : IGameTask
         {
             if (_atlasFilter is not null && completed > 0)
             {
-                _atlasFilter.RecordBatchCompleted(batchNames, completed);
                 var namesText = string.Join("、", batchNames.Where(n => !string.IsNullOrWhiteSpace(n)));
-                context.Log(string.IsNullOrEmpty(namesText)
-                    ? $"已记录本组 {completed} 轮速刷历史"
-                    : $"已记录速刷历史（+{completed} 轮）：{namesText}");
+                if (_atlasFilter.RecordBatchCompleted(batchNames, completed))
+                {
+                    context.Log(string.IsNullOrEmpty(namesText)
+                        ? $"已记录本组 {completed} 轮速刷历史"
+                        : $"已记录速刷历史（+{completed} 轮）：{namesText}");
+                }
+                else
+                {
+                    saveError = $"本组已完成 {completed} 轮，但速刷历史未保存。请检查数据目录，重新扫描星临图志后再继续。";
+                    context.Log($"{saveError} {namesText} {_atlasFilter.HistoryError}");
+                }
             }
         }
+        // Do not replace cancellation or a round failure with a persistence exception.
+        if (saveError is not null) throw new InputUnavailableException(saveError);
     }
 
     /// <summary>打一轮：前进 → 奇波技 → 换 2 号位放技 → 换 3 号位放技。</summary>

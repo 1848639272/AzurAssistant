@@ -57,7 +57,7 @@ internal sealed partial class CloudGameInput
             // A network pause (or 「网络重连中」) in a guarded run is like the user's pause: observe again and go on.
             if (host.NetworkGuardActive && (host.NetworkPaused || host.Status.Stage == CloudPageStage.Reconnecting))
             {
-                host.Log("短步中网络暂停，已松开按键，恢复后重新观察");
+                host.Log("短步中串流暂停，已松开按键，恢复后重新观察");
                 throw new ObservationInvalidatedException();
             }
             throw new InvalidOperationException("移动期间云游戏画面失效，已释放按键。", ex);

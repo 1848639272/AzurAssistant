@@ -9,6 +9,7 @@ using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using AzurAssistant.Contracts;
+using AzurAssistant.Runtime;
 
 namespace AzurAssistant.CloudGame;
 
@@ -31,13 +32,15 @@ internal sealed class CloudCaptureException(string message) : Exception(message)
 public sealed partial class CloudGameHost : IDisposable
 {
     private static TimeSpan Now => TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
-    private const int MaxFrameBytes = CloudGameOptions.ReferenceWidth * CloudGameOptions.ReferenceHeight * 4;
+    private const int MaxFrameBytes = (CloudGameOptions.ReferenceWidth + CloudGameOptions.StreamTolerance)
+        * (CloudGameOptions.ReferenceHeight + CloudGameOptions.StreamTolerance) * 4;
     private static readonly TimeSpan GameMissingGrace = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan CleanPageGrace = TimeSpan.FromSeconds(5);
     private const int MinGameWidth = 320;
     private const int MinGameHeight = 180;
 
-    private readonly string _dataRoot;
+    private readonly CloudBrowserProfile _profile;
+    private readonly CancellationTokenSource _profileLifetime = new();
     private readonly Action<string> _log;
     private readonly CloudPageRules _rules;
     private readonly object _gate = new();
@@ -63,7 +66,7 @@ public sealed partial class CloudGameHost : IDisposable
     private bool _wasStreaming;
     private TimeSpan? _gameMissingSince;
     private long _captureId;
-    private long _pendingId;
+    private long _pendingId, _pendingViewportVersion;
     private TaskCompletionSource<CloudCapture>? _pending;
     private TimeSpan _pendingStarted;
     private int _bridgeFailures;
@@ -86,7 +89,7 @@ public sealed partial class CloudGameHost : IDisposable
 
     public CloudGameHost(string dataRoot, Action<string> log)
     {
-        _dataRoot = dataRoot;
+        _profile = CloudBrowserProfile.Resolve(dataRoot, AssistantPaths.Current);
         _log = CloudLog.WithPrefix(log);
         _rules = CloudPageRules.Load();
         Network = new CloudNetworkMonitor(this);
@@ -102,12 +105,13 @@ public sealed partial class CloudGameHost : IDisposable
     internal bool NetworkPaused { get => _networkPaused; set => _networkPaused = value; }
     private volatile bool _networkPaused;
 
-    public string DataDirectory => CloudGameOptions.DataDirectory(_dataRoot);
+    public string DataDirectory => _profile.Target;
     public string CloudGameUrl => _rules.CloudGameUrl;
     public bool Lock1080p { get; private set; } = true;
     /// <summary>The WebView2 host window; frames carry it as their window handle.</summary>
     public nint SurfaceHandle { get; private set; }
-    public bool IsInitialized => _core is not null;
+    private volatile bool _initialized;
+    public bool IsInitialized => _initialized;
     public bool IsHostMinimized { get; internal set; }
     internal bool IsSelfTestActive { get; set; }
     public string CaptureMethod => _useScreenshot ? "CDP 截图（备用）" : "页面内读取";
@@ -165,19 +169,28 @@ public sealed partial class CloudGameHost : IDisposable
         _view = view;
         _dispatcher = view.Dispatcher;
         Lock1080p = lock1080p;
+        var stage = "检查 WebView2 运行时";
+        var runtime = "未知";
+        var token = _profileLifetime.Token;
         try
         {
-            Directory.CreateDirectory(DataDirectory);
-            string runtime;
             try { runtime = CoreWebView2Environment.GetAvailableBrowserVersionString(); }
             catch (WebView2RuntimeNotFoundException)
             {
                 FailInitialization("未找到 Microsoft Edge WebView2 运行时。请安装 Evergreen WebView2 运行时（https://go.microsoft.com/fwlink/p/?LinkId=2124703）后重启助手。");
                 return;
             }
+            stage = "准备云游戏登录目录";
+            await Task.Run(() => _profile.PrepareAsync(_log, token), token);
+            token.ThrowIfCancellationRequested();
+            stage = "创建 WebView2 环境";
             _environment = await CoreWebView2Environment.CreateAsync(null, DataDirectory,
                 new CoreWebView2EnvironmentOptions(CloudGameOptions.BrowserArguments));
+            token.ThrowIfCancellationRequested();
+            stage = "创建 WebView2 浏览器";
             await view.EnsureCoreWebView2Async(_environment);
+            token.ThrowIfCancellationRequested();
+            stage = "配置云游戏网页";
             _core = view.CoreWebView2;
             SurfaceHandle = ((HwndHost)view).Handle;
             _log($"WebView2 运行时版本 {runtime}；数据目录 {DataDirectory}");
@@ -215,20 +228,35 @@ public sealed partial class CloudGameHost : IDisposable
             _buffer = _environment.CreateSharedBuffer(MaxFrameBytes);
             view.SizeChanged += (_, _) => { BeginScaleChange(); _ = ApplyEmulationAsync(); };
             await ApplyEmulationAsync();
+            token.ThrowIfCancellationRequested();
             _core.Navigate(_rules.CloudGameUrl);
+            _initialized = true;
             SetStatus(_status with { Stage = CloudPageStage.NotInGame, Description = "正在打开云游戏页面" });
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or IOException or UnauthorizedAccessException or ArgumentException)
         {
-            FailInitialization($"云游戏浏览器初始化失败：{ex.Message}");
+            if (_disposed) return;
+            _log($"云游戏初始化失败（{stage}，0x{ex.HResult:X8}，WebView2 {runtime}，数据目录 {DataDirectory}）：{ex.Message}");
+            var hint = InitializationHint(ex);
+            FailInitialization($"{stage}失败（0x{ex.HResult:X8}）。{hint} 数据目录：{DataDirectory}。请保留原登录数据。");
         }
     }
+
+    internal static string InitializationHint(Exception ex) => ex.HResult switch
+    {
+        unchecked((int)0x80070020) or unchecked((int)0x80070021) => "登录数据正被占用，请关闭其他助手和云游戏窗口后重试。",
+        unchecked((int)0x80070005) => "无法访问登录数据，请检查旧目录的读取权限和当前用户目录的写入权限。",
+        unchecked((int)0x8000FFFF) => "请关闭其他助手，检查当前用户目录能否写入，重启后仍失败请修复 WebView2 运行时。",
+        _ => ex.Message
+    };
 
     private void FailInitialization(string message)
     {
         _initializationError = message;
         _log(message);
         SetStatus(_status with { Stage = CloudPageStage.NotReady, Description = message });
+        RaiseNotice(message, error: true);
     }
 
     /// <summary>A full navigation ends any running stream. Only a navigation the page did by itself is reported as a failure.</summary>
@@ -251,12 +279,15 @@ public sealed partial class CloudGameHost : IDisposable
             _viewport = null;
             // Element ids restart in every document, so a new page must always count as a new viewport.
             _viewportKey = null;
+            _viewportVersion++;
+            _lastDecoded = _lastAnimationFrames = -1;
             _fatalUid = -1;
             _hostNavigation = false;
             _awaitingHello = true;
             _cleanNotInGameSince = null;
             _sensitivityApplied = false;
         }
+        Network.ResetStream();
         OnVirtualLockReleased();
         if (endedStream) RaiseFatal($"云游戏页面发生跳转或刷新，串流已结束（{e.Uri}）");
     }
@@ -306,9 +337,14 @@ public sealed partial class CloudGameHost : IDisposable
         StatusChanged?.Invoke();
     }
 
-    internal void ThrowIfFatal()
+    internal void ThrowIfInitializationFailed()
     {
         if (_initializationError is { } error) throw new InvalidOperationException(error);
+    }
+
+    internal void ThrowIfFatal()
+    {
+        ThrowIfInitializationFailed();
         if (FatalReason is { } reason) throw new InvalidOperationException($"云游戏已断开：{reason}。请在右侧面板处理后重新进入游戏。");
     }
 
@@ -342,6 +378,9 @@ public sealed partial class CloudGameHost : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _initialized = false;
+        _profileLifetime.Cancel();
+        _profileLifetime.Dispose();
         _pending?.TrySetCanceled();
         _buffer?.Dispose();
         _buffer = null;

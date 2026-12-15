@@ -193,7 +193,8 @@ internal sealed class CloudNetworkSimulator(CloudGameHost host, Action<string> l
             freeze = On(_freezeUntil);
             lowRes = On(_lowResUntil);
             blur = On(_blurUntil);
-            if (!freeze) _frozen = null;
+            if (!freeze || _frozen?.ViewportVersion != capture.ViewportVersion) _frozen = null;
+            if (_delayed.TryPeek(out var pending) && pending.ViewportVersion != capture.ViewportVersion) _delayed.Clear();
             if (freeze)
             {
                 _frozen ??= capture;
@@ -214,8 +215,9 @@ internal sealed class CloudNetworkSimulator(CloudGameHost host, Action<string> l
         return capture;
     }
 
+    // The frame source converts RGBA in place. Never mutate or republish a previous observation's buffer.
     private static CloudCapture Fresh(CloudCapture picture, CloudCapture now) =>
-        new(picture.Pixels, picture.IsBgra, picture.Width, picture.Height, now.ViewportVersion, now.Timestamp);
+        picture with { Pixels = (byte[])picture.Pixels.Clone(), Timestamp = now.Timestamp };
 
     /// <summary>Bilinear resample to <paramref name="width"/>×<paramref name="height"/> (4 bytes per pixel, any channel order).</summary>
     internal static CloudCapture Resize(CloudCapture c, int width, int height) =>

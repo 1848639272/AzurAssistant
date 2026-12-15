@@ -52,6 +52,7 @@ public sealed class KiboAtlasScanTask : IGameTask
     {
         var driver = _createDriver(context);
         var scanned = new Dictionary<string, KiboAtlasEntry>(StringComparer.OrdinalIgnoreCase);
+        var observedNos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var recoveredNos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var unreadableNos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string? lastNo = null;
@@ -60,15 +61,22 @@ public sealed class KiboAtlasScanTask : IGameTask
         var noProgressAdvances = 0;
         string? activeOpenedNo = null;
 
+        async Task<IReadOnlyList<VisibleStripCard>> ReadStripAsync()
+        {
+            var visible = await driver.ReadBottomStripAsync(token);
+            foreach (var card in visible)
+                if (card.No is not null) observedNos.Add(card.No);
+            return visible;
+        }
+
         try
         {
             Report(context, "正在进入星临图志总览第 1 页…");
             await driver.EnsureOverviewFirstPageAsync(token);
 
-            var firstPageCards = await driver.ReadOverviewPageAsync(token);
-            if (firstPageCards.Count == 0)
-                return new(false, "未在星临图志总览页识别到任何奇波卡片。");
+            var firstPageCards = await ReadOverviewAsync(driver, context, null, token);
 
+            var hasMorePages = await driver.HasOverviewNextPageAsync(token);
             var entryCard = firstPageCards[0];
             Report(context, $"从 {entryCard.No ?? "第 1 张卡片"} 进入详情页开始扫描…");
             await driver.ClickOverviewCardAsync(entryCard, token);
@@ -80,8 +88,11 @@ public sealed class KiboAtlasScanTask : IGameTask
 
                 var page = await driver.DetectCurrentPageAsync(token);
                 var strip = page == KiboAtlasPage.Detail
-                    ? await driver.ReadBottomStripAsync(token)
+                    ? await ReadStripAsync()
                     : Array.Empty<VisibleStripCard>();
+                // Retry a missed number once before scrolling it out of view. Only click from the new reading.
+                if (strip.Any(c => c.No is null))
+                    strip = await ReadStripAsync();
 
                 if (page != KiboAtlasPage.Detail || strip.Count == 0)
                 {
@@ -133,7 +144,7 @@ public sealed class KiboAtlasScanTask : IGameTask
                     }
 
                     consecutiveAnomalies = 0;
-                    scanned[entry.No] = entry;
+                    scanned.Add(card.No, entry);
                     lastNo = entry.No;
                     activeOpenedNo = entry.No;
                     madeProgress = true;
@@ -169,14 +180,14 @@ public sealed class KiboAtlasScanTask : IGameTask
                     noProgressAdvances++;
                     if (noProgressAdvances >= MaxNoProgressAdvances)
                     {
-                        context.Log("底部卡片栏已滚动到底部，扫描完成。");
+                        context.Log("底部卡片栏已停止滚动，开始核对扫描结果。");
                         break;
                     }
                     continue;
                 }
 
                 // 滚动后检查是否出现了尚未扫描的编号；不对齐也没关系，靠编号集合去重。
-                var afterStrip = await driver.ReadBottomStripAsync(token);
+                var afterStrip = await ReadStripAsync();
                 var hasNewNo = afterStrip.Any(c => c.No is not null && !scanned.ContainsKey(c.No) && !unreadableNos.Contains(c.No));
                 if (hasNewNo)
                 {
@@ -187,7 +198,7 @@ public sealed class KiboAtlasScanTask : IGameTask
                     noProgressAdvances++;
                     if (noProgressAdvances >= MaxNoProgressAdvances)
                     {
-                        context.Log("连续翻动后已无新编号出现，扫描结束。");
+                        context.Log("连续翻动后已无新编号出现，开始核对扫描结果。");
                         break;
                     }
                 }
@@ -195,6 +206,15 @@ public sealed class KiboAtlasScanTask : IGameTask
 
             if (scanned.Count == 0)
                 return new(false, "未能读取到任何星临图志条目。");
+
+            Report(context, "正在核对星临图志总览和已扫描的编号…");
+            var missing = await CheckCoverageAsync(driver, context, firstPageCards, hasMorePages, scanned, observedNos, token);
+            if (missing is not null)
+            {
+                var message = $"星临图志扫描不完整，{missing}。本次结果未保存，请重新扫描。";
+                Report(context, message);
+                return new(false, message);
+            }
 
             var ordered = scanned.Values
                 .OrderBy(e => e.No, Comparer<string>.Create(KiboAtlasParser.CompareNo))
@@ -205,6 +225,7 @@ public sealed class KiboAtlasScanTask : IGameTask
                 _skillMaxCount,
                 ordered);
 
+            token.ThrowIfCancellationRequested();
             if (!_store.Save(snapshot))
                 return new(false, _store.Error ?? "保存星临图志记录失败。");
 
@@ -225,6 +246,80 @@ public sealed class KiboAtlasScanTask : IGameTask
         catch (InputUnavailableException ex) { return new(false, ex.Message); }
     }
 
+    internal static async Task<IReadOnlyList<OverviewCardInfo>> ReadOverviewAsync(
+        IKiboAtlasDriver driver, TaskContext context, IReadOnlyList<OverviewCardInfo>? previous, CancellationToken token)
+    {
+        const int maxReads = 3;
+        var repeated = 0;
+        var clickedAgain = false;
+        for (var attempt = 1; attempt <= maxReads; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            var cards = await driver.ReadOverviewPageAsync(token);
+            var valid = cards.Count > 0;
+            for (var i = 0; valid && i < cards.Count; i++)
+                valid = cards[i].No is not null &&
+                    (i == 0 || KiboAtlasParser.CompareNo(cards[i - 1].No, cards[i].No) < 0);
+
+            if (valid && (previous is null || KiboAtlasParser.CompareNo(previous[^1].No, cards[0].No) < 0))
+            {
+                context.Log($"图志总览已确认 {cards[0].No} 至 {cards[^1].No}，共 {cards.Count} 张");
+                return cards;
+            }
+
+            // 非空、编号齐全且连续两次仍是原页，才允许补点一次。其余情况只复读。
+            var same = valid && previous is not null &&
+                cards.Select(c => c.No).SequenceEqual(previous.Select(c => c.No));
+            repeated = same ? repeated + 1 : 0;
+            if (attempt == maxReads) break;
+            if (repeated >= 2 && !clickedAgain && await driver.HasOverviewNextPageAsync(token))
+            {
+                context.Log("图志仍在上一页，重新翻页");
+                await driver.TurnOverviewPageAsync(true, token);
+                clickedAgain = true;
+                repeated = 0;
+                attempt = 0;
+                continue;
+            }
+            context.Log($"图志总览编号未确认，重新读取（{attempt}/{maxReads - 1}）");
+        }
+        throw new InputUnavailableException($"无法确认图志总览{(previous is null ? "首页" : $" {previous[^1].No} 后的页面")}，本次结果未保存。");
+    }
+
+    private async Task<string?> CheckCoverageAsync(
+        IKiboAtlasDriver driver, TaskContext context, IReadOnlyList<OverviewCardInfo> firstPage, bool hasMorePages,
+        Dictionary<string, KiboAtlasEntry> scanned, HashSet<string> observedNos, CancellationToken token)
+    {
+        // A stationary strip can also mean a failed drag. Check the independent overview before replacing the archive.
+        var expected = new HashSet<string>(observedNos, StringComparer.OrdinalIgnoreCase);
+        if (_store.Load()?.Entries is { } previous)
+            foreach (var entry in previous) expected.Add(entry.No);
+        var cards = firstPage;
+        var count = 0;
+        if (hasMorePages)
+        {
+            if (await driver.DetectCurrentPageAsync(token) == KiboAtlasPage.Detail)
+                await driver.ReturnToOverviewAsync(token);
+            await driver.EnsureOverviewFirstPageAsync(token);
+        }
+        for (var page = 1; ; page++)
+        {
+            token.ThrowIfCancellationRequested();
+            count += cards.Count;
+            foreach (var card in cards)
+                if (card.No is not null) expected.Add(card.No);
+            if (!hasMorePages) break;
+            if (page >= MaxOverviewPages) return "总览翻页达到安全上限";
+            await driver.TurnOverviewPageAsync(true, token);
+            cards = await ReadOverviewAsync(driver, context, cards, token);
+            hasMorePages = await driver.HasOverviewNextPageAsync(token);
+        }
+        expected.ExceptWith(scanned.Keys);
+        if (expected.Count > 0)
+            return $"缺少 {expected.Count} 个编号（{string.Join("、", expected.Take(5))}）";
+        return scanned.Count < count ? $"总览有 {count} 张卡片，只读到 {scanned.Count} 条" : null;
+    }
+
     private async Task<KiboAtlasEntry?> ReadDetailCardWithRetryAsync(
         IKiboAtlasDriver driver,
         TaskContext context,
@@ -239,26 +334,26 @@ public sealed class KiboAtlasScanTask : IGameTask
                 await driver.ClickStripCardAsync(card, token);
 
             var detail = await driver.ReadCurrentDetailAsync(token);
-            if (!detail.Unlocked)
+            // Both locked and unlocked panels can still belong to the preceding card during a transition.
+            if (detail.No is null || !string.Equals(detail.No, card.No, StringComparison.OrdinalIgnoreCase)
+                || (!detail.Unlocked && card.Unlocked == true))
             {
-                var no = detail.No ?? card.No;
-                return no is null ? null : new KiboAtlasEntry(no, Unlocked: false);
+                context.Log($"第 {attempt + 1} 次读取 {card.No} 详情编号或解锁状态不一致（标题编号={detail.No ?? "无"}），等待复核。");
+                continue;
             }
+            if (!detail.Unlocked) return new KiboAtlasEntry(detail.No, Unlocked: false);
 
-            // 编号匹配（或左标题未读出编号时采信底部栏编号）且已解锁卡片必须同时读出名称与右侧生态卡片（不能仅凭底部的星结条通过）。
+            // 已解锁卡片必须同时读出名称与右侧生态卡片。
             // 若存在技能任务但 Current 未读出（如橘色 0/3 动画未稳或漏识），重试一次再决定。
-            var resolvedNo = detail.No ?? card.No;
-            var noMatches = detail.No is null || card.No is null
-                || string.Equals(detail.No, card.No, StringComparison.OrdinalIgnoreCase);
             var skillTask = detail.EcoTasks?.FirstOrDefault(t => t.Kind == "skill");
             var hasEcoCard = detail.EcoTasks?.Any(t => !string.Equals(t.Kind, "starBond", StringComparison.Ordinal)) == true;
             var ecoReady = hasEcoCard && (skillTask is null || skillTask.Current is not null || attempt > 0);
             var hasContent = !string.IsNullOrWhiteSpace(detail.Name) && ecoReady;
 
-            if (resolvedNo is not null && noMatches && hasContent)
+            if (hasContent)
             {
                 return new KiboAtlasEntry(
-                    No: resolvedNo,
+                    No: detail.No,
                     Unlocked: true,
                     Name: detail.Name,
                     Survey: detail.Survey,
@@ -296,10 +391,12 @@ public sealed class KiboAtlasScanTask : IGameTask
         await driver.EnsureOverviewFirstPageAsync(token);
 
         OverviewCardInfo? resumeCard = null;
+        IReadOnlyList<OverviewCardInfo>? previous = null;
         for (var pageIdx = 0; pageIdx < MaxOverviewPages; pageIdx++)
         {
             token.ThrowIfCancellationRequested();
-            var cards = await driver.ReadOverviewPageAsync(token);
+            var cards = await ReadOverviewAsync(driver, context, previous, token);
+            previous = cards;
 
             foreach (var card in cards)
             {

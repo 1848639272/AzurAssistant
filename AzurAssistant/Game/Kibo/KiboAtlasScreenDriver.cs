@@ -41,6 +41,7 @@ public sealed class KiboAtlasScreenDriver(
 
     private TimeSpan _after = Stopwatch.GetElapsedTime(0);
     private long _lastId;
+    private FrameSnapshot? _overviewFrame;
     private bool _sizeLogged;
     private Stopwatch? _stallClock;
     private double _stalledStage;
@@ -130,9 +131,7 @@ public sealed class KiboAtlasScreenDriver(
             // 如果停在总览第 2 页及以后，先翻回第 1 页。
             for (var turn = 0; turn < MaxPrevPageTurns; turn++)
             {
-                var frame = await FrameAsync(deadline.Token);
-                if (DetectPage(frame) != KiboAtlasPage.Overview)
-                    throw new InputUnavailableException("翻回总览第 1 页期间离开了图志总览界面。");
+                var frame = await StableOverviewAsync(deadline.Token);
                 if (!MatchesTemplate(frame, "overviewPrevArrow"))
                     return;
                 context.Log($"总览页存在上一页箭头，向左翻页（{turn + 1}/{MaxPrevPageTurns}）");
@@ -146,11 +145,32 @@ public sealed class KiboAtlasScreenDriver(
         }
     }
 
+    private async Task<FrameSnapshot> StableOverviewAsync(CancellationToken token)
+    {
+        FrameSnapshot? previous = null;
+        var grid = layout.OverviewGrid;
+        var stable = await WaitUntilAsync("等待图志总览卡片停稳", frame =>
+        {
+            if (DetectPage(frame) != KiboAtlasPage.Overview ||
+                !KiboAtlasImageMetrics.IsOverviewAligned(frame, grid, MatchesTemplate(frame, "overviewNextArrow")))
+            {
+                previous = null;
+                return false;
+            }
+            if (previous is not null && context.Execution.IsObservationCurrent(previous) &&
+                frame.SystemTimestamp - previous.SystemTimestamp >= TimeSpan.FromMilliseconds(120) &&
+                KiboAtlasImageMetrics.SameOverviewHeaders(previous, frame, grid))
+                return true;
+            previous = frame;
+            return false;
+        }, PageTimeout, token);
+        _overviewFrame = stable;
+        return stable;
+    }
+
     public async Task<IReadOnlyList<OverviewCardInfo>> ReadOverviewPageAsync(CancellationToken token)
     {
-        var frame = await FrameAsync(token);
-        if (DetectPage(frame) != KiboAtlasPage.Overview)
-            throw new InputUnavailableException("读取总览页卡片时当前不在总览界面。");
+        var frame = await StableOverviewAsync(token);
 
         var grid = layout.OverviewGrid;
         var results = new List<OverviewCardInfo>(grid.Rows * grid.Columns);
@@ -168,6 +188,12 @@ public sealed class KiboAtlasScreenDriver(
                 var no = texts
                     .Select(t => KiboAtlasParser.NormalizeNo(t.Text))
                     .FirstOrDefault(n => n is not null);
+                if (no is null || results.Count > 0 && KiboAtlasParser.CompareNo(results[^1].No, no) >= 0)
+                {
+                    var retry = await ocr.ReadAsync(frame, token,
+                        new PixelRegion(noRegion.X, noRegion.Y, noRegion.Width, noRegion.Height), scale: 3);
+                    no = retry.Select(t => KiboAtlasParser.NormalizeNo(t.Text)).FirstOrDefault(n => n is not null);
+                }
                 var unlocked = KiboAtlasImageMetrics.IsOverviewCardUnlocked(frame, grid, r, c);
                 var center = grid.CardCenter(r, c);
                 results.Add(new OverviewCardInfo(r, c, no, unlocked, center.X, center.Y));
@@ -178,19 +204,34 @@ public sealed class KiboAtlasScreenDriver(
 
     public async Task<bool> HasOverviewNextPageAsync(CancellationToken token)
     {
-        var frame = await FrameAsync(token);
+        var frame = _overviewFrame ?? await StableOverviewAsync(token);
         return MatchesTemplate(frame, "overviewNextArrow");
     }
 
     public async Task TurnOverviewPageAsync(bool next, CancellationToken token)
     {
         var point = next ? layout.OverviewNextArrow : layout.OverviewPrevArrow;
-        await ClickAsync(point, frame => DetectPage(frame) == KiboAtlasPage.Overview, token);
+        var arrow = next ? "overviewNextArrow" : "overviewPrevArrow";
+        var source = _overviewFrame ?? await StableOverviewAsync(token);
+        await ActAsync($"图志总览向{(next ? "右" : "左")}翻页", async current =>
+        {
+            if (DetectPage(current) != KiboAtlasPage.Overview)
+                throw new InputUnavailableException("翻页前已离开图志总览。");
+            // 补点前若页面已在变化，直接观察结果，不能再翻一页。
+            if (!MatchesTemplate(current, arrow) ||
+                !KiboAtlasImageMetrics.SameOverviewHeaders(source, current, layout.OverviewGrid)) return;
+            await context.Input.ClickAsync(current, new ClientPoint(point.X, point.Y), token);
+            await context.Execution.DelayAsync(PollInterval, token);
+        }, token);
+        _overviewFrame = null;
         await context.Execution.DelayAsync(ActionSettle, token);
+        // ReadAfterAsync 可能立即返回动画中缓存的帧。以等待结束为新的取帧起点。
+        _after = Stopwatch.GetElapsedTime(0);
     }
 
     public async Task ClickOverviewCardAsync(OverviewCardInfo card, CancellationToken token)
     {
+        _overviewFrame = null;
         await ClickAsync(new KiboAtlasPoint(card.CenterX, card.CenterY),
             frame => DetectPage(frame) == KiboAtlasPage.Overview, token);
         await WaitUntilAsync($"等待进入 {card.No ?? "奇波"} 详情页",
@@ -353,6 +394,10 @@ public sealed class KiboAtlasScreenDriver(
             // 若已解锁但生态卡片还没渲染出来，再等 350ms 取一帧补读。
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(350), token);
             frame = await FrameAsync(token);
+            if (DetectPage(frame) != KiboAtlasPage.Detail)
+                throw new InputUnavailableException("补读生态记录时已离开星临图志详情页。");
+            // Keep the title and progress on the same frame when the panel changes during rendering.
+            (no, name) = KiboAtlasParser.ParseLeftTitle(await OcrRegionAsync(frame, layout.DetailLeftTitle, token));
             badges = KiboAtlasImageMetrics.DetectEcoRecordBadges(frame, layout.DetailEcoRecordsRegion);
         }
 
@@ -386,7 +431,9 @@ public sealed class KiboAtlasScreenDriver(
                     .ToArray();
                 if (contrastLines.Length > 0)
                 {
-                    var merged = KiboAtlasParser.ParseEcoTask([.. lines, .. contrastLines], badge.LooksCompleted, layout.SkillMaxCount);
+                    var merged = task.Kind == "skill"
+                        ? KiboAtlasParser.ParseEcoTask([task.RawText, .. contrastLines], false, layout.SkillMaxCount)
+                        : KiboAtlasParser.ParseEcoTask([.. lines, .. contrastLines], badge.LooksCompleted, layout.SkillMaxCount);
                     if (merged.Current is not null || merged.RawText.Length > task.RawText.Length)
                         task = merged;
                 }
@@ -580,7 +627,7 @@ public sealed class KiboAtlasScreenDriver(
         if (_dumped >= MaxDumps) return;
         try
         {
-            _dumpDirectory ??= Path.Combine(AppContext.BaseDirectory, "logs",
+            _dumpDirectory ??= Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs",
                 "kibo-atlas-" + DateTime.Now.ToString("MMdd-HHmmss", CultureInfo.InvariantCulture));
             Directory.CreateDirectory(_dumpDirectory);
             _dumped++;

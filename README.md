@@ -4,7 +4,7 @@
 
 # 蔚蓝助手
 
-蓝色星原：旅谣自动化辅助 · v1.0.4
+蓝色星原：旅谣自动化辅助 · v1.0.5
 
 [项目官网](https://azurassistant.com/) · [使用说明](https://azurassistant.com/manual/)
 
@@ -16,21 +16,24 @@
 
 ## 安装与使用
 
-从 [GitHub Releases](https://github.com/1848639272/AzurAssistant/releases) 下载 Windows x64 安装包，运行后按提示授权。覆盖安装会更新内置路线的同名文件，保留设置与其他路线。需要 Windows 10 2004 或更高版本，中文游戏界面支持 1600×900、1920×1080、2560×1440 和 3840×2160 客户区。
+从 [GitHub Releases](https://github.com/1848639272/AzurAssistant/releases) 下载 Windows x64 安装包，运行后按提示授权。首次安装可选程序目录，覆盖安装沿用已登记目录。设置、路线和日志保存在 `%LOCALAPPDATA%\AzurAssistant`，首次运行复制缺失的旧数据并保留原件。卸载保留个人数据。需要 Windows 10 2004 或更高版本，中文游戏界面支持 1600×900、1920×1080、2560×1440 和 3840×2160 客户区。
 
 1. 在「设置」中选择官方启动器 `launcher.exe`。
 2. 在「一条龙」勾选日常任务并配置副本、队伍或路线，或在「实时辅助」选择需要的功能，然后点击开始。
 3. 默认按 **F9** 暂停或继续，按 **F10** 停止。控制台可以查看当前任务和日志。
 
+本地和云游戏的一条龙记录都在 `logs\AzurAssistant-yyyy-MM-dd.log`。普通日志和云游戏诊断（`logs\cloud`）分别保留 7 天，特殊标记截图（`logs\特殊标记`）保留 3 天。三类各限 128 MiB，超限时会提前清理。
+
 ## 功能
 
-- **云游戏**可在侧栏选择官方云游戏并重启，在独立游戏窗口登录。浏览器登录状态保存在本机程序数据目录的 `cloudgame-data` 下。
+- **云游戏**可在侧栏选择官方云游戏并重启，在独立游戏窗口登录。安装版的云游戏登录数据保存在当前用户的 `%LOCALAPPDATA%\AzurAssistant\cloudgame-data`。`CloudGame/CloudBrowserProfile.cs` 负责首次使用时复制旧版数据，保留原目录且不覆盖已有登录。
 
 - **一条龙**支持登录领奖、邮件、商城、家园餐桌、孵化桩、添种和制作、日常周常、通行证、委托副本及自定义路线。副本使用游戏内的自动战斗功能。
 - **实时辅助**支持剧情跳过、自动传送、大世界战斗模板、采集、挖矿、砍树和隐藏 UID。默认按高性能模式观察；开启低配模式后按普通频率观察。普通采集按白名单拾取，可按名称搜索、逐项关闭或添加自定义物品。
 - **小游戏辅助**可在实时辅助中分别开启祖赞卡之梯、花灵演奏、连连看和宝箱开锁，适用于本地游戏。
-- **路线管理**内置夏露露村采集测试、新芽山谷特殊奇波扫图测试和弗利斯城邦特殊奇波扫图测试。单独运行前会显示路线说明，运行队列和一条龙按顺序直接执行。内置路线可以编辑并另存为新路线。录制或编辑时勾选「开启自动采集」，保存后路线名称右侧会显示手形标记。手动运行和一条龙都按路线设置在坐标点停稳后采集。手动调试可以勾选点位，一条龙执行完整路线。支持定位坐标、前往传送点、导出路线，以及多选 JSON 或整文件夹导入。步行起步，编辑时可以插入骑乘、飞行升降、普攻和切换队伍角色步骤，也可按路线开启定时切换角色、选择战斗模板并插入「索敌清怪」。保存时可填写路线说明，鼠标悬停即可查看。普通路线同名时可选「保存并覆盖」，换用新名称可选「保存新路线」。
+- **路线管理**内置夏露露村采集测试、新芽山谷特殊奇波扫图测试和弗利斯城邦特殊奇波扫图测试。单独运行前会显示路线说明，运行队列和一条龙按顺序直接执行。内置路线可以编辑并另存为新路线。录制或编辑时勾选「开启自动采集」，保存后路线名称右侧会显示手形标记。手动运行和一条龙都按路线设置在坐标点停稳后采集。手动调试可以勾选点位，一条龙执行完整路线。支持定位坐标、前往传送点、导出路线，以及多选 JSON 或整文件夹导入。步行起步，编辑时可以插入骑乘、飞行升降、普攻、重击和切换队伍角色步骤，也可按路线开启定时切换角色、选择战斗模板并插入「索敌清怪」。在「添加角色操作」中选择「重击」会添加一次原地长按左键 1 秒的操作，需先下坐骑，无需开启自动战斗。保存时可填写路线说明，鼠标悬停即可查看。普通路线同名时可选「保存并覆盖」，换用新名称可选「保存新路线」。
 - **奇波标记与轨迹** 可分别设置发现特殊奇波时截图和全局停止。路线运行可保存轨迹报告，队列也可统一开启。
+- **开机自启动**默认关闭。管理员账户勾选后，登录 Windows 时自动以管理员权限启动，无需再次确认。手动双击仍按系统设置请求授权。若提示目录权限不足，建议安装到默认的 Program Files 目录。原来用过旧登录项的用户需重新勾选一次。是否自动运行已选任务组由「启动助手后自动运行一条龙」单独控制。
 - **设置**可调整快捷键、性能模式、悬浮日志、状态边框和托盘行为。运行时显示蓝色，暂停时显示红色，故障时短暂显示黄色。 开启自动更新后，每日首次启动发现新版时会显示提醒；可稍后处理，一条龙继续执行。
 
 在「设置」检查更新后可查看下载进度，选择立即或稍后安装。设置页底部可查看「使用须知」和随安装包附带的「版本更新说明」。全新安装首次启动时会显示使用须知。
@@ -74,10 +77,10 @@ dotnet build AzurAssistant.sln -c Release
 完整发布使用 PowerShell 7：
 
 ```powershell
-pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.4
+pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.5
 ```
 
-Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.4`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
+Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.5`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
 
 ### 更新源
 
@@ -137,6 +140,8 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 | `AzurAssistant/assets/hatchery/` | 孵化桩、槽位状态、蛋卡片、道具消耗确认、默认星结卡用尽提示及取消按钮、奇波展示的识别模板与清单 |
 | `AzurAssistant/assets/commissions/weekly-title-public.png`、`catalog-back-story.png`、`crisis-solo.png` | 往厄残影标题、主线目录返回箭头、危机讨伐单人挑战按钮 |
 | `AzurAssistant/assets/commissions/crisis-tier-*-public.png`、`crisis-glyph-*-public.png`、`crisis-level-tag.png` | 危机难度选中状态、可选罗马数字和所选难度下方的等级标签 |
+| `AzurAssistant/assets/commissions/crisis-selected-five-public.png`、`crisis-selected-six-public.png` | 结合等级标签确认危机讨伐选中的 V 或 VI |
+| `AzurAssistant/assets/commissions/crisis-choice-five-public.png`、`crisis-choice-six-public.png` | 在相邻行识别可切换的难度 V 或 VI，锁定时不提供切换坐标 |
 | `AzurAssistant/assets/commissions/crisis-result-complete-public.png` | 危机讨伐结算页的「完成委托」文字，与右下角「返回」共同确认结算完成 |
 | `AzurAssistant/assets/commissions/dungeon-exit-icon.png`、`investigate-objective.png` | 通过退出图标和「前往调查」目标确认副本已入场，等待游戏开放自动战斗入口 |
 | `AzurAssistant/assets/battle-pass/empty-unlock-label.png` | 根据右侧解锁按钮的文字与位置确认当前分页已无可领取项 |
@@ -150,6 +155,10 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 | `AzurAssistant/assets/routes/【内置】夏露露村-采集测试-816f2d3b.json` | 夏露露村采集路线，共 62 步 |
 | `AzurAssistant/assets/routes/【内置】新芽山谷-特殊奇波扫图测试-c3509736.json` | 新芽山谷特殊奇波扫图路线，共 113 步 |
 | `AzurAssistant/assets/routes/【内置】弗利斯城邦-特殊奇波扫图测试-7412284e.json` | 弗利斯城邦特殊奇波扫图路线，共 153 步 |
+| `AzurAssistant/Runtime/AssistantPaths.cs` | 解析安装版和源码版目录，按用户迁移旧数据 |
+| `AzurAssistant/Platform/LoginStartup.cs` | 登录开关、旧启动项清理和普通或兼容入口选择 |
+| `AzurAssistant/Platform/WindowsLoginTasks.cs` | 当前账户交互登录任务的创建、读取、验证与撤销 |
+| `AzurAssistant/Platform/LoginProgramDirectory.cs` | 校验高权限登录任务所用目录、程序文件和依赖的权限 |
 | `AzurAssistant/Features/Routes/BuiltInRoutes.cs` | 内置路线标识、安装和旧文件名兼容 |
 | `AzurAssistant/UI/RouteRunWindow.xaml`、`RouteRunWindow.xaml.cs` | 单独运行内置路线时显示路线说明并确认 |
 | `AzurAssistant/assets/realtime/pickup-allowlist.json` | 游戏图鉴五类、特殊采集物及其交互名称 |
@@ -210,12 +219,17 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 ## 实用工具与路线试跑
 
 - 在「实用工具」展开星临图志速刷卡片，可设置起止奇波小屋、栏位和轮数。启动前请核对塑流圜影Ⅰ的队伍并确认提示。云游戏重新进入后从尚未完成的一组继续。
+- 在本地客户端运行「星临图志扫描（测试）」并保存结果后，速刷时可勾选「图鉴过滤模式」。助手会结合扫描结果和后续速刷记录跳过已完成的奇波，并按剩余进度缩减轮数。云游戏可使用同一账号的本地扫描结果，切换账号后请重新扫描。
 - 编辑既有路线时可勾选点位并试跑当前草稿。路线编辑支持 Q、E、R 技能和原地等待步骤。路线运行页可查看特殊奇波标记，点击缩略图会用系统默认应用打开原图。
 
 <details>
 <summary>源码和资源索引</summary>
 
 - `Features/KiboFarm/` 实现速刷范围、编队与轮次。`Game/Kibo/KiboFarmScreenDriver.cs` 识别并交互对应关卡，`assets/kibo/` 提供位置配置与模板。
+- `Features/KiboAtlas/` 下的 `IKiboAtlasDriver.cs` 定义扫描操作，`KiboAtlasLayout.cs` 加载布局，`KiboAtlasImageMetrics.cs` 判断画面变化，`KiboAtlasModels.cs` 定义扫描数据，`KiboAtlasParser.cs` 解析识别结果，`KiboAtlasScanTask.cs` 管理翻页与详情扫描，`KiboAtlasStore.cs` 保存和读取扫描结果。
+- `Game/Kibo/KiboAtlasScreenDriver.cs` 负责图志页面识别和交互，`UI/MainViewModel.KiboAtlas.cs` 提供扫描控制与结果查看。`assets/kibo-atlas/` 下的 `layout.json` 和 `layout.sample.json` 提供布局及示例，`recognition.json` 登记菜单入口、总览、翻页和详情页的识别模板。
+- `Features/KiboFarm/KiboFarmAtlasFilter.cs` 计算需要刷取的奇波与轮数，`KiboFarmHistory.cs` 记录扫描后的速刷进度。
+- `Game/Navigation/FlightTurnCalibration.cs` 根据有效转向样本估算转向幅度，分别保存本地客户端和云游戏的标定结果。
 - `UI/MainViewModel.Kibo.cs` 负责速刷参数，`UI/KiboFarmStartWindow.xaml` 及同名后台文件提供开始前的确认。
 - `Features/HomeCenter/HomeBuildingSession.cs` 管理家园建筑识别结果与详情页进出。
 - `Runtime/SpecialKiboArchive.cs` 读取特殊奇波记录，`UI/MainWindow.KiboArchive.cs` 显示记录和缩略图。
@@ -241,6 +255,8 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 - **NagiManaka** 补充星临图志速刷的繁体入口与开场横幅识别。[#40](https://github.com/1848639272/AzurAssistant/pull/40)
 - **Nero12-hs** 改进星临图志固定栏位、空栏顺延和云游戏恢复。[#41](https://github.com/1848639272/AzurAssistant/pull/41)
 - **kiloveice** 改进未购买豪华游记时的任务页识别。[#42](https://github.com/1848639272/AzurAssistant/pull/42)
+- **kiloveice** 贡献星临图志扫描、图鉴过滤及速刷进度记录。[#47](https://github.com/1848639272/AzurAssistant/pull/47)
+- **qhuwa** 补充邮件附件已全部领取时的提示识别。[#49](https://github.com/1848639272/AzurAssistant/pull/49)
 
 ## 许可
 

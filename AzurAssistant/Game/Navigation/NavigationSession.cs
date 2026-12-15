@@ -15,6 +15,8 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     internal double ArrivalRadius => Flying ? FlightArrivalRadius : Mounted ? GroundArrivalRadius : WalkingArrivalRadius;
     internal bool Mounted { get; private set; }
     internal bool Flying { get; private set; }
+    internal string? RouteStep { get; set; }
+    internal FlightTurnCalibration? FlightCalibration { get; init; }
     internal Task<NavigationObservation> WorldPageReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveWorldPageAsync(frame, token);
     internal Func<CancellationToken, ValueTask<IDisposable>>? SuspendAmbientInput { get; init; }
     internal Task<NavigationObservation> FlightHudReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveFlightHudAsync(frame, token);
@@ -24,6 +26,29 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     internal Action<MapPosition>? ObserveConfirmedPosition { get; init; }
     internal Action? LocalizationInterrupted { get; init; }
     internal Action<FrameSnapshot>? ObserveFrame { get; init; }
+    // A movement attempt owns its calibration and position history only within one observation generation.
+    internal int? MovementGeneration { get; set; }
+    internal sealed class MovementInterruptedException : Exception { }
+    internal void CheckMovementGeneration()
+    {
+        if (MovementGeneration is { } expected && expected != context.Execution.Generation)
+            throw new MovementInterruptedException();
+    }
+
+    internal void RestartMovementTracking()
+    {
+        LocalizationInterrupted?.Invoke();
+        recognizer.BeginLocalization();
+        _started = true;
+        _after = Now;
+    }
+
+    internal Task<LocalMapAnchor> RelocateAfterInterruptionAsync(string mapId, CancellationToken token)
+    {
+        // The old identity is only a viewport check. The map reader must establish the page and position anew.
+        if (_identity is null) throw new NavigationException("恢复移动时未确认游戏视口，已停止定位。");
+        return ReadLocalAnchorAsync(null, _identity, 0, true, token, expectedMapId: mapId);
+    }
     private TimeSpan _after = Now;
     private long _lastId;
     private FrameSnapshot? _identity;
@@ -58,6 +83,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             while (true)
             {
                 await context.Execution.WaitAsync(deadline.Token);
+                CheckMovementGeneration();
                 if (generation != context.Execution.Generation)
                 { LocalizationInterrupted?.Invoke(); previous = null; _after = Now; generation = context.Execution.Generation; }
                 var frame = requestFreshFrame
@@ -65,6 +91,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                     : await context.Frames.ReadAfterAsync(_after, deadline.Token);
                 if (frame is null)
                 { previous = null; await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
+                CheckMovementGeneration();
                 if (!AcceptFrame(frame))
                 { previous = null; await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
                 ObserveFrame?.Invoke(frame);
@@ -73,6 +100,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                     : teleportOnly ? await recognizer.ObserveTeleportAsync(frame, deadline.Token)
                     : await recognizer.ObserveAsync(frame, deadline.Token);
                 await context.Execution.WaitAsync(deadline.Token);
+                CheckMovementGeneration();
                 if (generation != context.Execution.Generation || !context.Execution.IsObservationCurrent(frame))
                 { diagnostic = "识别期间任务或视口已变化"; previous = null; continue; }
                 if (!(observationOnly ? Fresh(frame, 2000) : Fresh(frame)))

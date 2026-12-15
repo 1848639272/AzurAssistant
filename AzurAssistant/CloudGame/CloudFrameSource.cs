@@ -63,52 +63,63 @@ internal sealed class CloudFrameSource(CloudGameHost host) : IFrameSource
             catch (CloudCaptureException ex) { lastError = ex.Message; host.Network.OnCaptureFailure(); await Task.Delay(100, cancellationToken); continue; }
             catch (TimeoutException ex) { lastError = ex.Message; host.Network.OnCaptureFailure(); continue; }
             if (reconnectSince >= 0) { host.Log("网络重连已恢复，继续取画面"); reconnectSince = -1; }
-            if (WaitForFullStream(capture)) { stage = $"等待码流回到 1920×1080（当前 {capture.Width}×{capture.Height}）"; await Task.Delay(100, cancellationToken); continue; }
-            return ToSnapshot(capture);
+            var stream = host.Viewport;
+            if (stream is null || capture.ViewportVersion != host.ViewportVersion || !host.IsStreaming)
+            {
+                stage = "画面区域正在变化，等待新帧";
+                await Task.Delay(100, cancellationToken);
+                continue;
+            }
+            if (WaitForFullStream(capture, stream))
+            {
+                stage = $"等待码流稳定（截图 {capture.Width}×{capture.Height}，码流 {stream.Width}×{stream.Height}）";
+                await Task.Delay(100, cancellationToken);
+                continue;
+            }
+            var frame = ToSnapshot(capture, stream);
+            if (frame.ViewportVersion == host.ViewportVersion && host.IsStreaming) return frame;
+            stage = "归一化期间画面区域发生变化，等待新帧";
         }
         throw new TimeoutException($"{ReadTimeout.TotalSeconds:0} 秒内未取得新的云游戏画面（阶段：{stage}；尝试 {attempts} 次；{lastError ?? "无读取错误"}）。");
     }
 
-    /// <summary>True while a 1080p-locked page still delivers a smaller stream (it catches up about a second after the lock).
-    /// Recognition is calibrated at 1920×1080, so such frames are skipped for up to <see cref="FullStreamWait"/>, then used upscaled.</summary>
-    private bool WaitForFullStream(CloudCapture capture)
+    private bool WaitForFullStream(CloudCapture capture, CloudGameElement stream)
     {
-        // A guarded run never uses an upscaled smaller stream; the pause gate keeps such frames from the task.
-        if (host.NetworkGuardActive) { _lowStreamSince = -1; return false; }
-        // The in-page capture draws the video at 1920×1080 even while the stream is still smaller, so the stream size the page
-        // reports counts too; otherwise the following stream switch changes the game area and upstream stops navigation.
-        var stream = host.Viewport;
-        var full = capture.Width >= CloudGameOptions.ReferenceWidth && capture.Height >= CloudGameOptions.ReferenceHeight
-            && (stream is null || stream.Width >= CloudGameOptions.ReferenceWidth && stream.Height >= CloudGameOptions.ReferenceHeight);
-        if (full || !host.Is1080pApplied)
+        host.LastCaptureSize = (capture.Width, capture.Height);
+        var full = CloudGameOptions.IsUsableFrame(capture.Width, capture.Height, stream, locked: true);
+        var aligned = full || CloudGameOptions.IsUsableFrame(capture.Width, capture.Height, stream, locked: false);
+        if (!aligned)
         {
-            if (full && _lowStreamLogged is not null) host.Log($"码流已回到 {capture.Width}×{capture.Height}");
-            if (full) _lowStreamLogged = null;
+            // Never stretch an incompatible picture into the recognition space. The guard can recover on a new frame.
+            host.Network.OnFrame(null, capture.Width, capture.Height, null, stream);
+            return true;
+        }
+        if (full || !host.Is1080pApplied || host.NetworkGuardActive)
+        {
+            if (full && _lowStreamLogged is not null) host.Log($"码流已恢复至 {stream.Width}×{stream.Height}");
+            _lowStreamLogged = null;
             _lowStreamSince = -1;
             return false;
         }
         if (_lowStreamSince < 0) _lowStreamSince = Stopwatch.GetTimestamp();
         if (Stopwatch.GetElapsedTime(_lowStreamSince) < FullStreamWait) return true;
-        var size = $"{capture.Width}×{capture.Height}";
+        var size = $"截图 {capture.Width}×{capture.Height}，码流 {stream.Width}×{stream.Height}";
         if (_lowStreamLogged != size)
         {
             _lowStreamLogged = size;
-            host.Log($"警告：画面已锁定 1080p，但码流 {FullStreamWait.TotalSeconds:0} 秒后仍为 {size}（可能是网络较差，网页降低了画质）。继续使用放大后的画面，识别可能变慢或不准");
+            host.Log($"分辨率不足，等待 {FullStreamWait.TotalSeconds:0} 秒后仍为{size}。仅显示放大预览，等待合格画面再输入");
         }
         return false;
     }
 
-    private FrameSnapshot ToSnapshot(CloudCapture capture)
+    private FrameSnapshot ToSnapshot(CloudCapture capture, CloudGameElement stream)
     {
         int width = capture.Width, height = capture.Height;
-        if (Math.Abs((double)width / height - 16d / 9) > 0.02)
-            throw new InvalidOperationException($"云游戏画面为 {width}×{height}，不是 16:9，无法对齐识别基准。请确认设置中已开启「锁定 1080p 画面」并刷新云游戏页面。");
         var bgra = capture.Pixels;
         if (!capture.IsBgra) RgbaToBgra(bgra);
         else ForceOpaque(bgra);
         var normalized = width != CloudGameOptions.ReferenceWidth || height != CloudGameOptions.ReferenceHeight;
         var pixels = normalized ? FrameNormalizer.ToReference(bgra, width, height) : bgra;
-        host.LastCaptureSize = (width, height);
         var timestamp = capture.Timestamp > _lastTimestamp ? capture.Timestamp : _lastTimestamp + TimeSpan.FromTicks(1);
         _lastTimestamp = timestamp;
         var now = TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
@@ -119,7 +130,7 @@ internal sealed class CloudFrameSource(CloudGameHost host) : IFrameSource
         var frame = new FrameSnapshot(++_sequence, timestamp, DateTimeOffset.Now - (now - timestamp),
             CloudGameOptions.ReferenceWidth, CloudGameOptions.ReferenceHeight, capture.ViewportVersion, host.SurfaceHandle, pixels,
             0, 0, Environment.ProcessId);
-        host.Network.OnFrame(frame.Id, width, height, metrics);
+        host.Network.OnFrame(frame, width, height, metrics, stream);
         return frame;
     }
 

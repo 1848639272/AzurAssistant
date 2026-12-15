@@ -10,6 +10,25 @@ internal static class ProcessPrivileges
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(nint process, uint access, out nint token);
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(nint token, int kind, out int elevation, int length, out int needed);
 
+    [DllImport("user32.dll")] private static extern nint GetShellWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out int pid);
+
+    internal static bool IsShellUser()
+    {
+        if (!Environment.UserInteractive || GetWindowThreadProcessId(GetShellWindow(), out var pid) == 0) return false;
+        var process = OpenProcess(0x1000, false, pid);
+        if (process == 0) return false;
+        nint token = 0;
+        try
+        {
+            if (!OpenProcessToken(process, 8, out token)) return false;
+            using var shell = new System.Security.Principal.WindowsIdentity(token);
+            using var current = System.Security.Principal.WindowsIdentity.GetCurrent();
+            return current.User is not null && current.User == shell.User;
+        }
+        finally { if (token != 0) CloseHandle(token); CloseHandle(process); }
+    }
+
     internal static bool IsElevated(int processId)
     {
         var process = OpenProcess(0x1000, false, processId);

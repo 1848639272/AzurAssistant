@@ -63,6 +63,11 @@ internal sealed partial class CloudGameInput
         private volatile bool _stopped;
         private Exception? _fault;
         public GameKey Key => key;
+        private volatile bool _cruising;
+        private readonly int _pageReleases = owner.Host.WatchdogReleases;
+        public void BeginFlightCruise() => _cruising = key == GameKey.Forward;
+        public bool CloudWatchdogReleased => _fault is MovementFrameTimeoutException ||
+            (_cruising && owner.Host.WatchdogReleases != _pageReleases);
 
         public void Start() => _ = Task.Run(WatchAsync);
         public void Stop() => _stopped = true;
@@ -125,7 +130,7 @@ internal sealed partial class CloudGameInput
                 cancellation.ThrowIfCancellationRequested();
                 token.ThrowIfCancellationRequested();
                 if (_fault is ObservationInvalidatedException) throw new ObservationInvalidatedException();
-                if (_fault is MovementFrameTimeoutException) throw new MovementFrameTimeoutException();
+                if (CloudWatchdogReleased) throw new MovementFrameTimeoutException();
                 if (_fault is not null) throw new InputUnavailableException(_fault.Message);
                 if (!Current) throw new ObservationInvalidatedException();
                 owner.ValidateHoldFrame(observation);
@@ -155,7 +160,8 @@ internal sealed partial class CloudGameInput
                     if (owner.Host.NetworkGuardActive && owner.Host.NetworkPaused) throw new ObservationInvalidatedException();
                     if (owner.Host.IsHostMinimized || _frame.ViewportVersion != owner.Host.ViewportVersion)
                         throw new InputUnavailableException("云游戏画面区域已失效，已自动松开按键。");
-                    if (Now - _frame.SystemTimestamp > HoldWatchdog) throw new MovementFrameTimeoutException();
+                    if (CloudWatchdogReleased || Now - _frame.SystemTimestamp > (_cruising ? TimeSpan.FromMilliseconds(1100) : HoldWatchdog))
+                        throw new MovementFrameTimeoutException();
                 }
                 catch (Exception error)
                 {

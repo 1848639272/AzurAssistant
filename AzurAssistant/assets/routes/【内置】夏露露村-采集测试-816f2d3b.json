@@ -1,6 +1,6 @@
 {
   "schemaVersion": 5,
-  "characterSwitchEnabled": true,
+  "characterSwitchEnabled": false,
   "characterSwitchSeconds": 11,
   "name": "【内置】夏露露村-采集测试",
   "map": {

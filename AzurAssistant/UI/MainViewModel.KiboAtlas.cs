@@ -71,7 +71,7 @@ public sealed partial class MainViewModel
             reportProgress: message => RunOnUi(() => KiboAtlasMessage = message));
 
         if (!started)
-            KiboAtlasMessage = "无法启动图志扫描，请先停止其它任务或检查运行模式。";
+            KiboAtlasMessage = automation.LastStartError ?? "无法启动图志扫描，请先停止其它任务或检查运行模式。";
     }
 
     public void StopKiboAtlasScan()

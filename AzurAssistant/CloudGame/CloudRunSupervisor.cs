@@ -87,7 +87,11 @@ internal sealed class CloudRunSupervisor : IGameTask
         // Only the task runner's own execution can be paused; anything else runs as it is.
         if (context.ExecutionControl is not TaskPauseController execution) return await _first.ExecuteAsync(context, token);
         var observed = new TaskContext(context.Frames, context.Input, message => { Progress.Observe(message); _log(message); },
-            context.Failures, context.ExecutionControl).ForTask(Name);
+            context.Failures, context.ExecutionControl)
+        {
+            StopRequest = context.StopRequest,
+            Diagnostic = context.Diagnostic
+        }.ForTask(Name);
         if (_kind == CloudRunKind.Route) Progress.BeginStandalone(Name);
         _owner.BeginRun(this);
         try
@@ -151,7 +155,7 @@ internal sealed class CloudRunSupervisor : IGameTask
             if (interruption.NetworkOnly)
             {
                 if (++_networkResumes > MaxNetworkResumes)
-                    return Stop($"网络暂停后{KindName}多次中断（已续做 {MaxNetworkResumes} 次）：{interruption.Reason}");
+                    return Stop($"串流暂停后{KindName}多次中断（已续做 {MaxNetworkResumes} 次）：{interruption.Reason}");
                 Log($"{interruption.Reason}：不重新进入游戏，从当前进度继续（本次运行第 {_networkResumes} 次）");
                 phases = BuildResume(withJourney: false);
                 continue;
@@ -198,7 +202,7 @@ internal sealed class CloudRunSupervisor : IGameTask
             if (_kind != CloudRunKind.Daily || !task.StartsWith(CloudRunProgress.RoutePrefix, StringComparison.Ordinal)
                 || _networkResumes >= MaxNetworkResumes || !RecentPause()) return;
             Progress.Reopen(task);
-            _ = Task.Run(() => Interrupt(new($"{task}在网络暂停后不久没有完成（{text["未完成：".Length..]}）", true, true, NetworkOnly: true)));
+            _ = Task.Run(() => Interrupt(new($"{task}在串流暂停后不久没有完成（{text["未完成：".Length..]}）", true, true, NetworkOnly: true)));
         }
         Progress.ItemIncomplete += OnIncomplete;
         _guard = guard;
@@ -303,12 +307,12 @@ internal sealed class CloudRunSupervisor : IGameTask
             {
                 Log(cause.RealTest
                     ? "真实断开测试：先通过「退出游戏」正常结束本次云游戏，再重新进入"
-                    : "游戏还连着但网络一直很差：先通过「退出游戏」正常结束本次云游戏，再重新进入");
+                    : $"串流持续异常（{cause.Reason}），先通过「退出游戏」正常结束本次云游戏，再重新进入");
                 try
                 {
                     using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
                     limit.CancelAfter(TimeSpan.FromMinutes(2));
-                    await _owner.Closer.EndAsync(cause.RealTest ? "真实断开测试，结束后重新进入" : "网络长时间很差，结束后重新进入", limit.Token);
+                    await _owner.Closer.EndAsync(cause.RealTest ? "真实断开测试，结束后重新进入" : "串流长时间异常，结束后重新进入", limit.Token);
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or TimeoutException || ex is OperationCanceledException && !token.IsCancellationRequested)
                 { Log($"正常结束没有完成（{ex.Message}），继续重新进入"); }
@@ -448,7 +452,7 @@ internal sealed class CloudRunSupervisor : IGameTask
     private TaskResult Finish(TaskResult last)
     {
         if (Relaunches == 0 && _networkResumes == 0) return last;
-        var note = Relaunches > 0 ? $"（中途自动重进 {Relaunches} 次）" : $"（网络暂停后续做 {_networkResumes} 次）";
+        var note = Relaunches > 0 ? $"（中途自动重进 {Relaunches} 次）" : $"（串流暂停后续做 {_networkResumes} 次）";
         Log($"{Name}结束{note}：{last.Message}");
         if (_kind != CloudRunKind.Daily) return last with { Message = last.Message + note };
         var incomplete = Progress.Incomplete.Concat(_skippedPhases).Distinct().ToList();
