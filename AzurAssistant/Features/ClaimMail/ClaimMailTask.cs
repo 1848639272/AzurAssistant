@@ -1,17 +1,19 @@
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Ui;
+using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.ClaimMail;
 
 public sealed class ClaimMailTask(IDailyUiRecognizer recognizer, DailyUiTiming? timing = null, bool keepMenuOpen = false,
-    CombatMenuRecovery? combat = null) : IGameTask
+    CombatMenuRecovery? combat = null, PpOcrReader? ocr = null) : IGameTask
 {
     public string Id => "claim-mail";
     public string Name => "领取邮件";
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        var navigator = new UiNavigator(context, new InboxResultRecognizer(recognizer, context.Execution), timing ?? DailyUiTiming.Default, combat);
+        var inboxReader = new InboxResultRecognizer(recognizer, context.Execution, ocr);
+        var navigator = new UiNavigator(context, inboxReader, timing ?? DailyUiTiming.Default, combat);
         var claimed = false;
         var emptyDialogObserved = false;
         try
@@ -23,9 +25,11 @@ public sealed class ClaimMailTask(IDailyUiRecognizer recognizer, DailyUiTiming? 
                 pages: [DailyPage.Mail, DailyPage.MailEmpty]);
             if (mail.Ui.Page == DailyPage.MailEmpty) return await CompleteEmptyAsync(mail);
             claimed = true;
+            inboxReader.AwaitingReceipt = true;
             var outcome = await navigator.TransitionAsync(mail, "mail-claim", "领取邮件附件", token, allowRetry: false,
                 accept: (next, _) => Task.FromResult(next.Ui.Page != DailyPage.Mail || ExtraRewardTask.ReturnedAfter(context, mail.Frame)),
                 pages: [DailyPage.MailReward, DailyPage.MailEmpty, DailyPage.Mail]);
+            inboxReader.AwaitingReceipt = false;
             if (outcome.Ui.Page == DailyPage.MailEmpty) return await CompleteEmptyAsync(outcome);
             if (outcome.Ui.Page == DailyPage.MailReward)
             {
@@ -63,11 +67,20 @@ public sealed class ClaimMailTask(IDailyUiRecognizer recognizer, DailyUiTiming? 
         }
     }
 
-    private sealed class InboxResultRecognizer(IDailyUiRecognizer inner, TaskExecution execution) : IDailyUiRecognizer
+    private sealed class InboxResultRecognizer(IDailyUiRecognizer inner, TaskExecution execution, PpOcrReader? ocr) : IDailyUiRecognizer
     {
         public const string EmptyReceipt = "mail-attachments-empty";
         private FrameSnapshot? _receipt;
         private int _generation;
+        public bool AwaitingReceipt { get; set; }
+
+        private async Task<bool> HasEmptyBannerAsync(FrameSnapshot frame, CancellationToken token)
+        {
+            if (ocr is null) return false;
+            var lines = await ocr.ReadAsync(frame, token, new(710, 70, 500, 160), 2);
+            return lines.Any(line => line.Confidence >= .85 &&
+                line.Text.Replace(" ", "").TrimEnd('。', '！', '!') == "所有邮件附件都已被领取");
+        }
 
         public async Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
         {
@@ -79,6 +92,12 @@ public sealed class ClaimMailTask(IDailyUiRecognizer recognizer, DailyUiTiming? 
             _generation = generation;
             if (ui.Page == DailyPage.MailEmpty && ui.Has("mail-empty-banner") && ui.Has("mail-close"))
                 _receipt = frame;
+            else if (AwaitingReceipt && _receipt is null && ui.Page == DailyPage.Mail && ui.Has("mail-close")
+                && await HasEmptyBannerAsync(frame, token))
+            {
+                if (!execution.IsObservationCurrent(frame) || generation != execution.Generation) return ui;
+                _receipt = frame;
+            }
             else if (ui.Page != DailyPage.Mail)
                 _receipt = null;
 
