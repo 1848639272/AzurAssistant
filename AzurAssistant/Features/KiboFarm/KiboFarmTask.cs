@@ -23,6 +23,7 @@ public sealed class KiboFarmTask : IGameTask
     private readonly int _rounds;
     private readonly Action<int, int>? _onBatchDone;
     private readonly Func<int, CancellationToken, Task> _delay;
+    private readonly Func<TaskContext, CancellationToken, Task<KiboFarmAtlasFilter>>? _prepareAtlasFilter;
     private IKiboFarmDriver _driver = null!;
     private TaskContext? _context;
     private bool _replacePageOpen;
@@ -35,13 +36,18 @@ public sealed class KiboFarmTask : IGameTask
     private int _index;
     /// <summary>每个号位这一组是用哪一格上阵的；开始挑战前用它给空号位补上阵。</summary>
     private readonly KiboFarmPlan.FarmSlot?[] _assignedCells = new KiboFarmPlan.FarmSlot?[KiboFarmPlan.GroupSize + 1];
+    private readonly string?[] _assignedNames = new string?[KiboFarmPlan.GroupSize + 1];
+    private readonly Dictionary<(int Page, int Slot), string?> _cellNameCache = [];
+    private KiboFarmAtlasFilter? _atlasFilter;
+    private bool _showNameChecked;
     /// <summary>补上阵最多重试几次。</summary>
     public const int SlotRefillAttempts = 2;
 
     public KiboFarmTask(Func<TaskContext, IKiboFarmDriver> createDriver,
         int startPage, int startSlot, int endPage, int endSlot, int rounds,
         Action<int, int>? onBatchDone = null, Func<int, CancellationToken, Task>? delay = null,
-        int pageCount = 20)
+        int pageCount = 20,
+        Func<TaskContext, CancellationToken, Task<KiboFarmAtlasFilter>>? prepareAtlasFilter = null)
     {
         _createDriver = createDriver ?? throw new ArgumentNullException(nameof(createDriver));
         _startPage = startPage;
@@ -52,14 +58,16 @@ public sealed class KiboFarmTask : IGameTask
         _onBatchDone = onBatchDone;
         _delay = delay ?? (static (ms, ct) => Task.Delay(ms, ct));
         _pageCount = Math.Max(1, pageCount);
+        _prepareAtlasFilter = prepareAtlasFilter;
     }
 
     /// <summary>离线校验用：直接给一个固定驱动。</summary>
     public KiboFarmTask(IKiboFarmDriver driver,
         int startPage, int startSlot, int endPage, int endSlot, int rounds,
         Action<int, int>? onBatchDone = null, Func<int, CancellationToken, Task>? delay = null,
-        int pageCount = 20)
-        : this(_ => driver, startPage, startSlot, endPage, endSlot, rounds, onBatchDone, delay, pageCount) { }
+        int pageCount = 20,
+        Func<TaskContext, CancellationToken, Task<KiboFarmAtlasFilter>>? prepareAtlasFilter = null)
+        : this(_ => driver, startPage, startSlot, endPage, endSlot, rounds, onBatchDone, delay, pageCount, prepareAtlasFilter) { }
 
     public string Id => "kibo-farm";
     public string Name => "星临图志速刷";
@@ -73,11 +81,18 @@ public sealed class KiboFarmTask : IGameTask
         _driver = _createDriver(context);
         _context = context;
         _replacePageOpen = false;
+        _showNameChecked = false;
+        _cellNameCache.Clear();
+        _atlasFilter = null;
         var slots = KiboFarmPlan.Range(_startPage, _startSlot, _endPage, _endSlot);
         context.Log($"星临图志速刷：小屋 {_startPage} 号第 {_startSlot} 栏位 → 小屋 {_endPage} 号第 {_endSlot} 栏位；" +
-                    $"共 {slots.Count} 个栏位，每组 {_rounds} 轮");
+                    $"共 {slots.Count} 个栏位，每组 {_rounds} 轮" +
+                    (_prepareAtlasFilter is null ? "" : "（已启用图鉴过滤模式）"));
         try
         {
+            if (_prepareAtlasFilter is not null)
+                _atlasFilter = await _prepareAtlasFilter(context, token);
+
             await EnterLevelDetailAsync(context, token);
             _index = 0;
             var batch = 0;
@@ -86,19 +101,39 @@ public sealed class KiboFarmTask : IGameTask
                 token.ThrowIfCancellationRequested();
                 var assigned = 0;
                 Array.Clear(_assignedCells);
+                Array.Clear(_assignedNames);
                 for (var slotNumber = 1; slotNumber <= KiboFarmPlan.GroupSize && _index < slots.Count; slotNumber++)
                     if (await FillSlotAsync(slotNumber, slots, token)) assigned++;
                 if (assigned == 0)
                 {
-                    context.Log("剩余栏位都是空格子，速刷结束");
+                    context.Log(_atlasFilter is null
+                        ? "剩余栏位都是空格子，速刷结束"
+                        : "剩余栏位为空格或均已达图志上限，速刷结束");
                     break;
                 }
                 // 开始挑战前逐个号位复核：点同一只已上阵的奇波会被判为「下阵」，
                 // 只要发现哪个号位空了，就按它原本该上阵的那一格重新上阵一次，避免空着进关卡。
                 await EnsureSlotsFilledAsync(context, slots, token);
+                var activeNames = new List<string?>(assigned);
+                for (var s = 1; s <= KiboFarmPlan.GroupSize; s++)
+                    if (_assignedCells[s] is not null) activeNames.Add(_assignedNames[s]);
+
+                var batchRounds = _atlasFilter is null
+                    ? _rounds
+                    : _atlasFilter.ComputeBatchRounds(activeNames, _rounds);
+                if (batchRounds <= 0)
+                {
+                    context.Log("本组奇波均已达主动技上限，跳过本组");
+                    if (_index < slots.Count)
+                        _onBatchDone?.Invoke(slots[_index].Page, slots[_index].Slot);
+                    continue;
+                }
+                if (_atlasFilter is not null && batchRounds < _rounds)
+                    context.Log($"图鉴过滤模式：本组仅需 {batchRounds} 轮即可达上限（已从 {_rounds} 轮缩减）");
+
                 await _driver.TapStartChallengeAsync(token);
                 await _driver.DismissLevelIntroAsync(token);
-                await PlayRoundsAsync(context, assigned, token);
+                await PlayRoundsAsync(context, assigned, batchRounds, activeNames, token);
                 await _driver.ReturnFromLevelAsync(token);
                 await _driver.WaitForPageAsync(KiboFarmPage.LevelDetail, token);
                 // 退出关卡后回到详情页，替换页已关闭，下一组要重新打开。
@@ -114,7 +149,9 @@ public sealed class KiboFarmTask : IGameTask
                     context.Log($"已完成第 {batch} 组；指定区间已刷完");
                 }
             }
-            return new(true, $"星临图志速刷完成：共 {batch} 组、每组 {_rounds} 轮");
+            return new(true, _atlasFilter is null
+                ? $"星临图志速刷完成：共 {batch} 组、每组 {_rounds} 轮"
+                : $"星临图志速刷完成：共 {batch} 组（已启用图鉴过滤模式）");
         }
         catch (NavigationException ex) { return new(false, ex.Message); }
         catch (InputUnavailableException ex) { return new(false, ex.Message); }
@@ -138,12 +175,36 @@ public sealed class KiboFarmTask : IGameTask
     private async Task<bool> FillSlotAsync(int slotNumber, IReadOnlyList<KiboFarmPlan.FarmSlot> slots, CancellationToken token)
     {
         await OpenReplacePanelAsync(slotNumber, token);
+        if (_atlasFilter is not null && !_showNameChecked)
+        {
+            await _driver.EnsureShowNameEnabledAsync(token);
+            _showNameChecked = true;
+        }
         while (_index < slots.Count)
         {
             token.ThrowIfCancellationRequested();
             var cell = slots[_index];
             // 目标在别的面时才翻页；同一面连续看几个栏位时不重复读页码（省掉不少 OCR）。
             if (_currentKiboPage != cell.Page) await EnsurePageAsync(cell.Page, token);
+
+            string? kiboName = null;
+            if (_atlasFilter is not null)
+            {
+                if (!_cellNameCache.TryGetValue((cell.Page, cell.Slot), out kiboName))
+                {
+                    var rowNames = await _driver.ReadVisibleRowNamesAsync(cell.Slot, token);
+                    foreach (var (c, name) in rowNames)
+                        _cellNameCache[(cell.Page, c)] = name;
+                    _cellNameCache.TryGetValue((cell.Page, cell.Slot), out kiboName);
+                }
+                if (_atlasFilter.ShouldSkip(kiboName, out _))
+                {
+                    _context?.Log($"{cell.Page} 号第 {cell.Slot} 栏位（{kiboName}）已达主动技上限（{_atlasFilter.SkillMaxCount} 次），跳过");
+                    _index++;
+                    continue;
+                }
+            }
+
             // 点之前这一位有没有奇波：用来区分「下阵」和「空格子」。
             var hadKibo = !await _driver.IsSlotEmptyAsync(slotNumber, token);
             if (!await _driver.TapCellAsync(cell.Slot, token))
@@ -168,7 +229,9 @@ public sealed class KiboFarmTask : IGameTask
                 continue;
             }
             _assignedCells[slotNumber] = cell;
-            _context?.Log($"{slotNumber} 号位上阵完成：{cell.Page} 号第 {cell.Slot} 栏位");
+            _assignedNames[slotNumber] = kiboName;
+            _context?.Log($"{slotNumber} 号位上阵完成：{cell.Page} 号第 {cell.Slot} 栏位" +
+                          (string.IsNullOrWhiteSpace(kiboName) ? "" : $"（{kiboName}）"));
             return true;
         }
         _context?.Log($"{slotNumber} 号位在剩余栏位里没找到可上阵的奇波");
@@ -283,31 +346,45 @@ public sealed class KiboFarmTask : IGameTask
     /// 重开后角色回到入场点，所以每轮都会重新前进一次；最后一轮正常结束后停在暂停页，
     /// 交给 <see cref="ExecuteAsync"/> 的退出关卡流程点「编队调整」。
     /// </summary>
-    private async Task PlayRoundsAsync(TaskContext context, int assigned, CancellationToken token)
+    private async Task PlayRoundsAsync(TaskContext context, int assigned, int targetRounds, IReadOnlyList<string?> batchNames, CancellationToken token)
     {
         var completed = 0;
         var anomalies = 0;
-        while (completed < _rounds)
+        try
         {
-            token.ThrowIfCancellationRequested();
-            await PlayOneRoundAsync(assigned, token);
-            var exit = await _driver.ExitRoundAsync(token);
-            if (exit != KiboRoundExit.Normal)
+            while (completed < targetRounds)
             {
-                // 这一轮过程异常（ESC 被吞或关卡已结算），不计入轮次，重打。
-                if (++anomalies > MaxRoundAnomalies)
-                    throw new NavigationException($"连续 {MaxRoundAnomalies} 轮过程异常（{exit}），已停止。");
-                context.Log($"本轮过程异常（{exit}），不计入轮次，重打（连续异常 {anomalies}/{MaxRoundAnomalies}）");
+                token.ThrowIfCancellationRequested();
+                await PlayOneRoundAsync(assigned, token);
+                var exit = await _driver.ExitRoundAsync(token);
+                if (exit != KiboRoundExit.Normal)
+                {
+                    // 这一轮过程异常（ESC 被吞或关卡已结算），不计入轮次，重打。
+                    if (++anomalies > MaxRoundAnomalies)
+                        throw new NavigationException($"连续 {MaxRoundAnomalies} 轮过程异常（{exit}），已停止。");
+                    context.Log($"本轮过程异常（{exit}），不计入轮次，重打（连续异常 {anomalies}/{MaxRoundAnomalies}）");
+                    await _driver.TapRestartAsync(token);
+                    await _driver.DismissLevelIntroAsync(token);
+                    continue;
+                }
+                anomalies = 0;
+                completed++;
+                context.Log($"第 {completed}/{targetRounds} 轮完成");
+                if (completed >= targetRounds) break;
                 await _driver.TapRestartAsync(token);
                 await _driver.DismissLevelIntroAsync(token);
-                continue;
             }
-            anomalies = 0;
-            completed++;
-            context.Log($"第 {completed}/{_rounds} 轮完成");
-            if (completed >= _rounds) break;
-            await _driver.TapRestartAsync(token);
-            await _driver.DismissLevelIntroAsync(token);
+        }
+        finally
+        {
+            if (_atlasFilter is not null && completed > 0)
+            {
+                _atlasFilter.RecordBatchCompleted(batchNames, completed);
+                var namesText = string.Join("、", batchNames.Where(n => !string.IsNullOrWhiteSpace(n)));
+                context.Log(string.IsNullOrEmpty(namesText)
+                    ? $"已记录本组 {completed} 轮速刷历史"
+                    : $"已记录速刷历史（+{completed} 轮）：{namesText}");
+            }
         }
     }
 

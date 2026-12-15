@@ -171,6 +171,7 @@ public sealed record AssistantSettings : DailyTaskSettings
     public int KiboEndPage { get; init; } = 1;
     public int KiboEndSlot { get; init; } = KiboFarmPlan.SlotsPerPage;
     public int KiboRounds { get; init; } = 3;
+    public bool KiboAtlasFilterEnabled { get; init; }
     /// <summary>断点面号；0 表示没有断点。栏位同样以断点组的起始栏位记录。</summary>
     public int KiboResumePage { get; init; }
     public int KiboResumeSlot { get; init; }

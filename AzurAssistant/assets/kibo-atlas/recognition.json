@@ -1,0 +1,121 @@
+{
+  "SchemaVersion": 2,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "main-menu-atlas": {
+      "File": "main-menu-atlas.png",
+      "Search": {
+        "X": 1180,
+        "Y": 975,
+        "Width": 325,
+        "Height": 67
+      },
+      "Threshold": 0.85,
+      "Sha256": "0CF7BF81560AD1D71186B1AF0D0776D2E7A118EF843271DEAA351F64C3E34F09",
+      "SourceCrop": {
+        "X": 1294,
+        "Y": 994,
+        "Width": 97,
+        "Height": 27
+      },
+      "Source": "ESC主菜单右下角星临图志纯文字（97×27，与menu-home同风格）",
+      "Version": "1.0.1"
+    },
+    "overview-header": {
+      "File": "overview-header.png",
+      "Search": {
+        "X": 1520,
+        "Y": 15,
+        "Width": 230,
+        "Height": 70
+      },
+      "Threshold": 0.8,
+      "Sha256": "FC39612E648905A4E2724408271F06AC249E4A5893CA8BD5EC0C06381BCC4AC8",
+      "SourceCrop": {
+        "X": 1565,
+        "Y": 30,
+        "Width": 135,
+        "Height": 32
+      },
+      "Source": "星临图志总览页右上角属性加成总览",
+      "Version": "1.0.0"
+    },
+    "detail-tabs": {
+      "File": "detail-tabs.png",
+      "Search": {
+        "X": 740,
+        "Y": 18,
+        "Width": 440,
+        "Height": 80
+      },
+      "Threshold": 0.82,
+      "Sha256": "B5048BBFDC6CB65E1C9EEB5885BCC6A1A36FA44B8558AF9BDE9DC9AEE5EFE6E4",
+      "SourceCrop": {
+        "X": 790,
+        "Y": 32,
+        "Width": 340,
+        "Height": 44
+      },
+      "Source": "星临图志详情页顶部信息/栖息地页签",
+      "Version": "1.0.0"
+    },
+    "overview-prev-arrow": {
+      "File": "overview-prev-arrow.png",
+      "Search": {
+        "X": 25,
+        "Y": 495,
+        "Width": 80,
+        "Height": 75
+      },
+      "Threshold": 0.75,
+      "Sha256": "8322BF357E8A2290585C40156C5FFC111CA2A4E1B437C6DC5FDFE59764D8B731",
+      "SourceCrop": {
+        "X": 42,
+        "Y": 516,
+        "Width": 40,
+        "Height": 34
+      },
+      "Source": "总览页左侧上一页箭头",
+      "Version": "1.0.0"
+    },
+    "overview-next-arrow": {
+      "File": "overview-next-arrow.png",
+      "Search": {
+        "X": 1815,
+        "Y": 495,
+        "Width": 80,
+        "Height": 75
+      },
+      "Threshold": 0.75,
+      "Sha256": "2AD97BD6596B394DE2C4262B6CE5E714923BCB3DA0239E0846E8A139F19A872D",
+      "SourceCrop": {
+        "X": 1834,
+        "Y": 514,
+        "Width": 42,
+        "Height": 38
+      },
+      "Source": "总览页右侧下一页箭头",
+      "Version": "1.0.0"
+    },
+    "menu-mail": {
+      "File": "menu-mail.png",
+      "Search": {
+        "X": 249,
+        "Y": 88,
+        "Width": 74,
+        "Height": 56
+      },
+      "Threshold": 0.85,
+      "Sha256": "A60427E3A9BA55FB3D6F5BEE1954428B374302B56B501B1E95DF90A8366260B8",
+      "SourceCrop": {
+        "X": 268,
+        "Y": 101,
+        "Width": 30,
+        "Height": 30
+      },
+      "Source": "主菜单左上角邮件图标锚点（与日常家园中枢共用风格）",
+      "Version": "1.0.0"
+    }
+  }
+}

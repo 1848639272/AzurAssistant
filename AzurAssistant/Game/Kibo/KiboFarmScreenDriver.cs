@@ -225,6 +225,131 @@ public sealed class KiboFarmScreenDriver(
         return match is not null;
     }
 
+    /// <summary>判断奇波替换页「显示名字」开关是否已开启（右侧呈金黄色）。</summary>
+    internal static bool IsShowNameToggleOn(FrameSnapshot frame, KiboFarmRegion region)
+    {
+        var x0 = Math.Clamp(region.X, 0, frame.Width);
+        var y0 = Math.Clamp(region.Y, 0, frame.Height);
+        var x1 = Math.Clamp(region.X + region.Width, x0, frame.Width);
+        var y1 = Math.Clamp(region.Y + region.Height, y0, frame.Height);
+        if (x1 <= x0 || y1 <= y0) return false;
+
+        var pixels = frame.Pixels.Span;
+        var total = (x1 - x0) * (y1 - y0);
+        var hits = 0;
+        for (var y = y0; y < y1; y++)
+        {
+            for (var x = x0; x < x1; x++)
+            {
+                var idx = y * frame.Stride + x * 4;
+                int b = pixels[idx], g = pixels[idx + 1], r = pixels[idx + 2];
+                if (r > 200 && g > 140 && b < 100) hits++;
+            }
+        }
+        return total > 0 && (double)hits / total >= 0.08;
+    }
+
+    public async Task EnsureShowNameEnabledAsync(CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        if (DetectPage(frame) != KiboFarmPage.KiboReplace) return;
+        if (IsShowNameToggleOn(frame, layout.ShowNameToggleRegion)) return;
+
+        context.Log("检测到「显示名字」未开启，自动点击打开");
+        await ClickAsync(layout.ShowNameToggle, current => DetectPage(current) == KiboFarmPage.KiboReplace, token);
+        var after = await FrameAsync(token);
+        context.Log(IsShowNameToggleOn(after, layout.ShowNameToggleRegion)
+            ? "已开启「显示名字」"
+            : "点击「显示名字」后仍未检测到开启态，继续尝试识别");
+    }
+
+    public async Task<IReadOnlyDictionary<int, string?>> ReadVisibleRowNamesAsync(int targetCell, CancellationToken token)
+    {
+        if (targetCell is < 1 or > KiboFarmPlan.SlotsPerPage)
+            throw new ArgumentOutOfRangeException(nameof(targetCell), "栏位应在 1 至 30。");
+
+        var rowStart = ((targetCell - 1) / KiboFarmPlan.Columns) * KiboFarmPlan.Columns + 1;
+        var result = new Dictionary<int, string?>(KiboFarmPlan.Columns);
+        int? pageRows = targetCell <= KiboFarmCells.TopAnchorLastCell ? null : await PageRowsAsync(token);
+
+        var rowPoints = new List<(int Cell, (int X, int Y) Point)>(KiboFarmPlan.Columns);
+        for (var c = rowStart; c < rowStart + KiboFarmPlan.Columns; c++)
+        {
+            var pt = pageRows is null
+                ? KiboFarmCells.TopAnchoredCell(layout.Grid, c)
+                : KiboFarmCells.CellPoint(layout.Grid, c, pageRows.Value);
+            if (pt is { } p) rowPoints.Add((c, p));
+            else result[c] = null;
+        }
+        if (rowPoints.Count == 0) return result;
+
+        var frame = await FrameAsync(token);
+        var nonEmpty = new List<(int Cell, (int X, int Y) Point)>(rowPoints.Count);
+        foreach (var item in rowPoints)
+        {
+            var sample = new KiboFarmRegion(item.Point.X - CellSampleRadius, item.Point.Y - CellSampleRadius,
+                CellSampleRadius * 2, CellSampleRadius * 2);
+            if (sample.X < 0 || sample.Y < 0
+                || sample.X + sample.Width > frame.Width || sample.Y + sample.Height > frame.Height
+                || RegionLooksEmpty(frame, sample))
+            {
+                result[item.Cell] = null;
+                continue;
+            }
+            nonEmpty.Add(item);
+        }
+        if (nonEmpty.Count == 0) return result;
+
+        var nameCfg = layout.CellNameRegion;
+        var cellY = rowPoints[0].Point.Y;
+        var bandX = Math.Clamp(rowPoints[0].Point.X + nameCfg.OffsetX, 0, frame.Width - 1);
+        var bandY = Math.Clamp(cellY + nameCfg.OffsetY, 0, frame.Height - 1);
+        var bandRight = Math.Clamp(rowPoints[^1].Point.X + nameCfg.OffsetX + nameCfg.Width, bandX + 1, frame.Width);
+        var bandBottom = Math.Clamp(bandY + nameCfg.Height, bandY + 1, frame.Height);
+        var batchRegion = new PixelRegion(bandX, bandY, bandRight - bandX, bandBottom - bandY);
+
+        var batchTexts = await ocr.ReadAsync(frame, token, batchRegion, scale: 2);
+        var halfStep = layout.Grid.ColumnStep / 2.0;
+
+        foreach (var (cell, point) in nonEmpty)
+        {
+            var matched = batchTexts
+                .Where(t => !string.IsNullOrWhiteSpace(t.Text))
+                .Select(t => (Block: t, Distance: Math.Abs((t.X + t.Width / 2) - point.X)))
+                .Where(x => x.Distance <= halfStep)
+                .OrderBy(x => x.Distance)
+                .Select(x => CleanCellName(x.Block.Text))
+                .FirstOrDefault(s => s is not null);
+
+            if (matched is null)
+            {
+                var cx = Math.Clamp(point.X + nameCfg.OffsetX, 0, frame.Width - 1);
+                var cy = Math.Clamp(point.Y + nameCfg.OffsetY, 0, frame.Height - 1);
+                var cw = Math.Min(nameCfg.Width, frame.Width - cx);
+                var ch = Math.Min(nameCfg.Height, frame.Height - cy);
+                if (cw >= 16 && ch >= 10)
+                {
+                    var single = await ocr.ReadAsync(frame, token, new PixelRegion(cx, cy, cw, ch),
+                        scale: 2, OcrPreprocessing.WhiteText);
+                    matched = single
+                        .OrderBy(t => t.Y).ThenBy(t => t.X)
+                        .Select(t => CleanCellName(t.Text))
+                        .FirstOrDefault(s => s is not null);
+                }
+            }
+
+            result[cell] = matched;
+        }
+        return result;
+    }
+
+    private static string? CleanCellName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        return trimmed.Length > 0 ? trimmed : null;
+    }
+
     /// <summary>最近一次号位空位判据的匹配得分，日志里带出来便于校门槛。</summary>
     public double SlotEmptyScore { get; private set; }
 
