@@ -346,7 +346,7 @@
     <StackPanel Grid.Row="3" Margin="5,0,0,0">
      <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,0,0,16" />
      <TextBlock Text="AZUR ASSISTANT" Foreground="{DynamicResource Subtle}" FontSize="10" FontWeight="SemiBold" />
-     <TextBlock Text="v1.0.5" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
+     <TextBlock Text="v1.0.6" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
     </StackPanel>
    </Grid>
   </Border>
@@ -608,7 +608,7 @@
          <Button x:Name="ChooseGameExecutableButton" Grid.Column="1" Content="选择文件" Click="OnChooseGameExecutable" Padding="14,9" />
         </Grid>
         <CheckBox x:Name="StartAtLoginOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding StartAtLogin}" Margin="0,0,0,18">
-         <StackPanel><TextBlock Text="开机自启动" FontWeight="SemiBold" /><TextBlock Text="{Binding LoginStartupHint}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" TextWrapping="Wrap" MaxWidth="360" /></StackPanel>
+         <StackPanel><TextBlock Text="开机自启动" FontWeight="SemiBold" /><TextBlock Text="{Binding LoginStartupHint}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" HorizontalAlignment="Left" TextWrapping="Wrap" /></StackPanel>
         </CheckBox>
         <CheckBox x:Name="AutoConnectOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoConnect}" Content="启动助手后自动连接游戏画面" Margin="0,0,0,18" />
         <CheckBox x:Name="AutoRunDailyOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoRunDaily}" Content="启动助手后自动运行一条龙" Margin="0,0,0,18" />

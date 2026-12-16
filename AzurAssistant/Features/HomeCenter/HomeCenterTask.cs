@@ -19,7 +19,8 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
         var delays = timing ?? DailyUiTiming.Default;
-        var navigator = new UiNavigator(context, recognizer, delays, combat);
+        var claims = new HomeClaimRecognizer(recognizer, ocr);
+        var navigator = new UiNavigator(context, claims, delays, combat);
         var buildingSession = new HomeBuildingSession(navigator, buildingReader, ocr, context);
         var pendingClaim = "";
         var diningDiagnostic = "";
@@ -47,8 +48,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 observed.Ui.Page != source.Ui.Page || (observed.Ui.Has(target)
                     || source.Ui.Page == DailyPage.Ranch && observed.Ui.Has("ranch-basket-empty"))
                 && context.Execution.Elapsed - attempt >= delays.ActionSettle + delays.RetryDelay);
-            var reward = await navigator.TransitionAsync(source, target, $"收取{name}产出", token, offsetY: offsetY,
-                allowRetry: false, accept: AcceptResult, pages: [DailyPage.HomeReward, DailyPage.HomeLevelUp, source.Ui.Page]);
+            var reward = await claims.CollectAsync(navigator, source, target, $"收取{name}产出", offsetY, AcceptResult, token);
             if (reward.Ui.Page == DailyPage.HomeLevelUp)
                 reward = await navigator.DismissHomeLevelUpAsync(reward, token, DailyPage.HomeReward, source.Ui.Page);
             pendingClaim = "";
@@ -522,5 +522,46 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             if (changed < total * .04) return true;
         }
         return false;
+    }
+}
+
+internal sealed class HomeClaimRecognizer(IDailyUiRecognizer inner, PpOcrReader? ocr) : IDailyUiRecognizer
+{
+    private const string Confirm = "home-element-limit-confirm";
+    private bool _checkingLimit;
+
+    public async Task<ObservedUi> CollectAsync(UiNavigator navigator, ObservedUi source, string target, string action,
+        int offsetY, Func<ObservedUi, CancellationToken, Task<bool>> accept, CancellationToken token)
+    {
+        DailyPage[] results = [DailyPage.HomeReward, DailyPage.HomeLevelUp, source.Ui.Page];
+        ObservedUi result;
+        _checkingLimit = source.Ui.Page == DailyPage.Buildings && target == "buildings-claim-label";
+        try
+        {
+            result = await navigator.TransitionAsync(source, target, action, token, offsetY: offsetY,
+                allowRetry: false, accept: accept, pages: _checkingLimit ? [.. results, DailyPage.HomeElementLimit] : results);
+        }
+        finally { _checkingLimit = false; }
+
+        if (result.Ui.Page != DailyPage.HomeElementLimit) return result;
+        return await navigator.TransitionAsync(result, Confirm, "部分元素微粒已满，确认领取其余产出", token,
+            allowRetry: false, accept: accept, pages: results);
+    }
+
+    public async Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
+    {
+        var observed = await inner.ObserveAsync(frame, token);
+        if (!_checkingLimit || ocr is null || observed.Page != DailyPage.Unknown ||
+            observed.ConfirmationCandidate is not { } button || frame.Width < 1200 || frame.Height < 578)
+            return observed;
+
+        static string ReadText(IReadOnlyList<TextRegion> lines) =>
+            string.Concat(lines.Where(line => line.Confidence >= 0.85).SelectMany(line => line.Text).Where(char.IsLetterOrDigit));
+        var title = ReadText(await ocr.ReadAsync(frame, token, new PixelRegion(540, 410, 180, 60), 2));
+        if (title != "上限已满") return observed;
+        var body = ReadText(await ocr.ReadAsync(frame, token, new PixelRegion(720, 488, 480, 90), 2));
+        if (body != "部分元素微粒存储上限已满是否仍要领取只能领取未达到存储上限的元素微粒") return observed;
+        return new DailyUiObservation(DailyPage.HomeElementLimit, new Dictionary<string, ClientPoint> { [Confirm] = button })
+            { Diagnostic = "部分元素微粒存储上限已满" };
     }
 }

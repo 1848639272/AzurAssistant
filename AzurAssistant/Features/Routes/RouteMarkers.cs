@@ -112,52 +112,95 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
         new DailyLogStore(_root).Maintain();
     }
 
-    // The monitor owns the scene capture. Only the route may open the map, after the hold has ended.
-    internal sealed class LiftScreenshots
+    // The monitor saves the scene. Only the route owner may use the map, after releasing action inputs.
+    internal sealed class PendingScreenshots
     {
         private readonly object _gate = new();
-        private List<(Pictures Scene, FrameSnapshot Frame, int Generation)>? _pending;
-
-        public void Begin()
-        {
-            lock (_gate) _pending = [];
-        }
+        private List<Pending> _pending = [];
+        private TimeSpan _departedAt;
 
         public Pictures SaveScene(string? directory, RouteMarkerFound found, int generation)
         {
             lock (_gate)
             {
                 var scene = SaveWorld(directory, found);
-                _pending?.Add((scene, found.Detected, generation));
+                if (found.Detected.SystemTimestamp > _departedAt)
+                    _pending.Add(new(scene, found.Detected, generation));
                 return scene;
             }
         }
 
-        public List<(Pictures Scene, FrameSnapshot Frame, int Generation)> Finish()
+        public List<Pending>? Take()
         {
             lock (_gate)
             {
-                var saved = _pending ?? [];
-                _pending = null;
+                if (_pending.Count == 0) return null;
+                var saved = _pending;
+                _pending = [];
                 return saved;
+            }
+        }
+
+        // A delayed observation from the departure must never be paired with the landing.
+        public int Depart()
+        {
+            lock (_gate)
+            {
+                _departedAt = System.Diagnostics.Stopwatch.GetElapsedTime(0);
+                var count = _pending.Count;
+                _pending.Clear();
+                return count;
             }
         }
     }
 
-    internal async Task CaptureLiftMapAsync(TaskContext context, NavigationSession session,
-        INavigationRecognizer recognizer, string mapId,
-        IReadOnlyList<(Pictures Scene, FrameSnapshot Frame, int Generation)> saved, CancellationToken token)
+    internal sealed record Pending(Pictures Scene, FrameSnapshot Frame, int Generation)
+    {
+        public bool Matches(TaskContext context, FrameSnapshot current) =>
+            Generation == context.Execution.Generation && Frame.SystemTimestamp <= current.SystemTimestamp &&
+            Frame.SameViewport(current) && context.Execution.IsObservationCurrent(Frame);
+    }
+
+    internal void SavePendingMaps(TaskContext context, IReadOnlyList<Pending> saved, FrameSnapshot map, CancellationToken token)
+    {
+        foreach (var entry in saved)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!entry.Matches(context, map) || !context.Execution.IsObservationCurrent(map))
+            {
+                context.Log("任务或视口已变化，仅保留特殊奇波现场截图");
+                continue;
+            }
+            try
+            {
+                SaveMap(entry.Scene, map);
+                context.Log($"已补拍特殊奇波地图：{string.Join("、", entry.Scene.Stems)}（大世界、地区地图）");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            { context.Log("特殊奇波的地区地图截图保存失败：" + e.Message); }
+        }
+    }
+
+    internal async Task CapturePendingMapAsync(TaskContext context, NavigationSession session,
+        INavigationRecognizer recognizer, string mapId, IReadOnlyList<Pending> saved, CancellationToken token)
     {
         if (saved.Count == 0) return;
         token.ThrowIfCancellationRequested();
         var generation = context.Execution.Generation;
-        var world = await session.WaitAsync(o => o.Page == NavigationPage.World, "升降结束后确认大世界", token,
-            4, 0, NavigationStability.Page, requestFreshFrame: true, observe: session.WorldPageReader);
-        var valid = saved.Where(entry => entry.Generation == generation && entry.Frame.SameViewport(world.Frame)
-            && context.Execution.IsObservationCurrent(entry.Frame)).ToArray();
-        if (valid.Length == 0 || generation != context.Execution.Generation)
+        NavigationObservation world;
+        try
         {
-            context.Log("升降期间任务或视口已变化，仅保留特殊奇波现场截图");
+            world = await session.WaitAsync(o => o.Page == NavigationPage.World, "标记后确认大世界", token,
+                4, 0, NavigationStability.Page, requestFreshFrame: true, observe: session.WorldPageReader);
+        }
+        catch (NavigationWaitTimeoutException)
+        {
+            context.Log("未确认大世界，仅保留特殊奇波现场截图");
+            return;
+        }
+        if (generation != context.Execution.Generation || !saved.Any(entry => entry.Matches(context, world.Frame)))
+        {
+            context.Log("任务或视口已变化，仅保留特殊奇波现场截图");
             return;
         }
 
@@ -170,17 +213,7 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
         var page = await session.WaitAsync(Map, "等待特殊奇波标记地图稳定", token, 7,
             RouteTask.SpecialKiboMapSettle.TotalMilliseconds, NavigationStability.Page,
             observationOnly: true, observe: recognizer.ObserveMapAnchorAsync);
-        foreach (var entry in valid)
-        {
-            token.ThrowIfCancellationRequested();
-            try
-            {
-                SaveMap(entry.Scene, page.Frame);
-                context.Log($"已补拍升降标记地图：{string.Join("、", entry.Scene.Stems)}（大世界、地区地图）");
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            { context.Log("特殊奇波的地区地图截图保存失败：" + e.Message); }
-        }
+        SavePendingMaps(context, saved, page.Frame, token);
 
         // The retained detail panel, if present, closes before the map itself.
         for (var i = 0; i < 2; i++)

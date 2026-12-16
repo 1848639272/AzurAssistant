@@ -75,11 +75,17 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
                 var frame = page == 0 ? start : await WaitAsync("确认小铺列表", IsShop, token);
                 foreach (var seed in left.ToArray())
                 {
-                    if (Product(frame, seed) is null) continue;
-                    var card = await WaitAsync("确认" + seed.Name, f => IsShop(f) && Product(f, seed) is not null, token);
-                    // Clicking a card only changes the cart. The purchase is authorized after total verification.
-                    await ClickAsync(card, "选择" + seed.Name, f => IsShop(f) && Product(f, seed) is { } current
-                        ? current with { Y = current.Y + 67 } : null, token);
+                    if (await FindProductAsync(frame, seed, token) is null) continue;
+                    ClientPoint? verified = null;
+                    async Task<bool> ConfirmCard(FrameSnapshot candidate, CancellationToken ct)
+                    {
+                        verified = IsShop(candidate) ? await FindProductAsync(candidate, seed, ct) : null;
+                        return verified is not null;
+                    }
+                    var card = await WaitAsync("确认" + seed.Name, _ => true, token, ConfirmCard);
+                    await ActAsync(card, (f, ct) => context.Input.ClickAsync(f, verified is { } current
+                        ? current with { Y = current.Y + 67 } : throw new UiStepException("选购卡片已变化"), ct),
+                        token, "选择" + seed.Name, ConfirmCard);
                     var quantity = await SelectPurchaseQuantityAsync(seed, token);
                     totalCost = checked(totalCost + seed.UnitPrice * quantity);
                     purchased.Add(seed);
@@ -369,12 +375,68 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
     internal bool IsReward(FrameSnapshot frame) => Match(frame, "reward-title") is not null && Match(frame, "reward-dismiss") is not null;
     private TemplateMatch? Match(FrameSnapshot frame, string id) => _shop.Match(frame, id);
 
-    internal ClientPoint? Product(FrameSnapshot frame, HomeSeed seed)
+    internal async Task<ClientPoint?> FindProductAsync(FrameSnapshot frame, HomeSeed seed, CancellationToken token)
     {
-        var title = Match(frame, seed.Id);
-        if (title is null || title.Center.Y + 188 >= 976) return null;
-        var badge = new PixelRegion(title.Center.X - 67, title.Center.Y + 106, 136, 41);
-        return _shop.Match(frame, "daily-limit", badge) is not null ? title.Center : null;
+        var point = Product(frame, seed, out var candidate);
+        if (point is not null || candidate is not { } center) return point;
+        // 压缩画面中的临界分数只用于定位文字，必须另外读出完整种名。
+        var title = await ocr.ReadAsync(frame, token, new(center.X - 63, center.Y - 15, 134, 32), 2);
+        return title.Any(line => line.Confidence >= .80 &&
+            line.Text.Replace(" ", "", StringComparison.Ordinal).StartsWith(seed.Name, StringComparison.Ordinal))
+            ? center : null;
+    }
+
+    internal ClientPoint? Product(FrameSnapshot frame, HomeSeed seed) => Product(frame, seed, out _);
+
+    private ClientPoint? Product(FrameSnapshot frame, HomeSeed seed, out ClientPoint? candidate)
+    {
+        candidate = null;
+        var title = _shop.MatchWithCandidate(frame, seed.Id, out var best);
+        if (title is null)
+        {
+            if (best.Score >= .80 && Available(best.Center)) candidate = best.Center;
+            return null;
+        }
+        if (Available(title.Center)) return title.Center;
+
+        // 已选卡的数量条可能覆盖商品名并成为最高分。只在其余位置找完整卡片。
+        var area = _shop.SearchRegion(seed.Id);
+        var bounds = _shop.GetMatchBounds(seed.Id, title);
+        var right = area.X + area.Width;
+        var bottom = area.Y + area.Height;
+        return Other(area.X, area.Y, right, bounds.Y)
+            ?? Other(area.X, bounds.Y + bounds.Height, right, bottom)
+            ?? Other(area.X, area.Y, bounds.X, bottom)
+            ?? Other(bounds.X + bounds.Width, area.Y, right, bottom);
+
+        ClientPoint? Other(int x, int y, int endX, int endY)
+        {
+            if (endX - x < bounds.Width || endY - y < bounds.Height) return null;
+            var candidate = _shop.Match(frame, seed.Id, new PixelRegion(x, y, endX - x, endY - y));
+            return candidate is not null && Available(candidate.Center) ? candidate.Center : null;
+        }
+
+        bool Available(ClientPoint center)
+        {
+            if (center.Y + 188 >= 976 || !HasUnselectedTitle(frame, center)) return false;
+            var badge = new PixelRegion(center.X - 67, center.Y + 106, 136, 41);
+            return _shop.Match(frame, "daily-limit", badge) is not null;
+        }
+    }
+
+    private static bool HasUnselectedTitle(FrameSnapshot frame, ClientPoint center)
+    {
+        // 未选卡为浅色底深色字。已选数量条和售罄遮罩都保留图案及限购徽标，但标题底色变暗。
+        var pixels = frame.Pixels.Span;
+        const int width = 96, height = 20;
+        var light = 0;
+        for (var y = center.Y - height / 2; y < center.Y + height / 2; y++)
+        {
+            var offset = y * frame.Stride + (center.X - width / 2) * 4;
+            for (var x = 0; x < width; x++, offset += 4)
+                if (pixels[offset] + pixels[offset + 1] + pixels[offset + 2] > 3 * 150) light++;
+        }
+        return light > width * height / 2;
     }
 
     private ClientPoint?[] StockGrid(FrameSnapshot frame) => HomeSeed.Choices.Select(seed => Product(frame, seed)).ToArray();

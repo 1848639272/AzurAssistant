@@ -79,8 +79,8 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
         var pulse = switchGate is null ? null : new RouteSwitchPulse(navigationContext,
             TimeSpan.FromSeconds(route.CharacterSwitchSeconds!.Value), switchGate, recognizer.HasTravelHud).RunAsync(pulseStop!.Token);
         var kiboStopped = false;
-        var liftScreenshots = route.MarkKibo == true && ScreenshotOnSpecialKibo && !StopOnSpecialKibo
-            ? new RouteMarkers.LiftScreenshots() : null;
+        var pendingScreenshots = route.MarkKibo == true && ScreenshotOnSpecialKibo && !StopOnSpecialKibo
+            ? new RouteMarkers.PendingScreenshots() : null;
         MapPosition? kiboStopPosition = null;
         var kiboMonitor = route.MarkKibo == true && (StopOnSpecialKibo || ScreenshotOnSpecialKibo)
             ? new RouteKiboMonitor(navigationContext, recognizer.HasTravelHud, OnAmbientKibo) : null;
@@ -134,6 +134,9 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     liftApplied = TimeSpan.Zero;
                     stepRetries = 0;
                     teleportIssued = mountSelected = singleInputStarted = false;
+                    if (watch is not null) watch.Watching = false;
+                    // Commit the step before using the map. A failed screenshot must not replay an action.
+                    await CompleteScreenshotsAsync();
                 }
                 catch (RouteEncounter encounter) when (watch is not null)
                 {
@@ -180,7 +183,25 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 }
                 finally { if (watch is not null) watch.Watching = false; }
             }
+            if (pendingScreenshots is not null)
+            {
+                // Drain a scene still being written at the final action or combat boundary.
+                markerStop!.Cancel();
+                await markerWorker!;
+                await CompleteScreenshotsAsync();
+            }
             return new(true, $"路线“{route.Name}”的 {route.Points.Count} 个点位已完成");
+
+            async Task CompleteScreenshotsAsync()
+            {
+                if (pendingScreenshots?.Take() is not { } saved) return;
+                token.ThrowIfCancellationRequested();
+                using var suspended = await SuspendSwitchAsync(token);
+                context.Input.ReleaseAll();
+                mover = null;
+                finalArrival = null;
+                await markers!.CapturePendingMapAsync(context, session, recognizer, activeMapId, saved, token);
+            }
 
             async Task RunPointAsync(int i)
             {
@@ -265,19 +286,9 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                         var remaining = TimeSpan.FromSeconds(action.Seconds!.Value) - liftApplied;
                         if (remaining > TimeSpan.Zero)
                         {
-                            liftScreenshots?.Begin();
-                            List<(RouteMarkers.Pictures Scene, FrameSnapshot Frame, int Generation)>? saved;
-                            try
-                            {
-                                await riding.ExecuteAsync(action with { Seconds = remaining.TotalSeconds }, activeMapId, token, prepared,
-                                    elapsed => liftApplied += elapsed);
-                            }
-                            finally { saved = liftScreenshots?.Finish(); }
-                            if (saved is { Count: > 0 })
-                            {
-                                liftApplied = TimeSpan.FromSeconds(action.Seconds.Value);
-                                await markers!.CaptureLiftMapAsync(context, session, recognizer, activeMapId, saved, token);
-                            }
+                            await riding.ExecuteAsync(action with { Seconds = remaining.TotalSeconds }, activeMapId, token, prepared,
+                                elapsed => liftApplied += elapsed);
+                            liftApplied = TimeSpan.FromSeconds(action.Seconds.Value);
                         }
                         else if (stepRetries > 0)
                         {
@@ -297,8 +308,22 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 {
                     using var suspended = await SuspendSwitchAsync(token);
                     tracingTeleport = true;
-                    try { await session.TeleportAsync(map.Id, id, token, teleportIssued, () => teleportIssued = true); }
-                    finally { tracingTeleport = false; Trace?.Break(); }
+                    if (pendingScreenshots is not null)
+                        session.ObserveDepartureMap = frame =>
+                        {
+                            if (pendingScreenshots.Take() is { } saved)
+                                markers!.SavePendingMaps(context, saved, frame, token);
+                        };
+                    try
+                    {
+                        await session.TeleportAsync(map.Id, id, token, teleportIssued, () =>
+                        {
+                            teleportIssued = true;
+                            if (pendingScreenshots?.Depart() > 0)
+                                context.Log("传送前未取得对应的地图，仅保留特殊奇波现场截图");
+                        });
+                    }
+                    finally { session.ObserveDepartureMap = null; tracingTeleport = false; Trace?.Break(); }
                     activeMapId = map.Teleports.Single(n => n.Id == id).ArrivalMapId;
                     if (activeMapId == "200000") { session.SetMount(false); activeMount = null; }
                     mover = null;
@@ -336,9 +361,23 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 while (true)
                 {
                     var generation = context.Execution.Generation;
-                    if (markers is not null) session.ObserveRouteWorld = markers.Observe;
                     if (kiboMonitor is not null && pairedKibo) kiboMonitor.NavigationCapturesMap = true;
-                    try { finalArrival = await mover.MoveAsync(target, deadline.Token, maximumDistance: double.PositiveInfinity, verifiedMapDistance: VerifiedMapProgress); }
+                    try
+                    {
+                        // A scene may have been recorded while preparing the departure. Pair it before moving.
+                        if (pendingScreenshots is not null)
+                        {
+                            await CompleteScreenshotsAsync();
+                            if (mover is null)
+                            {
+                                var start = await session.PrepareRouteAsync(deadline.Token, map.Id);
+                                mover = new CoordinateMover(context, session, start, riding.OnFoot, autoPickup);
+                            }
+                        }
+                        if (markers is not null) session.ObserveRouteWorld = markers.Observe;
+                        finalArrival = await mover.MoveAsync(target, deadline.Token, maximumDistance: double.PositiveInfinity,
+                            verifiedMapDistance: VerifiedMapProgress);
+                    }
                     catch (RouteMarkerFound found)
                     {
                         context.Input.ReleaseAll();
@@ -430,7 +469,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             }
             try
             {
-                var saved = liftScreenshots?.SaveScene(logDirectory, found, navigationContext.Execution.Generation)
+                var saved = pendingScreenshots?.SaveScene(logDirectory, found, navigationContext.Execution.Generation)
                     ?? RouteMarkers.SaveWorld(logDirectory, found);
                 navigationContext.Log($"已保存标记截图：{string.Join("、", saved.Stems)}（现场）");
             }

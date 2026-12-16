@@ -6,10 +6,11 @@ namespace AzurAssistant.Game.Ui;
 public enum DailyPage { Unknown, World, Menu, Mail, MailReward, HomeCenter, Buildings, Ranch, HomeReward, MailEmpty, DiningTable, HomeLevelUp,
     ActivityDay, ActivityWeek, PassTasks, PassRewards, PassLevelUp, PassReward, PassSpecialReward,
     Shop, ShopFeatured, ShopLimited, ShopGiftDetail, ShopReward, Hatchery, HatchConfirmation, HatchedPet, HatchCardDepleted,
-    FarmHut, SeedWarehouse, HomeProduction, PassSeasonIntro }
+    FarmHut, SeedWarehouse, HomeProduction, PassSeasonIntro, HomeElementLimit }
 
 public record DailyUiObservation(DailyPage Page, IReadOnlyDictionary<string, ClientPoint> Targets)
 {
+    internal ClientPoint? ConfirmationCandidate { get; init; }
     public bool Has(string target) => Targets.ContainsKey(target);
     public string Diagnostic { get; init; } = "";
     public string EvidenceKey { get; init; } = "";
@@ -84,7 +85,8 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
         var emptyMessage = Match("mail-empty-message");
         var emptyConfirm = Match("mail-empty-confirm");
         if (emptyMessage && emptyConfirm) return Result(DailyPage.MailEmpty);
-        if (emptyMessage || emptyConfirm) return Result(DailyPage.Unknown);
+        if (emptyConfirm) return Result(DailyPage.Unknown) with { ConfirmationCandidate = targets["mail-empty-confirm"] };
+        if (emptyMessage) return Result(DailyPage.Unknown);
         var mailReward = Match("mail-reward");
         var mailDismiss = Match("mail-dismiss");
         if (mailReward && !mailDismiss && Match("reward-dismiss-faint"))

@@ -163,6 +163,10 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool StopOnSpecialKibo { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableHashSet<string>? RouteTraceFiles { get; init; }
+    public DailyRouteList RouteQueue { get; init; } = new([]);
+    public bool LoopQueue { get; init; }
+    public int QueueRounds { get; init; } = 2;
+    public bool SaveWholeQueueTrace { get; init; }
 
     /// <summary>星临图志奇波主动技速刷；区间精确到每个小屋的栏位，便于用户自行指定断点。</summary>
     public bool KiboFarmEnabled { get; init; }

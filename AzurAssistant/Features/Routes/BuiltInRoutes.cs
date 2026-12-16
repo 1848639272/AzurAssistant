@@ -8,6 +8,7 @@ public static class BuiltInRoutes
     public const string VillageFile = "【内置】夏露露村-采集测试-816f2d3b.json";
     public const string ValleyFile = "【内置】新芽山谷-特殊奇波扫图测试-c3509736.json";
     public const string CityFile = "【内置】弗利斯城邦-特殊奇波扫图测试-7412284e.json";
+    public const string CityEggFile = "【内置】弗利斯城邦-采蛋测试-3f28f8e9.json";
     // Only known shipped bytes may be replaced. The file name or display name alone is not proof of ownership.
     private static readonly Dictionary<string, string[]> PreviousFiles = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -18,7 +19,8 @@ public static class BuiltInRoutes
             "D5AB7235B622747240E0C874804056F27287FCF6C932C5D4E6878ADAAE7133D4"
         ],
         [ValleyFile] = ["B0DB10B611E82CF5DC497C00E14D69678C7EC827D9A3115AA6F3B1AB5ECA8885"],
-        [CityFile] = ["34EB2DDAB1DD744374953173E19C5102438068C917B4E5BFD4332F9FFAC78390"]
+        [CityFile] = ["34EB2DDAB1DD744374953173E19C5102438068C917B4E5BFD4332F9FFAC78390"],
+        [CityEggFile] = ["B88D41AB84587D8E1AB4C0F5FF91C076F51DD087414797EFB3D49433C04D2052"]
     };
     private static readonly Dictionary<string, string[]> PreviousVillageRoutes = new(StringComparer.OrdinalIgnoreCase)
     {

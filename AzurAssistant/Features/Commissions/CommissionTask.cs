@@ -382,8 +382,12 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
     private async Task<TaskResult> FinishDirectStaminaResultAsync(CommissionSession s, CommissionFrame result, int previousClaims, CancellationToken token)
     {
         s.Log("跳过领取倍数选择，确认设置中是否开启自动托管获取奖励倍数");
-        result = await ResultReadyAsync(s, "确认直接结算的返回按钮", token, CommissionPage.Result, initial: result);
-        await s.ClickAsync(result, "return", "返回委托菜单", token);
+        result = await ResultReadyAsync(s, "确认直接结算的返回按钮", token, CommissionPage.Result,
+            initial: result, returnedDailyDungeon: kind == CommissionKind.Daily ? SoloName : null);
+        if (result.Ui.Page == CommissionPage.Daily)
+            s.Log($"直接结算后已回到「{SoloName}」日常委托列表，继续收尾");
+        else
+            await s.ClickAsync(result, "return", "返回委托菜单", token);
         var endpoint = await FinishAtBoundaryAsync(s, token, afterWeeklyResult: kind == CommissionKind.Weekly);
         return new(true, $"{Name}已结算并结束，本场领取未核实，此前已确认领取 {previousClaims} 份，{endpoint}");
     }
@@ -469,10 +473,12 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
     }
 
     private async Task<CommissionFrame> ResultReadyAsync(CommissionSession s, string step, CancellationToken token, CommissionPage page,
-        bool allowSoloResult = false, CommissionFrame? initial = null)
+        bool allowSoloResult = false, CommissionFrame? initial = null, string? returnedDailyDungeon = null)
     {
-        bool IsResult(CommissionObservation ui) => ui.Page == page || allowSoloResult && ui.Page == CommissionPage.Result;
-        bool IsSettlement(CommissionObservation ui) => IsResult(ui) || ui.Page == CommissionPage.BondLevelUp
+        bool IsReady(CommissionObservation ui) => ui.Page == page || allowSoloResult && ui.Page == CommissionPage.Result
+            || !string.IsNullOrWhiteSpace(returnedDailyDungeon) && ui.Page == CommissionPage.Daily
+                && ui.Has("solo") && Equal(ui.Name, returnedDailyDungeon);
+        bool IsSettlement(CommissionObservation ui) => IsReady(ui) || ui.Page == CommissionPage.BondLevelUp
             || page == CommissionPage.CrisisResult && ui.Page == CommissionPage.Mvp;
         var current = initial ?? await s.WaitAsync(step, IsSettlement, token);
         var bondDismissals = 0;
@@ -511,7 +517,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                 continue;
             }
             current = await s.DelayAndObserveAsync(step + "：等待按钮稳定", ActionTiming.ResultDelay, IsSettlement, token);
-            if (IsResult(current.Ui)) return current;
+            if (IsReady(current.Ui)) return current;
         }
         throw new CommissionStepException("结算画面反复切换，未确认稳定结算页，停止该项");
     }

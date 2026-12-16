@@ -82,9 +82,10 @@ public sealed class SettingsStore
         if (value.GameExecutablePath is null) throw new InvalidDataException("游戏路径不能为空值。");
         if (value.DailyTaskOrder is null || value.DailyTaskOrder.Length > 2048)
             throw new InvalidDataException("一条龙任务顺序格式无效。");
-        if (value.DailyRoutes is null || value.DailyRoutes.Any(r => r is null || string.IsNullOrWhiteSpace(r.Name) || string.IsNullOrWhiteSpace(r.File)
+        if (value.DailyRoutes is null || value.RouteQueue is null || value.DailyRoutes.Concat(value.RouteQueue).Any(r => r is null || string.IsNullOrWhiteSpace(r.Name) || string.IsNullOrWhiteSpace(r.File)
             || Path.GetFileName(r.File) != r.File || r.File.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !r.File.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException("自定义路线列表格式无效。");
+            throw new InvalidDataException("自定义路线列表或路线队列格式无效。");
+        if (value.QueueRounds is < 2 or > 99) throw new InvalidDataException("路线循环次数应为 2–99。");
         if (value.RouteTraceFiles?.Any(file => string.IsNullOrWhiteSpace(file) || Path.GetFileName(file) != file
             || file.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !file.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) == true)
             throw new InvalidDataException("轨迹报告的路线文件名无效。");

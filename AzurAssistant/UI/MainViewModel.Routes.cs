@@ -22,6 +22,21 @@ public sealed record SavedRoute(string Path, RouteDefinition Route, bool SavesTr
     public bool UsesAutoCombat => Route.AutoCombat == true;
     public bool UsesTimedCharacterSwitch => Route.CharacterSwitchEnabled == true;
 }
+public sealed record QueuedRoute(DailyRouteChoice Reference, SavedRoute? Item)
+{
+    public static implicit operator QueuedRoute(SavedRoute item) =>
+        new(new(Path.GetFileName(item.Path), item.Name), item);
+    public string Name => Item?.Name ?? $"{Reference.Name}（不可用）";
+    public string? Description => Item is null ? $"请恢复或移除路线文件 {Reference.File}" : Item.Description;
+    public bool Invalid => Item?.Invalid ?? true;
+    public bool DefaultsToPickup => Item?.DefaultsToPickup == true;
+    public bool MarksEggs => Item?.MarksEggs == true;
+    public bool MarksKibo => Item?.MarksKibo == true;
+    public bool SavesTrace => Item?.SavesTrace == true;
+    public bool UsesAutoCombat => Item?.UsesAutoCombat == true;
+    public bool UsesTimedCharacterSwitch => Item?.UsesTimedCharacterSwitch == true;
+}
+
 public sealed class RoutePointDraft(RoutePoint point, string mapName, string? destinationName, int number) : INotifyPropertyChanged
 {
     public RoutePoint Point { get; private set; } = point;
@@ -172,23 +187,77 @@ public sealed partial class MainViewModel
     }
     public string DraftSwitchSeconds { get; set; } = "";
     public bool CanEnableDraftSwitch => CanChangeDraft && _editing?.Route.SchemaVersion != 1;
-    public ObservableCollection<SavedRoute> RouteQueue { get; } = [];
-    public bool SaveWholeQueueTrace { get; set; }
+    private ObservableCollection<QueuedRoute>? _queue;
+    private bool _restoringQueue;
+    public ObservableCollection<QueuedRoute> RouteQueue
+    {
+        get
+        {
+            if (_queue is not null) return _queue;
+            _queue = [];
+            _queue.CollectionChanged += (_, _) =>
+            {
+                if (_restoringQueue) return;
+                var entries = new DailyRouteList(_queue.Select(row => row.Reference));
+                if (!SaveSettings(Settings with { RouteQueue = entries }))
+                    SetRouteMessage("路线队列未能保存，请检查助手设置。");
+            };
+            return _queue;
+        }
+    }
+
+    private void RestoreQueue()
+    {
+        var routes = SavedRoutes.ToDictionary(route => Path.GetFileName(route.Path), StringComparer.OrdinalIgnoreCase);
+        _restoringQueue = true;
+        try
+        {
+            RouteQueue.Clear();
+            foreach (var entry in Settings.RouteQueue)
+            {
+                var file = BuiltInRoutes.ResolveLibraryFile(Routes.DirectoryPath, entry.File);
+                RouteQueue.Add(routes.TryGetValue(file, out var item) ? (QueuedRoute)item : new QueuedRoute(entry, null));
+            }
+        }
+        finally { _restoringQueue = false; }
+    }
+
+    public bool SaveWholeQueueTrace
+    {
+        get => Settings.SaveWholeQueueTrace;
+        set => SaveSettings(Settings with { SaveWholeQueueTrace = value });
+    }
     public string RouteTraceStatus => automation?.RouteTraceStatus ?? "";
     public bool HasRouteTraceStatus => !string.IsNullOrEmpty(RouteTraceStatus);
     internal bool ScreenshotOnSpecialKibo => Settings.ScreenshotOnSpecialKibo;
     internal bool StopOnSpecialKibo => Settings.StopOnSpecialKibo;
     internal bool SaveSpecialKiboOptions(bool screenshot, bool stop)
         => SaveSettings(Settings with { ScreenshotOnSpecialKibo = screenshot, StopOnSpecialKibo = stop });
-    public bool LoopQueue { get; set; }
-    public int QueueRounds { get; set; } = 2;
+    public bool LoopQueue
+    {
+        get => Settings.LoopQueue;
+        set => SaveSettings(Settings with { LoopQueue = value });
+    }
+    private int? _invalidQueueRounds;
+    public int QueueRounds
+    {
+        get => _invalidQueueRounds ?? Settings.QueueRounds;
+        set
+        {
+            if (value is < 2 or > 99) { _invalidQueueRounds = value; return; }
+            _invalidQueueRounds = null;
+            SaveSettings(Settings with { QueueRounds = value });
+        }
+    }
     public void RunQueue()
     {
         if (!CanBeginRoute || RouteQueue.Count == 0) return;
         if (LoopQueue && QueueRounds is < 2 or > 99) { SetRouteMessage("循环次数应为 2–99。"); return; }
         try
         {
-            var routes = RouteQueue.Select(item => Routes.Read(item.Path)).ToArray();
+            if (RouteQueue.FirstOrDefault(row => row.Item is null) is { } missing)
+            { SetRouteMessage(missing.Description!); return; }
+            var routes = RouteQueue.Select(row => Routes.Read(row.Item!.Path)).ToArray();
             foreach (var route in routes) route.RequireRunnable();
             var traceRoutes = RouteQueue.Select((item, index) => (item.SavesTrace, Number: index + 1))
                 .Where(item => item.SavesTrace).Select(item => item.Number).ToHashSet();
@@ -365,11 +434,11 @@ public sealed partial class MainViewModel
         SavedRoutes.Clear();
         Notify(nameof(DailyRouteHint));
         Notify(nameof(DailyRouteRows));
-        if (!Directory.Exists(Routes.DirectoryPath)) { SelectedRoute = null; return; }
+        if (!Directory.Exists(Routes.DirectoryPath)) { SelectedRoute = null; RestoreQueue(); return; }
         string[] paths;
         try { paths = Directory.GetFiles(Routes.DirectoryPath, "*.json"); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        { SelectedRoute = null; SetRouteMessage("无法读取路线目录：" + ex.Message); return; }
+        { SelectedRoute = null; RestoreQueue(); SetRouteMessage("无法读取路线目录：" + ex.Message); return; }
         var invalid = 0;
         foreach (var path in paths.OrderBy(p => p))
         {
@@ -377,16 +446,7 @@ public sealed partial class MainViewModel
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException) { invalid++; Report("路线读取失败：" + Path.GetFileName(path) + "；" + ex.Message); }
         }
         SelectedRoute = SavedRoutes.FirstOrDefault(r => r.Path == previous?.Path) ?? SavedRoutes.FirstOrDefault();
-        for (var i = 0; i < RouteQueue.Count; i++)
-        {
-            var queued = RouteQueue[i];
-            var current = SavedRoutes.FirstOrDefault(r => string.Equals(r.Path, queued.Path, StringComparison.OrdinalIgnoreCase));
-            if (current is not null && (current.Description != queued.Description || current.Name != queued.Name ||
-                current.DefaultsToPickup != queued.DefaultsToPickup || current.MarksEggs != queued.MarksEggs ||
-                current.MarksKibo != queued.MarksKibo || current.Invalid != queued.Invalid || current.SavesTrace != queued.SavesTrace ||
-                current.UsesAutoCombat != queued.UsesAutoCombat || current.UsesTimedCharacterSwitch != queued.UsesTimedCharacterSwitch))
-                RouteQueue[i] = current;
-        }
+        RestoreQueue();
         Notify(nameof(DailyRouteHint)); Notify(nameof(DailyRouteRows));
         if (invalid > 0) SetRouteMessage($"有 {invalid} 个无效路线文件，已跳过并保留原文件，详见日志。");
     }
@@ -655,13 +715,16 @@ public sealed partial class MainViewModel
 
         var original = Settings;
         var fileName = Path.GetFileName(selected.Path);
-        var remaining = new DailyRouteList(original.DailyRoutes.Where(entry =>
-            !string.Equals(BuiltInRoutes.ResolveLibraryFile(Routes.DirectoryPath, entry.File), fileName, StringComparison.OrdinalIgnoreCase)));
+        bool Keep(DailyRouteChoice entry) =>
+            !string.Equals(BuiltInRoutes.ResolveLibraryFile(Routes.DirectoryPath, entry.File), fileName, StringComparison.OrdinalIgnoreCase);
+        var remaining = new DailyRouteList(original.DailyRoutes.Where(Keep));
+        var queue = new DailyRouteList(original.RouteQueue.Where(Keep));
         var hasReferences = remaining.Count != original.DailyRoutes.Count;
-        var updateSettings = hasReferences || original.RouteTraceFiles?.Contains(fileName) == true;
+        var updateSettings = hasReferences || queue.Count != original.RouteQueue.Count || original.RouteTraceFiles?.Contains(fileName) == true;
         if (updateSettings && !SaveSettings(original with
         {
             DailyRoutes = remaining,
+            RouteQueue = queue,
             CustomRoutes = original.CustomRoutes && (!hasReferences || remaining.Count > 0),
             RouteTraceFiles = original.RouteTraceFiles?.Remove(fileName)
         }))

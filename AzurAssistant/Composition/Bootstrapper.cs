@@ -22,7 +22,7 @@ public static class Bootstrapper
     {
         var dataDirectory = settingsPath is null ? DataRoot() : Path.GetDirectoryName(Path.GetFullPath(settingsPath))!;
         var log = startupLog ?? new DailyLogStore(Path.Combine(dataDirectory, "logs"));
-        log.Write("蔚蓝助手 v1.0.5 已就绪");
+        log.Write("蔚蓝助手 v1.0.6 已就绪");
         var settings = new SettingsStore(settingsPath ?? Path.Combine(dataDirectory, "settings.json"),
             preferences => PickupAllowlistCatalog.Default.Normalize(preferences));
         // The game mode is fixed at start-up; the local client path is unchanged.

@@ -8,7 +8,7 @@ namespace AzurAssistant.Platform;
 
 internal sealed class MirrorChyanReleaseClient(HttpClient api, HttpClient downloads)
 {
-    private static readonly Uri Endpoint = new("https://mirrorchyan.com/api/resources/AzurAssistant/latest?os=win&arch=x64&channel=beta&user_agent=AzurAssistant_desktop");
+    private static readonly Uri Endpoint = new("https://mirrorchyan.com/api/resources/AzurAssistant/latest?os=win&arch=x64&channel=stable&user_agent=AzurAssistant_desktop");
 
     public async Task<AvailableUpdate?> CheckAsync(CancellationToken token) => await QueryAsync(null, token);
 

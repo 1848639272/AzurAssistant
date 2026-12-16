@@ -29,6 +29,7 @@ internal sealed class CloudGameComposition
         "route",
         "recording",
         "kibo-farm",
+        "kibo-atlas",
     ];
     /// <summary>The message <c>TaskRunner</c> gives a run the user stopped (F10 or 停止); such a run keeps the game open.</summary>
     private const string UserStoppedMessage = "功能已取消";
@@ -162,9 +163,8 @@ internal sealed class CloudGameComposition
                 return ValidateRealtime();
             case "navigation" or "route" or "recording":
                 return ValidateNavigation(kind);
-            case "kibo-farm":
-                // 星临图志速刷按固定 1920×1080 坐标点击，必须像导航一样固定显示、屏蔽手动操作。
-                return ValidateKiboFarm();
+            case "kibo-farm" or "kibo-atlas":
+                return ValidateKiboTask(kind == "kibo-atlas" ? "星临图志扫描" : "星临图志速刷");
         }
         _lastRun = null;
         _host.NextRunMode = CloudControlMode.Automation;
@@ -251,17 +251,17 @@ internal sealed class CloudGameComposition
     }
 
     /// <summary>
-    /// 星临图志速刷：全程按 1920×1080 固定坐标点击，所以必须固定显示并屏蔽手动操作，
+    /// 星临图志扫描和速刷：全程按 1920×1080 固定坐标点击，所以必须固定显示并屏蔽手动操作，
     /// 否则用户一收起重置版面，坐标就全错。
     /// </summary>
-    private string? ValidateKiboFarm()
+    private string? ValidateKiboTask(string name)
     {
-        if (!_host.IsInitialized) return "云游戏面板尚未就绪，请稍候再运行星临图志速刷。";
+        if (!_host.IsInitialized) return $"云游戏面板尚未就绪，请稍候再运行{name}。";
         try { _host.EnsureInputReady(); }
         catch (InvalidOperationException ex) { return ex.Message; }
         _host.NextRunMode = CloudControlMode.Automation;
         _host.NavigationRun = true;
-        Log("星临图志速刷：固定 1080p 显示并屏蔽手动操作（和一条龙一样），运行中显示（收起 / 全屏）暂时不能切换");
+        Log($"{name}：固定 1080p 显示并屏蔽手动操作（和一条龙一样），运行中显示（收起 / 全屏）暂时不能切换");
         return null;
     }
 

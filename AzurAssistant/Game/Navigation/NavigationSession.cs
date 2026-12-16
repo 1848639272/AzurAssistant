@@ -23,6 +23,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     internal Task<NavigationObservation> MinimapReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveMinimapAsync(frame, token);
     internal void SetMount(bool mounted, bool flying = false) { Mounted = mounted; Flying = mounted && flying; }
     internal Action<NavigationObservation>? ObserveRouteWorld { get; set; }
+    internal Action<FrameSnapshot>? ObserveDepartureMap { get; set; }
     internal Action<MapPosition>? ObserveConfirmedPosition { get; init; }
     internal Action? LocalizationInterrupted { get; init; }
     internal Action<FrameSnapshot>? ObserveFrame { get; init; }
