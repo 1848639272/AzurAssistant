@@ -1,4 +1,5 @@
 using System.IO;
+using AzurAssistant.Features.BackgroundMill;
 using AzurAssistant.Features.KiboFarm;
 using System.Text.Json;
 
@@ -91,6 +92,11 @@ public sealed class SettingsStore
         if (value.GameExecutablePath.Length > 32767) throw new ArgumentException("游戏路径过长。");
         if (value.GameStatusLogScalePercent is < 50 or > 200) throw new InvalidDataException("悬浮状态栏缩放应为 50% 至 200%。");
         if (value.ExitGameDelaySeconds is < 0 or > 3600) throw new InvalidDataException("关闭游戏前的等待时间应为 0 至 3600 秒。");
+        if (value.BackgroundMillRecipes is { } millRecipes && (millRecipes.Count > 20 || millRecipes.Any(name =>
+            string.IsNullOrWhiteSpace(name) || name.Length > 40 || name.Any(char.IsControl))))
+            throw new InvalidDataException("自动磨坊配方设置无效。");
+        if (value.BackgroundMillPollSeconds is < MillLayout.MinPollIntervalSeconds or > MillLayout.MaxPollIntervalSeconds)
+            throw new InvalidDataException($"自动磨坊检查间隔应在 {MillLayout.MinPollIntervalSeconds} 至 {MillLayout.MaxPollIntervalSeconds} 秒之间。");
         // 未启用时不校验，避免历史遗留的无效速刷参数让整份设置回退默认值。
         if (value.KiboFarmEnabled)
         {
@@ -113,7 +119,10 @@ public sealed class SettingsStore
             RouteTraceFiles = value.RouteTraceFiles is { Count: > 0 } files ? files.WithComparer(StringComparer.OrdinalIgnoreCase) : null,
             HomeDisabledRecipes = HomePreferences.Names(value.HomeDisabledRecipes),
             HomeDisabledBuildings = HomePreferences.Names(value.HomeDisabledBuildings),
-            HomeRecipeLimits = HomePreferences.Limits(value.HomeRecipeLimits) };
+            HomeRecipeLimits = HomePreferences.Limits(value.HomeRecipeLimits),
+            BackgroundMillRecipes = value.BackgroundMillRecipes is null
+                ? MillLayout.SupportedRecipes
+                : MillLayout.NormalizeRecipes(value.BackgroundMillRecipes) };
     }
 
     private static bool InvalidRecipeKey(string? key) =>

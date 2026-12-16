@@ -77,7 +77,7 @@ internal static class HomeCraftCatalog
     public const int QueueSlots = 4;
     // Tightened to the queue label band (制作完成 / 空闲中). Do not use this alone to classify the page:
     // the hatchery left rail sits in a similar place.
-    public static PixelRegion QueueSlot(int index) => new(280, 560 + index * 100, 130, 55);
+    public static PixelRegion QueueSlot(int index) => new(280, 560 + index * 99, 130, 75);
     public static PixelRegion ListRegion(HomeBuilding building)
         => building.Kind switch
         {

@@ -427,6 +427,8 @@ public partial class MainWindow : Window
         if (ViewModel.KiboAtlasFilePath is { } path && File.Exists(path))
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
     }
+    private void OnRunBackgroundMill(object sender, RoutedEventArgs e) => ViewModel.RunBackgroundMill();
+    private void OnStopBackgroundMill(object sender, RoutedEventArgs e) => ViewModel.StopBackgroundMill();
     private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute(route =>
         new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private async void OnTestRoutePoints(object sender, RoutedEventArgs e) => await ViewModel.TestDraftAsync(route =>

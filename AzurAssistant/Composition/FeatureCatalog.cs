@@ -22,6 +22,7 @@ using AzurAssistant.Features.Rhythm;
 using AzurAssistant.Features.Routes;
 using AzurAssistant.Features.KiboFarm;
 using AzurAssistant.Features.KiboAtlas;
+using AzurAssistant.Features.BackgroundMill;
 using AzurAssistant.Game.Kibo;
 using AzurAssistant.Game.Interaction;
 using AzurAssistant.Platform;
@@ -346,5 +347,26 @@ public sealed class FeatureCatalog : IDisposable
             layout.SkillMaxCount,
             onCompleted,
             reportProgress);
+    }
+
+    public IGameTask CreateBackgroundMill(AssistantSettings settings)
+    {
+        var response = ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode);
+        var defaults = DailyUiTiming.Default;
+        var timing = new DailyUiTiming(response.Scale(defaults.StepTimeout), response.Scale(defaults.PollInterval),
+            response.Scale(defaults.ActionSettle))
+        {
+            StableDuration = response.Scale(defaults.StableDuration),
+            RetryDelay = response.Scale(defaults.RetryDelay),
+            InvalidFrameDelay = response.Scale(defaults.InvalidFrameDelay)
+        };
+        var combat = CombatMenuRecovery.ForVillage(new CombatRestrictionReader(_ocr), _daily.Value, timing, () => Navigation);
+        var recognizer = new HomeCraftRecognizer(_hatchery.Value, _dailyTemplates.Value, _homeCraftTemplates.Value);
+        var options = new BackgroundMillOptions(
+            MillLayout.NormalizeRecipes(settings.BackgroundMillRecipes),
+            settings.BackgroundMillPollSeconds);
+        return WithExtraRewards(
+            new BackgroundMillTask(recognizer, _buildingReader.Value, _ocr, timing, combat, options),
+            settings, daily: true);
     }
 }

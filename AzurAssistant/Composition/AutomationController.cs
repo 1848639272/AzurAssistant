@@ -9,6 +9,7 @@ using AzurAssistant.Game.Ui;
 using AzurAssistant.Features.Routes;
 using AzurAssistant.Features.KiboFarm;
 using AzurAssistant.Features.KiboAtlas;
+using AzurAssistant.Features.BackgroundMill;
 using AzurAssistant.Features.StartJourney;
 using AzurAssistant.Features.Realtime;
 
@@ -29,7 +30,9 @@ public sealed class AutomationController(
     Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null,
     Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, IGameTask>? createTrackedRoute = null,
     Func<Action<KiboAtlasSnapshot>?, Action<string>?, IGameTask>? createKiboAtlasScan = null,
-    KiboAtlasStore? kiboAtlasStore = null)
+    KiboAtlasStore? kiboAtlasStore = null,
+    Func<AssistantSettings, IGameTask>? createBackgroundMill = null,
+    Func<IGameTask, Func<IGameTask>, IGameTask>? superviseBackgroundMill = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -324,6 +327,27 @@ public sealed class AutomationController(
                 new TaskRunOptions(TimeSpan.FromMinutes(30),
                     RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
+        }
+    }
+
+    public bool StartBackgroundMill()
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createBackgroundMill is null) return RejectStart("自动磨坊未装配。");
+            if (ModeError("background-mill") is { } modeError) return RejectStart(modeError);
+            var snapshot = Settings;
+            if (MillLayout.Validate(snapshot.BackgroundMillRecipes, snapshot.BackgroundMillPollSeconds) is { } millError)
+                return RejectStart(millError);
+            IGameTask Create() => createBackgroundMill(snapshot);
+            var first = Create();
+            var task = superviseBackgroundMill is null ? first : superviseBackgroundMill(first, Create);
+            var response = ResponseTiming.FromLowPerformanceMode(snapshot.LowPerformanceMode);
+            return Start(() => task,
+                new TaskRunOptions(null, RequiresGameInput: true, ResponseTiming: response,
+                    RecoverForeground: true, RandomInteractionDelay: snapshot.RandomInteractionDelay,
+                    MinimumClickInterval: response.Scale(DailyUiTiming.MinimumClickInterval)));
         }
     }
 

@@ -29,6 +29,7 @@ internal sealed class CloudGameComposition
         "route",
         "recording",
         "kibo-farm",
+        "background-mill",
     ];
     /// <summary>The message <c>TaskRunner</c> gives a run the user stopped (F10 or 停止); such a run keeps the game open.</summary>
     private const string UserStoppedMessage = "功能已取消";
@@ -165,6 +166,8 @@ internal sealed class CloudGameComposition
             case "kibo-farm":
                 // 星临图志速刷按固定 1920×1080 坐标点击，必须像导航一样固定显示、屏蔽手动操作。
                 return ValidateKiboFarm();
+            case "background-mill":
+                return ValidateBackgroundMill();
         }
         _lastRun = null;
         _host.NextRunMode = CloudControlMode.Automation;
@@ -209,6 +212,7 @@ internal sealed class CloudGameComposition
             "recording" => [(true, kind, "路线录制")],
             "kibo-farm" => [(true, kind, "星临图志速刷")],
             "kibo-atlas" => [(true, kind, "星临图志扫描")],
+            "background-mill" => [(true, kind, "自动磨坊")],
             _ => [(settings.LaunchGame, "launch-game", "启动游戏"), (settings.EnterGame, "enter-game", "进入游戏"), (settings.ExitGame, "exit-game", "关闭游戏"),
                 .. DailyFeatureOrder.Choices.Select(c => (c.Selected(settings), c.Id, c.Name)),
                 (settings.HomeCenter && (settings.HomeCollectHatched || settings.HomeStartHatching), "hatchery", "家园中枢的孵化桩收取 / 孵化"),
@@ -262,6 +266,17 @@ internal sealed class CloudGameComposition
         _host.NextRunMode = CloudControlMode.Automation;
         _host.NavigationRun = true;
         Log("星临图志速刷：固定 1080p 显示并屏蔽手动操作（和一条龙一样），运行中显示（收起 / 全屏）暂时不能切换");
+        return null;
+    }
+
+    private string? ValidateBackgroundMill()
+    {
+        if (!_host.IsInitialized) return "云游戏面板尚未就绪，请稍候再运行自动磨坊。";
+        try { _host.EnsureInputReady(); }
+        catch (InvalidOperationException ex) { return ex.Message; }
+        _host.NextRunMode = CloudControlMode.Automation;
+        _host.NavigationRun = true;
+        Log("自动磨坊：固定 1080p 显示并屏蔽手动操作（和一条龙一样），运行中显示（收起 / 全屏）暂时不能切换");
         return null;
     }
 

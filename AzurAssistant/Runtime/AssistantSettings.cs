@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AzurAssistant.Features.BackgroundMill;
 using AzurAssistant.Features.KiboFarm;
 
 namespace AzurAssistant.Runtime;
@@ -175,6 +176,9 @@ public sealed record AssistantSettings : DailyTaskSettings
     /// <summary>断点面号；0 表示没有断点。栏位同样以断点组的起始栏位记录。</summary>
     public int KiboResumePage { get; init; }
     public int KiboResumeSlot { get; init; }
+
+    public IReadOnlyList<string> BackgroundMillRecipes { get; init; } = MillLayout.SupportedRecipes;
+    public int BackgroundMillPollSeconds { get; init; } = MillLayout.DefaultPollIntervalSeconds;
 
     /// <summary>"Local" or "Cloud" (official web cloud game); applied on the next start.</summary>
     public string GameMode { get; init; } = GameModes.Local;
