@@ -6,7 +6,7 @@ namespace AzurAssistant.Game.Ui;
 public enum DailyPage { Unknown, World, Menu, Mail, MailReward, HomeCenter, Buildings, Ranch, HomeReward, MailEmpty, DiningTable, HomeLevelUp,
     ActivityDay, ActivityWeek, PassTasks, PassRewards, PassLevelUp, PassReward, PassSpecialReward,
     Shop, ShopFeatured, ShopLimited, ShopGiftDetail, ShopReward, Hatchery, HatchConfirmation, HatchedPet, HatchCardDepleted,
-    FarmHut, SeedWarehouse, HomeProduction, PassSeasonIntro, HomeElementLimit }
+    FarmHut, SeedWarehouse, HomeProduction, PassSeasonIntro, HomeElementLimit, OrderBoard }
 
 public record DailyUiObservation(DailyPage Page, IReadOnlyDictionary<string, ClientPoint> Targets)
 {
@@ -100,6 +100,13 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
         var homeClose = Match("home-reward-close");
         if (homeReward && homeClose) return Result(DailyPage.HomeReward);
         if (homeReward || homeClose) return Result(DailyPage.Unknown);
+        var orderTitle = Match("order-title");
+        if (orderTitle)
+        {
+            // 订单页的关闭按钮与奇波餐桌同形，必须同时看到订单看板标题才认定。
+            var orderClose = Match("order-close");
+            return Result(orderClose ? DailyPage.OrderBoard : DailyPage.Unknown);
+        }
         var diningTitle = Match("dining-title");
         var diningSatiety = Match("dining-satiety");
         if (diningTitle || diningSatiety)
@@ -140,7 +147,8 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
         var dining = Match("home-dining");
         var buildings = Match("home-buildings");
         var ranch = Match("home-ranch");
-        if (homeTitle && (dining || buildings || ranch))
+        var order = Match("home-order-board");
+        if (homeTitle && (dining || buildings || ranch || order))
         {
             MatchHomeClose("home-close");
             Match("home-farm");

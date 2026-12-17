@@ -1,0 +1,724 @@
+using AzurAssistant.Contracts;
+using AzurAssistant.Game.Ui;
+using AzurAssistant.Vision;
+
+namespace AzurAssistant.Features.HomeCenter;
+
+internal enum OrderVerdict { Unknown, Compliant, LowAmount, ForbiddenGood }
+
+internal static class OrderBoardRules
+{
+    public static OrderVerdict Evaluate(OrderBoardCard card, OrderBoardSettings settings, out string reason)
+    {
+        if (card.Type == OrderCardType.Unknown)
+        {
+            reason = "订单类型未识别";
+            return OrderVerdict.Unknown;
+        }
+        if (card.Type != OrderCardType.Advanced)
+        {
+            reason = $"{TypeName(card.Type)}订单本期不参与刷新判定";
+            return OrderVerdict.Compliant;
+        }
+        if (card.Amount is null)
+        {
+            reason = "高级订单金额未识别";
+            return OrderVerdict.Unknown;
+        }
+        if (!card.ForbiddenKnown)
+        {
+            reason = "禁用货物状态未识别";
+            return OrderVerdict.Unknown;
+        }
+        if (card.Amount < settings.MinAmount)
+        {
+            reason = $"低金额 {card.Amount}<{settings.MinAmount}";
+            return OrderVerdict.LowAmount;
+        }
+        if (card.ForbiddenMatched)
+        {
+            reason = $"含禁用货物（匹配分 {card.ForbiddenScore:F3}）";
+            return OrderVerdict.ForbiddenGood;
+        }
+        reason = $"金额 {card.Amount}≥{settings.MinAmount} 且不含禁用货物";
+        return OrderVerdict.Compliant;
+    }
+
+    public static string TypeName(OrderCardType type) => type switch
+    {
+        OrderCardType.Advanced => "高级",
+        OrderCardType.Intermediate => "中级",
+        OrderCardType.Normal => "普通",
+        _ => "未知"
+    };
+}
+
+internal interface IOrderBoardHost
+{
+    Task<OrderBoardSnapshot> ObserveAsync(CancellationToken token);
+    Task<bool> ClickAsync(ClientPoint point, CancellationToken token);
+    Task DragAsync(ClientPoint from, ClientPoint to, CancellationToken token);
+    Task ScrollAsync(int notches, CancellationToken token);
+    Task WaitAsync(TimeSpan delay, CancellationToken token);
+    Task CloseAsync(CancellationToken token);
+    TimeSpan Elapsed { get; }
+}
+
+/// <summary>生产环境的订单看板交互：每次读取/点击前都用 UiNavigator 重新确认页面与新鲜帧。</summary>
+internal sealed class OrderBoardHost(
+    TaskContext context, UiNavigator navigator, OrderBoardReader reader, OrderBoardSettings settings) : IOrderBoardHost
+{
+    public TimeSpan Elapsed => context.Execution.Elapsed;
+
+    public async Task<OrderBoardSnapshot> ObserveAsync(CancellationToken token)
+    {
+        var observed = await navigator.ObserveFreshAsync("读取订单看板", token);
+        if (observed.Ui.Page != DailyPage.OrderBoard)
+            throw new OrderBoardLostException($"当前页面为 {observed.Ui.Page}");
+        return await reader.ReadBoardAsync(observed.Frame, settings, token);
+    }
+
+    public async Task<bool> ClickAsync(ClientPoint point, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            var observed = await navigator.ObserveFreshAsync("点击订单卡前确认页面", token);
+            if (observed.Ui.Page != DailyPage.OrderBoard)
+                throw new OrderBoardLostException($"当前页面为 {observed.Ui.Page}");
+            try
+            {
+                await context.Input.ClickAsync(observed.Frame, point, token);
+                return true;
+            }
+            catch (ObservationInvalidatedException)
+            {
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(120), token);
+            }
+            catch (InputUnavailableException error)
+            {
+                context.Log($"[订单看板] WARN 点击未能发出：{error.Message}");
+                return false;
+            }
+        }
+        context.Log("[订单看板] WARN 点击重试 3 次仍未发出");
+        return false;
+    }
+
+    public async Task DragAsync(ClientPoint from, ClientPoint to, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            var observed = await navigator.ObserveFreshAsync("滚动订单看板前确认页面", token);
+            if (observed.Ui.Page != DailyPage.OrderBoard)
+                throw new OrderBoardLostException($"当前页面为 {observed.Ui.Page}");
+            try
+            {
+                await context.Input.DragAsync(observed.Frame, from, to, token);
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
+                return;
+            }
+            catch (ObservationInvalidatedException)
+            {
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(120), token);
+            }
+            catch (InterruptedDragException error)
+            {
+                context.Log($"[订单看板] WARN 滚动被打断：{error.Message}");
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(120), token);
+            }
+            catch (InputUnavailableException error)
+            {
+                context.Log($"[订单看板] WARN 滚动未能执行：{error.Message}");
+                throw new UiStepException("订单看板滚动未能执行");
+            }
+        }
+        throw new UiStepException("订单看板滚动重试 3 次未成功");
+    }
+
+    public async Task ScrollAsync(int notches, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            var observed = await navigator.ObserveFreshAsync("滚动订单看板前确认页面", token);
+            if (observed.Ui.Page != DailyPage.OrderBoard)
+                throw new OrderBoardLostException($"当前页面为 {observed.Ui.Page}");
+            try
+            {
+                await context.Input.ScrollAsync(observed.Frame, Math.Sign(notches), token);
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token);
+                return;
+            }
+            catch (ObservationInvalidatedException)
+            {
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(120), token);
+            }
+            catch (InputUnavailableException error)
+            {
+                context.Log($"[订单看板] WARN 滚轮未能执行：{error.Message}");
+                throw new UiStepException("订单看板滚轮未能执行");
+            }
+        }
+        throw new UiStepException("订单看板滚轮重试 3 次未成功");
+    }
+
+    public Task WaitAsync(TimeSpan delay, CancellationToken token) => context.Execution.DelayAsync(delay, token);
+
+    public async Task CloseAsync(CancellationToken token)
+    {
+        var observed = await navigator.ObserveFreshAsync("关闭订单看板前确认页面", token);
+        if (observed.Ui.Page != DailyPage.OrderBoard) return;
+        await navigator.TransitionAsync(observed, "order-close", "关闭订单看板", token, pages: [DailyPage.HomeCenter]);
+    }
+}
+
+internal sealed class OrderBoardLostException(string message) : Exception(message);
+
+internal sealed class OrderBoardResetException(string message) : Exception(message);
+
+internal sealed record OrderBoardOutcome(
+    string Summary,
+    bool Completed,
+    int Restarts,
+    int Refreshes,
+    int Submitted,
+    int SkippedViolations,
+    int SkippedUnknown,
+    int? RemainingRefreshCount,
+    TimeSpan Elapsed,
+    string EndReason);
+
+/// <summary>订单看板两阶段状态机：刷新阶段只对违规高级卡原地重刷同一张，提交阶段只提交合规订单。</summary>
+internal sealed class OrderBoardWorkflow(
+    TaskContext context, IOrderBoardHost host, OrderBoardSettings settings)
+{
+    private const int MaxRefreshPerCard = 8;
+    private const int MaxSubmitPerCard = 2;
+    private const int MaxWorldRestarts = 3;
+    private const int MaxDrags = 40;
+    private const int MaxScrollToTop = 8;
+    private const int GutterX = 628;
+
+    private enum OrderBoardPhase { Refresh, Submit }
+
+    private enum RowOutcome { Continue, EndPhase }
+
+    private sealed class Row(int top, List<OrderBoardCard> cards)
+    {
+        public int Top { get; } = top;
+        public List<OrderBoardCard> Cards { get; } = cards;
+    }
+
+    private int? _lastRefreshCount;
+    private int? _lastOrderLimit;
+    private int _restarts;
+    private int _refreshClicks;
+    private int _submitted;
+    private int _skippedViolation;
+    private int _skippedUnknown;
+    private int _scannedRefresh;
+    private int _scannedSubmit;
+    private readonly HashSet<string> _unresolved = new(StringComparer.Ordinal);
+    private string? _stopRefreshReason;
+    private string? _stopSubmitReason;
+
+    public async Task<OrderBoardOutcome> RunAsync(CancellationToken token)
+    {
+        var started = host.Elapsed;
+        context.Log($"[订单看板] 开跑：总开关={settings.Enabled} 阈值={settings.MinAmount} "
+            + $"已勾禁用物={OrderBoardGoods.Describe(settings.ForbiddenGoods)} 禁用物列表版本={OrderBoardGoods.ListVersion}");
+        if (!settings.Enabled)
+            return Outcome(started, "总开关关闭，跳过订单看板", completed: true);
+
+        string endReason;
+        try
+        {
+            var first = await ObserveAsync(token);
+            context.Log($"[订单看板] 进入成功：订单上限文本=[{first.OrderLimitText}]({first.OrderLimitCount?.ToString() ?? "未识别"}) "
+                + $"刷新次数文本=[{first.RefreshCountText}]({first.RefreshCount?.ToString() ?? "未识别"}) 可见卡数={first.Cards.Count}");
+            var refresh = true;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    if (refresh)
+                    {
+                        var complete = await ScanPhaseAsync(OrderBoardPhase.Refresh, token);
+                        endReason = complete ? "刷新阶段扫描完成" : (_stopRefreshReason ?? "刷新阶段提前结束");
+                        context.Log($"[订单看板] 停刷转提交：原因={endReason}，已识别未解决违规卡={_unresolved.Count}"
+                            + "（仅计已识别的违规卡，按方案次数归零后不再检查剩余卡）");
+                        refresh = false;
+                    }
+                    else
+                    {
+                        var complete = await ScanPhaseAsync(OrderBoardPhase.Submit, token);
+                        endReason = complete ? "提交阶段扫描到列表末尾" : (_stopSubmitReason ?? "提交阶段提前结束");
+                        break;
+                    }
+                }
+                catch (OrderBoardResetException reset)
+                {
+                    _restarts++;
+                    context.Log($"[订单看板] WARN 检测到盘面重置信号（{reset.Message}），丢弃旧盘面结果，从顶部重新读取（第{_restarts}次）");
+                    _lastRefreshCount = null;
+                    _lastOrderLimit = null;
+                    _unresolved.Clear();
+                    refresh = true;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (OrderBoardLostException lost)
+        {
+            endReason = "页面丢失：" + lost.Message;
+            context.Log($"[订单看板] WARN 页面丢失：{lost.Message}");
+        }
+        catch (UiStepException error)
+        {
+            endReason = "界面操作异常：" + error.Message;
+            context.Log($"[订单看板] ERROR 界面操作异常：{error.Message}");
+        }
+
+        try
+        {
+            await host.CloseAsync(token);
+            context.Log("[订单看板] 已关闭订单看板并确认回到家园中枢");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception closeError) when (closeError is UiStepException or ObservationInvalidatedException or InvalidOperationException)
+        {
+            context.Log($"[订单看板] WARN 关闭订单看板未确认：{closeError.Message}");
+            endReason += "；关闭订单看板未确认";
+        }
+        return Outcome(started, endReason, completed: endReason == "提交阶段扫描到列表末尾");
+    }
+
+    private OrderBoardOutcome Outcome(TimeSpan started, string endReason, bool completed)
+    {
+        var elapsed = host.Elapsed - started;
+        var summary = $"[订单看板] 结束汇总：扫描卡数={_scannedRefresh}(刷新阶段)+{_scannedSubmit}(提交阶段)，刷新次数={_refreshClicks}，"
+            + $"提交数={_submitted}，跳过违规数={_skippedViolation}，跳过未识别数={_skippedUnknown}，"
+            + $"剩余刷新次数={(_lastRefreshCount?.ToString() ?? "未识别")}，耗时={elapsed.TotalSeconds:F1}s，结束原因={endReason}";
+        context.Log(summary);
+        return new(summary, completed, _restarts, _refreshClicks, _submitted, _skippedViolation, _skippedUnknown,
+            _lastRefreshCount, elapsed, endReason);
+    }
+
+    private async Task<OrderBoardSnapshot> ObserveAsync(CancellationToken token)
+    {
+        var snapshot = await host.ObserveAsync(token);
+        DetectWorldChange(snapshot);
+        return snapshot;
+    }
+
+    private void DetectWorldChange(OrderBoardSnapshot snapshot)
+    {
+        if (snapshot.RefreshCount is int refresh)
+        {
+            if (_lastRefreshCount is int previous && refresh > previous)
+            {
+                if (_restarts >= MaxWorldRestarts)
+                {
+                    context.Log($"[订单看板] WARN 刷新次数增加 {previous}→{refresh}，但重扫次数已达上限，本次忽略该信号");
+                    _lastRefreshCount = refresh;
+                }
+                else throw new OrderBoardResetException($"刷新次数增加 {previous}→{refresh}");
+            }
+            else _lastRefreshCount = refresh;
+        }
+        if (snapshot.OrderLimitCount is int limit)
+        {
+            if (_lastOrderLimit is int previous && limit > previous)
+            {
+                if (_restarts >= MaxWorldRestarts)
+                {
+                    context.Log($"[订单看板] WARN 订单上限 {previous}→{limit}，但重扫次数已达上限，本次忽略该信号");
+                    _lastOrderLimit = limit;
+                }
+                else throw new OrderBoardResetException($"订单上限 {previous}→{limit}");
+            }
+            else _lastOrderLimit = limit;
+        }
+    }
+
+    private async Task<bool> ScanPhaseAsync(OrderBoardPhase phase, CancellationToken token)
+    {
+        if (phase == OrderBoardPhase.Refresh)
+        {
+            var initial = await ObserveAsync(token);
+            if (initial.RefreshCount is null)
+            {
+                _stopRefreshReason = "底部总刷新次数未识别";
+                context.Log("[订单看板] WARN 未识别到底部总刷新次数，放弃刷新阶段，直接进入提交阶段");
+                return false;
+            }
+            if (initial.RefreshCount == 0)
+            {
+                _stopRefreshReason = "进入看板时刷新次数为0";
+                context.Log("[订单看板] 进入看板时总刷新次数为0，立即停止刷新阶段，不检查剩余订单，直接进入提交阶段");
+                return false;
+            }
+        }
+        await ScrollToTopAsync(token);
+        IReadOnlySet<string>? lastRowIdentity = null;
+        var unchanged = 0;
+        var drags = 0;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            if (drags > MaxDrags)
+            {
+                if (phase == OrderBoardPhase.Refresh) _stopRefreshReason = "滚动次数达到上限";
+                else _stopSubmitReason = "滚动次数达到上限";
+                context.Log($"[订单看板] WARN 滚动次数达到上限 {MaxDrags}，安全结束本阶段扫描");
+                return false;
+            }
+            var snapshot = await ObserveAsync(token);
+            var rows = FullRows(snapshot.Cards);
+            if (rows.Count > 0)
+            {
+                var row = rows[0];
+                if (lastRowIdentity is not null && row.Cards.All(card => lastRowIdentity.Contains(CardKey(card))))
+                {
+                    // 滚动像素略小于拖动距离时上一行可能仍在完整可见区，跳过它并再滚一段。
+                    var before = snapshot;
+                    await host.DragAsync(new ClientPoint(GutterX, 880), new ClientPoint(GutterX, 880 - 220), token);
+                    var after = await ObserveAsync(token);
+                    unchanged = SameLayout(before, after) ? unchanged + 1 : 0;
+                    drags++;
+                    if (unchanged >= 2) break;
+                    continue;
+                }
+                lastRowIdentity = null;
+                var outcome = await ProcessRowAsync(phase, row, token);
+                if (outcome == RowOutcome.EndPhase) return false;
+                var afterProcess = await ObserveAsync(token);
+                lastRowIdentity = RowKeys(afterProcess, row.Top);
+                var delta = Math.Clamp(row.Top - 100, 150, 360);
+                await host.DragAsync(new ClientPoint(GutterX, 880), new ClientPoint(GutterX, 880 - delta), token);
+                var moved = await ObserveAsync(token);
+                unchanged = SameLayout(afterProcess, moved) ? unchanged + 1 : 0;
+                drags++;
+                if (unchanged >= 2) break;
+            }
+            else
+            {
+                var before = snapshot;
+                await host.DragAsync(new ClientPoint(GutterX, 880), new ClientPoint(GutterX, 880 - 150), token);
+                var after = await ObserveAsync(token);
+                unchanged = SameLayout(before, after) ? unchanged + 1 : 0;
+                drags++;
+                if (unchanged >= 2) break;
+            }
+        }
+        return true;
+    }
+
+    private async Task ScrollToTopAsync(CancellationToken token)
+    {
+        var unchanged = 0;
+        for (var attempt = 0; attempt < MaxScrollToTop; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            var before = await ObserveAsync(token);
+            if (!before.Cards.Any(card => card.Top < OrderBoardReader.ListTop)
+                && before.Cards.Any(card => card.FullyVisible && card.Top <= 200))
+                return;
+            await host.DragAsync(new ClientPoint(GutterX, 460), new ClientPoint(GutterX, 900), token);
+            var after = await ObserveAsync(token);
+            unchanged = SameLayout(before, after) ? unchanged + 1 : 0;
+            if (unchanged >= 2) return;
+        }
+        context.Log("[订单看板] WARN 回到列表顶部超过拖动上限，按当前位置继续");
+    }
+
+    private async Task<RowOutcome> ProcessRowAsync(OrderBoardPhase phase, Row row, CancellationToken token)
+    {
+        foreach (var column in row.Cards.Select(card => card.Column).Distinct().OrderBy(column => column))
+        {
+            token.ThrowIfCancellationRequested();
+            var snapshot = await ObserveAsync(token);
+            var card = FindCard(snapshot, row.Top, column);
+            if (card is null)
+            {
+                context.Log($"[订单看板] 行顶{row.Top} 列{column + 1}：卡片已不在，跳过");
+                continue;
+            }
+            if (!card.FullyVisible)
+            {
+                context.Log($"[订单看板] WARN 行顶{row.Top} 列{column + 1}：卡片不完整可见，不点击，跳过");
+                continue;
+            }
+            if (phase == OrderBoardPhase.Refresh)
+            {
+                _scannedRefresh++;
+                if (snapshot.RefreshCount is null)
+                {
+                    _stopRefreshReason = "底部总刷新次数未识别";
+                    context.Log("[订单看板] WARN 未识别到底部总刷新次数，停止刷新阶段进入提交阶段");
+                    return RowOutcome.EndPhase;
+                }
+                if (snapshot.RefreshCount == 0)
+                {
+                    _stopRefreshReason = "刷新次数归零";
+                    context.Log("[订单看板] 刷新次数为0，停止刷新阶段，不再检查剩余订单，直接进入提交阶段");
+                    return RowOutcome.EndPhase;
+                }
+            }
+            else _scannedSubmit++;
+
+            context.Log($"[订单看板] {PhaseName(phase)} 行顶{row.Top} 列{column + 1} 刷新次数={snapshot.RefreshCount?.ToString() ?? "未识别"} "
+                + $"卡=[{card.Title}] 类型=[{card.TypeText}] 金额=[{card.AmountText}] 按钮=[{card.ButtonText}] "
+                + $"刷新分={card.RefreshScore:F3} 禁用物分={card.ForbiddenScore:F3} 完整可见={card.FullyVisible}");
+            var verdict = OrderBoardRules.Evaluate(card, settings, out var reason);
+            if (verdict == OrderVerdict.Unknown)
+            {
+                _skippedUnknown++;
+                context.Log($"[订单看板] WARN 识别失败，不盲点，跳过该卡：{reason}（{card.Describe()}）");
+                continue;
+            }
+            if (phase == OrderBoardPhase.Refresh)
+            {
+                if (verdict == OrderVerdict.Compliant)
+                {
+                    context.Log($"[订单看板] 判定=合规，原因={reason}，无需刷新");
+                    continue;
+                }
+                context.Log($"[订单看板] 判定=违规，原因={reason}，进入只刷此卡循环");
+                var end = await RefreshCardAsync(row.Top, column, token);
+                if (end) return RowOutcome.EndPhase;
+            }
+            else
+            {
+                if (verdict != OrderVerdict.Compliant)
+                {
+                    _skippedViolation++;
+                    context.Log($"[订单看板] 跳过违规卡，不提交：原因={reason}（{card.Describe()}）");
+                    continue;
+                }
+                context.Log($"[订单看板] 合规判定=合规，原因={reason}");
+                if (card.Button == OrderButtonState.Insufficient)
+                {
+                    context.Log("[订单看板] 按钮=材料不足，不点击");
+                    continue;
+                }
+                if (card.Button != OrderButtonState.SubmitOrder || card.ButtonPoint is null)
+                {
+                    _skippedUnknown++;
+                    context.Log($"[订单看板] WARN 按钮状态未识别，不盲点，跳过该卡：{card.ButtonText}");
+                    continue;
+                }
+                var end = await SubmitCardAsync(row.Top, column, card, token);
+                if (end) return RowOutcome.EndPhase;
+            }
+        }
+        return RowOutcome.Continue;
+    }
+
+    private async Task<bool> RefreshCardAsync(int rowTop, int column, CancellationToken token)
+    {
+        var slot = $"{rowTop}:{column}";
+        var snapshot = await ObserveAsync(token);
+        var card = FindCard(snapshot, rowTop, column);
+        var attempts = 0;
+        var noChange = 0;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            if (card is null)
+            {
+                await host.WaitAsync(TimeSpan.FromMilliseconds(400), token);
+                snapshot = await ObserveAsync(token);
+                card = FindCard(snapshot, rowTop, column);
+                if (card is null)
+                {
+                    _unresolved.Remove(slot);
+                    context.Log($"[订单看板] WARN 行顶{rowTop} 列{column + 1}：刷新后同位置未识别到订单，停止刷此卡");
+                    return false;
+                }
+            }
+            var verdict = OrderBoardRules.Evaluate(card, settings, out var reason);
+            if (attempts > 0)
+                context.Log($"[订单看板] 1秒后重扫同卡：{card.Describe()} 判定={verdict} 原因={reason}");
+            if (verdict == OrderVerdict.Unknown)
+            {
+                _unresolved.Remove(slot);
+                _skippedUnknown++;
+                context.Log($"[订单看板] WARN 刷新后同卡识别失败，不盲点，跳过该卡：{reason}（{card.Describe()}）");
+                return false;
+            }
+            if (verdict == OrderVerdict.Compliant)
+            {
+                _unresolved.Remove(slot);
+                if (attempts > 0) context.Log($"[订单看板] 同卡已合规，原因={reason}，停止只刷此卡");
+                return false;
+            }
+            _unresolved.Add(slot);
+            if (snapshot.RefreshCount is null)
+            {
+                _stopRefreshReason = "底部总刷新次数未识别";
+                context.Log("[订单看板] WARN 底部总刷新次数未识别，停止刷新阶段进入提交阶段");
+                return true;
+            }
+            if (snapshot.RefreshCount == 0)
+            {
+                _stopRefreshReason = "刷新次数归零";
+                context.Log("[订单看板] 刷新次数归零，停止刷新阶段并直接进入提交阶段");
+                return true;
+            }
+            if (!card.RefreshAvailable)
+            {
+                _skippedUnknown++;
+                context.Log($"[订单看板] WARN 行顶{rowTop} 列{column + 1} 刷新按钮未识别，不盲点，跳过该卡：{card.Describe()}");
+                return false;
+            }
+            if (attempts >= MaxRefreshPerCard)
+            {
+                context.Log($"[订单看板] WARN 同一卡刷新 {attempts} 次仍违规，达到上限，停止只刷此卡（{card.Describe()}）");
+                return false;
+            }
+            if (noChange >= 2)
+            {
+                _stopRefreshReason = "刷新后状态连续未变化";
+                context.Log("[订单看板] WARN 刷新后状态连续未变化，停止刷新阶段并安全转入提交阶段");
+                return true;
+            }
+            var beforeCount = snapshot.RefreshCount.Value;
+            var previous = card;
+            context.Log($"[订单看板] 点击刷新：刷新前卡={card.Describe()}，刷新次数前={beforeCount}");
+            var clicked = await host.ClickAsync(card.RefreshPoint!.Value, token);
+            if (!clicked)
+            {
+                _stopRefreshReason = "刷新点击未能发到游戏";
+                context.Log("[订单看板] WARN 刷新点击重试后仍未发出，停止刷新阶段");
+                return true;
+            }
+            attempts++;
+            _refreshClicks++;
+            await host.WaitAsync(TimeSpan.FromSeconds(1), token);
+            snapshot = await ObserveAsync(token);
+            card = FindCard(snapshot, rowTop, column);
+            var afterCount = snapshot.RefreshCount;
+            context.Log($"[订单看板] 刷新后重读：刷新次数 {beforeCount}→{(afterCount?.ToString() ?? "未识别")}，"
+                + $"1秒后同卡={(card is null ? "未识别" : card.Describe())}");
+            if (afterCount is int count && count >= beforeCount && (card is null || SameContent(previous, card)))
+            {
+                noChange++;
+                context.Log($"[订单看板] WARN 刷新后次数未下降且卡面未变化（连续{noChange}次），不无限连点");
+            }
+            else noChange = 0;
+            if (afterCount == 0)
+            {
+                _stopRefreshReason = "刷新次数归零";
+                context.Log("[订单看板] 刷新后刷新次数归零，停止刷新阶段并直接进入提交阶段");
+                return true;
+            }
+        }
+    }
+
+    private async Task<bool> SubmitCardAsync(int rowTop, int column, OrderBoardCard? card, CancellationToken token)
+    {
+        var attempts = 0;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            if (card is null || !card.FullyVisible)
+            {
+                context.Log($"[订单看板] WARN 行顶{rowTop} 列{column + 1}：提交前卡片不完整可见，不点击");
+                return false;
+            }
+            var verdict = OrderBoardRules.Evaluate(card, settings, out var reason);
+            if (verdict != OrderVerdict.Compliant)
+            {
+                context.Log($"[订单看板] WARN 提交重试前判定变化为{verdict}（{reason}），不点击，停止处理此卡");
+                return false;
+            }
+            if (card.Button != OrderButtonState.SubmitOrder || card.ButtonPoint is null)
+            {
+                context.Log($"[订单看板] 提交前按钮状态为[{card.ButtonText}]，不点击");
+                return false;
+            }
+            if (attempts >= MaxSubmitPerCard)
+            {
+                _stopSubmitReason = "提交后2秒未确认卡片原位消失";
+                context.Log($"[订单看板] WARN 同一卡提交 {attempts} 次后仍在原位，达到重试上限，停止提交阶段并安全退出");
+                return true;
+            }
+            context.Log($"[订单看板] 点击提交合规卡：{card.Describe()} 合规判定=合规（{reason}） "
+                + $"点击=({card.ButtonPoint.Value.X},{card.ButtonPoint.Value.Y})");
+            var clicked = await host.ClickAsync(card.ButtonPoint.Value, token);
+            if (!clicked)
+            {
+                _stopSubmitReason = "提交点击未能发到游戏";
+                context.Log("[订单看板] WARN 提交点击重试后仍未发出，停止提交阶段");
+                return true;
+            }
+            attempts++;
+            await host.WaitAsync(TimeSpan.FromSeconds(2), token);
+            var snapshot = await ObserveAsync(token);
+            card = FindCard(snapshot, rowTop, column);
+            if (card is null)
+            {
+                _submitted++;
+                context.Log($"[订单看板] 2秒后确认：卡片原位消失=true，提交成功（累计{_submitted}）");
+                return false;
+            }
+            context.Log($"[订单看板] WARN 2秒后确认：卡片仍在原位，提交未确认（第{attempts}次）：{card.Describe()}");
+        }
+    }
+
+    private static OrderBoardCard? FindCard(OrderBoardSnapshot snapshot, int rowTop, int column) =>
+        snapshot.Cards.FirstOrDefault(card => card.Column == column && Math.Abs(card.Top - rowTop) <= 28);
+
+    private static List<Row> FullRows(IReadOnlyList<OrderBoardCard> cards)
+    {
+        var rows = new List<Row>();
+        foreach (var card in cards.Where(card => card.FullyVisible).OrderBy(card => card.Top).ThenBy(card => card.Column))
+        {
+            var last = rows.Count > 0 ? rows[^1] : null;
+            if (last is not null && Math.Abs(last.Top - card.Top) <= 24) last.Cards.Add(card);
+            else rows.Add(new Row(card.Top, [card]));
+        }
+        return rows;
+    }
+
+    private static IReadOnlySet<string> RowKeys(OrderBoardSnapshot snapshot, int rowTop)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var card in snapshot.Cards.Where(card => Math.Abs(card.Top - rowTop) <= 28))
+            keys.Add(CardKey(card));
+        return keys;
+    }
+
+    private static string CardKey(OrderBoardCard card) =>
+        $"{card.Column}|{card.Title}|{card.TypeText}|{card.AmountText}|{card.ButtonText}|{card.ForbiddenMatched}|{card.RefreshAvailable}";
+
+    private static bool SameContent(OrderBoardCard left, OrderBoardCard right) =>
+        left.Title == right.Title && left.Type == right.Type && left.Amount == right.Amount
+        && left.Button == right.Button && left.ForbiddenMatched == right.ForbiddenMatched;
+
+    private static bool SameLayout(OrderBoardSnapshot left, OrderBoardSnapshot right)
+    {
+        if (left.Cards.Count != right.Cards.Count) return false;
+        for (var i = 0; i < left.Cards.Count; i++)
+        {
+            var a = left.Cards[i];
+            var b = right.Cards[i];
+            if (a.Column != b.Column || Math.Abs(a.Top - b.Top) > 8 || a.FullyVisible != b.FullyVisible
+                || !SameContent(a, b) || a.TypeText != b.TypeText || a.ButtonText != b.ButtonText)
+                return false;
+        }
+        return true;
+    }
+
+    private static string PhaseName(OrderBoardPhase phase) => phase == OrderBoardPhase.Refresh ? "刷新阶段" : "提交阶段";
+}

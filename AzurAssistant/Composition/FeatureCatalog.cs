@@ -261,7 +261,8 @@ public sealed class FeatureCatalog : IDisposable
             : [];
         return new HomeCenterTask(recognizer, _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly,
             settings.HomeCollectHatched, settings.HomeStartHatching, combat, production, _ocr,
-            settings.HomeDining, settings.HomeHatchery, _logDirectory, needBuildings ? _buildingReader.Value : null)
+            settings.HomeDining, settings.HomeHatchery, _logDirectory, needBuildings ? _buildingReader.Value : null,
+            new OrderBoardReader(_dailyTemplates.Value, _ocr), OrderBoardSettings.From(settings))
         {
             SeedsToBuy = seeds,
             CreateSeedShop = settings.HomeBuySeeds

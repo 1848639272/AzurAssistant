@@ -9,7 +9,8 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
     bool keepMenuOpen = false, bool cakesOnly = false, bool collectHatched = false, bool startHatching = false,
     CombatMenuRecovery? combat = null, HomeProductionOptions? production = null, PpOcrReader? ocr = null,
     bool diningEnabled = true, bool hatcheryEnabled = true, string? logDirectory = null,
-    BuildingNumberReader? buildingReader = null) : IGameTask
+    BuildingNumberReader? buildingReader = null, OrderBoardReader? orderBoardReader = null,
+    OrderBoardSettings? orderBoardSettings = null) : IGameTask
 {
     public string Id => "home-center";
     public string Name => "家园中枢";
@@ -360,6 +361,47 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             if (!await RecoverAsync("餐桌", error)) return StopRemaining();
         }
 
+        var orderOutcome = "";
+        if (orderBoardSettings is { Enabled: true })
+        {
+            if (orderBoardReader is null)
+            {
+                orderOutcome = "订单看板已开启但未配置识别器，跳过";
+                Sub("订单看板");
+                context.Log("订单看板已开启但未配置识别器，跳过该子项（WARN）");
+                Sub(null);
+            }
+            else try
+            {
+                Sub("订单看板");
+                center = await EnsureCenterAsync();
+                var orderBoard = await navigator.TransitionAsync(center, "home-order-board", "打开订单看板", token,
+                    "order-close", pages: [DailyPage.OrderBoard]);
+                context.Log("已进入订单看板，开始刷新/提交流程");
+                var host = new OrderBoardHost(context, navigator, orderBoardReader, orderBoardSettings);
+                var outcome = await new OrderBoardWorkflow(context, host, orderBoardSettings).RunAsync(token);
+                orderOutcome = outcome.Summary;
+                if (!outcome.Completed) incomplete.Add("订单看板：" + outcome.EndReason);
+                center = await EnsureCenterAsync();
+            }
+            catch (UiStepException error)
+            {
+                if (!await RecoverAsync("订单看板", error)) return StopRemaining();
+                orderOutcome = "订单看板未完成：" + error.Message;
+            }
+            finally
+            {
+                Sub(null);
+            }
+        }
+        else
+        {
+            orderOutcome = "订单看板未开启，跳过该子项";
+            Sub("订单看板");
+            context.Log(orderOutcome);
+            Sub(null);
+        }
+
         Sub(null);
         string endpoint;
         try
@@ -371,7 +413,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             context.Log("任务收尾未完成：" + error.Message + "；不因此停止整项家园中枢");
             endpoint = "收尾未完成：" + error.Message;
         }
-        var message = string.Join("；", collectionOutcomes.Append(diningOutcome).Append(endpoint));
+        var message = string.Join("；", collectionOutcomes.Append(diningOutcome).Append(orderOutcome).Append(endpoint));
         var stayInHome = endpoint.Contains("建筑列表", StringComparison.Ordinal)
             || endpoint.Contains("收尾未完成", StringComparison.Ordinal)
             || endpoint.Contains("未能返回", StringComparison.Ordinal);

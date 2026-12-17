@@ -72,6 +72,10 @@ public record DailyTaskSettings
     public const int MinHomeRecipeLimit = 0;
     public const int MaxHomeRecipeLimit = 99_999;
     public bool HomeCenter { get; init; }
+    public bool HomeOrderBoard { get; init; } = true;
+    public int HomeOrderMinAmount { get; init; } = HomeOrderPreferences.DefaultMinAmount;
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> HomeOrderForbiddenGoods { get; init; }
+        = HomeOrderPreferences.Goods(null);
     public bool ClaimActivity { get; init; }
     public bool ClaimBattlePass { get; init; }
     public bool DailyCommissions { get; init; }
@@ -109,6 +113,9 @@ public record DailyTaskSettings
         HomeDisabledRecipes = HomeDisabledRecipes,
         HomeRecipeLimits = HomeRecipeLimits,
         HomeCenter = HomeCenter,
+        HomeOrderBoard = HomeOrderBoard,
+        HomeOrderMinAmount = HomeOrderMinAmount,
+        HomeOrderForbiddenGoods = HomeOrderForbiddenGoods,
         ClaimActivity = ClaimActivity,
         ClaimBattlePass = ClaimBattlePass,
         DailyCommissions = DailyCommissions,
