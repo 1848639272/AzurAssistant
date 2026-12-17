@@ -197,8 +197,11 @@ internal sealed class OrderBoardWorkflow(
     private const int MaxRefreshPerCard = 8;
     private const int MaxSubmitPerCard = 2;
     private const int MaxWorldRestarts = 3;
-    private const int MaxDrags = 40;
+    private const int MaxDrags = 12;
     private const int MaxScrollToTop = 8;
+    private const int LayoutJitter = 8;
+    private const int DragSettleMilliseconds = 500;
+    private const int ReobserveDelayMilliseconds = 250;
     private const int GutterX = 628;
 
     private enum OrderBoardPhase { Refresh, Submit }
@@ -370,19 +373,21 @@ internal sealed class OrderBoardWorkflow(
         }
         await ScrollToTopAsync(token);
         IReadOnlySet<string>? lastRowIdentity = null;
+        var tracker = new LayoutTracker();
         var unchanged = 0;
         var drags = 0;
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            if (drags > MaxDrags)
+            if (drags >= MaxDrags)
             {
                 if (phase == OrderBoardPhase.Refresh) _stopRefreshReason = "滚动次数达到上限";
                 else _stopSubmitReason = "滚动次数达到上限";
-                context.Log($"[订单看板] WARN 滚动次数达到上限 {MaxDrags}，安全结束本阶段扫描");
+                context.Log($"[订单看板] WARN 滚动次数达到上限 {MaxDrags}，安全结束本阶段扫描（原因=已拖动 {drags} 次仍未判定到底）");
                 return false;
             }
             var snapshot = await ObserveAsync(token);
+            tracker.EnsureBaseline(snapshot);
             var rows = FullRows(snapshot.Cards);
             if (rows.Count > 0)
             {
@@ -391,11 +396,17 @@ internal sealed class OrderBoardWorkflow(
                 {
                     // 滚动像素略小于拖动距离时上一行可能仍在完整可见区，跳过它并再滚一段。
                     var before = snapshot;
-                    await host.DragAsync(new ClientPoint(GutterX, 880), new ClientPoint(GutterX, 880 - 220), token);
-                    var after = await ObserveAsync(token);
-                    unchanged = SameLayout(before, after) ? unchanged + 1 : 0;
+                    var after = await DragAndObserveAsync(
+                        new ClientPoint(GutterX, 880), new ClientPoint(GutterX, 880 - 220), token);
+                    var progressed = tracker.Observe(after, moveUp: true);
+                    unchanged = progressed ? 0 : unchanged + 1;
                     drags++;
-                    if (unchanged >= 2) break;
+                    LogDrag(PhaseName(phase), drags, "首行仍是上一行，跳过并继续下拖", before, after, progressed, unchanged);
+                    if (unchanged >= 2)
+                    {
+                        LogBottom(PhaseName(phase), drags, unchanged);
+                        return true;
+                    }
                     continue;
                 }
                 lastRowIdentity = null;
@@ -403,29 +414,42 @@ internal sealed class OrderBoardWorkflow(
                 if (outcome == RowOutcome.EndPhase) return false;
                 var afterProcess = await ObserveAsync(token);
                 lastRowIdentity = RowKeys(afterProcess, row.Top);
+                tracker.Reset(afterProcess);
                 var delta = Math.Clamp(row.Top - 100, 150, 360);
-                await host.DragAsync(new ClientPoint(GutterX, 880), new ClientPoint(GutterX, 880 - delta), token);
-                var moved = await ObserveAsync(token);
-                unchanged = SameLayout(afterProcess, moved) ? unchanged + 1 : 0;
+                var moved = await DragAndObserveAsync(
+                    new ClientPoint(GutterX, 880), new ClientPoint(GutterX, 880 - delta), token);
+                var movedProgress = tracker.Observe(moved, moveUp: true);
+                unchanged = movedProgress ? 0 : unchanged + 1;
                 drags++;
-                if (unchanged >= 2) break;
+                LogDrag(PhaseName(phase), drags, $"处理后下拖 {delta}px 行顶{row.Top}", afterProcess, moved, movedProgress, unchanged);
+                if (unchanged >= 2)
+                {
+                    LogBottom(PhaseName(phase), drags, unchanged);
+                    return true;
+                }
             }
             else
             {
                 var before = snapshot;
-                await host.DragAsync(new ClientPoint(GutterX, 880), new ClientPoint(GutterX, 880 - 150), token);
-                var after = await ObserveAsync(token);
-                unchanged = SameLayout(before, after) ? unchanged + 1 : 0;
+                var after = await DragAndObserveAsync(
+                    new ClientPoint(GutterX, 880), new ClientPoint(GutterX, 880 - 150), token);
+                var progressed = tracker.Observe(after, moveUp: true);
+                unchanged = progressed ? 0 : unchanged + 1;
                 drags++;
-                if (unchanged >= 2) break;
+                LogDrag(PhaseName(phase), drags, "无完整可见行，下拖 150px", before, after, progressed, unchanged);
+                if (unchanged >= 2)
+                {
+                    LogBottom(PhaseName(phase), drags, unchanged);
+                    return true;
+                }
             }
         }
-        return true;
     }
 
     private async Task ScrollToTopAsync(CancellationToken token)
     {
         var unchanged = 0;
+        var tracker = new LayoutTracker();
         for (var attempt = 0; attempt < MaxScrollToTop; attempt++)
         {
             token.ThrowIfCancellationRequested();
@@ -433,12 +457,138 @@ internal sealed class OrderBoardWorkflow(
             if (!before.Cards.Any(card => card.Top < OrderBoardReader.ListTop)
                 && before.Cards.Any(card => card.FullyVisible && card.Top <= 200))
                 return;
-            await host.DragAsync(new ClientPoint(GutterX, 460), new ClientPoint(GutterX, 900), token);
-            var after = await ObserveAsync(token);
-            unchanged = SameLayout(before, after) ? unchanged + 1 : 0;
-            if (unchanged >= 2) return;
+            tracker.EnsureBaseline(before);
+            var after = await DragAndObserveAsync(
+                new ClientPoint(GutterX, 460), new ClientPoint(GutterX, 900), token);
+            var progressed = tracker.Observe(after, moveUp: false);
+            unchanged = progressed ? 0 : unchanged + 1;
+            LogDrag("回到顶部", attempt + 1, "向上回滚", before, after, progressed, unchanged);
+            if (unchanged >= 2)
+            {
+                context.Log($"[订单看板] 回到顶部：连续 {unchanged} 次拖动签名无进展，判定已到顶部（第{attempt + 1}次拖动），按当前位置继续");
+                return;
+            }
         }
         context.Log("[订单看板] WARN 回到列表顶部超过拖动上限，按当前位置继续");
+    }
+
+    private async Task<OrderBoardSnapshot> DragAndObserveAsync(ClientPoint from, ClientPoint to, CancellationToken token)
+    {
+        await host.DragAsync(from, to, token);
+        await host.WaitAsync(TimeSpan.FromMilliseconds(DragSettleMilliseconds), token);
+        var first = await ObserveAsync(token);
+        await host.WaitAsync(TimeSpan.FromMilliseconds(ReobserveDelayMilliseconds), token);
+        var second = await ObserveAsync(token);
+        if (!Signature(first).CardKeys.SetEquals(Signature(second).CardKeys)
+            || !SameFirstRowTop(first, second))
+        {
+            context.Log($"[订单看板] 拖动后两次观察不一致，以第二次为准：第一次[{DescribeSnapshot(first)}] 第二次[{DescribeSnapshot(second)}]");
+        }
+        return second;
+    }
+
+    private static bool SameFirstRowTop(OrderBoardSnapshot left, OrderBoardSnapshot right)
+    {
+        int? leftTop = Signature(left).FirstRowTop;
+        int? rightTop = Signature(right).FirstRowTop;
+        if (leftTop is null || rightTop is null) return leftTop == rightTop;
+        return Math.Abs(leftTop.Value - rightTop.Value) <= LayoutJitter;
+    }
+
+    private static LayoutSignature Signature(OrderBoardSnapshot snapshot)
+    {
+        // 只取完整可见行的卡片身份：OCR 半裁切/字段不全的噪声卡不进入签名。
+        var rows = FullRows(snapshot.Cards);
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+            foreach (var card in row.Cards)
+                keys.Add(IdentityKey(card));
+        return new LayoutSignature(keys, rows.Count > 0 ? rows[0].Top : null);
+    }
+
+    private static string IdentityKey(OrderBoardCard card) =>
+        $"{card.Column}|{card.Title}|{card.Type}|{card.Amount}";
+
+    /// <summary>稳定内容签名比较：卡片身份集合变化或完整可见首行 Top 连续上移超过抖动阈值才算有进展。</summary>
+    private sealed class LayoutTracker
+    {
+        private LayoutSignature? _baseline;
+        private int? _lastTop;
+        private int _upStreak;
+
+        public void EnsureBaseline(OrderBoardSnapshot snapshot)
+        {
+            if (_baseline is null) Reset(snapshot);
+        }
+
+        public void Reset(OrderBoardSnapshot snapshot)
+        {
+            _baseline = Signature(snapshot);
+            _lastTop = _baseline.FirstRowTop;
+            _upStreak = 0;
+        }
+
+        public bool Observe(OrderBoardSnapshot snapshot, bool moveUp)
+        {
+            var current = Signature(snapshot);
+            if (_baseline is null)
+            {
+                Reset(snapshot);
+                return true;
+            }
+            if (!current.CardKeys.SetEquals(_baseline.CardKeys))
+            {
+                _baseline = current;
+                _lastTop = current.FirstRowTop;
+                _upStreak = 0;
+                return true;
+            }
+            if (current.FirstRowTop is int top)
+            {
+                if (_baseline.FirstRowTop is null)
+                {
+                    _baseline = current;
+                    _lastTop = top;
+                    _upStreak = 0;
+                    return true;
+                }
+                if (_lastTop is int previous)
+                {
+                    var moved = moveUp ? previous - top : top - previous;
+                    _upStreak = moved > LayoutJitter ? _upStreak + 1 : 0;
+                }
+                _lastTop = top;
+                if (_upStreak >= 2)
+                {
+                    _baseline = _baseline with { FirstRowTop = top };
+                    _upStreak = 0;
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private void LogDrag(string label, int dragIndex, string action, OrderBoardSnapshot before,
+        OrderBoardSnapshot after, bool progressed, int unchanged)
+    {
+        context.Log($"[订单看板] 拖动诊断 {label} 第{dragIndex}次（{action}）："
+            + $"前[{DescribeSnapshot(before)}] 后[{DescribeSnapshot(after)}] "
+            + $"签名变化={(progressed ? "是" : "否")} 连续不变={unchanged}");
+    }
+
+    private void LogBottom(string label, int drags, int unchanged)
+    {
+        context.Log($"[订单看板] {label} 连续 {unchanged} 次拖动签名无进展，判定已到列表底部，正常结束本阶段（累计拖动 {drags} 次）");
+    }
+
+    private static string DescribeSnapshot(OrderBoardSnapshot snapshot)
+    {
+        var rows = FullRows(snapshot.Cards);
+        var identifiable = snapshot.Cards.Count(card =>
+            card.Title.Length > 0 && card.Type != OrderCardType.Unknown && card.Amount is not null);
+        return $"可识别卡={identifiable} 完整可见行={rows.Count} "
+            + $"首行Top={(rows.Count > 0 ? rows[0].Top.ToString() : "无")}";
     }
 
     private async Task<RowOutcome> ProcessRowAsync(OrderBoardPhase phase, Row row, CancellationToken token)
@@ -706,19 +856,7 @@ internal sealed class OrderBoardWorkflow(
         left.Title == right.Title && left.Type == right.Type && left.Amount == right.Amount
         && left.Button == right.Button && left.ForbiddenMatched == right.ForbiddenMatched;
 
-    private static bool SameLayout(OrderBoardSnapshot left, OrderBoardSnapshot right)
-    {
-        if (left.Cards.Count != right.Cards.Count) return false;
-        for (var i = 0; i < left.Cards.Count; i++)
-        {
-            var a = left.Cards[i];
-            var b = right.Cards[i];
-            if (a.Column != b.Column || Math.Abs(a.Top - b.Top) > 8 || a.FullyVisible != b.FullyVisible
-                || !SameContent(a, b) || a.TypeText != b.TypeText || a.ButtonText != b.ButtonText)
-                return false;
-        }
-        return true;
-    }
-
     private static string PhaseName(OrderBoardPhase phase) => phase == OrderBoardPhase.Refresh ? "刷新阶段" : "提交阶段";
+
+    private sealed record LayoutSignature(IReadOnlySet<string> CardKeys, int? FirstRowTop);
 }
