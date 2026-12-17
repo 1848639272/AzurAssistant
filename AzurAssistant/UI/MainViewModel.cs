@@ -828,6 +828,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             Notify(nameof(DailySelectionText));
         }
         foreach (var choice in OrderedDailyTasks) choice.Refresh();
+        RefreshBackgroundMill();
         var current = preview.Current;
         // A busy UI must not show a previously received frame as live after it ages out.
         var now = TimeSpan.FromSeconds((double)System.Diagnostics.Stopwatch.GetTimestamp() / System.Diagnostics.Stopwatch.Frequency);

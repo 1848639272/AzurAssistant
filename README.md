@@ -4,7 +4,7 @@
 
 # 蔚蓝助手
 
-蓝色星原：旅谣自动化辅助 · v1.0.5
+蓝色星原：旅谣自动化辅助 · v1.0.7
 
 [项目官网](https://azurassistant.com/) · [使用说明](https://azurassistant.com/manual/)
 
@@ -77,10 +77,10 @@ dotnet build AzurAssistant.sln -c Release
 完整发布使用 PowerShell 7：
 
 ```powershell
-pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.5
+pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.7
 ```
 
-Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.5`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
+Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.7`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
 
 ### 更新源
 
@@ -219,6 +219,7 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 
 ## 实用工具与路线试跑
 
+- 在「实用工具」中展开「自动磨坊」，勾选配方并设置检查间隔（5 至 600 秒）。助手会自动领取成品，按星级从低到高选择原料，并使用 MAX 设置每批生产数量。请在启动前确认所选配方的原料可以消耗。
 - 在「实用工具」展开星临图志速刷卡片，可设置起止奇波小屋、栏位和轮数。启动前请核对塑流圜影Ⅰ的队伍并确认提示。云游戏重新进入后从尚未完成的一组继续。
 - 在本地客户端运行「星临图志扫描（测试）」并保存结果后，速刷时可勾选「图鉴过滤模式」。助手会结合扫描结果和后续速刷记录跳过已完成的奇波，并按剩余进度缩减轮数。云游戏可使用同一账号的本地扫描结果，切换账号后请重新扫描。
 - 编辑既有路线时可勾选点位并试跑当前草稿。路线编辑支持 Q、E、R 技能和原地等待步骤。路线运行页可查看特殊奇波标记，点击缩略图会用系统默认应用打开原图。
@@ -231,6 +232,9 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 - `Game/Kibo/KiboAtlasScreenDriver.cs` 负责图志页面识别和交互，`UI/MainViewModel.KiboAtlas.cs` 提供扫描控制与结果查看。`assets/kibo-atlas/` 下的 `layout.json` 和 `layout.sample.json` 提供布局及示例，`recognition.json` 登记菜单入口、总览、翻页和详情页的识别模板。
 - `Features/KiboFarm/KiboFarmAtlasFilter.cs` 计算需要刷取的奇波与轮数，`KiboFarmHistory.cs` 记录扫描后的速刷进度。
 - `Game/Navigation/FlightTurnCalibration.cs` 根据有效转向样本估算转向幅度，分别保存本地客户端和云游戏的标定结果。
+- `Vision/TerrainPatchTracker.cs` 比较小地图中多个区域的地形纹理，估算相对位移。
+- `Game/Navigation/TerrainComparison.cs` 用最近一次可靠定位校验地形位移，基准过期、画面重复或接近到点边界时交由原定位复核。
+- `Game/Navigation/TerrainShadow.cs` 提供可选的定位对照诊断，启用时只记录地形跟踪结果，移动仍由原定位控制。
 - `UI/MainViewModel.Kibo.cs` 负责速刷参数，`UI/KiboFarmStartWindow.xaml` 及同名后台文件提供开始前的确认。
 - `Features/HomeCenter/HomeBuildingSession.cs` 管理家园建筑识别结果与详情页进出。
 - `Runtime/SpecialKiboArchive.cs` 读取特殊奇波记录，`UI/MainWindow.KiboArchive.cs` 显示记录和缩略图。
@@ -257,6 +261,7 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 - **Nero12-hs** 改进星临图志固定栏位、空栏顺延和云游戏恢复。[#41](https://github.com/1848639272/AzurAssistant/pull/41)
 - **kiloveice** 改进未购买豪华游记时的任务页识别。[#42](https://github.com/1848639272/AzurAssistant/pull/42)
 - **kiloveice** 贡献星临图志扫描、图鉴过滤及速刷进度记录。[#47](https://github.com/1848639272/AzurAssistant/pull/47)
+- **kiloveice** 贡献自动磨坊的定时领取和多品级原料选择功能。[#51](https://github.com/1848639272/AzurAssistant/pull/51)
 - **qhuwa** 补充邮件附件已全部领取时的提示识别。[#49](https://github.com/1848639272/AzurAssistant/pull/49)
 
 ## 许可

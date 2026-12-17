@@ -30,6 +30,7 @@ internal sealed class CloudGameComposition
         "recording",
         "kibo-farm",
         "kibo-atlas",
+        "background-mill",
     ];
     /// <summary>The message <c>TaskRunner</c> gives a run the user stopped (F10 or 停止); such a run keeps the game open.</summary>
     private const string UserStoppedMessage = "功能已取消";
@@ -96,8 +97,10 @@ internal sealed class CloudGameComposition
     /// 单个功能任务（星临图志速刷）的云游戏外壳：网络抖动时暂停等待而不是判失败，断流时自动重进，
     /// 并用 <paramref name="create"/> 按它自己上报的栏位重建任务接着跑。
     /// </summary>
-    public IGameTask SuperviseFeature(IGameTask first, Func<IGameTask> create, Func<AssistantSettings, IGameTask> createDaily) =>
-        new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Feature, first, _settings(), createDaily, _log, createFeature: create);
+    public IGameTask SuperviseFeature(IGameTask first, Func<IGameTask> create, Func<AssistantSettings, IGameTask> createDaily,
+        bool enterAfterRelaunch = false) =>
+        new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Feature, first, _settings(), createDaily, _log, createFeature: create)
+            { EnterFeatureAfterRelaunch = enterAfterRelaunch };
 
     internal void BeginRun(CloudRunSupervisor run) => _activeRun = _lastRun = run;
     internal void EndRun(CloudRunSupervisor run) { if (_activeRun == run) _activeRun = null; }
@@ -163,8 +166,10 @@ internal sealed class CloudGameComposition
                 return ValidateRealtime();
             case "navigation" or "route" or "recording":
                 return ValidateNavigation(kind);
+            case "background-mill":
+                return ValidateFixedDisplayTool("自动磨坊");
             case "kibo-farm" or "kibo-atlas":
-                return ValidateKiboTask(kind == "kibo-atlas" ? "星临图志扫描" : "星临图志速刷");
+                return ValidateFixedDisplayTool(kind == "kibo-atlas" ? "星临图志扫描" : "星临图志速刷");
         }
         _lastRun = null;
         _host.NextRunMode = CloudControlMode.Automation;
@@ -209,6 +214,7 @@ internal sealed class CloudGameComposition
             "recording" => [(true, kind, "路线录制")],
             "kibo-farm" => [(true, kind, "星临图志速刷")],
             "kibo-atlas" => [(true, kind, "星临图志扫描")],
+            "background-mill" => [(true, kind, "自动磨坊")],
             _ => [(settings.LaunchGame, "launch-game", "启动游戏"), (settings.EnterGame, "enter-game", "进入游戏"), (settings.ExitGame, "exit-game", "关闭游戏"),
                 .. DailyFeatureOrder.Choices.Select(c => (c.Selected(settings), c.Id, c.Name)),
                 (settings.HomeCenter && (settings.HomeCollectHatched || settings.HomeStartHatching), "hatchery", "家园中枢的孵化桩收取 / 孵化"),
@@ -251,10 +257,10 @@ internal sealed class CloudGameComposition
     }
 
     /// <summary>
-    /// 星临图志扫描和速刷：全程按 1920×1080 固定坐标点击，所以必须固定显示并屏蔽手动操作，
+    /// 星临图志扫描、速刷与自动磨坊全程按 1920×1080 固定坐标点击，所以必须固定显示并屏蔽手动操作，
     /// 否则用户一收起重置版面，坐标就全错。
     /// </summary>
-    private string? ValidateKiboTask(string name)
+    private string? ValidateFixedDisplayTool(string name)
     {
         if (!_host.IsInitialized) return $"云游戏面板尚未就绪，请稍候再运行{name}。";
         try { _host.EnsureInputReady(); }

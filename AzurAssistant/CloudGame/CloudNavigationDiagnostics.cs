@@ -89,7 +89,7 @@ internal sealed class CloudNavigationDiagnostics(CloudGameHost host, Func<bool> 
     }
 
     /// <summary>Replaces upstream's facing on a world observation with the cloud reading, and counts both.</summary>
-    private NavigationObservation WithCloudFacing(NavigationObservation o, ClientPoint center, string call, double elapsedMs)
+    private NavigationObservation WithCloudFacing(NavigationObservation o, ClientPoint center, string call, double elapsedMs, MapImageMatch? orientation = null)
     {
         Touch();
         NavigationObservation result = o;
@@ -114,7 +114,7 @@ internal sealed class CloudNavigationDiagnostics(CloudGameHost host, Func<bool> 
         var facingWatch = Stopwatch.StartNew();
         var facing = CloudFacingReader.Read(o.Frame, center, out var detail);
         var facingMs = facingWatch.Elapsed.TotalMilliseconds;
-        if (facing is { } north && o.Registration is { } registration)
+        if (facing is { } north && (o.Registration ?? orientation) is { } registration)
             facing = ((north + Math.Atan2(registration.B, registration.A) * 180 / Math.PI) % 360 + 360) % 360;
         lock (_gate)
         {
@@ -286,6 +286,15 @@ internal sealed class CloudNavigationDiagnostics(CloudGameHost host, Func<bool> 
             var watch = Stopwatch.StartNew();
             var o = await inner.ObserveMinimapAsync(frame, token);
             return owner.WithCloudFacing(o, Center, "minimap", watch.Elapsed.TotalMilliseconds);
+        }
+
+        public async Task<NavigationObservation> ObserveMovingAsync(FrameSnapshot frame, TerrainComparison terrain,
+            MapPosition goal, double arrivalRadius, Action<string>? diagnostic, string? step, CancellationToken token)
+        {
+            var watch = Stopwatch.StartNew();
+            var o = await inner.ObserveMovingAsync(frame, terrain, goal, arrivalRadius, diagnostic, step, token);
+            // The anchor supplies north only. Its old pixel coordinates are not a registration for this frame.
+            return owner.WithCloudFacing(o, Center, "minimap", watch.Elapsed.TotalMilliseconds, terrain.Basis);
         }
 
         public async Task<NavigationObservation> ObserveFlightHudAsync(FrameSnapshot frame, CancellationToken token)

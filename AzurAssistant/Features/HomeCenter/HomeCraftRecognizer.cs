@@ -4,7 +4,8 @@ using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.HomeCenter;
 
-internal sealed class HomeCraftRecognizer(IDailyUiRecognizer inner, TemplateCatalog daily, TemplateCatalog templates) : IDailyUiRecognizer
+internal sealed class HomeCraftRecognizer(IDailyUiRecognizer inner, TemplateCatalog daily, TemplateCatalog templates,
+    bool millQueue = false) : IDailyUiRecognizer
 {
     public async Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
     {
@@ -56,7 +57,7 @@ internal sealed class HomeCraftRecognizer(IDailyUiRecognizer inner, TemplateCata
             {
                 for (var i = 0; i < HomeCraftCatalog.QueueSlots; i++)
                 {
-                    var slot = HomeCraftCatalog.QueueSlot(i);
+                    var slot = millQueue ? MillLayout.QueueSlot(i) : HomeCraftCatalog.QueueSlot(i);
                     if (templates.Match(frame, "done", slot) is { } done) targets[$"done-{i}"] = done.Center;
                     else if (templates.Match(frame, "idle", slot) is { } idle) targets[$"idle-{i}"] = idle.Center;
                 }

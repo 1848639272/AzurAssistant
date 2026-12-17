@@ -9,6 +9,7 @@ using AzurAssistant.Game.Ui;
 using AzurAssistant.Features.Routes;
 using AzurAssistant.Features.KiboFarm;
 using AzurAssistant.Features.KiboAtlas;
+using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.StartJourney;
 using AzurAssistant.Features.Realtime;
 
@@ -29,7 +30,8 @@ public sealed class AutomationController(
     Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null,
     Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, IGameTask>? createTrackedRoute = null,
     Func<Action<KiboAtlasSnapshot>?, Action<string>?, IGameTask>? createKiboAtlasScan = null,
-    KiboAtlasStore? kiboAtlasStore = null)
+    KiboAtlasStore? kiboAtlasStore = null,
+    Func<AssistantSettings, IGameTask>? createBackgroundMill = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -325,6 +327,39 @@ public sealed class AutomationController(
                     RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
         }
+    }
+
+    private Task<TaskResult>? _millRun;
+    public bool IsBackgroundMillRunning
+    {
+        get { lock (_completionGate) return _millRun is { IsCompleted: false } && runner.Completion == _millRun; }
+    }
+
+    public bool StartBackgroundMill()
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createBackgroundMill is null) return RejectStart("自动磨坊未装配。");
+            var snapshot = Settings;
+            if (SettingsError is { } readError) return RejectStart(readError);
+            if (MillLayout.Validate(snapshot.BackgroundMillRecipes, snapshot.BackgroundMillPollSeconds) is { } error)
+                return RejectStart(error);
+            if (ModeError("background-mill") is { } modeError) return RejectStart(modeError);
+            var response = ResponseTiming.FromLowPerformanceMode(snapshot.LowPerformanceMode);
+            _startError = null;
+            if (!Start(() => createBackgroundMill(snapshot),
+                new TaskRunOptions(null, RequiresGameInput: true, ResponseTiming: response,
+                    RecoverForeground: true, RandomInteractionDelay: snapshot.RandomInteractionDelay,
+                    MinimumClickInterval: response.Scale(DailyUiTiming.MinimumClickInterval)))) return false;
+            _millRun = runner.Completion;
+            return true;
+        }
+    }
+
+    public Task StopBackgroundMillAsync()
+    {
+        lock (_completionGate) return IsBackgroundMillRunning ? runner.StopAsync() : Task.CompletedTask;
     }
 
     public bool StartRouteQueue(IReadOnlyList<RouteDefinition> routes, int rounds, bool saveTrace = false, IReadOnlySet<int>? traceRoutes = null)

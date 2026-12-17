@@ -180,6 +180,10 @@ public sealed record AssistantSettings : DailyTaskSettings
     public int KiboResumePage { get; init; }
     public int KiboResumeSlot { get; init; }
 
+    // 工具页的选择独立于一条龙任务组及其库存上限。
+    public IReadOnlyList<string> BackgroundMillRecipes { get; init; } = HomePreferences.Names(null);
+    public int BackgroundMillPollSeconds { get; init; } = 30;
+
     /// <summary>"Local" or "Cloud" (official web cloud game); applied on the next start.</summary>
     public string GameMode { get; init; } = GameModes.Local;
     /// <summary>A fixed 1920×1080 page viewport keeps the stream at the recognition reference size.</summary>

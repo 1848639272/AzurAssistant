@@ -111,6 +111,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             await context.Execution.WaitAsync(token);
             var generation = context.Execution.Generation;
             session.MovementGeneration = generation;
+            session.MovementTarget = target;
             try
             {
                 var result = await MoveInGenerationAsync(target, token, maximumDistance, verifiedMapDistance, generation, prior != generation);
@@ -124,7 +125,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                 context.Input.ReleaseAll();
                 prior = generation;
             }
-            finally { session.MovementGeneration = null; }
+            finally { session.MovementTarget = null; session.MovementGeneration = null; }
         }
     }
 

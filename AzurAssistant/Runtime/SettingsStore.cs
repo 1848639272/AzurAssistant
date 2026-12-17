@@ -112,6 +112,9 @@ public sealed class SettingsStore
         return value with { PauseHotkey = pause.Text, StopHotkey = stop.Text,
             PickupAllowlist = _normalizePickup?.Invoke(value.PickupAllowlist) ?? value.PickupAllowlist,
             RouteTraceFiles = value.RouteTraceFiles is { Count: > 0 } files ? files.WithComparer(StringComparer.OrdinalIgnoreCase) : null,
+            BackgroundMillRecipes = HomePreferences.Names(value.BackgroundMillRecipes?
+                .Where(name => !string.IsNullOrWhiteSpace(name) && name.Length <= 40 && !name.Any(char.IsControl))
+                .Select(name => name.Trim()).ToArray()),
             HomeDisabledRecipes = HomePreferences.Names(value.HomeDisabledRecipes),
             HomeDisabledBuildings = HomePreferences.Names(value.HomeDisabledBuildings),
             HomeRecipeLimits = HomePreferences.Limits(value.HomeRecipeLimits) };

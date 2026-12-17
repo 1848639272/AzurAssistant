@@ -75,6 +75,9 @@ public interface INavigationRecognizer
     Task<NavigationObservation> ObserveWorldPageAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
     Task<NavigationObservation> ObserveFlightHudAsync(FrameSnapshot frame, CancellationToken token) => ObserveWorldPageAsync(frame, token);
     Task<NavigationObservation> ObserveMinimapAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
+    internal Task<NavigationObservation> ObserveMovingAsync(FrameSnapshot frame, TerrainComparison terrain,
+        MapPosition goal, double arrivalRadius, Action<string>? diagnostic, string? step, CancellationToken token) =>
+        ObserveMinimapAsync(frame, token);
     Task<MovementMode> ReadMovementModeAsync(FrameSnapshot frame, CancellationToken token) => Task.FromResult(MovementMode.Unknown);
     /// <summary>Wait for the teleport landing; null keeps 60 s.</summary>
     TimeSpan? TeleportArrivalTimeout => null;

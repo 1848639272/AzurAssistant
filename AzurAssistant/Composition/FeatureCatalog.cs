@@ -113,17 +113,32 @@ public sealed class FeatureCatalog : IDisposable
                 afterClick: response.Scale(realtime.DialogueCooldown), singleObservation: !settings.LowPerformanceMode);
     }
 
-    public IGameTask CreateDaily(AssistantSettings settings)
+    public IGameTask CreateBackgroundMill(AssistantSettings settings)
     {
-        var response = ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode);
+        var timing = DailyTiming(ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode));
+        var combat = CombatMenuRecovery.ForVillage(new CombatRestrictionReader(_ocr), _daily.Value, timing, () => Navigation);
+        var recognizer = new HomeCraftRecognizer(_hatchery.Value, _dailyTemplates.Value, _homeCraftTemplates.Value, millQueue: true);
+        var options = new BackgroundMillOptions(MillLayout.NormalizeRecipes(settings.BackgroundMillRecipes),
+            settings.BackgroundMillPollSeconds);
+        return new BackgroundMillTask(recognizer, _buildingReader.Value, _ocr, timing, combat, options);
+    }
+
+    private static DailyUiTiming DailyTiming(ResponseTiming response)
+    {
         var defaults = DailyUiTiming.Default;
-        var timing = new DailyUiTiming(response.Scale(defaults.StepTimeout), response.Scale(defaults.PollInterval),
+        return new DailyUiTiming(response.Scale(defaults.StepTimeout), response.Scale(defaults.PollInterval),
             response.Scale(defaults.ActionSettle))
         {
             StableDuration = response.Scale(defaults.StableDuration),
             RetryDelay = response.Scale(defaults.RetryDelay),
             InvalidFrameDelay = response.Scale(defaults.InvalidFrameDelay)
         };
+    }
+
+    public IGameTask CreateDaily(AssistantSettings settings)
+    {
+        var response = ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode);
+        var timing = DailyTiming(response);
         var tasks = new List<IGameTask>();
         var combat = new Lazy<CombatMenuRecovery>(() => CombatMenuRecovery.ForVillage(
             new CombatRestrictionReader(_ocr), _daily.Value, timing, () => Navigation));

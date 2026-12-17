@@ -57,6 +57,8 @@ internal sealed class CloudRunSupervisor : IGameTask
         _createFeature = createFeature;
     }
 
+    internal bool EnterFeatureAfterRelaunch { get; init; }
+
     public string Id => _first.Id;
     public string Name => _first.Name;
     public CloudRunProgress Progress { get; } = new();
@@ -335,7 +337,8 @@ internal sealed class CloudRunSupervisor : IGameTask
 
     private string ResumeDescription()
     {
-        if (_kind == CloudRunKind.Feature) return "从最后一次上报的栏位继续";
+        if (_kind == CloudRunKind.Feature) return EnterFeatureAfterRelaunch
+            ? "重新确认当前界面与上次操作结果" : "从最后一次上报的栏位继续";
         var current = Progress.Current;
         if (current is null) return Progress.Finished.Count == 0 ? "从头开始" : "接着做后面的项目";
         if (current.StartsWith(CloudRunProgress.RoutePrefix, StringComparison.Ordinal))
@@ -359,6 +362,8 @@ internal sealed class CloudRunSupervisor : IGameTask
         {
             CloudRunKind.Daily => DailyResume(current, withJourney),
             CloudRunKind.Route => RouteResume(withJourney),
+            CloudRunKind.Feature when withJourney && EnterFeatureAfterRelaunch =>
+                new Queue<Phase>([new Phase(_createDaily(OnlyJourney(_settings))), new Phase(_createFeature?.Invoke() ?? _first)]),
             // 功能任务从自己上报的续做点重建；没有工厂时只能从头再来。
             CloudRunKind.Feature => new Queue<Phase>([new Phase(_createFeature?.Invoke() ?? _first)]),
             _ => new Queue<Phase>([new Phase(_first)])

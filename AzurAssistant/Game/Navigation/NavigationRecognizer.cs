@@ -300,18 +300,72 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         return (await LocateMinimapAsync(frame, token)) with { Page = NavigationPage.World };
     }
 
-    public Task<NavigationObservation> ObserveMinimapAsync(FrameSnapshot frame, CancellationToken token)
+    public Task<NavigationObservation> ObserveMinimapAsync(FrameSnapshot frame, CancellationToken token) =>
+        ObserveMovingAsync(frame, null, null, 0, null, null, token);
+
+    Task<NavigationObservation> INavigationRecognizer.ObserveMovingAsync(FrameSnapshot frame, TerrainComparison terrain,
+        MapPosition goal, double arrivalRadius, Action<string>? diagnostic, string? step, CancellationToken token) =>
+        ObserveMovingAsync(frame, terrain, goal, arrivalRadius, diagnostic, step, token);
+
+    private async Task<NavigationObservation> ObserveMovingAsync(FrameSnapshot frame, TerrainComparison? terrain,
+        MapPosition? goal, double arrivalRadius, Action<string>? diagnostic, string? step, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         _templates.ValidateFrame(frame);
         if (HasAdventureTitle(_templates, frame, _nodeTitles) || _templates.Match(frame, "world-map-title") is not null
             || _templates.Match(frame, "world-map-title-compact") is not null)
         {
+            terrain?.Reset();
             _lastFixFrame = null;
             _candidate = null;
-            return Task.FromResult(new NavigationObservation(frame, NavigationPage.Unknown, Diagnostic: "打开地图时未显示大世界小地图"));
+            return new(frame, NavigationPage.Unknown, Diagnostic: "打开地图时未显示大世界小地图");
         }
-        return LocateMinimapAsync(frame, token);
+        if (terrain is null || goal is null || _checkingLanding)
+        {
+            terrain?.Reset();
+            return await LocateMinimapAsync(frame, token);
+        }
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        void Trace(TerrainSample trial, NavigationObservation observation)
+        {
+            diagnostic?.Invoke(FormattableString.Invariant($"地形定位 step={step ?? "-"} frame={frame.Id} path={trial.Reason} anchor={trial.AnchorId} ageMs={trial.AgeMs:F0} votes={trial.Support} x={observation.Position?.X:F2} y={observation.Position?.Y:F2} ms={System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds:F2}"));
+        }
+
+        TerrainSample sample;
+        try
+        {
+            sample = terrain.Measure(frame, HasTravelHud(frame), token);
+            if (sample.Estimate is { } point)
+            {
+                // A tracked fix must never seed a new registration or settle a marginal arrival.
+                if (TerrainComparison.UsableForMovement(point, goal, arrivalRadius))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var tracked = new NavigationObservation(frame, NavigationPage.World, point,
+                        FacingDegrees: ReadFacing(frame, terrain.Basis), Diagnostic: "小地图分区位移一致");
+                    Trace(sample, tracked);
+                    return tracked;
+                }
+                sample = sample with { Reason = "verify", Estimate = null };
+            }
+        }
+        catch (OpenCVException)
+        {
+            terrain.Reset();
+            sample = new("patch_error");
+        }
+
+        var original = await LocateMinimapAsync(frame, token);
+        token.ThrowIfCancellationRequested();
+        if (original.Position is { } location && location.SameMap(goal))
+        {
+            try { terrain.Compare(sample, original); }
+            catch (OpenCVException) { terrain.Reset(); }
+        }
+        else terrain.Reset();
+        Trace(sample, original);
+        return original;
     }
 
     private Task<NavigationObservation> LocateMinimapAsync(FrameSnapshot frame, CancellationToken token)
