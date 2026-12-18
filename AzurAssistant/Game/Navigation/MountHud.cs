@@ -6,17 +6,89 @@ namespace AzurAssistant.Game.Navigation;
 
 internal sealed class MountHud
 {
+    // 带额外技能的坐骑会把飞行图标移到左侧一格。
+    private static readonly PixelRegion FlyingWithExtraSkill = new(1615, 956, 86, 66);
+    // 升降提示尚未收起时，骑乘一行会向下移动。
+    private static readonly PixelRegion LowerRideHint = new(1775, 672, 57, 34);
+    private static readonly PixelRegion LowerLeaveHint = new(1730, 664, 110, 49);
     private readonly TemplateCatalog _icons = new(Path.Combine(AppContext.BaseDirectory, "assets", "route-actions"));
 
     internal static bool CanRead(FrameSnapshot frame) => frame.Width == FrameNormalizer.ReferenceWidth
         && frame.Height == FrameNormalizer.ReferenceHeight && frame.Pixels.Length == frame.Stride * frame.Height;
 
     internal bool HasDismountHint(FrameSnapshot frame) => _icons.Match(frame, "leave-mount") is not null;
-    internal bool IsFlying(FrameSnapshot frame) => _icons.Match(frame, "flying") is not null;
+    internal bool IsFlying(FrameSnapshot frame) => _icons.Match(frame, "flying") is not null
+        || _icons.Match(frame, "flying", FlyingWithExtraSkill) is not null;
     internal bool IsGroundMount(FrameSnapshot frame) => _icons.Match(frame, "ground") is not null;
-    internal bool IsWheelOpen(FrameSnapshot frame) => _icons.Match(frame, "wheel") is not null;
+    internal enum WheelTab { Unknown, Mount, Vehicle }
+
+    internal readonly record struct Wheel(ClientPoint? Center, WheelTab Tab, double Score)
+    {
+        public bool Open => Center is not null || Tab != WheelTab.Unknown;
+
+        public ClientPoint? MountSlot(int slot)
+        {
+            if (Tab != WheelTab.Mount || Center is not { } center || slot is < 1 or > 8) return null;
+            var angle = (slot - 1) * Math.PI / 4;
+            return new(center.X + (int)Math.Round(222 * Math.Sin(angle)), center.Y - (int)Math.Round(222 * Math.Cos(angle)));
+        }
+    }
+
+    internal Wheel ReadWheel(FrameSnapshot frame)
+    {
+        var prompt = _icons.Match(frame, "wheel", out var score);
+        // 两种布局的八条分隔线都交于编辑提示上方 20 像素。顶部页签独立于轮盘的位置。
+        ClientPoint? center = prompt is null ? null : new(prompt.Center.X, prompt.Center.Y - 20);
+        var left = ReadTab(frame, 826);
+        var right = ReadTab(frame, 1094);
+        var tab = (left, right) switch
+        {
+            (true, false) => WheelTab.Mount,
+            (false, true) => WheelTab.Vehicle,
+            _ => WheelTab.Unknown
+        };
+        return new(center, tab, score);
+    }
+
+    // 选中项为白底深字，未选中项为暗底白字。两侧背景和文字必须同时符合，过渡帧不选位。
+    private static bool? ReadTab(FrameSnapshot frame, int centerX)
+    {
+        int bright = 0, dark = 0, lightText = 0, darkText = 0;
+        var pixels = frame.Pixels.Span;
+        for (var y = 158; y <= 178; y++)
+        for (var x = -85; x <= 85; x++)
+        {
+            var i = y * frame.Stride + (centerX + x) * 4;
+            var luma = (pixels[i] + 2 * pixels[i + 1] + pixels[i + 2]) / 4;
+            if (Math.Abs(x) > 30)
+            {
+                if (luma >= 200) bright++;
+                if (luma < 154) dark++;
+            }
+            else if (Math.Abs(x) <= 18)
+            {
+                if (luma >= 200) lightText++;
+                if (luma < 135) darkText++;
+            }
+        }
+        const int background = 2 * 55 * 21;
+        if (bright >= background * .9 && darkText >= 80) return true;
+        if (dark >= background * .9 && lightText >= 80) return false;
+        return null;
+    }
+
+    internal bool IsWheelOpen(FrameSnapshot frame) => ReadWheel(frame).Open;
     internal bool IsRiding(FrameSnapshot frame) => HasDismountHint(frame) || IsFlying(frame) || IsGroundMount(frame);
 
-    internal bool IsOnFoot(FrameSnapshot frame) => _icons.Match(frame, "on-foot") is not null
-        && !IsRiding(frame) && !IsWheelOpen(frame);
+    internal bool IsOnFoot(FrameSnapshot frame)
+    {
+        if (_icons.Match(frame, "on-foot") is null)
+        {
+            if (_icons.Match(frame, "on-foot", out var ride, LowerRideHint) is null) return false;
+            // “退出骑乘”也包含“骑乘”。完整提示更像或两者难以区分时不判步行。
+            _icons.Match(frame, "leave-mount", out var leave, LowerLeaveHint);
+            if (ride - leave < 0.10) return false;
+        }
+        return !IsRiding(frame) && !IsWheelOpen(frame);
+    }
 }

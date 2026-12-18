@@ -93,6 +93,13 @@ public interface IKiboFarmDriver
     /// <summary>按切换角色键（1–3 号位）。</summary>
     Task PressTeamSlotAsync(int slot, CancellationToken token);
 
+    /// <summary>确保奇波上阵页的「显示名字」开关处于开启状态。</summary>
+    Task EnsureShowNameEnabledAsync(CancellationToken token) => Task.CompletedTask;
+
+    /// <summary>识别目标栏位所在行最多 5 格的奇波名称（空栏位或未读出为 null）。</summary>
+    Task<IReadOnlyDictionary<int, string?>> ReadVisibleRowNamesAsync(int targetCell, CancellationToken token) =>
+        Task.FromResult<IReadOnlyDictionary<int, string?>>(new Dictionary<int, string?>());
+
     /// <summary>
     /// 结束本轮的局内部分：按 ESC 打开暂停页。返回值说明这一轮是否正常结束——
     /// 只有 <see cref="KiboRoundExit.Normal"/> 才算一轮完成，异常时调用方应重打这一轮。

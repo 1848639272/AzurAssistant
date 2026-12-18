@@ -1,0 +1,3920 @@
+{
+  "schemaVersion": 5,
+  "name": "【内置】弗利斯城邦-采蛋测试",
+  "map": {
+    "id": "101000",
+    "floor": 0,
+    "coordinateVersion": "map-pixel-v1"
+  },
+  "autoPickup": true,
+  "points": [
+    {
+      "name": "贡多洛镇·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-fertile-valley",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 4284.66,
+        "y": 4174.93
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4050.3,
+      "y": 4316.89,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 92
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 4057.33,
+      "y": 4317.7,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 311
+    },
+    {
+      "name": "途径点",
+      "x": 4074,
+      "y": 4311,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 131
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 2 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4179.12,
+      "y": 4580.19,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 33
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 4182.55,
+      "y": 4573.45,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 204
+    },
+    {
+      "name": "途径点",
+      "x": 4175,
+      "y": 4586.17,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 213
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3945.63,
+      "y": 4939.55,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 43
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3952.72,
+      "y": 4934,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 312
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 4 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 4
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3513.86,
+      "y": 4550.25,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 185
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3512.75,
+      "y": 4559.01,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 214
+    },
+    {
+      "name": "途径点",
+      "x": 3510.16,
+      "y": 4547.59,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 3.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3201.6,
+      "y": 5024.53,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3199.91,
+      "y": 4976.29,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 189
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3197.38,
+      "y": 5024.86,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 178
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3171.97,
+      "y": 5682.97,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 221
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3159.47,
+      "y": 5699.71,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "贡多洛镇·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-fertile-valley",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 4284.66,
+        "y": 4174.93
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3955.01,
+      "y": 3774.19,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 336
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3951.23,
+      "y": 3768.25,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 1.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3846.94,
+      "y": 3568.91,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 335
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3837.96,
+      "y": 3553.24,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3836,
+      "y": 3544.8,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 26
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 2 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3980.23,
+      "y": 3166.64,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 321
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3974.99,
+      "y": 3159.06,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4065.25,
+      "y": 2935.39,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 22
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 4070.38,
+      "y": 2923.4,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4079.25,
+      "y": 2885.04,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 326
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3837.85,
+      "y": 2636.54,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 312
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "布鲁达蛋",
+      "x": 3830.02,
+      "y": 2628.21,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "护林员之家·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-ranger-home",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 2181.25,
+        "y": 2047.67
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 4 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 4
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2322.12,
+      "y": 2258.3,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 145
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 2323.76,
+      "y": 2260.34,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 15
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2350.79,
+      "y": 2790.02,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 285
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 2345.72,
+      "y": 2788.64,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 203
+    },
+    {
+      "name": "途径点",
+      "x": 2348.96,
+      "y": 2809.42,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 7 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 7
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2155.24,
+      "y": 3126.33,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 207
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 2151.31,
+      "y": 3133.61,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 225
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "护林员之家·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-ranger-home",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 2181.25,
+        "y": 2047.67
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 8 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 8
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1802.04,
+      "y": 1901.51,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 4
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1813.38,
+      "y": 1836.77,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 222
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 1796.01,
+      "y": 1855.45,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 45
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "护林员之家·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-ranger-home",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 2181.25,
+        "y": 2047.67
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 4 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 4
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2143.48,
+      "y": 1914.76,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 27
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 2150.14,
+      "y": 1902.12,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2393.95,
+      "y": 1696.5,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 18
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 2397.17,
+      "y": 1687.04,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "瀑布湖·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-waterfall-lake",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 3326.34,
+        "y": 6559.98
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3468.68,
+      "y": 6489.52,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 298
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3454.07,
+      "y": 6481.61,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 286
+    },
+    {
+      "name": "瀑布湖·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-waterfall-lake",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 3326.34,
+        "y": 6559.98
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3323.75,
+      "y": 6518.95,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 307
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3231.54,
+      "y": 6445.43,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 270
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "普通的恩赞奇波蛋",
+      "x": 3224.01,
+      "y": 6447.63,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 35
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "柔风鹰蛋",
+      "x": 3229.15,
+      "y": 6439.16,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 22
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "融冬湖·星脉节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-winter-lake",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 3527.81,
+        "y": 2104.46
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3503.38,
+      "y": 2057.34,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3706.75,
+      "y": 1745.34,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 275
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3693.25,
+      "y": 1746.9,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 108
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 2 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3964.71,
+      "y": 1816.56,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 191
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3963.21,
+      "y": 1824.48,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 6 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 6
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4331.29,
+      "y": 1704.36,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 144
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "普通的恩赞奇波蛋",
+      "x": 4335.85,
+      "y": 1709.11,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 6 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 6
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4022.02,
+      "y": 1416.98,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 143
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 4027.58,
+      "y": 1422.86,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "融冬湖·星脉节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-winter-lake",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 3527.81,
+        "y": 2104.46
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 1.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3232.12,
+      "y": 2202.11,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 168
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3233.38,
+      "y": 2208.06,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3233.91,
+      "y": 2198.54,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 8 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 8
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3058.76,
+      "y": 2711.74,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3060.27,
+      "y": 2700.91,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "执言者祭坛·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-speaker-altar",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 4345.68,
+        "y": 2470.09
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4371.6,
+      "y": 2260.95,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 82
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 4376.68,
+      "y": 2260.88,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4307.62,
+      "y": 2176.84,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 177
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 4307.64,
+      "y": 2183.95,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 1
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "执言者祭坛·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-speaker-altar",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 4345.68,
+        "y": 2470.09
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4436.25,
+      "y": 2758.25,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 4436.17,
+      "y": 2753.7,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 198
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4408.89,
+      "y": 2893.66,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 176
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4419.54,
+      "y": 3227.16,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 152
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 4423.07,
+      "y": 3233.69,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 161
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4580.97,
+      "y": 3682.28,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 138
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 4593,
+      "y": 3692.52,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "执言者祭坛·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-speaker-altar",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 4345.68,
+        "y": 2470.09
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 4 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 4
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 5013.31,
+      "y": 2363.22,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "柔风鹰蛋",
+      "x": 5014.83,
+      "y": 2359.55,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 1.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 5445.45,
+      "y": 2263.69,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 243
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 5439.71,
+      "y": 2265.74,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 68
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 6147.84,
+      "y": 1889.31,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 209
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 6136.86,
+      "y": 1906.86,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 333
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 4 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 4
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 5881.47,
+      "y": 1530.74,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 147
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 5889.28,
+      "y": 1539.6,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "终战之痕·星脉节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-last-battle",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 4228.91,
+        "y": 5799.42
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4428.87,
+      "y": 5809.61,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 31
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 4437.43,
+      "y": 5797.01,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 108
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4625.2,
+      "y": 5815.04,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 148
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 4629.21,
+      "y": 5821.5,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4817,
+      "y": 5406,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 192
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 4811.67,
+      "y": 5411.58,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4821.23,
+      "y": 5384.18,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 317
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 1.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 1.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 4479.03,
+      "y": 4992.4,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 332
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 4474.48,
+      "y": 4986.41,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "弗利斯城·星脉节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-fris-city",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 2875.34,
+        "y": 3388.65
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 4 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 4
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2815.6,
+      "y": 3591.45,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 66
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 2828.47,
+      "y": 3587.7,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 133
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 6.5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 6.5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 3028,
+      "y": 3853,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 143
+    },
+    {
+      "name": "途径点",
+      "x": 3107.89,
+      "y": 3871.74,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 142
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3120.27,
+      "y": 3887.34,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 323
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "花林幽境·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-flower-woods",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 1668.78,
+        "y": 5773.06
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1734.95,
+      "y": 5828.75,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 130
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 1737.52,
+      "y": 5830.71,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 68
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 6 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 6
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2169.26,
+      "y": 5667.41,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 69
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 2177.09,
+      "y": 5665.08,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "花林幽境·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-flower-woods",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 1668.78,
+        "y": 5773.06
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 10 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 10
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1632.52,
+      "y": 5279.76,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 274
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 1626.52,
+      "y": 5279.67,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 352
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1625.82,
+      "y": 5258.78,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 7 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 7
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1617.68,
+      "y": 4810.24,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 284
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 1610.06,
+      "y": 4808.78,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 252
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 4 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 4
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1076.15,
+      "y": 4988.89,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 231
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "柔风鹰蛋",
+      "x": 1071.02,
+      "y": 4994.7,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 239
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "花林幽境·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-flower-woods",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 1668.78,
+        "y": 5773.06
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 15 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 15
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 796.84,
+      "y": 6354.13,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 112
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 798.81,
+      "y": 6356.22,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 49
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "缤纷巡游团·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-parade",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 2002.22,
+        "y": 3999.21
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1544.5,
+      "y": 4090.48,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 313
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 1542.53,
+      "y": 4088.95,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 357
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 5 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 5
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1513.79,
+      "y": 3847.41,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 32
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 1516.66,
+      "y": 3844.56,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "缤纷巡游团·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-parade",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 2002.22,
+        "y": 3999.21
+      }
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 3 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 3
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1955.84,
+      "y": 4361.39,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 101
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 1959.4,
+      "y": 4361.75,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 99
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 1961,
+      "y": 4347,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "上坐骑·飞行 1",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "mount",
+        "mountType": "flying",
+        "slot": 1
+      }
+    },
+    {
+      "name": "上升 2 秒",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "ascend",
+        "seconds": 2
+      }
+    },
+    {
+      "name": "途径点",
+      "x": 2383.23,
+      "y": 4339.56,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 135
+    },
+    {
+      "name": "下坐骑",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "dismount"
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 2389.78,
+      "y": 4346.5,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    },
+    {
+      "name": "普攻",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "action": {
+        "kind": "attack"
+      }
+    },
+    {
+      "name": "融冬飞瀑·简易节点",
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "teleportId": "city-winter-falls",
+      "landing": {
+        "map": {
+          "id": "101000",
+          "floor": 0,
+          "coordinateVersion": "map-pixel-v1"
+        },
+        "x": 3435.12,
+        "y": 1300.79
+      }
+    },
+    {
+      "name": "神秘的蛋",
+      "x": 3396.89,
+      "y": 1266.63,
+      "map": {
+        "id": "101000",
+        "floor": 0,
+        "coordinateVersion": "map-pixel-v1"
+      },
+      "facingDegrees": 0
+    }
+  ],
+  "markKibo": true,
+  "description": "这是一条内置的弗利斯城邦的采蛋测试路线，期间默认打开特殊奇波扫描，注意1号坐骑放蝴蝶，预计时长60分钟",
+  "characterSwitchSeconds": 20,
+  "characterSwitchEnabled": true
+}

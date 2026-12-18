@@ -34,7 +34,9 @@ internal sealed class RouteEnemySweep(TaskContext context, INavigationRecognizer
                     if (++fights > 20) throw new RouteCombatException("索敌清怪持续遇敌，未能确认该点位已清空。");
                     context.Log("已确认锁定，执行路线战斗模板");
                     await combat.FightAsync(locked, token, locked: true);
-                    frame = await ReadWorldAsync(locked.SystemTimestamp, token);
+                    context.Log($"已确认脱战，复查索敌方向 {side + 1}/4");
+                    frame = await ReadWorldAsync(Now, token);
+                    CheckFrame(locked, frame, generation);
                     pose = await SyncHeadingAsync(frame, generation, token);
                 }
             }
@@ -133,12 +135,19 @@ internal sealed class RouteEnemySweep(TaskContext context, INavigationRecognizer
             while (Now - started < TimeSpan.FromSeconds(2))
             {
                 await context.Execution.DelayAsync(SampleInterval, budget.Token);
-                current = await ReadWorldAsync(current.SystemTimestamp, budget.Token);
+                var before = current;
+                current = await ReadWorldAsync(before.SystemTimestamp, budget.Token);
                 CheckFrame(initial, current, generation);
+                if (current.Id <= before.Id || current.SystemTimestamp - before.SystemTimestamp > TimeSpan.FromMilliseconds(500))
+                {
+                    prior = null;
+                    empty = 0;
+                    continue;
+                }
                 var marker = TargetLockMarker.Find(current);
                 if (marker is { } next)
                 {
-                    if (prior is { } previous && Math.Abs(next.X - previous.X) <= 85 && Math.Abs(next.Y - previous.Y) <= 85)
+                    if (prior is { } previous && TargetLockMarker.Nearby(previous, next))
                         return current;
                     empty = 0;
                 }

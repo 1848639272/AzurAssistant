@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.Routes;
@@ -104,7 +104,9 @@ public sealed class BossFarmTask(
         // 所以这里给一个宽容的世界判定：认不出世界 HUD 时，只要屏幕上还有 Boss 血条/破防提示，也算在世界里。
         var watch = new RouteCombat(context, combat ?? CombatTemplates.Default,
             frame => recognizer.HasTravelHud(frame) || EnemyHealthBars.Visible(frame) || CombatHud.BreakPrompt(frame));
-        var fight = context with { Frames = watch };
+        var diagnostics = new BossDiagnostics(watch);
+        context.Log(diagnostics.Enabled ? "Boss 诊断截图已开启，战斗满 60 秒后每 15 秒采样" : "Boss 诊断截图已关闭");
+        var fight = context with { Frames = diagnostics };
         var assets = new BossFarmAssets(BossFarmPoints.DirectoryPath);
         assets.LogOnce(context.Log);
         var skipped = new List<string>();
@@ -119,7 +121,7 @@ public sealed class BossFarmTask(
                 context.Log($"Boss 点位 {index + 1}/{points.Count}：{point.Display}（{point.Color}）");
                 if (!point.HasCoordinates)
                 {
-                    skipped.Add($"{point.Id}（坐标未录入）");
+                    skipped.Add($"{point.Name}（坐标未录入）");
                     context.Log($"点位 {point.Display} 的坐标还没录入，先跳过");
                     continue;
                 }
@@ -131,22 +133,36 @@ public sealed class BossFarmTask(
                 {
                     try
                     {
-                        var result = await RunPointAsync(index, point, fight, watch, assets, token);
+                        diagnostics.Begin(point.Display);
+                        var result = await RunPointAsync(index, point, fight, assets, token);
+                        while (result.Resume)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            result = await RunPointAsync(index, point, fight, assets, token, result.Kills, result.Left);
+                        }
                         // **落地后被挡住、走不到战位**：先重新传送这个点位再跑一次（第一次被阻塞就重试），
                         // 第二次还是被挡住才认了、换下一个点位。所有 Boss 都走这条，不特殊对待。
-                        if (result.Blocked && blockRetries < BlockRetries)
+                        if (result.Retry && !result.Checked && blockRetries >= BlockRetries) BossDiagnostics.Save(fight,result.Message);
+                        if (result.Retry && blockRetries < BlockRetries)
                         {
+                            if (!result.Checked && await RetryInterruptedAsync(fight,diagnostics,result.Message,token))
+                            {
+                                if (walkOnly) { finished++; break; }
+                                await FinishExistingBattleAsync(fight,assets,token);
+                                continue;
+                            }
                             blockRetries++;
                             // **落地后 30 秒内先别判失败**（用户 12-14 硬规定，修正版）：压一次再决定重传。
                             await HoldFailureVerdictAsync(fight, token);
-                            context.Log($"点位 {point.Display} 落地后走不到战位（{result.Message}）→ 第 {blockRetries}/{BlockRetries} 次重新传送这个点位再来");
-                            Progress(index, point, 0, $"走位被挡，重传（{blockRetries}/{BlockRetries}）");
+                            context.Log($"点位 {point.Display} {result.Message}→ 第 {blockRetries}/{BlockRetries} 次重新传送这个点位再来");
+                            Progress(index, point, result.Kills, $"{result.Message}，重传（{blockRetries}/{BlockRetries}）");
                             await fight.Execution.DelayAsync(TimeSpan.FromSeconds(3), token);
                             continue;
                         }
-                        finished++;
-                        if (result.Blocked)
-                            context.Log($"点位 {point.Display} 重传后仍然走不到战位，这次先换下一个点位");
+                        if (result.Retry || result.Message.Contains("跳过")) skipped.Add(point.Name+"（"+result.Message+"）");
+                        else finished++;
+                        if (result.Retry)
+                            context.Log($"点位 {point.Display} 重传后仍未完成（{result.Message}），换下一个点位");
                         context.Log($"点位 {point.Display} 结束：{result.Message}");
                         Progress(index, point, result.Kills, result.Message);
                         break;
@@ -155,6 +171,16 @@ public sealed class BossFarmTask(
                     {
                         // **落地后 30 秒内先别判失败**（用户 12-14 硬规定，修正版）：等够再决定重来/跳过，
                         // 等待期间照常看 Boss 血条。刚落地就被异常判死、整点重传，是最气人的一种失败。
+                        if (attempt < PointRetries || outsideRetries < OutsideRetries)
+                        {
+                            if (await RetryInterruptedAsync(fight,diagnostics,ex.Message,token))
+                            {
+                                if (walkOnly) { finished++; break; }
+                                await FinishExistingBattleAsync(fight,assets,token);
+                                continue;
+                            }
+                        }
+                        else BossDiagnostics.Save(fight,ex.Message);
                         await HoldFailureVerdictAsync(fight, token);
                         if (attempt < PointRetries)
                         {
@@ -173,47 +199,36 @@ public sealed class BossFarmTask(
                             attempt = 0;
                             continue;
                         }
-                        skipped.Add($"{point.Id}（{ex.Message}）");
+                        skipped.Add($"{point.Name}（{ex.Message}）");
                         context.Log($"点位 {point.Display} 连续 {PointRetries} 次没走通，先跳过：{ex.Message}");
                         Progress(index, point, 0, "跳过：" + ex.Message);
                         break;
                     }
                 }
             }
-            var note = skipped.Count == 0 ? "" : $"；跳过 {skipped.Count} 个点位：{string.Join("、", skipped)}";
-            return new(true, $"每日 Boss 速刷完成：{finished}/{points.Count} 个点位{note}");
+            return Summary(finished, points.Count, skipped);
         }
-        catch (RouteCombatException ex) { return new(false, ex.Message); }
+        catch (BossConfirmationBlocked ex) { BossDiagnostics.Save(fight,ex.Message); return new(false, ex.Message); }
+        catch (RouteCombatException ex) { BossDiagnostics.Save(fight,ex.Message); return new(false, ex.Message); }
+        catch (Exception ex) when (ex is not OperationCanceledException && !token.IsCancellationRequested)
+        {
+            BossDiagnostics.Save(fight,ex.Message);
+            throw;
+        }
         finally { context.Input.ReleaseAll(); }
     }
+
+    internal static TaskResult Summary(int finished, int count, IReadOnlyList<string> skipped) =>
+        skipped.Count == 0
+            ? new(true, $"每日 Boss 速刷完成：{finished}/{count} 个点位")
+            : new(false, $"每日 Boss 速刷未全部完成，完成 {finished}/{count} 个点位，跳过 {skipped.Count} 个点位：{string.Join("、", skipped)}");
 
     private void Progress(int index, BossFarmPoint point, int kills, string message) =>
         report?.Invoke(new BossFarmStatus(index + 1, points.Count, point.Display, kills, message));
 
-    /// <summary>
-    /// 战斗中"血条消失多久才算这一场打完了"（用户 12-14：Boss 有多管血，转阶段时血条会短暂消失）。
-    /// 3 秒太短：一阶段打空就被判成击杀、停手走人 → 被二阶段的 Boss 团灭。
-    /// </summary>
-    private static readonly TimeSpan ClearConfirm = TimeSpan.FromSeconds(12);
-
-    /// <summary>击杀之后等 Boss 复活的上限（用户 12-14：1 分 20 秒）。超时 = 判负 → 重新飞这个点位。</summary>
-    private static readonly TimeSpan RespawnWait = TimeSpan.FromSeconds(80);
     /// <summary>步行回中心点时"到点"的半径：离中心 &lt; 5 米就原地站住不再移动（用户 12-14）。</summary>
     private const double CentreRadius = 5;
 
-    /// <summary>读秒等 Boss 血条（归一化世界帧上判断）。返回 true = 期间看到了血条。</summary>
-    private async Task<bool> WaitBossBarAsync(TaskContext fight, TimeSpan window, CancellationToken token)
-    {
-        var deadline = Now + window;
-        while (Now < deadline && !token.IsCancellationRequested)
-        {
-            // 用**正上方那条 Boss 血条**判断（不是野外小怪的浮动血条）：否则旁边一只小怪
-            // 就会被当成"Boss 复活了"，白打一场。走位阶段盯血条用的也是这个。
-            if (await ReadCombatWorldAsync(fight, token) is { } frame && EnemyHealthBars.BossFrameOnly(frame)) return true;
-            await fight.Execution.DelayAsync(PollInterval, token);
-        }
-        return false;
-    }
 
     /// <summary>
     /// 战斗里取一帧**归一化后的世界画面**（1920×1080）。
@@ -229,11 +244,22 @@ public sealed class BossFarmTask(
             token.ThrowIfCancellationRequested();
             if (await fight.Frames.ReadForInputCheckAsync(Now, token) is { } fresh)
             {
+                if (BossSignals.Revive(fresh)!=null)
+                {
+                    BossDiagnostics.Save(fight,"战败，复苏前",fresh);
+                    await RecoverFromDefeatAsync(fight,token);
+                    throw new NavigationException("战败后重新确认目标");
+                }
                 try { return (await new NavigationSession(fight, recognizer).WorldForInputAsync(fresh, token)).Frame; }
                 catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException
                     or NavigationWaitTimeoutException)
                 {
                     fight.Log("战斗里取可输入画面失败（第 " + attempt + " 次）：" + ex.Message);
+                    if (attempt==0 && ex is NavigationWaitTimeoutException)
+                    {
+                        try { return await BossBattleGate.ReturnToWorldAsync(fight,recognizer,token); }
+                        catch (NavigationWaitTimeoutException) { }
+                    }
                 }
             }
             await fight.Execution.DelayAsync(PollInterval, token);
@@ -247,95 +273,126 @@ public sealed class BossFarmTask(
     /// 好几次刚落地、马上要进战斗，就因为一次异常被判"点位没走通"而整点重传，人直接被传走。
     /// 等待期间照常看 Boss 血条（出现就说明还在点位上，立刻结束等待）。
     /// </summary>
-    private async Task HoldFailureVerdictAsync(TaskContext fight, CancellationToken token)
+    private async Task<bool> HoldFailureVerdictAsync(TaskContext fight, CancellationToken token)
     {
-        if (Now - lastLandingAt >= ArrivalGuard) return;
+        if (Now - lastLandingAt >= ArrivalGuard) return false;
         var held = ArrivalGuard - (Now - lastLandingAt);
         fight.Log($"上次落地才 {(Now - lastLandingAt).TotalSeconds:F0} 秒 → 落地后 {ArrivalGuard.TotalSeconds:0} 秒内先不判失败，"
             + $"等 {held.TotalSeconds:F0} 秒（期间照常看血条）");
         var deadline = Now + held;
         while (Now < deadline && !token.IsCancellationRequested)
         {
-            if (await ReadCombatWorldAsync(fight, token) is { } shot && EnemyHealthBars.Visible(shot))
+            if (await ReadCombatWorldAsync(fight, token) is { } shot && EnemyHealthBars.BossFrameOnly(shot))
             {
-                fight.Log("等待期间屏幕上出现 Boss 血条 → 说明还在点位上");
-                break;
+                fight.Log("等待期间屏幕上出现 Boss 血条");
+                return true;
             }
             await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
         }
+        return false;
     }
 
     /// <summary>回退路径：直接传送到这个点位登记的传统传送点（老实现，已验证可用）。</summary>
-    private async Task<int?> FallbackTeleportAsync(TaskContext fight, BossFarmPoint point, CancellationToken token)
+
+
+    private async Task<bool> RetryInterruptedAsync(TaskContext fight, BossDiagnostics diagnostics, string reason,
+        CancellationToken token)
     {
-        if (string.IsNullOrWhiteSpace(point.TeleportId))
-            throw new NavigationException("这个点位没有可回退的传统传送点（红/蓝 Boss 需要靠地图面板传送）。");
-        fight.Log($"改用直接传送到 {point.TeleportId}");
-        await new MapTeleporter(fight, recognizer, new NavigationSession(fight, recognizer))
-            .RunAsync(point.MapId, point.TeleportId, token);
-        return null;
+        if (await BossBattleGate.ProbeAsync(fight,token)!=null ||
+            await diagnostics.BeforeRetryAsync(fight,recognizer,reason,token) ||
+            await BossBattleGate.ProbeAsync(fight,token)!=null)
+        {
+            fight.Log("重跑前出现 Boss 血条，取消重传");
+            return true;
+        }
+        return false;
     }
 
-    private sealed record PointResult(int Kills, string Message, bool Blocked = false);
+    private async Task FinishExistingBattleAsync(TaskContext fight, BossFarmAssets assets, CancellationToken token)
+    {
+        var current=await BossBattleGate.ReturnToWorldAsync(fight,recognizer,token);
+        if (!EnemyHealthBars.BossGauge(current)) return;
+        fight.Log("先完成当前 Boss 战斗，结束后重新读取目标面板，不直接计入目标次数");
+        var switches = new SwitchMonitor();
+        var outcome=await FightAsync(current,fight,assets,BlueFightLimit,token,switches);
+        if (outcome == FightOutcome.Killed && switches.UnavailableSlot > 0)
+            await RecoverTeamAsync(fight, assets, token);
+        if (outcome==FightOutcome.Timeout)
+            throw new BossConfirmationBlocked("当前 Boss 战斗超时，停止自动传送");
+    }
 
-    private enum FightOutcome { Killed, Defeated, Timeout }
+    private async Task RecoverTeamAsync(TaskContext fight, BossFarmAssets assets, CancellationToken token)
+    {
+        if (walkOnly || ocr == null) return;
+        fight.Input.ReleaseAll();
+        try
+        {
+            await new BossPanelStep(fight, recognizer, assets, ocr).RecoverTeamAsync(BossFarmPoints.Load(), token);
+        }
+        catch (BossOnScreenException)
+        {
+            fight.Log("回血前出现 Boss 血条，取消回血，优先接管战斗");
+            await BossBattleGate.ReturnToWorldAsync(fight, recognizer, token);
+        }
+        catch (Exception ex) when (ex is NavigationException or InputUnavailableException or
+            ObservationInvalidatedException or BossPanelChanged && !token.IsCancellationRequested)
+        {
+            BossDiagnostics.Save(fight, "战后回血未确认");
+            fight.Log($"战后回血未确认，本场不再重复追踪，重新确认任务页面。{ex.Message}");
+        }
+    }
+
+    private sealed record PointResult(int Kills, string Message, bool Retry = false,
+        bool Checked = false, bool Resume = false, int Left = 0);
+
+    internal enum FightOutcome { Killed, Defeated, Timeout }
 
     /// <summary>
     /// 跑完一个点位：传送 → 走到战位 → 循环「观察 / 开打 / 等复活」，直到 <see cref="BossPointProgress"/> 判定今天刷完。
     /// 每次脱战、判负、团灭之后都重新走回战位（应对被击退、掉到别处、回出生点）。
     /// </summary>
     private async Task<PointResult> RunPointAsync(int index, BossFarmPoint point, TaskContext fight,
-        RouteCombat watch, BossFarmAssets assets, CancellationToken token)
+        BossFarmAssets assets, CancellationToken token, int priorKills = 0, int? priorLeft = null)
     {
+        if (await fight.Frames.ReadForInputCheckAsync(Now,token) is { } start && assets.IsDefeat(start))
+        {
+            BossDiagnostics.Save(fight,"开始点位时发现战败",start);
+            await RecoverFromDefeatAsync(fight,token);
+        }
+        if (!walkOnly && await BossBattleGate.ProbeAsync(fight,token)!=null)
+            await FinishExistingBattleAsync(fight,assets,token);
         var map = recognizer.Maps.Single(m => m.Id == point.MapId);
         var target = map.Position(point.X, point.Y);
         // 首选正确路径：开地图 → 点这只 Boss 的图标 → 读面板剩余次数 → 黄色点「追踪」、红蓝点「传送」。
         // 这条路没走通（layout 没校准、面板没弹、OCR 没读到又能点空……）就退回"直接传送到传统节点"。
-        int? remaining = null;
-        if (ocr is not null)
+        if (ocr is null) return new PointResult(0,"缺少面板识别，跳过");
+        int? remaining;
+        try
         {
-            for (var attempt = 1; ; attempt++)
+            for (int attempt=0; ; attempt++)
             {
                 try
                 {
-                    remaining = await new BossPanelStep(fight, recognizer, assets, ocr).OpenAndTravelAsync(point, token, readCount: !walkOnly);
-                    fight.Log(remaining is { } count
-                        ? $"面板读到今日剩余 {count} 次，这个点位按它来"
-                        : "面板次数没读到（不影响打，按每天 5 次兜底）");
+                    remaining=await new BossPanelStep(fight,recognizer,assets,ocr).OpenAndTravelAsync(point,token,readCount:!walkOnly);
                     break;
                 }
-                catch (Exception ex) when (ex is NavigationException or InputUnavailableException or InvalidOperationException
-                    && !token.IsCancellationRequested)
+                catch (BossOnScreenException)
                 {
-                    // 焦点被抢/画面失效这类小问题很常见（尤其后台有别的窗口在抢前台），先重试一次再回退。
-                    if (attempt < 2)
-                    {
-                        fight.Log($"地图面板那条路没走通（{ex.Message}），重试一次");
-                        // 把当时的画面存下来：页面认不出（Unknown）时只有看帧才知道抓到了什么。
-                        if (await fight.Frames.ReadForInputCheckAsync(
-                                System.Diagnostics.Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token) is { } shot)
-                        {
-                            var saved = DiagnosticScreenshotStore.TrySave(
-                                Path.Combine(AppContext.BaseDirectory, "logs"), shot,
-                                "boss-farm", point.Id, "page-unknown", out var saveError);
-                            fight.Log(saved is null ? "诊断截图没存下来：" + saveError : "诊断截图已保存：" + saved);
-                        }
-                        await fight.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
-                        continue;
-                    }
-                    fight.Log($"地图面板那条路没走通（{ex.Message}），改用直接传送到传统节点");
-                    remaining = await FallbackTeleportAsync(fight, point, token);
-                    break;
+                    if (attempt>=2) throw new BossConfirmationBlocked("仍在战斗中，停止自动传送");
+                    await FinishExistingBattleAsync(fight,assets,token);
                 }
             }
         }
-        else
-        {
-            remaining = await FallbackTeleportAsync(fight, point, token);
-        }
+        catch (BossPanelChanged ex) { BossDiagnostics.Save(fight,ex.Message); return new PointResult(0,"跳过："+ex.Message); }
+        if (!walkOnly && remaining==null) return new PointResult(0,"次数不可信，跳过");
+        fight.Log(walkOnly ? "纯走位，面板操作已确认" : $"面板确认剩余 {remaining}/5");
         // 剩余次数 <= StopRemaining（正式版 = 0）就跳过这个点位。
+        if (priorLeft.HasValue && remaining == 0)
+            return new PointResult(priorKills, $"回血后确认次数已用尽，已击杀 {priorKills} 次");
+        if (priorLeft.HasValue && remaining > priorLeft)
+            return new PointResult(priorKills, $"回血后次数异常增加至 {remaining}/5，跳过");
         if (remaining is { } left && left <= StopRemaining)
-            return new PointResult(0, $"面板显示本日剩余次数 {left}/5（<= {StopRemaining}），跳过这个点位");
+            return new PointResult(0, $"面板显示本日剩余次数 {left}/5，次数已用尽，无需挑战");
         // **入场动画的 SKIP 逻辑已整体删除**（用户 12-14 要求）：那几下点击一旦落在大世界里就是普通左键（平A）。
         // 纯跑图模式（只为检验走位）：走到战位 / 看到 Boss 血条就换下一个点位，不开打。
         // 正式版本走下面的战斗循环，所以这段是纯测试用的逻辑。
@@ -344,7 +401,7 @@ public sealed class BossFarmTask(
             var (_, barSeenOnTheWay, walkBlocked) = await WalkToPointAsync(fight, map, target, token, point);
             // **落地后走不到战位（被挡住）**：不在原地磨，交给上层"重新传送这个点位再来一次"。
             if (walkBlocked)
-                return new PointResult(0, "落地后走不到战位（被挡住）", true);
+                return new PointResult(0, "未确认安全到达战位", true);
             // 到达后再盯**至少 30 秒**（<see cref="ArrivalGuard"/>）：血条要等 Boss 靠近才出现。
             // 用 Visible() 会把野外普通怪的浮动血条也算进来（炎晶甲就是 Boss 没亮血条就被判"见到"）。
             // **走位那段已经看到血条就别再等了**：19:02 菜鸡那一场，血条 19:02:58 就认出来了，
@@ -369,6 +426,8 @@ public sealed class BossFarmTask(
                 }
                 await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(200), token);
             }
+            token.ThrowIfCancellationRequested();
+            if (!sawBoss) BossDiagnostics.Save(fight,"纯跑图等待 Boss 血条超时");
             if (!sawBoss && (hudMiss > 0 || stale > 0))
                 fight.Log($"盯血条这 {ArrivalGuard.TotalSeconds:0} 秒看了 {frames} 帧：{hudMiss} 帧认不出世界 HUD、{stale} 帧画面太旧，都没看到 Boss 血条");
             fight.Log(sawBoss
@@ -379,98 +438,110 @@ public sealed class BossFarmTask(
         }
         var progress = new BossPointProgress(remaining);
         var defeats = 0;
-        // 第一次走位用点位配置的爬升秒数；**只有打完 Boss 回中心那次**才用 0.1 秒。
+        // 第一次走位用点位配置的爬升秒数；**战败重试**才用 0.1 秒。
         var walks = 0;
+        bool resumeBattle=false;
         while (true)
         {
             token.ThrowIfCancellationRequested();
             // walks==0：首次从传送点走到 Boss（按点位配置的爬升秒数）；
-            // walks>0 ：打完一场回中心（只起飞 0.1 秒，别爬到天上绕圈）。
-            var (arrivedAt, barSeenOnTheWay, walkBlocked) = await WalkToPointAsync(fight, map, target, token, point, backToCentre: walks > 0);
-            walks++;
-            // 落地后走不到战位（被挡住）：第一次重新传送这个点位重跑（还没有击杀记录时才算"被挡"），
-            // 已经打过几只的就继续在当前位置打，别把战果丢了。
-            if (walkBlocked && progress.Kills == 0)
-                return new PointResult(0, "落地后走不到战位（被挡住）", true);
+            // walks>0 ：战败后重试（只起飞 0.1 秒，别爬到天上绕圈）。
+            bool seen = resumeBattle;
+            resumeBattle=false;
+            var arrivedAt=fight.Execution.Elapsed;
+            if (!seen)
+            {
+                var arrival=await WalkToPointAsync(fight,map,target,token,point,backToCentre:walks>0);
+                walks++;
+                if (arrival.Blocked) return new PointResult(priorKills + progress.Kills,"未确认安全到达战位",true);
+                seen=arrival.BarSeen;
+                arrivedAt=arrival.ArrivedAt;
+            }
             // 走位本身要几十秒，这段时间不算"看不到血条"的等待窗口，否则会被误判成今天刷完了。
             progress.Rearmed();
-            Progress(index, point, progress.Kills, "已到达战位");
-            // **走位期间已经看到过 Boss 血条 = 已经到点位**：按用户规则，这时候要立刻放弃跑图逻辑、
-            // 进入战斗逻辑（只有纯跑图那种测试分支才会"见到血条即完成"）。
-            // 所以第一轮观察时把"已确认看到血条"算进去，绝不允许因为读帧失败又退回去等。
-            var assumeBar = barSeenOnTheWay;
-            if (assumeBar) fight.Log("走位期间已经出现 Boss 血条 → 放弃跑图逻辑，直接进入战斗");
+            Progress(index, point, priorKills + progress.Kills, "已到达战位");
+            var reportAt = arrivedAt;
+            int frames = 0;
+
             while (true)
             {
                 token.ThrowIfCancellationRequested();
                 await fight.Execution.WaitAsync(token);
-                var now = Now;
                 // **这里必须用归一化帧**（ReadCombatWorldAsync）：ReadWorldAsync 要求 HasTravelHud，
                 // 云游戏原始 1918×1080 帧上认不出世界 → 一直返回 null → 这个循环只会空转等待，
                 // 永远走不到 FightAsync（22:24 菜鸡"进入战斗但不会攻击"就是卡在这一行）。
-                var frame = await ReadCombatWorldAsync(fight, token);
-                var visible = frame is { } current && EnemyHealthBars.Visible(current);
-                if (!visible && assumeBar)
-                {
-                    // 血条确认过了，但这一帧没读成"世界画面"：那就再要一帧，不许当作"没看见"。
-                    if (frame is null)
-                    {
-                        await fight.Execution.DelayAsync(PollInterval, token);
-                        continue;
-                    }
-                    visible = true;
-                }
-                assumeBar = false;
+                var frame = seen ? await BossBattleGate.ReturnToWorldAsync(fight,recognizer,token)
+                    : await ReadCombatWorldAsync(fight, token);
+                var now = fight.Execution.Elapsed;
+                var visible=frame is not null && (EnemyHealthBars.BossFrameOnly(frame) || seen && EnemyHealthBars.BossGauge(frame));
+                seen=false;
                 var verdict = progress.Observe(visible, now, arrivedAt);
-                if (verdict == BossWaitVerdict.Done)
-                    return new PointResult(progress.Kills, progress.Reason);
+                if (verdict == BossWaitVerdict.Retry && fight.Frames is BossDiagnostics retryDiagnostics)
+                {
+                    // 仍在已知战位，截图期间刷新就保留本点进度，不进入任务启动时的独立接管流程。
+                    if (!await RetryInterruptedAsync(fight, retryDiagnostics, progress.Reason, token))
+                        return new PointResult(priorKills + progress.Kills, $"{progress.Reason}，预计剩余 {progress.RemainingAfterKills}/5", true, Checked:true);
+                    frame = await BossBattleGate.ReturnToWorldAsync(fight, recognizer, token);
+                    if (!EnemyHealthBars.BossGauge(frame))
+                        return new PointResult(priorKills + progress.Kills, progress.Reason, true, Checked:true);
+                    fight.Log($"重新确认当前战位血槽，保留已击杀 {priorKills + progress.Kills} 次的进度");
+                    verdict = progress.Observe(true, fight.Execution.Elapsed, arrivedAt);
+                }
+                if (verdict is BossWaitVerdict.Done or BossWaitVerdict.Retry)
+                    return new PointResult(priorKills + progress.Kills, progress.Reason, verdict == BossWaitVerdict.Retry);
                 if (verdict == BossWaitVerdict.Wait)
                 {
+                    if (frame != null) frames++;
+                    if (now >= reportAt && progress.RespawnDeadline is { } deadline)
+                    {
+                        fight.Log($"等待 Boss 刷新，剩余 {(deadline-now).TotalSeconds:0} 秒，本段有效画面 {frames} 帧");
+                        frames = 0;
+                        reportAt = now + TimeSpan.FromSeconds(10);
+                    }
                     await fight.Execution.DelayAsync(PollInterval, token);
                     continue;
                 }
-                var outcome = await FightAsync(frame!, fight, watch, assets,
-                    point.Color == "blue" ? BlueFightLimit : FightLimit, token);
+                if (progress.RespawnDeadline.HasValue) fight.Log("Boss 血条又出现了 → 继续打");
+                var switches = new SwitchMonitor();
+                var outcome = await FightAsync(frame!, fight, assets,
+                    point.Color == "blue" ? BlueFightLimit : FightLimit, token, switches);
                 if (outcome == FightOutcome.Killed)
                 {
-                    progress.Kill();
+                    progress.Kill(fight.Execution.Elapsed);
                     defeats = 0;
-                    Progress(index, point, progress.Kills, $"已击杀 {progress.Kills} 次");
-                    // **最后一次击杀**：本次目标已达成 → 直接结束这个点位（外层去下一个 Boss），不再走位过场。
-                    if (progress.Kills >= progress.Target)
+                    int total = priorKills + progress.Kills;
+                    Progress(index, point, total, $"已击杀 {total} 次");
+                    if (switches.UnavailableSlot > 0)
                     {
-                        fight.Log($"已击杀 {progress.Kills} 次，这个点位的次数刷完了（面板剩余 {Math.Max(0, progress.RemainingAfterKills)}/{BossPointProgress.DailyKills}）→ 换下一个点位");
-                        return new PointResult(progress.Kills,
-                            $"已击杀 {progress.Kills} 次（面板剩余 {Math.Max(0, progress.RemainingAfterKills)}/{BossPointProgress.DailyKills}，已刷完）");
+                        await RecoverTeamAsync(fight, assets, token);
+                        if (progress.NeedsCentreReturn)
+                            return new PointResult(total, "回血后重新读取原目标次数", Resume:true, Left:progress.RemainingAfterKills);
                     }
-                    // **不是最后一次**：用户要求**步行**回中心点等复活，不许再起飞乱跑
-                    // （以前这里走 WalkToPointAsync(backToCentre) → 开坐骑贴地飞，看着就是"到处乱跑"）。
-                    fight.Log($"已击杀 {progress.Kills}/{progress.Target} 次 → 步行回场地中心等复活（不开坐骑、不起飞）");
-                    var walkedBack = await new BossFlyMover(fight, recognizer, 0.1, ocr)
-                        .WalkBackToCentreAsync(map.Id, target, CentreRadius, token);
-                    // **注意返回值含义**（我一开始写反了）：WalkBackToCentreAsync 返回的是"被挡住/走不回去"，
-                    // 即 true = 没走成，false = 到了或者路上看到血条了（那是好情况！）。
-                    // 之前写成 if (!walkedBack) 就用"重新飞这个点位"处理，于是**一看到血条反而被传走**
-                    // （00:03 星鳐、00:09 菇噜噜：日志里明明写着"屏幕上已经出现 Boss 血条 → 到点位了"）。
-                    // 现在：走不回去 → 不再盲走，原地站着等血条（后面本来就是读秒 80 秒等复活）；
-                    // 走成了或者看到血条 → 直接往下走（血条在的话下面会立刻开打）。
-                    if (walkedBack)
-                        fight.Log("击杀后没能走回中心点（读不到坐标/被挡）→ 不再盲走，原地站着等 Boss 血条");
-                    // **读秒等复活**（用户 12-14：1 分 20 秒没再看到 Boss 血条就判负、重飞这个点位）。
-                    if (!await WaitBossBarAsync(fight, RespawnWait, token))
+                    if (!progress.NeedsCentreReturn)
+                        return new PointResult(total,$"已击杀 {total} 次，次数用尽，直接结束点位");
+                    fight.Log($"已击杀 {total}/{priorKills + progress.Target} 次，开地区地图确认位置并回中心");
+                    var centre = await BossCentreReturn.RunAsync(fight,recognizer,target,CentreRadius,token);
+                    token.ThrowIfCancellationRequested();
+                    if (centre == CentreResult.Hold)
                     {
-                        fight.Log($"{RespawnWait.TotalSeconds:0} 秒没再看到 Boss 血条 → 判负，重新飞这个点位");
-                        return new PointResult(progress.Kills, "等待 Boss 复活超时", true);
+                        fight.Log("回中心未确认，已停止移动，保留剩余刷新时间");
+                        try { await BossBattleGate.ReturnToWorldAsync(fight,recognizer,token); }
+                        catch (Exception ex) when (ex is NavigationException or InputUnavailableException)
+                        { fight.Log("战后页面等待恢复："+ex.Message); }
                     }
-                    fight.Log("Boss 血条又出现了 → 继续打");
-                    progress.Rearmed();
-                    continue;   // 回到内层观察循环：血条可见 → 直接开打
+                    seen=centre==CentreResult.BossVisible;
+                    reportAt = fight.Execution.Elapsed;
+                    frames = 0;
+                    continue; // 以新帧决定是否开打，回中心耗时已包含在刷新窗口内。
                 }
                 defeats++;
                 var reason = outcome == FightOutcome.Defeated ? "战败" : "战斗超时";
+                if (defeats < MaxConsecutiveDefeats && fight.Frames is BossDiagnostics diagnostics)
+                    resumeBattle=await RetryInterruptedAsync(fight,diagnostics,reason,token);
+                else if (outcome==FightOutcome.Timeout) BossDiagnostics.Save(fight,reason);
                 fight.Log($"{reason}（第 {defeats}/{MaxConsecutiveDefeats} 次），这一场不计入进度");
                 if (defeats >= MaxConsecutiveDefeats)
-                    return new PointResult(progress.Kills, $"连续 {defeats} 次{reason}，跳过这个点位");
+                    return new PointResult(priorKills + progress.Kills, $"连续 {defeats} 次{reason}，跳过这个点位");
                 break; // 回到外层：重新走到战位再观察
             }
         }
@@ -484,19 +555,29 @@ public sealed class BossFarmTask(
     private async Task<(TimeSpan ArrivedAt, bool BarSeen, bool Blocked)> WalkToPointAsync(TaskContext fight,
         NavigationMap map, MapPosition target, CancellationToken token, BossFarmPoint? point = null, bool backToCentre = false)
     {
-        // 打完 Boss 回中心：按用户要求**只起飞 0.1 秒**（反正是贴地飞几步，不用爬升）。
+        // 战败后重试：按用户要求**只起飞 0.1 秒**（反正是贴地飞几步，不用爬升）。
         var takeOff = backToCentre ? 0.1 : point?.TakeOff ?? 6;
         var route = (point?.RouteToBoss ?? [(target.X, target.Y)])
             .Select(step => map.Position(step.X, step.Y)).ToList();
         fight.Log("走位方式：飞行坐骑");
         fight.Log($"起飞爬升：{takeOff:0.#} 秒");
         var mover = new BossFlyMover(fight, recognizer, takeOff, ocr);
-        try { var outcome = await mover.FlyRouteAsync(map.Id, route, token); return (Now, outcome.BarSeen, outcome.Blocked); }
+        try
+        {
+            var outcome = await mover.FlyRouteAsync(map.Id, route, token);
+            if (outcome.Blocked && mover.LandedAt is { } at)
+            {
+                lastLandingAt = at;
+                if (await HoldFailureVerdictAsync(fight,token))
+                    return (fight.Execution.Elapsed,true,false);
+            }
+            return (fight.Execution.Elapsed, outcome.BarSeen, outcome.Blocked);
+        }
         finally
         {
             // **落地时刻从 mover 内部取**（用 finally 保证异常时也记下来）：
             // 异常经常发生在走位内部，只有这样才能让"落地后 30 秒内不判失败"真正生效。
-            lastLandingAt = mover.LandedAt ?? Now;
+            if (mover.LandedAt is { } landed) lastLandingAt = landed;
         }
     }
 
@@ -569,112 +650,107 @@ public sealed class BossFarmTask(
     /// <summary>
     /// 打一场：交给路线战斗模板，直到「脱战确认」；期间识别到战败窗口就点「复苏」并按判负处理。
     /// </summary>
-    private async Task<FightOutcome> FightAsync(FrameSnapshot initial, TaskContext fight, RouteCombat watch,
-        BossFarmAssets assets, TimeSpan limit, CancellationToken token)
+    internal async Task<FightOutcome> FightAsync(FrameSnapshot initial, TaskContext fight,
+        BossFarmAssets assets, TimeSpan limit, CancellationToken token, SwitchMonitor? switches = null)
     {
-        using var deadline = fight.Execution.CreateDeadline(token);
+        using var deadline=fight.Execution.CreateDeadline(token);
         deadline.CancelAfter(limit);
-        // 自己再挂一个取消源：**血条消失 3 秒就算这场打完**，不依赖 RouteCombat 内部那套脱战判定
-        // （那套要 worldHud 成立，云游戏原始帧上不一定成立）。
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
-        var fighting = watch.FightAsync(initial, stop.Token);
+        var ct=deadline.Token;
+        var rotation=new FieldCombat(combat ?? CombatTemplates.Default,f=>recognizer.HasTravelHud(f) || EnemyHealthBars.BossGauge(f),resetAfterGap:false,confirmedBoss:true,switches:switches);
+        var samples=new FightDiagnostics(fight.Execution.Elapsed);
+        var evidence=new KillEvidence();
+        var generation=fight.Execution.Generation;
+        var previous=initial;
+        evidence.Observe(initial.SystemTimestamp,true,true,false);
         try
         {
-            var nextProbe = Now + TimeSpan.FromSeconds(3);
-            var clearSince = TimeSpan.Zero;
-            var noWorldSince = TimeSpan.Zero;
-            while (true)
+            while(true)
             {
-                if (fighting.IsCompleted) break;
-                var frame = await ReadCombatWorldAsync(fight, deadline.Token);
-                if (frame is null)
+                await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(90),ct);
+                var frame=await fight.Frames.ReadForInputCheckAsync(previous.SystemTimestamp,ct);
+                if (generation!=fight.Execution.Generation)
                 {
-                    // **读不到大世界画面**（页面一直是 Unknown）→ 多半是团灭/战败页（23:27 阿玛尔蒂亚）。
-                    // 先用**原始帧**查战败模板（战败页本来就不是大世界，用世界帧永远查不到）；
-                    // 没校模板就按"连续 8 秒读不到世界"兜底：点一次「复苏」坐标，然后重跑这个点位。
-                    noWorldSince = noWorldSince == TimeSpan.Zero ? Now : noWorldSince;
-                    var defeat = await fight.Frames.ReadForInputCheckAsync(Now, token) is { } raw && assets.IsDefeat(raw);
-                    if (defeat || Now - noWorldSince >= TimeSpan.FromSeconds(8))
-                    {
-                        fight.Log(defeat
-                            ? "原始帧命中战败模板 → 点「复苏」重跑这个点位"
-                            : "连续 8 秒读不到大世界画面（疑似团灭/战败页）→ 点一次「复苏」重跑这个点位");
-                        await RecoverFromDefeatAsync(fight, assets, token);
-                        try { stop.Cancel(); } catch (ObjectDisposedException) { }
-                        try { await fighting; } catch (Exception) { /* 被打断，忽略 */ }
-                        return FightOutcome.Defeated;
-                    }
-                    await fight.Execution.DelayAsync(PollInterval, deadline.Token);
+                    fight.Input.ReleaseAll();
+                    evidence.Interrupt();
+                    var resumed=await BossBattleGate.ReturnToWorldAsync(fight,recognizer,ct);
+                    if (!EnemyHealthBars.BossGauge(resumed)) throw new NavigationException("恢复后未见原 Boss，重新确认目标");
+                    generation=fight.Execution.Generation;
+                    previous=initial=resumed;
+                    fight.Log("恢复后确认 Boss 血槽，继续当前战斗");
                     continue;
                 }
-                noWorldSince = TimeSpan.Zero;
-                if (frame is { } seen)
+                if(frame==null || frame.SystemTimestamp<=previous.SystemTimestamp ||
+                    !NavigationSession.Fresh(frame) || !fight.Execution.IsObservationCurrent(frame))
                 {
-                    if (EnemyHealthBars.Visible(seen)) clearSince = TimeSpan.Zero;
-                    else if (clearSince == TimeSpan.Zero) clearSince = Now;
-                    // **Boss 有多管血（分阶段）**：第一管血打空时血条会短暂消失（转阶段动画），
-                    // 以前 3 秒就判"这一场结束" → 停手、走人 → Boss 在二阶段把人打团灭（23:35 阿玛尔蒂亚）。
-                    // 所以确认窗口放宽到 12 秒：转阶段的血条空窗远小于它；真打死的话血条要消失 60 秒才开始复活。
-                    else if (Now - clearSince >= ClearConfirm)
-                    {
-                        fight.Log($"屏幕上 Boss 血条已经消失 {ClearConfirm.TotalSeconds:0} 秒 → 这一场结束");
-                        try { stop.Cancel(); } catch (ObjectDisposedException) { }
-                        try { await fighting; } catch (Exception) { /* 被打断，忽略 */ }
-                        return FightOutcome.Killed;
-                    }
+                    evidence.Interrupt();
+                    continue;
                 }
-                // **诊断**：每 3 秒报一次"战斗观察"，用来查"进了战斗却不出手"到底卡在哪一环
-                // （世界 HUD 认不出 / 读不到槽位 / 没看到血条）。
-                if (frame is { } probe && Now >= nextProbe)
+                if (!frame.SameViewport(initial))
                 {
-                    nextProbe = Now + TimeSpan.FromSeconds(3);
-                    var panel = CombatHud.Read(probe);
-                    fight.Log($"战斗观察：画面 {probe.Width}×{probe.Height}，世界 HUD={(recognizer.HasTravelHud(probe) ? "有" : "无")}，"
-                        + $"Boss 血条={(EnemyHealthBars.Visible(probe) ? "有" : "无")}，槽位={panel.Slot}，技能 R={(panel.R?.ToString() ?? "未知")} E={(panel.E?.ToString() ?? "未知")} Q={(panel.Q?.ToString() ?? "未知")}");
+                    fight.Input.ReleaseAll();
+                    evidence.Interrupt();
+                    if (frame.WindowHandle!=initial.WindowHandle || frame.ProcessId!=initial.ProcessId)
+                        throw new NavigationException("战斗窗口已变化，重新确认目标");
+                    if (!recognizer.HasTravelHud(frame) && !EnemyHealthBars.BossGauge(frame) && !assets.IsDefeat(frame)) continue;
+                    fight.Log("战斗画面尺寸或视口变化，已松键并重新识别");
+                    previous=initial=frame;
+                    continue;
                 }
-                if (frame is { } current && assets.IsDefeat(current))
+                previous=frame;
+                if (assets.IsDefeat(frame))
                 {
-                    await RecoverFromDefeatAsync(fight, assets, token);
-                    try { await fighting; } catch (Exception) { /* 已被打断，忽略 */ }
+                    fight.Input.ReleaseAll();
+                    BossDiagnostics.Save(fight,"战败，复苏前",frame);
+                    await RecoverFromDefeatAsync(fight,ct);
                     return FightOutcome.Defeated;
                 }
-                await fight.Execution.DelayAsync(PollInterval, deadline.Token);
+                var live=EnemyHealthBars.BossFrameOnly(frame);
+                var gauge=EnemyHealthBars.BossGauge(frame);
+                samples.Sample(fight,fight.Execution.Elapsed,frame,live,gauge,rotation.LastAttackAt);
+                if (!gauge && !recognizer.HasTravelHud(frame))
+                {
+                    evidence.Interrupt();
+                    continue;
+                }
+                if (gauge)
+                {
+                    try { await rotation.ObserveAsync(frame,fight,ct); }
+                    catch (InputUnavailableException) when (generation!=fight.Execution.Generation)
+                    {
+                        evidence.Interrupt();
+                        continue;
+                    }
+                }
+                if (evidence.Observe(frame.SystemTimestamp,gauge,gauge,rotation.AttackIssued))
+                {
+                    fight.Log("已见 Boss 并发出攻击，血槽持续消失 12 秒，确认击杀");
+                    return FightOutcome.Killed;
+                }
             }
-            await fighting;
-            return FightOutcome.Killed;
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        {
-            return FightOutcome.Timeout;
-        }
-        catch (RouteCombatException ex)
-        {
-            fight.Log("战斗未能确认脱战：" + ex.Message);
-            return FightOutcome.Timeout;
-        }
+        catch(OperationCanceledException) when(!token.IsCancellationRequested){return FightOutcome.Timeout;}
+        finally {fight.Input.ReleaseAll();}
     }
 
-    /// <summary>团灭后点「复苏」回到出生点；没校准按钮就只记录一笔。</summary>
-    private async Task RecoverFromDefeatAsync(TaskContext fight, BossFarmAssets assets, CancellationToken token)
+    internal static async Task RecoverFromDefeatAsync(TaskContext fight,CancellationToken token)
     {
-        var revive = assets.ReviveButton;
-        if (revive is null)
+        var generation=fight.Execution.Generation;
+        for(int i=0;i<3;i++)
         {
-            fight.Log("检测到战败窗口，但「复苏」按钮尚未校准，请手动处理");
-            return;
-        }
-        fight.Log("检测到战败窗口，点「复苏」回到出生点");
-        // **点复苏不能要求"已经是世界画面"**：战败页本来就不是大世界，以前用 ReadWorldAsync 取帧 →
-        // 永远拿不到帧 → 一下都点不出去。这里只要一帧新鲜画面就行。
-        var frame = await fight.Frames.ReadForInputCheckAsync(Now, token);
-        if (frame is { } current)
-        {
-            try { await fight.Input.ClickAsync(current, new ClientPoint(revive.X, revive.Y), token); }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            var frame=await fight.Frames.ReadForInputCheckAsync(Now,token);
+            if(generation!=fight.Execution.Generation) throw new NavigationException("暂停后重新确认战败页面");
+            if(frame==null || !NavigationSession.Fresh(frame) || !fight.Execution.IsObservationCurrent(frame))
             {
-                fight.Log("点「复苏」失败：" + ex.Message);
+                await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(250),token);
+                continue;
             }
+            if(BossSignals.Revive(frame) is not { } button) return;
+            await fight.Input.ClickAsync(frame,button,token);
+            fight.Log($"战败画面已确认，点击复苏 ({button.X},{button.Y})");
+            await fight.Execution.DelayAsync(TimeSpan.FromSeconds(2),token);
         }
-        await fight.Execution.DelayAsync(TimeSpan.FromSeconds(3), token);
+        var check=await fight.Frames.ReadForInputCheckAsync(Now,token);
+        if(check==null || BossSignals.Revive(check)!=null)
+            throw new NavigationException("复苏后仍未确认页面变化，停止当前操作");
     }
 }

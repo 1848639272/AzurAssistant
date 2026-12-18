@@ -6,15 +6,15 @@
     "wheel": {
       "File": "route-wheel.png",
       "Search": {
-        "X": 896,
-        "Y": 507,
-        "Width": 128,
-        "Height": 43
+        "X": 884,
+        "Y": 492,
+        "Width": 152,
+        "Height": 136
       },
       "Sha256": "adce3546b5a62bded63dcf699ee9c63490e4fbcc7c7a9de87915327e2211bb88",
       "Threshold": 0.8,
       "Source": "游戏界面",
-      "Version": "1"
+      "Version": "2"
     },
     "flying": {
       "File": "route-flying.png",

@@ -131,7 +131,7 @@ public sealed class KiboFarmScreenDriver(
         if (_dumped >= MaxDumps) return;
         try
         {
-            _dumpDirectory ??= Path.Combine(AppContext.BaseDirectory, "logs",
+            _dumpDirectory ??= Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs",
                 "kibo-" + DateTime.Now.ToString("MMdd-HHmmss", CultureInfo.InvariantCulture));
             Directory.CreateDirectory(_dumpDirectory);
             _dumped++;
@@ -223,6 +223,131 @@ public sealed class KiboFarmScreenDriver(
             new PixelRegion(search.X, search.Y, search.Width, search.Height));
         SlotEmptyScore = match?.Score ?? 0;
         return match is not null;
+    }
+
+    /// <summary>判断奇波替换页「显示名字」开关是否已开启（右侧呈金黄色）。</summary>
+    internal static bool IsShowNameToggleOn(FrameSnapshot frame, KiboFarmRegion region)
+    {
+        var x0 = Math.Clamp(region.X, 0, frame.Width);
+        var y0 = Math.Clamp(region.Y, 0, frame.Height);
+        var x1 = Math.Clamp(region.X + region.Width, x0, frame.Width);
+        var y1 = Math.Clamp(region.Y + region.Height, y0, frame.Height);
+        if (x1 <= x0 || y1 <= y0) return false;
+
+        var pixels = frame.Pixels.Span;
+        var total = (x1 - x0) * (y1 - y0);
+        var hits = 0;
+        for (var y = y0; y < y1; y++)
+        {
+            for (var x = x0; x < x1; x++)
+            {
+                var idx = y * frame.Stride + x * 4;
+                int b = pixels[idx], g = pixels[idx + 1], r = pixels[idx + 2];
+                if (r > 200 && g > 140 && b < 100) hits++;
+            }
+        }
+        return total > 0 && (double)hits / total >= 0.08;
+    }
+
+    public async Task EnsureShowNameEnabledAsync(CancellationToken token)
+    {
+        var frame = await FrameAsync(token);
+        if (DetectPage(frame) != KiboFarmPage.KiboReplace) return;
+        if (IsShowNameToggleOn(frame, layout.ShowNameToggleRegion)) return;
+
+        context.Log("检测到「显示名字」未开启，自动点击打开");
+        await ClickAsync(layout.ShowNameToggle, current => DetectPage(current) == KiboFarmPage.KiboReplace, token);
+        var after = await FrameAsync(token);
+        context.Log(IsShowNameToggleOn(after, layout.ShowNameToggleRegion)
+            ? "已开启「显示名字」"
+            : "点击「显示名字」后仍未检测到开启态，继续尝试识别");
+    }
+
+    public async Task<IReadOnlyDictionary<int, string?>> ReadVisibleRowNamesAsync(int targetCell, CancellationToken token)
+    {
+        if (targetCell is < 1 or > KiboFarmPlan.SlotsPerPage)
+            throw new ArgumentOutOfRangeException(nameof(targetCell), "栏位应在 1 至 30。");
+
+        var rowStart = ((targetCell - 1) / KiboFarmPlan.Columns) * KiboFarmPlan.Columns + 1;
+        var result = new Dictionary<int, string?>(KiboFarmPlan.Columns);
+        int? pageRows = targetCell <= KiboFarmCells.TopAnchorLastCell ? null : await PageRowsAsync(token);
+
+        var rowPoints = new List<(int Cell, (int X, int Y) Point)>(KiboFarmPlan.Columns);
+        for (var c = rowStart; c < rowStart + KiboFarmPlan.Columns; c++)
+        {
+            var pt = pageRows is null
+                ? KiboFarmCells.TopAnchoredCell(layout.Grid, c)
+                : KiboFarmCells.CellPoint(layout.Grid, c, pageRows.Value);
+            if (pt is { } p) rowPoints.Add((c, p));
+            else result[c] = null;
+        }
+        if (rowPoints.Count == 0) return result;
+
+        var frame = await FrameAsync(token);
+        var nonEmpty = new List<(int Cell, (int X, int Y) Point)>(rowPoints.Count);
+        foreach (var item in rowPoints)
+        {
+            var sample = new KiboFarmRegion(item.Point.X - CellSampleRadius, item.Point.Y - CellSampleRadius,
+                CellSampleRadius * 2, CellSampleRadius * 2);
+            if (sample.X < 0 || sample.Y < 0
+                || sample.X + sample.Width > frame.Width || sample.Y + sample.Height > frame.Height
+                || RegionLooksEmpty(frame, sample))
+            {
+                result[item.Cell] = null;
+                continue;
+            }
+            nonEmpty.Add(item);
+        }
+        if (nonEmpty.Count == 0) return result;
+
+        var nameCfg = layout.CellNameRegion;
+        var cellY = rowPoints[0].Point.Y;
+        var bandX = Math.Clamp(rowPoints[0].Point.X + nameCfg.OffsetX, 0, frame.Width - 1);
+        var bandY = Math.Clamp(cellY + nameCfg.OffsetY, 0, frame.Height - 1);
+        var bandRight = Math.Clamp(rowPoints[^1].Point.X + nameCfg.OffsetX + nameCfg.Width, bandX + 1, frame.Width);
+        var bandBottom = Math.Clamp(bandY + nameCfg.Height, bandY + 1, frame.Height);
+        var batchRegion = new PixelRegion(bandX, bandY, bandRight - bandX, bandBottom - bandY);
+
+        var batchTexts = await ocr.ReadAsync(frame, token, batchRegion, scale: 2);
+        var halfStep = layout.Grid.ColumnStep / 2.0;
+
+        foreach (var (cell, point) in nonEmpty)
+        {
+            var matched = batchTexts
+                .Where(t => !string.IsNullOrWhiteSpace(t.Text))
+                .Select(t => (Block: t, Distance: Math.Abs((t.X + t.Width / 2) - point.X)))
+                .Where(x => x.Distance <= halfStep)
+                .OrderBy(x => x.Distance)
+                .Select(x => CleanCellName(x.Block.Text))
+                .FirstOrDefault(s => s is not null);
+
+            if (matched is null)
+            {
+                var cx = Math.Clamp(point.X + nameCfg.OffsetX, 0, frame.Width - 1);
+                var cy = Math.Clamp(point.Y + nameCfg.OffsetY, 0, frame.Height - 1);
+                var cw = Math.Min(nameCfg.Width, frame.Width - cx);
+                var ch = Math.Min(nameCfg.Height, frame.Height - cy);
+                if (cw >= 16 && ch >= 10)
+                {
+                    var single = await ocr.ReadAsync(frame, token, new PixelRegion(cx, cy, cw, ch),
+                        scale: 2, OcrPreprocessing.WhiteText);
+                    matched = single
+                        .OrderBy(t => t.Y).ThenBy(t => t.X)
+                        .Select(t => CleanCellName(t.Text))
+                        .FirstOrDefault(s => s is not null);
+                }
+            }
+
+            result[cell] = matched;
+        }
+        return result;
+    }
+
+    private static string? CleanCellName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        return trimmed.Length > 0 ? trimmed : null;
     }
 
     /// <summary>最近一次号位空位判据的匹配得分，日志里带出来便于校门槛。</summary>
@@ -390,10 +515,7 @@ public sealed class KiboFarmScreenDriver(
                 await ClickAsync(layout.EntryPoint("plasticShadow"), Expected, token);
                 break;
             case KiboFarmPage.PlasticShadow:
-                // 列表默认停在 III 之后，先要把左侧的第一关拉出来。
-                await SwipeLevelListAsync(token);
-                await ClickAsync(layout.EntryPoint("levelDetail"),
-                    frame => Expected(frame) && templates.Match(frame, "level-first-card") is not null, token);
+                await OpenFirstLevelAsync(token);
                 break;
             default:
                 throw new InputUnavailableException($"页面 {page} 没有登记的下一步。");
@@ -510,24 +632,76 @@ public sealed class KiboFarmScreenDriver(
         await DumpAsync(page.ToString(), frame);
     }
 
-    private async Task SwipeLevelListAsync(CancellationToken token)
+    // The list title appears before the cards accept drags. Sample the card faces,
+    // excluding the moving line and the controls underneath.
+    internal static bool LevelCardsStable(FrameSnapshot first, FrameSnapshot current)
     {
-        // 「向左滑动」指把内容往左拉出，也就是要把屏幕左侧没显示出来的关卡拉出来，
-        // 所以指针轨迹是从左往右。layout 里 SwipeFrom 在左、SwipeTo 在右。
-        await ActAsync("向右拖动关卡列表以露出左侧关卡", async frame =>
+        if (first.Width != 1920 || first.Height != 1080 || !first.SameViewport(current) ||
+            current.Width != first.Width || current.Height != first.Height) return false;
+        var a = first.Pixels.Span;
+        var b = current.Pixels.Span;
+        int changed = 0, samples = 0;
+        for (int y = 320; y < 640; y += 12)
+        for (int x = 160; x < 1760; x += 12)
         {
-            RequirePage(frame, current => DetectPage(current) == KiboFarmPage.PlasticShadow);
-            try
+            if (Math.Abs(a[y * first.Stride + x * 4 + 1] - b[y * current.Stride + x * 4 + 1]) > 18)
+                changed++;
+            samples++;
+        }
+        return changed * 20 <= samples;
+    }
+
+    internal async Task OpenFirstLevelAsync(CancellationToken token)
+    {
+        const int maxDrags = 3;
+        int drags = 0;
+        FrameSnapshot? anchor = null;
+        var generation = context.Execution.Generation;
+        for (int poll = 0; poll < 36; poll++)
+        {
+            var frame = await FrameAsync(token);
+            var page = DetectPage(frame);
+            if (page == KiboFarmPage.LevelDetail) return;
+            if (page != KiboFarmPage.PlasticShadow)
             {
-                await context.Input.DragAsync(frame, new ClientPoint(layout.SwipeFrom.X, layout.SwipeFrom.Y),
-                    new ClientPoint(layout.SwipeTo.X, layout.SwipeTo.Y), token);
+                if (page is not null) return;
+                anchor = null;
             }
-            catch (NotSupportedException ex)
+            else if (anchor is null || generation != context.Execution.Generation || !LevelCardsStable(anchor, frame))
             {
-                throw new InputUnavailableException("当前输入后端不支持拖动，无法滑动关卡列表：" + ex.Message);
+                generation = context.Execution.Generation;
+                anchor = frame;
             }
-            await context.Execution.DelayAsync(ActionSettle, token);
-        }, token);
+            else if (frame.SystemTimestamp - anchor.SystemTimestamp >= TimeSpan.FromMilliseconds(500))
+            {
+                if (templates.Match(frame, "level-first-card") is not null)
+                {
+                    await ClickAsync(layout.EntryPoint("levelDetail"),
+                        fresh => DetectPage(fresh) == KiboFarmPage.PlasticShadow &&
+                            templates.Match(fresh, "level-first-card") is not null, token);
+                    return;
+                }
+                if (drags >= maxDrags)
+                    throw new InputUnavailableException("关卡列表拖动 3 次仍未找到第一关，已停止。");
+                anchor = null;
+                try
+                {
+                    context.Log($"向右拖动关卡列表以露出左侧关卡（{++drags}/{maxDrags}）");
+                    await context.Input.DragAsync(frame, new ClientPoint(layout.SwipeFrom.X, layout.SwipeFrom.Y),
+                        new ClientPoint(layout.SwipeTo.X, layout.SwipeTo.Y), token);
+                    await context.Execution.DelayAsync(ActionSettle, token);
+                    continue;
+                }
+                catch (ObservationInvalidatedException) when (!token.IsCancellationRequested) { }
+                catch (InputUnavailableException ex) when (IsObservationProblem(ex) && !token.IsCancellationRequested) { }
+                catch (NotSupportedException ex)
+                {
+                    throw new InputUnavailableException("当前输入后端不支持拖动，无法滑动关卡列表：" + ex.Message);
+                }
+            }
+            await context.Execution.DelayAsync(PollInterval, token);
+        }
+        throw new InputUnavailableException("关卡列表未稳定，未选择关卡。");
     }
 
     public async Task<int?> ReadKiboPageNumberAsync(CancellationToken token)

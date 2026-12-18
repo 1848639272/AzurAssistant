@@ -38,6 +38,7 @@ public sealed class NavigationTestTask(INavigationRecognizer recognizer, Navigat
                     if (MountHud.CanRead(start.Frame))
                     {
                         var mountHud = new MountHud();
+                        if (mountHud.IsWheelOpen(start.Frame)) return new(false, "请先关闭骑乘轮盘，再前往指定坐标。");
                         if (mountHud.IsFlying(start.Frame) ||
                             mountHud.HasDismountHint(start.Frame) && !mountHud.IsGroundMount(start.Frame))
                         {

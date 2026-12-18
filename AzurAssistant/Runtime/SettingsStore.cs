@@ -22,20 +22,13 @@ public sealed class SettingsStore
             if (!File.Exists(_path))
             {
                 _current = new AssistantSettings { AutoUpdate = true };
-                var firstRunReceipt = Path.Combine(Path.GetDirectoryName(_path)!, "enable-update-check.pending");
-                if (File.Exists(firstRunReceipt) && Save(_current)) File.Delete(firstRunReceipt);
                 return;
             }
             var value = JsonSerializer.Deserialize<AssistantSettings>(File.ReadAllText(_path))
                 ?? throw new InvalidDataException("配置内容为空。");
             Validate(value);
             _current = Normalize(value);
-            var receipt = Path.Combine(Path.GetDirectoryName(_path)!, "enable-update-check.pending");
-            var installed = File.Exists(receipt);
-            if (installed || !_current.PickupAllowlist.Equals(value.PickupAllowlist))
-            {
-                if (Save(installed ? _current with { AutoUpdate = true } : _current) && installed) File.Delete(receipt);
-            }
+            if (!_current.PickupAllowlist.Equals(value.PickupAllowlist)) Save(_current);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException)
         { Error = $"设置读取失败，已使用默认值且未自动运行：{ex.Message}"; }
@@ -89,9 +82,10 @@ public sealed class SettingsStore
         if (value.GameExecutablePath is null) throw new InvalidDataException("游戏路径不能为空值。");
         if (value.DailyTaskOrder is null || value.DailyTaskOrder.Length > 2048)
             throw new InvalidDataException("一条龙任务顺序格式无效。");
-        if (value.DailyRoutes is null || value.DailyRoutes.Any(r => r is null || string.IsNullOrWhiteSpace(r.Name) || string.IsNullOrWhiteSpace(r.File)
+        if (value.DailyRoutes is null || value.RouteQueue is null || value.DailyRoutes.Concat(value.RouteQueue).Any(r => r is null || string.IsNullOrWhiteSpace(r.Name) || string.IsNullOrWhiteSpace(r.File)
             || Path.GetFileName(r.File) != r.File || r.File.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !r.File.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException("自定义路线列表格式无效。");
+            throw new InvalidDataException("自定义路线列表或路线队列格式无效。");
+        if (value.QueueRounds is < 2 or > 99) throw new InvalidDataException("路线循环次数应为 2–99。");
         if (value.RouteTraceFiles?.Any(file => string.IsNullOrWhiteSpace(file) || Path.GetFileName(file) != file
             || file.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !file.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) == true)
             throw new InvalidDataException("轨迹报告的路线文件名无效。");
@@ -118,6 +112,9 @@ public sealed class SettingsStore
         return value with { PauseHotkey = pause.Text, StopHotkey = stop.Text,
             PickupAllowlist = _normalizePickup?.Invoke(value.PickupAllowlist) ?? value.PickupAllowlist,
             RouteTraceFiles = value.RouteTraceFiles is { Count: > 0 } files ? files.WithComparer(StringComparer.OrdinalIgnoreCase) : null,
+            BackgroundMillRecipes = HomePreferences.Names(value.BackgroundMillRecipes?
+                .Where(name => !string.IsNullOrWhiteSpace(name) && name.Length <= 40 && !name.Any(char.IsControl))
+                .Select(name => name.Trim()).ToArray()),
             HomeDisabledRecipes = HomePreferences.Names(value.HomeDisabledRecipes),
             HomeDisabledBuildings = HomePreferences.Names(value.HomeDisabledBuildings),
             HomeRecipeLimits = HomePreferences.Limits(value.HomeRecipeLimits) };

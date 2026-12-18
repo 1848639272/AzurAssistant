@@ -1,4 +1,3 @@
-using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
 using AzurAssistant.Game.Ui;
@@ -20,7 +19,7 @@ internal static class HomeShopTravel
             WalkingArrivalRadius = RoadArrivalRadius,
             ObserveFrame = frame => { if (canInteract(frame)) throw new ShopInRangeException(); }
         };
-        var mount = new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "route-actions"));
+        var mount = new MountHud();
         using var budget = context.Execution.CreateDeadline(token);
         budget.CancelAfter(TimeSpan.FromMinutes(4));
         var work = budget.Token;
@@ -59,8 +58,7 @@ internal static class HomeShopTravel
             throw new NavigationException(error is OperationCanceledException ? "家园道路导航超时。" : error.Message);
         }
 
-        bool OnFoot(FrameSnapshot frame) => mount.Match(frame, "leave-mount") is null
-            && mount.Match(frame, "flying") is null && mount.Match(frame, "ground") is null && mount.Match(frame, "wheel") is null;
+        bool OnFoot(FrameSnapshot frame) => !mount.IsRiding(frame) && !mount.IsWheelOpen(frame);
 
         async Task CloseMapIfOpenAsync()
         {

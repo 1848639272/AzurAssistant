@@ -163,6 +163,10 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool StopOnSpecialKibo { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableHashSet<string>? RouteTraceFiles { get; init; }
+    public DailyRouteList RouteQueue { get; init; } = new([]);
+    public bool LoopQueue { get; init; }
+    public int QueueRounds { get; init; } = 2;
+    public bool SaveWholeQueueTrace { get; init; }
 
     /// <summary>星临图志奇波主动技速刷；区间精确到每个小屋的栏位，便于用户自行指定断点。</summary>
     public bool KiboFarmEnabled { get; init; }
@@ -171,10 +175,14 @@ public sealed record AssistantSettings : DailyTaskSettings
     public int KiboEndPage { get; init; } = 1;
     public int KiboEndSlot { get; init; } = KiboFarmPlan.SlotsPerPage;
     public int KiboRounds { get; init; } = 3;
+    public bool KiboAtlasFilterEnabled { get; init; }
     /// <summary>断点面号；0 表示没有断点。栏位同样以断点组的起始栏位记录。</summary>
     public int KiboResumePage { get; init; }
     public int KiboResumeSlot { get; init; }
 
+    // 工具页的选择独立于一条龙任务组及其库存上限。
+    public IReadOnlyList<string> BackgroundMillRecipes { get; init; } = HomePreferences.Names(null);
+    public int BackgroundMillPollSeconds { get; init; } = 30;
     /// <summary>每日 Boss 速刷：勾选的点位 Id（逗号分隔；留空表示全部点位）。</summary>
     public string BossPointIds { get; init; } = "";
     /// <summary>每日 Boss 速刷：整轮重复次数。</summary>

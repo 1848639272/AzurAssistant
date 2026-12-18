@@ -256,6 +256,25 @@ internal sealed partial class CloudSelfTest
                 await KeyEventAsync("keyup", key);
             });
         }
+        await CheckAsync("重击左键", async () =>
+        {
+            await input.ClickAsync(await source.ReadAsync(token), new ClientPoint(1700, 920), token);
+            await MouseEventAsync("down");
+            await MouseEventAsync("up");
+            Drain();
+            await input.HoldCurrentMouseAsync(await source.ReadAsync(token), TimeSpan.FromSeconds(1), token);
+            var down = await MouseEventAsync("down");
+            var up = await MouseEventAsync("up");
+            var elapsed = up.GetProperty("t").GetDouble() - down.GetProperty("t").GetDouble();
+            if (elapsed < 950 || elapsed > 1500)
+                throw new InvalidOperationException($"重击左键按住 {elapsed:0} ms，预期约 1 秒");
+            var tolerance = Math.Max(2, 1 / host.InputScale + 0.5);
+            foreach (var e in new[] { down, up })
+                if (Math.Abs(e.GetProperty("x").GetDouble() - 960) > tolerance ||
+                    Math.Abs(e.GetProperty("y").GetDouble() - 540) > tolerance)
+                    throw new InvalidOperationException("重击没有落在游戏画面中心");
+            Log($"重击左键按下和松开均在画面中心，持续 {elapsed:0} ms");
+        });
         await CheckAsync("普攻左键", async () =>
         {
             Drain();
@@ -290,11 +309,12 @@ internal sealed partial class CloudSelfTest
             return actual.GetProperty("t").GetDouble();
         }
 
-        async Task MouseEventAsync(string kind)
+        async Task<JsonElement> MouseEventAsync(string kind)
         {
             if (await NextEventAsync(kind, TimeSpan.FromSeconds(2), token) is not { } actual
                 || actual.GetProperty("button").GetInt32() != 0)
                 throw new InvalidOperationException($"未收到左键 {kind}");
+            return actual;
         }
 
         static async Task ConfirmCancelledAsync(Task action)

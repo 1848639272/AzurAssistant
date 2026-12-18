@@ -892,6 +892,8 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
     private sealed class ContinuousHold(WindowsGameInput owner, FrameSnapshot frame, GameKey key, CancellationToken token) : IContinuousKeyHold
     {
         public bool AllowsMountSelection => key == GameKey.Mount;
+        private volatile bool _cruising;
+        public void BeginFlightCruise() => _cruising = key == GameKey.Forward;
         private FrameSnapshot _frame = frame;
         private bool _stopped;
         private Exception? _fault;
@@ -1012,9 +1014,9 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                     try
                     {
                         token.ThrowIfCancellationRequested();
-                        owner.ValidateObservation(_frame);
-                        if (WindowsGraphicsFrameSource.SystemNow - _frame.SystemTimestamp > TimeSpan.FromMilliseconds(800))
+                        if (WindowsGraphicsFrameSource.SystemNow - _frame.SystemTimestamp > TimeSpan.FromMilliseconds(_cruising ? 1000 : 800))
                             throw new MovementFrameTimeoutException();
+                        owner.ValidateObservation(_frame);
                     }
                     catch (Exception error)
                     {

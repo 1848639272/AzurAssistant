@@ -23,6 +23,9 @@
   "IntroDismiss": { "X": 960, "Y": 540 },
   "SlotIconRegion": { "OffsetX": -32, "OffsetY": -32, "Width": 64, "Height": 64 },
   "PageTitleRegion": { "X": 372, "Y": 190, "Width": 145, "Height": 40 },
+  "ShowNameToggle": { "X": 753, "Y": 183 },
+  "ShowNameToggleRegion": { "X": 724, "Y": 170, "Width": 58, "Height": 26 },
+  "CellNameRegion": { "OffsetX": -60, "OffsetY": 12, "Width": 120, "Height": 32 },
   "EntryPoints": {
     "starMeeting": { "X": 1110, "Y": 1035 },
     "duskShadow": { "X": 1587, "Y": 637 },

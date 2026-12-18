@@ -5,7 +5,7 @@ namespace AzurAssistant.CloudGame;
 /// <summary>Maintains the cloud diagnostics' own calendar-day and byte budgets throughout a cloud session.</summary>
 internal sealed class CloudLogRetention : IDisposable
 {
-    internal const long CapacityBytes = 256L * 1024 * 1024;
+    internal const long CapacityBytes = 128L * 1024 * 1024;
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(15);
     private readonly System.Threading.Timer _timer;
     private int _sweeping;

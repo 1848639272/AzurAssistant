@@ -11,7 +11,7 @@ public sealed record CombatTemplate(string Name, CombatMove[] Steps, int Version
 
 public static class CombatTemplates
 {
-    private static string DirectoryPath => Path.Combine(AppContext.BaseDirectory, "combat-templates");
+    private static string DirectoryPath => Path.Combine(AssistantPaths.Current.LibraryDirectory, "combat-templates");
     public const string BuiltInName = "默认战斗方案（1/2/3 轮换）";
     internal const int MaxSteps = 128;
     public static readonly CombatTemplate Default = new(BuiltInName, [], Version: 2);

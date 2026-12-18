@@ -22,6 +22,7 @@ using AzurAssistant.Features.Rhythm;
 using AzurAssistant.Features.Routes;
 using AzurAssistant.Features.BossFarm;
 using AzurAssistant.Features.KiboFarm;
+using AzurAssistant.Features.KiboAtlas;
 using AzurAssistant.Game.Kibo;
 using AzurAssistant.Game.Interaction;
 using AzurAssistant.Platform;
@@ -60,6 +61,7 @@ public sealed class FeatureCatalog : IDisposable
     private readonly WeeklyProgressStore _weekly;
     private readonly Func<TimeSpan, CancellationToken, Task>? _closeGame;
     private readonly string? _exitGameMessage;
+    private readonly FlightTurnCalibration _flightCalibration;
     private readonly CloudGame.CloudTolerances? _cloud;
     private readonly Func<AssistantSettings, Func<FrameSnapshot, TaskContext, CancellationToken, Task<FrameSnapshot>>>? _reconnect;
 
@@ -67,15 +69,17 @@ public sealed class FeatureCatalog : IDisposable
     public FeatureCatalog(CommissionSettingsStore? commissionSettings = null, WeeklyProgressStore? weekly = null,
         Func<TimeSpan, CancellationToken, Task>? closeGame = null,
         Func<AssistantSettings, Func<FrameSnapshot, TaskContext, CancellationToken, Task<FrameSnapshot>>>? reconnect = null, string? routesDirectory = null,
-        Func<PickupPreferences>? pickupPreferences = null, string? logDirectory = null, string? exitGameMessage = null, CloudGame.CloudTolerances? cloudTolerances = null)
+        Func<PickupPreferences>? pickupPreferences = null, string? logDirectory = null, string? exitGameMessage = null, CloudGame.CloudTolerances? cloudTolerances = null,
+        string? calibrationDirectory = null)
     {
         _cloud = cloudTolerances;
-        _commissionSettings = commissionSettings ?? new(Path.Combine(AppContext.BaseDirectory, "commissions.json"));
-        _weekly = weekly ?? new(Path.Combine(AppContext.BaseDirectory, "weekly-progress.json"));
+        _flightCalibration = new(calibrationDirectory, _cloud is not null);
+        _commissionSettings = commissionSettings ?? new(Path.Combine(AssistantPaths.Current.UserDirectory, "commissions.json"));
+        _weekly = weekly ?? new(Path.Combine(AssistantPaths.Current.UserDirectory, "weekly-progress.json"));
         _closeGame = closeGame;
         _exitGameMessage = exitGameMessage;
         _reconnect = reconnect;
-        _routesDirectory = routesDirectory ?? Path.Combine(AppContext.BaseDirectory, "routes");
+        _routesDirectory = routesDirectory ?? Path.Combine(AssistantPaths.Current.LibraryDirectory, "routes");
         _logDirectory = logDirectory;
         _specialDungeonNotice = new(() => new SpecialDungeonNoticeReader(_dailyTemplates.Value));
         _daily = new(() => new DailyUiRecognizer(_dailyTemplates.Value,
@@ -110,23 +114,41 @@ public sealed class FeatureCatalog : IDisposable
                 afterClick: response.Scale(realtime.DialogueCooldown), singleObservation: !settings.LowPerformanceMode);
     }
 
-    public IGameTask CreateDaily(AssistantSettings settings)
+    public IGameTask CreateBackgroundMill(AssistantSettings settings)
     {
-        var response = ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode);
+        var timing = DailyTiming(ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode));
+        var combat = CombatMenuRecovery.ForVillage(new CombatRestrictionReader(_ocr), _daily.Value, timing, () => Navigation);
+        var recognizer = new HomeCraftRecognizer(_hatchery.Value, _dailyTemplates.Value, _homeCraftTemplates.Value, millQueue: true);
+        var options = new BackgroundMillOptions(MillLayout.NormalizeRecipes(settings.BackgroundMillRecipes),
+            settings.BackgroundMillPollSeconds);
+        return new BackgroundMillTask(recognizer, _buildingReader.Value, _ocr, timing, combat, options);
+    }
+
+    private static DailyUiTiming DailyTiming(ResponseTiming response)
+    {
         var defaults = DailyUiTiming.Default;
-        var timing = new DailyUiTiming(response.Scale(defaults.StepTimeout), response.Scale(defaults.PollInterval),
+        return new DailyUiTiming(response.Scale(defaults.StepTimeout), response.Scale(defaults.PollInterval),
             response.Scale(defaults.ActionSettle))
         {
             StableDuration = response.Scale(defaults.StableDuration),
             RetryDelay = response.Scale(defaults.RetryDelay),
             InvalidFrameDelay = response.Scale(defaults.InvalidFrameDelay)
         };
+    }
+
+    public IGameTask CreateDaily(AssistantSettings settings)
+    {
+        var response = ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode);
+        var timing = DailyTiming(response);
         var tasks = new List<IGameTask>();
         var combat = new Lazy<CombatMenuRecovery>(() => CombatMenuRecovery.ForVillage(
             new CombatRestrictionReader(_ocr), _daily.Value, timing, () => Navigation));
-        if ((settings.DailyCommissions || settings.WeeklyEchoes || settings.CrisisRaids || settings.StoryCommissions) && settings.GroupCommission is null && _commissionSettings.Error is { } error)
+        var needsCommission = settings.DailyCommissions || settings.WeeklyEchoes || settings.CrisisRaids || settings.StoryCommissions;
+        if (needsCommission && settings.GroupCommission is null && _commissionSettings.Error is { } error)
             throw new InvalidOperationException(error);
-        var commissionOptions = CommissionOptions.ForGroup(settings.GroupCommission, _commissionSettings.Current, settings.DailyCommissions);
+        var commissionOptions = needsCommission
+            ? CommissionOptions.ForGroup(settings.GroupCommission, _commissionSettings.Current, settings.DailyCommissions)
+            : new CommissionOptions();
         if (settings.EnterGame) tasks.Add(new StartJourneyTask(_journey.Value,
             recognitionTimeout: response.Scale(StartJourneyTask.InitialPageTimeout), entryTimeout: response.Scale(_cloud?.EnterGameTimeout ?? TimeSpan.FromSeconds(60)),
             timing: timing, updateTimeout: StartJourneyTask.UpdateTimeout, reconnect: _reconnect?.Invoke(settings), windowClosed: WindowClosed));
@@ -142,7 +164,7 @@ public sealed class FeatureCatalog : IDisposable
         {
             scheduled[i] = menuTasks[i].Id switch
             {
-                "claim-mail" => new ClaimMailTask(_daily.Value, timing, keepMenuOpen, combat.Value),
+                "claim-mail" => new ClaimMailTask(_daily.Value, timing, keepMenuOpen, combat.Value, _ocr),
                 "shop" => new ShopTask(_shop.Value, timing, keepMenuOpen, combat.Value),
                 "home-center" => CreateHomeCenter(settings, timing, keepMenuOpen, combat.Value),
                 "claim-activity" => new ActivityClaimsTask(_activity.Value, timing, keepMenuOpen, combat.Value),
@@ -171,7 +193,7 @@ public sealed class FeatureCatalog : IDisposable
                     definition.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist)) : null,
                     definition.AutoPickup == true, settings.RetryDailyRoute ? Math.Clamp(settings.DailyRouteRetries, 1, 99) : 0, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
                     combat: definition.AutoCombat == true ? CombatTemplates.Load(definition.CombatTemplateName ?? settings.CombatTemplateName) : null)
-                { ScreenshotOnSpecialKibo = settings.ScreenshotOnSpecialKibo, StopOnSpecialKibo = settings.StopOnSpecialKibo });
+                { FlightCalibration = _flightCalibration, ScreenshotOnSpecialKibo = settings.ScreenshotOnSpecialKibo, StopOnSpecialKibo = settings.StopOnSpecialKibo });
             }
         }
         var recovery = tasks.Count == 0 ? null : new MenuRecovery(_daily.Value,
@@ -268,6 +290,7 @@ public sealed class FeatureCatalog : IDisposable
             route.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, route.AutoPickup == true, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
             combat: route.AutoCombat == true ? CombatTemplates.Load(route.CombatTemplateName ?? combatTemplateName ?? CombatTemplates.Default.Name) : null)
         {
+            FlightCalibration = _flightCalibration,
             ScreenshotOnSpecialKibo = markerSettings?.ScreenshotOnSpecialKibo ?? true,
             StopOnSpecialKibo = markerSettings?.StopOnSpecialKibo ?? false,
             Trace = trace,
@@ -281,16 +304,64 @@ public sealed class FeatureCatalog : IDisposable
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "kibo")));
 
     /// <summary>星临图志速刷：按设置里的起止面与栏位，一组一组做上阵替换与局内循环。</summary>
-    public IGameTask CreateKiboFarm(AssistantSettings settings, Action<int, int>? onBatchDone = null)
+    public IGameTask CreateKiboFarm(
+        AssistantSettings settings,
+        Action<int, int>? onBatchDone = null,
+        KiboAtlasStore? atlasStore = null,
+        KiboFarmHistoryStore? historyStore = null,
+        Action<KiboAtlasSnapshot>? onAtlasScanned = null)
     {
         var layout = _kiboLayout.Value;
         var templates = _kiboTemplates.Value;
         if (layout.MissingTemplates(templates) is { Count: > 0 } missing)
             throw new InvalidDataException($"速刷素材缺失：{string.Join("、", missing)}。");
+
+        Func<TaskContext, CancellationToken, Task<KiboFarmAtlasFilter>>? prepareAtlasFilter =
+            settings.KiboAtlasFilterEnabled && atlasStore is not null && historyStore is not null
+                ? async (context, token) =>
+                {
+                    var atlas = atlasStore.Load();
+                    if (atlas is null)
+                    {
+                        context.Log("图鉴过滤模式：未找到星临图志扫描数据，先自动执行星临图志扫描…");
+                        var scanTask = CreateKiboAtlasScan(atlasStore, onAtlasScanned);
+                        var scanResult = await scanTask.ExecuteAsync(context, token);
+                        if (!scanResult.Success)
+                            throw new InputUnavailableException("前置星临图志扫描失败：" + scanResult.Message);
+                        atlas = atlasStore.Load()
+                            ?? throw new InputUnavailableException("星临图志扫描完成但未能读取数据文件。");
+                    }
+                    return new KiboFarmAtlasFilter(atlas, historyStore);
+                }
+                : null;
+
         return new KiboFarmTask(
             context => new KiboFarmScreenDriver(context, templates, layout, _ocr),
             settings.KiboStartPage, settings.KiboStartSlot, settings.KiboEndPage, settings.KiboEndSlot,
-            settings.KiboRounds, onBatchDone, pageCount: layout.PageCount);
+            settings.KiboRounds, onBatchDone, pageCount: layout.PageCount, prepareAtlasFilter: prepareAtlasFilter);
+    }
+
+    private readonly Lazy<KiboAtlasLayout> _kiboAtlasLayout = new(() =>
+        KiboAtlasLayout.Load(Path.Combine(AppContext.BaseDirectory, "assets", "kibo-atlas")));
+    private readonly Lazy<TemplateCatalog> _kiboAtlasTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "kibo-atlas")));
+
+    /// <summary>星临图志扫描：进入星临图志逐条读取解锁状态与技能任务剩余次数，落盘单一 JSON。</summary>
+    public IGameTask CreateKiboAtlasScan(
+        KiboAtlasStore store,
+        Action<KiboAtlasSnapshot>? onCompleted = null,
+        Action<string>? reportProgress = null)
+    {
+        var layout = _kiboAtlasLayout.Value;
+        var templates = _kiboAtlasTemplates.Value;
+        if (layout.MissingTemplates(templates) is { Count: > 0 } missing)
+            throw new InvalidDataException($"星临图志素材缺失：{string.Join("、", missing)}。");
+        return new KiboAtlasScanTask(
+            context => new KiboAtlasScreenDriver(context, templates, layout, _ocr),
+            store,
+            layout.SkillMaxCount,
+            onCompleted,
+            reportProgress);
     }
 
     /// <summary>「记录战位」：定位一次并输出当前坐标，供把点位填进 points.json。</summary>

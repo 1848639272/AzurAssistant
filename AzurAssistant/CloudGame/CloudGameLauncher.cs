@@ -142,6 +142,7 @@ internal sealed class CloudGameLauncher(CloudGameHost host, Func<int> minimumFre
         var watch = Stopwatch.StartNew();
         while (!host.IsInitialized)
         {
+            host.ThrowIfInitializationFailed();
             if (watch.Elapsed > TimeSpan.FromSeconds(60)) throw new InvalidOperationException($"云游戏面板 60 秒内没有就绪：{host.Status.Description}");
             await Task.Delay(250, token);
         }
@@ -192,11 +193,11 @@ internal sealed class CloudGameLauncher(CloudGameHost host, Func<int> minimumFre
         var watch = Stopwatch.StartNew();
         while (watch.Elapsed < TimeSpan.FromSeconds(15))
         {
-            if (host.Viewport is { Width: >= CloudGameOptions.ReferenceWidth }) return;
+            if (CloudGameOptions.IsFullStream(host.Viewport)) return;
             if (!host.IsStreaming) return;
             await Task.Delay(250, token);
         }
-        _log($"启动游戏：码流 15 秒后仍为 {host.Viewport?.Width}×{host.Viewport?.Height}，继续（画面会放大到 1920×1080 识别）");
+        _log($"启动游戏：码流 15 秒后仍为 {host.Viewport?.Width}×{host.Viewport?.Height}，后续按实际画面检查分辨率");
     }
 
     private async Task FailAsync(string message)

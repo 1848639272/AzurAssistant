@@ -1,4 +1,4 @@
-﻿using AzurAssistant.Composition;
+using AzurAssistant.Composition;
 using AzurAssistant.Contracts;
 using AzurAssistant.Runtime;
 
@@ -29,6 +29,8 @@ internal sealed class CloudGameComposition
         "route",
         "recording",
         "kibo-farm",
+        "kibo-atlas",
+        "background-mill",
         "boss-farm",
     ];
     /// <summary>The message <c>TaskRunner</c> gives a run the user stopped (F10 or 停止); such a run keeps the game open.</summary>
@@ -40,9 +42,11 @@ internal sealed class CloudGameComposition
     private readonly Action<string> _log;
     private bool _runWantsExit;
 
-    public CloudGameComposition(CloudGameHost host, CapturePreviewService preview, Func<AssistantSettings> settings, Action<string> log)
+    public CloudGameComposition(CloudGameHost host, CapturePreviewService preview, Func<AssistantSettings> settings, Action<string> log,
+        string? routesDirectory = null)
     {
         _host = host;
+        _routesDirectory = routesDirectory ?? System.IO.Path.Combine(AssistantPaths.Current.LibraryDirectory, "routes");
         _preview = preview;
         _settings = settings;
         _log = log;
@@ -100,8 +104,10 @@ internal sealed class CloudGameComposition
     /// 单个功能任务（星临图志速刷）的云游戏外壳：网络抖动时暂停等待而不是判失败，断流时自动重进，
     /// 并用 <paramref name="create"/> 按它自己上报的栏位重建任务接着跑。
     /// </summary>
-    public IGameTask SuperviseFeature(IGameTask first, Func<IGameTask> create, Func<AssistantSettings, IGameTask> createDaily) =>
-        new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Feature, first, _settings(), createDaily, _log, createFeature: create);
+    public IGameTask SuperviseFeature(IGameTask first, Func<IGameTask> create, Func<AssistantSettings, IGameTask> createDaily,
+        bool enterAfterRelaunch = false) =>
+        new CloudRunSupervisor(this, _host, _preview, CloudRunKind.Feature, first, _settings(), createDaily, _log, createFeature: create)
+            { EnterFeatureAfterRelaunch = enterAfterRelaunch };
 
     internal void BeginRun(CloudRunSupervisor run) => _activeRun = _lastRun = run;
     internal void EndRun(CloudRunSupervisor run) { if (_activeRun == run) _activeRun = null; }
@@ -109,7 +115,7 @@ internal sealed class CloudGameComposition
     /// <summary>OfflineReplay network-resume: route definitions without route files.</summary>
     internal Func<DailyRouteChoice, Features.Routes.RouteDefinition?>? RouteReaderOverride { get; set; }
 
-    private static readonly string RoutesDirectory = System.IO.Path.Combine(AppContext.BaseDirectory, "routes");
+    private readonly string _routesDirectory;
 
     /// <summary>One 一条龙 custom route as upstream reads it (null when the file cannot be read any more).</summary>
     internal Features.Routes.RouteDefinition? ReadDailyRoute(DailyRouteChoice choice)
@@ -117,8 +123,8 @@ internal sealed class CloudGameComposition
         if (RouteReaderOverride is { } reader) return reader(choice);
         try
         {
-            var store = new Features.Routes.RouteStore(RoutesDirectory, Maps.Value);
-            return store.Read(System.IO.Path.Combine(store.DirectoryPath, choice.File));
+            var store = new Features.Routes.RouteStore(_routesDirectory, Maps.Value);
+            return store.Read(System.IO.Path.Combine(store.DirectoryPath, Features.Routes.BuiltInRoutes.ResolveLibraryFile(store.DirectoryPath, choice.File)));
         }
         catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
         { Log($"续做时读取路线“{choice.Name}”失败：{ex.Message}"); return null; }
@@ -167,12 +173,12 @@ internal sealed class CloudGameComposition
                 return ValidateRealtime();
             case "navigation" or "route" or "recording":
                 return ValidateNavigation(kind);
-            case "kibo-farm":
-                // 星临图志速刷按固定 1920×1080 坐标点击，必须像导航一样固定显示、屏蔽手动操作。
-                return ValidateKiboFarm();
             case "boss-farm":
-                // 每日 Boss 速刷依赖小地图识别与固定坐标点击，同样固定显示并屏蔽手动操作。
-                return ValidateBossFarm();
+                return ValidateFixedDisplayTool("每日 Boss 速刷");
+            case "background-mill":
+                return ValidateFixedDisplayTool("自动磨坊");
+            case "kibo-farm" or "kibo-atlas":
+                return ValidateFixedDisplayTool(kind == "kibo-atlas" ? "星临图志扫描" : "星临图志速刷");
         }
         _lastRun = null;
         _host.NextRunMode = CloudControlMode.Automation;
@@ -216,7 +222,9 @@ internal sealed class CloudGameComposition
             "route" => [(true, kind, "运行路线")],
             "recording" => [(true, kind, "路线录制")],
             "kibo-farm" => [(true, kind, "星临图志速刷")],
-        "boss-farm" => [(true, kind, "每日 Boss 速刷")],
+            "boss-farm" => [(true, kind, "每日 Boss 速刷")],
+            "kibo-atlas" => [(true, kind, "星临图志扫描")],
+            "background-mill" => [(true, kind, "自动磨坊")],
             _ => [(settings.LaunchGame, "launch-game", "启动游戏"), (settings.EnterGame, "enter-game", "进入游戏"), (settings.ExitGame, "exit-game", "关闭游戏"),
                 .. DailyFeatureOrder.Choices.Select(c => (c.Selected(settings), c.Id, c.Name)),
                 (settings.HomeCenter && (settings.HomeCollectHatched || settings.HomeStartHatching), "hatchery", "家园中枢的孵化桩收取 / 孵化"),
@@ -259,31 +267,17 @@ internal sealed class CloudGameComposition
     }
 
     /// <summary>
-    /// 星临图志速刷：全程按 1920×1080 固定坐标点击，所以必须固定显示并屏蔽手动操作，
+    /// 星临图志扫描、速刷与自动磨坊全程按 1920×1080 固定坐标点击，所以必须固定显示并屏蔽手动操作，
     /// 否则用户一收起重置版面，坐标就全错。
     /// </summary>
-    /// <summary>
-    /// 每日 Boss 速刷：靠小地图定位 + 传送，版面一变坐标就失效，所以和导航一样固定 1080p、屏蔽手动操作。
-    /// </summary>
-    private string? ValidateBossFarm()
+    private string? ValidateFixedDisplayTool(string name)
     {
-        if (!_host.IsInitialized) return "云游戏面板尚未就绪，请稍候再运行每日 Boss 速刷。";
+        if (!_host.IsInitialized) return $"云游戏面板尚未就绪，请稍候再运行{name}。";
         try { _host.EnsureInputReady(); }
         catch (InvalidOperationException ex) { return ex.Message; }
         _host.NextRunMode = CloudControlMode.Automation;
         _host.NavigationRun = true;
-        Log("每日 Boss 速刷：固定 1080p 显示并屏蔽手动操作（和一条龙一样），运行中显示（收起 / 全屏）暂时不能切换");
-        return null;
-    }
-
-    private string? ValidateKiboFarm()
-    {
-        if (!_host.IsInitialized) return "云游戏面板尚未就绪，请稍候再运行星临图志速刷。";
-        try { _host.EnsureInputReady(); }
-        catch (InvalidOperationException ex) { return ex.Message; }
-        _host.NextRunMode = CloudControlMode.Automation;
-        _host.NavigationRun = true;
-        Log("星临图志速刷：固定 1080p 显示并屏蔽手动操作（和一条龙一样），运行中显示（收起 / 全屏）暂时不能切换");
+        Log($"{name}：固定 1080p 显示并屏蔽手动操作（和一条龙一样），运行中显示（收起 / 全屏）暂时不能切换");
         return null;
     }
 

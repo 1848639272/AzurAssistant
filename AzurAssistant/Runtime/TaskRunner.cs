@@ -172,7 +172,7 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
                 await execution.WaitAsync(token);
                 var frames = new ExecutionFrameFeed(preview, execution, interruption);
                 var context = new TaskContext(frames, session.Lease, message => log.Write(message), failures, execution)
-                { StopRequest = (message, afterStop) => SignalStop(session, message, afterStop) };
+                { StopRequest = (message, afterStop) => SignalStop(session, message, afterStop), Diagnostic = log.WriteDiagnostic };
                 taskResult = await Task.Run(() => task.ExecuteAsync(context.ForTask(task.Name), token), token);
             }
             catch (Exception ex) { taskError = ex; }

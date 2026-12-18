@@ -75,13 +75,20 @@ public sealed class TemplateCatalog
 
     public TemplateMatch? Match(FrameSnapshot frame, string id, out double score, PixelRegion? search = null)
     {
+        var match = MatchWithCandidate(frame, id, out var best, search);
+        score = best.Score;
+        return match;
+    }
+
+    // 候选仅供调用方独立复核，返回值仍按清单中的匹配阈值判定。
+    internal TemplateMatch? MatchWithCandidate(FrameSnapshot frame, string id, out TemplateMatch best, PixelRegion? search = null)
+    {
         ValidateFrame(frame);
         if (!_manifest.Templates.TryGetValue(id, out var definition))
             throw new InvalidDataException($"模板清单缺少 {id}，请更新完整识别资源包。");
         var region = search ?? definition.Search;
         region.Validate(_manifest.ReferenceWidth, _manifest.ReferenceHeight);
-        var result = OpenCvTemplateMatcher.Match(frame, _images[id], region);
-        score = result.Score;
-        return result.Score >= definition.Threshold ? result : null;
+        best = OpenCvTemplateMatcher.Match(frame, _images[id], region);
+        return best.Score >= definition.Threshold ? best : null;
     }
 }

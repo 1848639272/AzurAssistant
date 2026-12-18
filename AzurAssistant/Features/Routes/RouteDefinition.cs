@@ -49,6 +49,7 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
     public const int MaxDescriptionLength = 100;
     /// <summary>单个等待步骤的上限秒数；更长的停留请拆成多个步骤。</summary>
     public const double WaitLimitSeconds = 600;
+    internal const string HeavyAttackAction = "heavy-attack";
     internal const string SweepAction = "seek-and-clear";
     internal const string SweepNeedsCombat = "索敌清怪需要开启路线全局功能中的自动战斗";
     internal bool HasEnemySweep => Points.Any(point => point.Action?.Kind == SweepAction);
@@ -80,6 +81,10 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
                 "attack" when action.MountType is not null || action.Slot is not null || action.Seconds is not null => "普攻步骤不接受骑乘或时长参数",
                 "attack" when mount is not null => "请在普攻前添加下坐骑步骤",
                 "attack" => null,
+                HeavyAttackAction when action.MountType is not null || action.Slot is not null || action.Seconds is not null ||
+                    action.Key is not null => "重击步骤不接受附加参数",
+                HeavyAttackAction when mount is not null => "请在重击前添加下坐骑步骤",
+                HeavyAttackAction => null,
                 "switch" when action.Slot is >= 1 and <= 3 && action.MountType is null && action.Seconds is null => null,
                 "switch" => "切换角色需要有效的队伍位置（1 至 3）",
                 "skill" when action.SkillKey is not null && action.MountType is null && action.Slot is null && action.Seconds is null => null,

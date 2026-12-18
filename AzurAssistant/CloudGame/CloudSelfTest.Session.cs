@@ -48,7 +48,7 @@ internal sealed partial class CloudSelfTest
     }
 
     /// <summary>At task start frames wait for the 1920×1080 stream, and its size change is not a different game window.</summary>
-    private async Task<string> StreamSwitchAsync(CancellationToken token)
+    internal async Task<string> StreamSwitchAsync(CancellationToken token)
     {
         try
         {
@@ -63,16 +63,16 @@ internal sealed partial class CloudSelfTest
             var waitOk = firstSize is (1920, 1080);
             var identityOk = before.SameClientSurface(first);
 
-            // A stream that stays small is used (upscaled) after the wait instead of stopping the task.
+            // After the wait, a small stream can still be previewed but must not allow input.
             await host.PostToPageAsync(new { type = "selftest-stream", w = 1280, h = 720, ms = 0 });
             await WaitUntilAsync(() => host.Viewport?.Width == 1280, TimeSpan.FromSeconds(3), "模拟码流保持变小", token);
             watch.Restart();
             var low = await new CloudFrameSource(host).ReadAsync(token);
             var lowWait = watch.Elapsed;
             var lowOk = host.LastCaptureSize is (1280, 720) && before.SameClientSurface(low) && lowWait >= TimeSpan.FromSeconds(4);
-            var ok = waitOk && identityOk && lowOk;
+            var ok = waitOk && identityOk && lowOk && !host.Network.IsFrameUsable(low);
             return $"码流切换 {(ok ? "PASS" : "FAIL")}（变小 1.5 秒：等了 {waited.TotalSeconds:0.0} 秒拿到 {firstSize?.Width}×{firstSize?.Height}；" +
-                $"一直变小：{lowWait.TotalSeconds:0.0} 秒后使用放大画面；画面身份{(identityOk && lowOk ? "保持不变" : "发生变化")}）";
+                $"一直变小：{lowWait.TotalSeconds:0.0} 秒后仅显示放大预览；画面身份{(identityOk && lowOk ? "保持不变" : "发生变化")}）";
         }
         catch (TimeoutException ex) { return $"码流切换 FAIL（{ex.Message}）"; }
         finally

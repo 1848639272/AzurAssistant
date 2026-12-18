@@ -86,6 +86,10 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         var viewport = host.Viewport;
         if (viewport is null || frame.ViewportVersion != host.ViewportVersion)
             throw new InputUnavailableException("云游戏画面区域已变化，等待重新观察。");
+        if (!CloudGameOptions.HasReferenceAspect(viewport.CssWidth, viewport.CssHeight)
+            || host.Is1080pApplied && (!CloudGameOptions.IsFullStream(viewport) || !host.Network.IsFrameUsable(frame)))
+            throw new InputUnavailableException("云游戏分辨率或画面比例异常，等待新画面。");
+        if (host.NetworkGuardActive && host.NetworkPaused) throw new ObservationInvalidatedException();
         if (point.X < 0 || point.Y < 0 || point.X >= frame.Width || point.Y >= frame.Height)
             throw new InvalidOperationException("点击位置超出游戏画面。");
         // Reference pixel centre → CSS pixel inside the game element (object-fit: fill, so the mapping is linear).
@@ -140,14 +144,15 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         RequireDrivenByAssistant("原位按住鼠标");
         token.ThrowIfCancellationRequested();
         var centre = Map(frame, new ClientPoint(frame.Width / 2, frame.Height / 2), TimeSpan.FromSeconds(1));
-        await PressLeftAsync(PointerInGameOr(centre), 0, duration, token, heldObservation: frame);
+        // The last pointer may still be over a menu or a skill button after teleporting.
+        await PressLeftAsync(centre, 0, duration, token, heldObservation: frame);
     }
 
     public async Task ClickMiddleAsync(FrameSnapshot frame, CancellationToken token)
     {
         RequireDrivenByAssistant("鼠标中键");
         token.ThrowIfCancellationRequested();
-        var at = PointerInGameOr(Map(frame, new ClientPoint(frame.Width / 2, frame.Height / 2), TimeSpan.FromSeconds(1)));
+        var at = Map(frame, new ClientPoint(frame.Width / 2, frame.Height / 2), TimeSpan.FromSeconds(1));
         var registered = false;
         try
         {
@@ -250,6 +255,8 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         var approach = Approach(start);
         await host.MouseAsync("mouseMoved", approach.X, approach.Y);
         await host.MouseAsync("mouseMoved", start.X, start.Y);
+        token.ThrowIfCancellationRequested();
+        start = Map(frame, from, TimeSpan.FromSeconds(1));
         var watch = Stopwatch.StartNew();
         var completed = false;
         lock (_gate) { _leftHeld = true; _leftAt = start; }

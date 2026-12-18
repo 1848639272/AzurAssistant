@@ -17,7 +17,10 @@ internal sealed partial class CloudNetworkMonitor
             var verdict = EvaluateLocked(now);
             var status = _host.Status;
             if (status.Stage is CloudPageStage.NotReady or CloudPageStage.NotInGame) return ("", CloudNetworkTier.Unknown);
-            var parts = new List<string> { verdict.Tier == CloudNetworkTier.Unknown ? "网络 —" : "网络 " + verdict.TierName };
+            var parts = new List<string>();
+            if (verdict.Pause != CloudPauseKind.None) parts.Add(CloudNetworkVerdict.PauseName(verdict.Pause));
+            else if (_host.NetworkPaused) parts.Add("正在确认画面恢复");
+            parts.Add(verdict.Tier == CloudNetworkTier.Unknown ? "网络数据未知" : "网络 " + verdict.TierName);
             var page = now - _pageAt <= _thresholds.PageDataStale ? _page : null;
             if (page is not null)
             {
@@ -27,14 +30,13 @@ internal sealed partial class CloudNetworkMonitor
                 if (page.Fps is { } f) parts.Add($"{f:0}帧");
             }
             if (status.Game is { } g) parts.Add($"{g.Width}×{g.Height}");
-            if (_frames.Last?.Value.Metrics is { Judgeable: true } m) parts.Add($"清晰度 {(m.Blur < _thresholds.NoticeBlur ? "正常" : m.Blur < SevereBlurLimit(_thresholds) ? "略糊" : "糊")}");
+            if (_lastFrame?.Metrics is { Judgeable: true } m) parts.Add($"清晰度 {(m.Blur < _thresholds.NoticeBlur ? "正常" : m.Blur < SevereBlurLimit(_thresholds) ? "略糊" : "糊")}");
             if (_menu?.Quality is { } q) parts.Add(q + (_menu.QualityHighEnough ? "" : "（建议超清或原画）"));
             else if (QualityTextLocked(now) is { } guessed) parts.Add(guessed);
-            var text = string.Join(" · ", parts);
+            if (verdict.Reasons.Length > 0) parts.Add(verdict.Reasons);
             if (page is null && status.Stage == CloudPageStage.Streaming)
-                text += " · 读不到网页网络数据：请在悬浮球菜单把「网络状态」设为「详细」";
-            if (verdict.Tier is CloudNetworkTier.Severe or CloudNetworkTier.Fluctuating && verdict.Reasons.Length > 0) text += $"（{verdict.Reasons}）";
-            return (text, verdict.Tier);
+                parts.Add("可在悬浮球菜单把「网络状态」设为「详细」");
+            return (string.Join(" · ", parts), verdict.Tier);
         }
     }
 
@@ -51,15 +53,13 @@ internal sealed partial class CloudNetworkMonitor
             if (verdict.Tier != _lastLogged.Tier || verdict.Pause != _lastLogged.Pause)
             {
                 // Severe changes are logged at once; good ↔ fluctuating at most every 10 seconds (no flapping lines).
-                var important = verdict.Tier == CloudNetworkTier.Severe || _lastLogged.Tier == CloudNetworkTier.Severe;
-                if (important || now - _lastTierLog >= TimeSpan.FromSeconds(10))
+                var changed = verdict.Pause != _lastLogged.Pause;
+                if (changed || now - _lastTierLog >= TimeSpan.FromSeconds(10))
                 {
-                    if (verdict.Tier != CloudNetworkTier.Unknown || _lastLogged.Tier != CloudNetworkTier.Unknown)
-                        tierLog = $"网络：{_lastLogged.TierName} → {verdict.TierName}" +
-                            (verdict.Pause == CloudPauseKind.None ? "" : verdict.Pause switch
-                            {
-                                CloudPauseKind.Network => "（严重变差）", CloudPauseKind.Render => "（画面停止刷新）", _ => "（码流切换）"
-                            }) + (verdict.Reasons.Length > 0 ? "：" + verdict.Reasons : "") + "；" + ValuesLocked(now);
+                    var transition = changed
+                        ? $"串流保护：{CloudNetworkVerdict.PauseName(_lastLogged.Pause)} → {CloudNetworkVerdict.PauseName(verdict.Pause)}（网络{verdict.TierName}）"
+                        : $"网络：{_lastLogged.TierName} → {verdict.TierName}";
+                    tierLog = transition + (verdict.Reasons.Length > 0 ? "：" + verdict.Reasons : "") + "；" + ValuesLocked(now);
                     _lastLogged = verdict;
                     _lastTierLog = now;
                 }
@@ -80,7 +80,7 @@ internal sealed partial class CloudNetworkMonitor
             {
                 _pagePrompted = true;
                 prompt = "读不到网页的网络数据（延迟、丢包、带宽、帧率）。请在网页悬浮球菜单里把「网络状态」设为「详细」；" +
-                    "读不到时只能按画面判断网络，卡住可能发现得晚";
+                    "缺少网络指标时仍会检查分辨率、画面清晰度和取帧状态";
             }
             if (now - _pageAt <= _thresholds.PageDataStale) _pagePrompted = false;
         }
@@ -117,14 +117,14 @@ internal sealed partial class CloudNetworkMonitor
         var blur = w.Blur.Count == 0 ? "未测" : $"中位 {Pct(w.Blur, 0.5):0.000} / 最高 {w.Blur.Max():0.000}";
         return $"网络（过去 {seconds:0} 秒）：延迟 {latency}；丢包最高 {(w.LossMax < 0 ? "未知" : $"{w.LossMax:0.#}%")}；" +
             $"带宽 {Range(w.BandwidthMin, w.BandwidthMax, " MB/s", "0.0#")}；帧率 {Range(w.FpsMin, w.FpsMax, "", "0")}；" +
-            $"低于 1080p {w.LowResSeconds:0} 秒；模糊度 {blur}（{w.Frames} 帧）；一般 {w.FluctuatingSeconds:0} 秒、很差 {w.SevereSeconds:0} 秒；" +
+            $"分辨率或比例异常 {w.LowResSeconds:0} 秒；模糊度 {blur}（{w.Frames} 帧）；一般 {w.FluctuatingSeconds:0} 秒、很差 {w.SevereSeconds:0} 秒；" +
             $"暂停 {w.Pauses} 次{(w.NoPageSeconds > seconds / 2 ? $"；读不到网页网络数据 {w.NoPageSeconds:0} 秒" : "")}；画质 {QualityTextLocked(now) ?? "未知"}";
     }
 
     private string ValuesLocked(TimeSpan now)
     {
         var page = now - _pageAt <= _thresholds.PageDataStale ? _page : null;
-        var frame = _frames.Last?.Value;
+        var frame = _lastFrame;
         return (page is null ? "网页数据：无" : $"网页：{page.Raw}") +
             (frame is null ? "" : $"；最近一帧 {frame.Width}×{frame.Height}" + (frame.Metrics is { } m ? "，" + m : ""));
     }
@@ -132,7 +132,7 @@ internal sealed partial class CloudNetworkMonitor
     private string CsvLineLocked(CloudNetworkVerdict verdict, TimeSpan now)
     {
         var page = now - _pageAt <= _thresholds.PageDataStale ? _page : null;
-        var frame = _frames.Last?.Value;
+        var frame = _lastFrame;
         var status = _host.Status;
         static string N(double? v, string format = "0.###") => v?.ToString(format, CultureInfo.InvariantCulture) ?? "";
         static string Q(string s) => "\"" + s.Replace("\"", "'") + "\"";

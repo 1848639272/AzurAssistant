@@ -6,12 +6,17 @@ namespace AzurAssistant.Features.Routes;
 internal sealed class RouteMount(TaskContext context, NavigationSession session)
 {
     private static readonly TimeSpan TransitionDelay = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan WheelTimeout = TimeSpan.FromSeconds(5);
     private readonly MountHud _hud = new();
+    private enum WheelRecovery { None, Check, Closing }
+    private WheelRecovery _wheelRecovery;
+
     internal bool Riding(FrameSnapshot frame) => _hud.IsRiding(frame);
     internal bool OnFoot(FrameSnapshot frame) => _hud.IsOnFoot(frame);
 
     internal async Task<NavigationObservation> EnsureOnFootAsync(NavigationObservation start, CancellationToken token)
     {
+        RequireClosedWheel(start.Frame);
         if (!Riding(start.Frame)) return start;
         context.Log("路线开始时角色已骑乘，先下坐骑再定位");
         await DismountAsync(start, token);
@@ -21,6 +26,12 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
     public async Task ExecuteAsync(RouteAction action, string map, CancellationToken token, NavigationObservation? prepared = null,
         Action<TimeSpan>? liftProgress = null, bool mountSelected = false, Action? selected = null)
     {
+        var recovering = action.Kind == "mount" && _wheelRecovery != WheelRecovery.None;
+        if (recovering)
+        {
+            await RecoverWheelAsync(token);
+            prepared = null;
+        }
         var world = prepared ?? await session.PrepareRouteAsync(token, map);
         using var budget = context.Execution.CreateDeadline(token);
         budget.CancelAfter(TimeSpan.FromSeconds(18 + (action.Seconds ?? 0)) + (action.Kind is "mount" or "dismount" ? 2 * TransitionDelay : TimeSpan.Zero));
@@ -32,32 +43,31 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         }
         if (action.Kind == "mount") await context.Execution.DelayAsync(TransitionDelay, ct);
         var frame = (await session.WorldForInputAsync(world.Frame, ct)).Frame;
+        RequireClosedWheel(frame);
         if (action.Kind == "mount")
         {
             var flying = action.MountType == "flying";
-            bool IsExpectedMount(FrameSnapshot sample) => flying ? _hud.IsFlying(sample) : _hud.IsGroundMount(sample);
+            bool IsExpectedMount(FrameSnapshot sample) => (flying ? _hud.IsFlying(sample) : _hud.IsGroundMount(sample))
+                && !_hud.IsWheelOpen(sample);
             if (mountSelected && IsExpectedMount(frame))
             {
+                _wheelRecovery = WheelRecovery.None;
                 session.SetMount(true, flying);
                 return;
             }
-            if (mountSelected && !OnFoot(frame)) throw new NavigationException("未确认上次选定的坐骑或步行状态。");
+            if ((mountSelected || recovering) && !OnFoot(frame)) throw new NavigationException("未确认上次选定的坐骑或步行状态。");
             if (Riding(frame)) throw new NavigationException("角色已处于骑乘状态，请从步行状态执行骑乘步骤。");
             using (var hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Mount, ct))
             {
-                var start = context.Execution.Elapsed;
-                do
-                {
-                    frame = await RenewAsync(hold, frame, ct);
-                } while (context.Execution.Elapsed - start < TimeSpan.FromSeconds(2) || !_hud.IsWheelOpen(frame));
-                var angle = (action.Slot!.Value - 1) * Math.PI / 4;
-                var point = new ClientPoint(960 + (int)Math.Round(222 * Math.Sin(angle)), 512 - (int)Math.Round(222 * Math.Cos(angle)));
-                await context.Input.ClickAsync(frame, point, ct);
+                _wheelRecovery = WheelRecovery.Check;
+                var (wheelFrame, point) = await WaitForSlotAsync(hold, frame, action.Slot!.Value, ct);
+                await context.Input.ClickAsync(wheelFrame, point, ct);
                 selected?.Invoke();
             }
             await context.Execution.DelayAsync(TransitionDelay, ct);
             await session.WaitAsync(o => o.Page == NavigationPage.World && IsExpectedMount(o.Frame),
                 "确认骑乘及坐骑类型", ct, 7, 200, NavigationStability.Page, observationOnly: true);
+            _wheelRecovery = WheelRecovery.None;
             session.SetMount(true, flying);
         }
         else
@@ -80,10 +90,85 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         }
     }
 
+    private async Task RecoverWheelAsync(CancellationToken token)
+    {
+        // 只有本次上骑曾按住 T 且未完成，才允许处理遗留轮盘。
+        if (_wheelRecovery == WheelRecovery.Check)
+        {
+            var first = await session.WaitAsync(o => o.Page == NavigationPage.World, "恢复时检查骑乘轮盘", token,
+                3, 0, NavigationStability.Page, requestFreshFrame: true, observe: session.WorldPageReader);
+            var wheel = _hud.ReadWheel(first.Frame);
+            if (!wheel.Open) return;
+
+            var current = await session.WorldForInputAsync(first.Frame, token);
+            var next = _hud.ReadWheel(current.Frame);
+            if (!next.Open) return;
+            if (wheel.Tab == MountHud.WheelTab.Unknown || next.Tab != wheel.Tab
+                || wheel.Center is not { } center || next.Center is not { } latest
+                || Math.Abs(center.X - latest.X) > 3 || Math.Abs(center.Y - latest.Y) > 3)
+                throw new NavigationException("骑乘轮盘状态不稳定，未发送退出操作。");
+
+            // 退出结果不明时只复核画面，避免重复 Esc 打开菜单。
+            _wheelRecovery = WheelRecovery.Closing;
+            await context.Input.PressKeyAsync(current.Frame, GameKey.Escape, token);
+            context.Log("恢复上骑前已尝试收起轮盘，重新确认骑乘状态");
+        }
+
+        await session.WaitAsync(o => o.Page == NavigationPage.World && !_hud.IsWheelOpen(o.Frame)
+            && (OnFoot(o.Frame) || Riding(o.Frame)), "确认轮盘已收起", token, 3, 180,
+            NavigationStability.Page, requestFreshFrame: true, observe: session.WorldPageReader);
+    }
+
+    private void RequireClosedWheel(FrameSnapshot frame)
+    {
+        if (_hud.IsWheelOpen(frame)) throw new NavigationException("骑乘轮盘仍处于打开状态，未发送骑乘操作。");
+    }
+
+    private async Task<(FrameSnapshot Frame, ClientPoint Point)> WaitForSlotAsync(
+        IContinuousKeyHold hold, FrameSnapshot frame, int slot, CancellationToken token)
+    {
+        using var deadline = context.Execution.CreateDeadline(token);
+        deadline.CancelAfter(WheelTimeout);
+        var start = context.Execution.Elapsed;
+        var generation = context.Execution.Generation;
+        ClientPoint? previous = null;
+        var reason = "未取得新的轮盘画面";
+        try
+        {
+            while (true)
+            {
+                var next = await RenewAsync(hold, frame, deadline.Token);
+                if (generation != context.Execution.Generation || next.SystemTimestamp <= frame.SystemTimestamp
+                    || !context.Execution.IsObservationCurrent(next) || !NavigationSession.Fresh(next))
+                    throw new ObservationInvalidatedException();
+                frame = next;
+                if (context.Execution.Elapsed - start < TimeSpan.FromSeconds(2)) continue;
+                var wheel = _hud.ReadWheel(frame);
+                if (wheel.Tab == MountHud.WheelTab.Vehicle)
+                    throw new NavigationException("骑乘轮盘当前为载具页，未点击栏位。请切换到坐骑页。");
+                var point = wheel.MountSlot(slot);
+                if (point is { } current && previous is { } last
+                    && Math.Abs(last.X - current.X) <= 3 && Math.Abs(last.Y - current.Y) <= 3)
+                {
+                    deadline.Token.ThrowIfCancellationRequested();
+                    return (frame, current);
+                }
+                previous = point;
+                reason = wheel.Center is null ? $"未识别到编辑轮盘提示，匹配分数 {wheel.Score:F3}"
+                    : point is null ? "未确认坐骑页选中" : "轮盘位置尚未稳定";
+            }
+        }
+        catch (OperationCanceledException) when (deadline.Token.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            throw new NavigationException($"骑乘轮盘识别超时（{WheelTimeout.TotalSeconds:g} 秒，栏位 {slot}）：{reason}，未点击。");
+        }
+    }
+
     internal async Task DismountAsync(NavigationObservation world, CancellationToken token)
     {
         await context.Execution.DelayAsync(TransitionDelay, token);
         var frame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
+        RequireClosedWheel(frame);
         if (!Riding(frame))
         {
             if (!OnFoot(frame)) throw new NavigationException("未确认当前骑乘状态，已停步。");

@@ -9,6 +9,19 @@ namespace AzurAssistant.Platform;
 
 internal static class NativeMethods
 {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int LCMapStringEx(string localeName, uint flags, string source, int sourceLength,
+        [Out] char[] destination, int capacity, nint version, nint reserved, nint sortHandle);
+
+    internal static string SimplifyChinese(string name)
+    {
+        if (name.Length == 0) return name;
+        const uint simplified = 0x02000000;
+        var buffer = new char[name.Length];
+        var count = LCMapStringEx("zh-CN", simplified, name, name.Length, buffer, buffer.Length, 0, 0, 0);
+        return count > 0 ? new string(buffer, 0, count) : name;
+    }
+
     [StructLayout(LayoutKind.Sequential)] internal record struct Rect(int Left, int Top, int Right, int Bottom);
     [StructLayout(LayoutKind.Sequential)] internal struct Point { public int X; public int Y; }
     internal delegate bool EnumWindowsProc(nint hwnd, nint parameter);

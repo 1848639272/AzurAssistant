@@ -1,0 +1,97 @@
+{
+  "SchemaVersion": 1,
+  "SkillMaxCount": 50,
+  "MainMenuEntry": {
+    "X": 1342,
+    "Y": 995
+  },
+  "OverviewGrid": {
+    "FirstX": 141,
+    "FirstY": 144,
+    "CardWidth": 174,
+    "CardHeight": 213,
+    "ColumnStep": 241,
+    "RowStep": 283,
+    "Columns": 7,
+    "Rows": 3,
+    "NoRegionHeight": 34,
+    "BadgeOffsetX": 130,
+    "BadgeOffsetY": 4,
+    "BadgeWidth": 45,
+    "BadgeHeight": 44
+  },
+  "OverviewPrevArrow": {
+    "X": 62,
+    "Y": 532
+  },
+  "OverviewNextArrow": {
+    "X": 1855,
+    "Y": 532
+  },
+  "BottomStrip": {
+    "ViewportLeft": 348,
+    "ViewportRight": 1595,
+    "TopY": 881,
+    "BottomY": 1024,
+    "CardWidth": 122,
+    "PaperScanTopY": 883,
+    "PaperScanBottomY": 888,
+    "BadgeOffsetY": 0,
+    "BadgeWidth": 40,
+    "BadgeHeight": 38,
+    "DragFromX": 1350,
+    "DragToX": 680,
+    "DragY": 955,
+    "ScrollWheelNotches": 10
+  },
+  "BottomStripNoRegion": {
+    "X": 342,
+    "Y": 880,
+    "Width": 1260,
+    "Height": 36
+  },
+  "DetailLeftTitle": {
+    "X": 88,
+    "Y": 226,
+    "Width": 360,
+    "Height": 56
+  },
+  "DetailLockedHint": {
+    "X": 730,
+    "Y": 785,
+    "Width": 460,
+    "Height": 68
+  },
+  "DetailRankRegion": {
+    "X": 1305,
+    "Y": 300,
+    "Width": 145,
+    "Height": 60
+  },
+  "DetailNextLevelRegion": {
+    "X": 1445,
+    "Y": 242,
+    "Width": 290,
+    "Height": 54
+  },
+  "DetailStarBondRegion": {
+    "X": 1330,
+    "Y": 732,
+    "Width": 460,
+    "Height": 58
+  },
+  "DetailEcoRecordsRegion": {
+    "X": 1325,
+    "Y": 416,
+    "Width": 460,
+    "Height": 308
+  },
+  "Templates": {
+    "mainMenu": "main-menu-atlas",
+    "overview": "overview-header",
+    "detail": "detail-tabs",
+    "overviewPrevArrow": "overview-prev-arrow",
+    "overviewNextArrow": "overview-next-arrow",
+    "mainMenuAnchor": "menu-mail"
+  }
+}

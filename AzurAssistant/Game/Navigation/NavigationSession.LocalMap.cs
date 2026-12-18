@@ -17,7 +17,7 @@ public sealed partial class NavigationSession
         if (!Fresh(anchor.MapFrame, 30000) || !context.Execution.IsObservationCurrent(anchor.World.Frame))
             throw new NavigationException("大图锚点已失效，请重新定位。");
         var sawUsableFrame = false;
-        recognizer.BeginLocalization(anchor.Position);
+        BeginLocalization(anchor.Position);
         try
         {
             return await WaitAsync(o =>

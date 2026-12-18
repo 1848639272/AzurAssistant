@@ -14,12 +14,18 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        _log = new DailyLogStore(Path.Combine(Bootstrapper.DataRoot(), "logs"));
-        _log.Write($"助手进程启动：{System.IO.Path.GetFileName(Environment.ProcessPath)}；Windows {Environment.OSVersion.Version}；目标游戏进程：AzurPromilia.exe");
+        // An earlier development build may still have a retired, non-elevated login host on disk.
+        if (string.Equals(Path.GetFileName(Environment.ProcessPath), "AzurAssistant-Login.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            Shutdown();
+            return;
+        }
         var automatic = e.Args.Contains("--run-daily") || e.Args.Contains("--exit-after-daily");
         void FailStartup(string message)
         {
-            _log.Write($"最终结果：失败；启动未完成，未执行任务：{message}", LogLevel.Error);
+            var error = $"最终结果：失败；启动未完成，未执行任务：{message}";
+            if (_log is not null) _log.Write(error, LogLevel.Error);
+            else StandardOutputLog.Shared.WriteLine(error);
             if (!automatic) MessageBox.Show(message, "蔚蓝助手");
             Shutdown(2);
         }
@@ -59,6 +65,23 @@ public partial class App : Application
                 splash.Show();
                 await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
             }
+            var paths = AssistantPaths.Current;
+            if (paths.Installed)
+            {
+                using var cancellation = new CancellationTokenSource();
+                void CancelImport(object? sender, EventArgs args) => cancellation.Cancel();
+                if (splash is not null) splash.Closed += CancelImport;
+                try { await Task.Run(() => paths.ImportLegacy(cancellation.Token)); }
+                catch (OperationCanceledException) { Shutdown(); return; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    FailStartup($"用户数据迁移未完成。原件保留在 {paths.ProgramDirectory}，请检查 {paths.UserDirectory} 的权限、可用空间和文件占用后重启。\n{ex.Message}");
+                    return;
+                }
+                finally { if (splash is not null) splash.Closed -= CancelImport; }
+            }
+            _log = new DailyLogStore(Path.Combine(paths.UserDirectory, "logs"));
+            _log.Write($"助手进程启动：{System.IO.Path.GetFileName(Environment.ProcessPath)}；Windows {Environment.OSVersion.Version}；目标游戏进程：AzurPromilia.exe");
             MainWindow = Bootstrapper.CreateWindow(options.RunDaily, enableStartupActions: !options.SkipStartupActions,
                 exitAfterDaily: options.ExitAfterDaily, startupLog: _log, startupTaskGroup: options.TaskGroup,
                 startupWalkTest: options.BossWalkTest, startupFarmTest: options.BossFarmTest, startupRecord: options.BossRecord, startupRoute: options.BossRoute);

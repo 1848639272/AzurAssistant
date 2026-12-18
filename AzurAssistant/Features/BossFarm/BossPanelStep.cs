@@ -1,7 +1,8 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
 using AzurAssistant.Vision;
+using AzurAssistant.Runtime;
 using OpenCvSharp;
 
 namespace AzurAssistant.Features.BossFarm;
@@ -30,22 +31,23 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     /// </summary>
     private const int DragJitter = 192;
     /// <summary>地区地图右下角「世界地图」按钮的固定坐标（1920×1080，实测自「世界地图.png」）。</summary>
-    private static readonly ClientPoint WorldMapButton = new(1775, 1025);
-    /// <summary>世界地图上各地区入口的固定坐标（实测自「世界地图.png」）。</summary>
-    private static readonly Dictionary<string, ClientPoint> WorldRegionEntry = new()
-    {
-        ["100000"] = new(910, 360),    // 新芽山谷
-        ["101000"] = new(1099, 639),   // 弗利斯城邦
-        ["200000"] = new(792, 666),    // 夏露露村
-    };
+
     /// <summary>点完图标后最多等多久读面板次数。</summary>
     private static readonly TimeSpan PanelReadWindow = TimeSpan.FromSeconds(16);
     /// <summary>读次数的重试间隔。</summary>
     private static readonly TimeSpan PanelPollInterval = TimeSpan.FromMilliseconds(300);
     /// <summary>「是否传送至目标附近？」白色底板上的取样区域（1920×1080 客户端像素，实测自截图）。</summary>
-    private static readonly BossFarmRect DialogProbe = new(560, 440, 200, 70);
-    /// <summary>等二次确认窗口出现/消失的单次窗口。</summary>
-    private static readonly TimeSpan DialogWait = TimeSpan.FromSeconds(1.6);
+    private int _generation;
+    private void Guard()
+    {
+        if (context.Execution.Generation != _generation)
+            throw new BossPanelChanged("暂停后已丢弃旧地图坐标，请重新识别");
+    }
+
+    internal static bool CanAdvance(NavigationObservation o, string mapId) =>
+        o.Page == NavigationPage.WorldMap ||
+        (o.Page is NavigationPage.LocalMap or NavigationPage.TeleportDetail or NavigationPage.OverlapChoices
+         && (o.DisplayedMapId ?? o.Position?.MapId) == mapId);
 
     /// <summary>走完「打开地图 → 点这只 Boss 的图标 → 读面板 → 点追踪/传送 → 确认」，返回面板读到的当日剩余次数（读不到为 null）。</summary>
     /// <summary>
@@ -58,10 +60,13 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     {
         for (var attempt = 1; ; attempt++)
         {
+            _generation=context.Execution.Generation;
             try { return await OpenAndTravelCoreAsync(point, token, readCount); }
+            catch (BossPanelChanged) when (attempt < 4 && _generation!=context.Execution.Generation) { BossDiagnostics.Save(context,"暂停后面板变化"); context.Log("面板页面改变，重新定位"); }
             catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException
                 && !token.IsCancellationRequested && attempt < 4)
             {
+                BossDiagnostics.Save(context,"面板瞬时失效-"+ex.Message);
                 context.Log($"面板这一步遇到瞬时失效（第 {attempt}/3 次，{ex.Message}）→ 2 秒后重新来一遍");
                 await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
             }
@@ -91,57 +96,78 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         string? Displayed(NavigationObservation o) => o.DisplayedMapId ?? o.Position?.MapId
             ?? (recognizer.Maps.Count == 1 && o.Page != NavigationPage.WorldMap ? recognizer.Layout.MapId : null);
 
+        // 已打开的 Boss 详情会吞掉所有拖图。只对新帧上可验证的详情按 Esc。
+        var prior=await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),token);
+        Guard();
+        if(prior!=null && NavigationSession.Fresh(prior) && context.Execution.IsObservationCurrent(prior) &&
+            BossSignals.DailyLabel(prior)!=null && BossSignals.Confirm(prior)==null &&
+            (BossSignals.ActionButton(prior,true)!=null || BossSignals.ActionButton(prior,false)!=null))
+        {
+            context.Log("关闭上次遗留的 Boss 详情，再定位目标地图");
+            await context.Input.PressKeyAsync(prior,GameKey.Escape,token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(700),token);
+            Guard();
+        }
         // 只确认「页面不是未知」——稳定窗口会把一次地图配准（600ms+）拖成两次，白等一秒多。
         var current = await WaitAsync(session, o => o.Page != NavigationPage.Unknown, "确认当前页面", token,
-            recognizer.StartConfirmTimeout?.TotalSeconds ?? 12, stableMilliseconds: 0);
+            12, stableMilliseconds: 0);
         if (current.Page == NavigationPage.MainMenu) current = await session.EnsureWorldAsync(token);
         for (var transition = 0; transition < 6; transition++)
         {
-            if (Displayed(current) == map.Id && current.Page == NavigationPage.LocalMap && current.Registration is not null) break;
+            Guard();
+            if (Displayed(current) == map.Id && current.Page == NavigationPage.LocalMap)
+            {
+                if (current.Registration is null)
+                    current=await WaitAsync(session, o=>Displayed(o)==map.Id && o.Page==NavigationPage.LocalMap && o.Registration!=null,
+                        "等待目标地区地图对齐",token,stability:NavigationStability.Registration);
+                break;
+            }
             var expectWorldMap = false;
             var expectedLocalMap = Displayed(current);
             if (current.Page == NavigationPage.World)
             {
                 context.Log("按 M 打开当前地区的地图");
                 await session.ActAsync(current, o => o.Page == NavigationPage.World,
-                    (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Map, ct), "打开当前地图", token,
+                    (o, ct) =>
+                    {
+                        Guard();
+                        if (readCount && EnemyHealthBars.BossFrameOnly(o.Frame)) throw new BossOnScreenException();
+                        return context.Input.PressKeyAsync(o.Frame, GameKey.Map, ct);
+                    }, "打开当前地图", token,
                     stability: NavigationStability.Page, stableMilliseconds: 500, observeForInput: recognizer.ObserveWorldPageAsync);
             }
             else if (current.Page == NavigationPage.WorldMap)
             {
                 expectedLocalMap = map.Id;
                 if (current.WorldRegion is null)
-                    current = await WaitAsync(session, o => o.Page == NavigationPage.WorldMap && o.WorldRegion is not null,
-                        $"等待世界地图上的{map.Name}入口", token);
+                {
+                    current = await WaitAsync(session, o => CanAdvance(o,map.Id) &&
+                        (o.Page!=NavigationPage.WorldMap || o.WorldRegion!=null), "确认地区入口", token);
+                    if (current.Page!=NavigationPage.WorldMap) continue;
+                }
                 context.Log($"在世界地图上点「{map.Name}」进入该地区");
                 await session.ActAsync(current, o => o.Page == NavigationPage.WorldMap && o.WorldRegion is not null,
-                    (o, ct) => context.Input.ClickAsync(o.Frame, o.WorldRegion!.Value, ct), "切换至" + map.Name, token,
+                    (o, ct) => { Guard(); return context.Input.ClickAsync(o.Frame, o.WorldRegion!.Value, ct); }, "切换至" + map.Name, token,
                     stability: NavigationStability.Target);
             }
-            else if (current.WorldMapButton is not null)
+            else if (current.WorldMapButton is not null && current.Page is not (NavigationPage.TeleportDetail or NavigationPage.OverlapChoices))
             {
                 expectWorldMap = true;
-                // **按固定坐标点「世界地图」和「目标地区」，不做地形配准**：
-                // 弗利斯城邦那张图配准一次要 2 秒以上，配准完画面就过期了，
-                // 用识别去点按钮会永远 12 秒确认失败（连切图动作都发不出去）。
-                context.Log("先打开世界地图，准备切到目标地区（固定坐标点击）");
-                var frame = await context.Frames.ReadForInputCheckAsync(
-                    Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token)
-                    ?? throw new NavigationException("点世界地图前没拿到新画面。");
-                await context.Input.ClickAsync(frame, BossUiScale.Of(WorldMapButton, frame), token);
-                await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
-                current = await WaitAsync(session, o => o.Page == NavigationPage.WorldMap, "等世界地图出现", token,
-                    stableMilliseconds: 0, stability: NavigationStability.Page);
-                if (WorldRegionEntry.TryGetValue(map.Id, out var entry))
+                // 地形配准耗时可能超过输入帧龄。先在新帧复核画布和按钮区域，再点击。
+                var basis=current.Frame;
+                var next=await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),token);
+                Guard();
+                if(next==null || !NavigationSession.Fresh(next) || !context.Execution.IsObservationCurrent(next)
+                    || !CanClickWorldMap(basis,next,current.WorldMapButton.Value))
                 {
-                    context.Log($"在世界地图上点「{map.Name}」入口（固定坐标 {entry.X}, {entry.Y}）");
-                    var mapFrame = await context.Frames.ReadForInputCheckAsync(
-                        Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token)
-                        ?? throw new NavigationException("点地区入口前没拿到新画面。");
-                    await context.Input.ClickAsync(mapFrame, BossUiScale.Of(entry, mapFrame), token);
-                    await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+                    context.Log("地图或按钮已变化，重新观察当前地区");
+                    current=await WaitAsync(session,o=>o.Page!=NavigationPage.Unknown,"复核地区地图",token,stableMilliseconds:0);
+                    continue;
                 }
-                else context.Log($"没有「{map.Name}」的固定入口坐标，沿用识别方式");
+                Guard();
+                await context.Input.ClickAsync(next,current.WorldMapButton.Value,token);
+                context.Log("新帧复核世界地图按钮成功，等待世界地图或目标地区");
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(650),token);
             }
             else if (current.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices)
             {
@@ -152,7 +178,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                 try
                 {
                     await session.ActAsync(current, o => o.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices,
-                        (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Escape, ct), "关闭原目标详情", token,
+                        (o, ct) => { Guard(); return context.Input.PressKeyAsync(o.Frame, GameKey.Escape, ct); }, "关闭原目标详情", token,
                         stability: NavigationStability.Target);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -161,9 +187,9 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                 }
             }
             else throw new NavigationException("当前页面没有可确认的地图切换入口。");
-            // 页面变了不代表切换完成，必须等到目标状态。
+            // 目标地区可能先于世界地图被采集。
             current = await WaitAsync(session, o => expectWorldMap
-                    ? o.Page == NavigationPage.WorldMap && o.WorldRegion is not null
+                ? CanAdvance(o,map.Id)
                     : current.Page == NavigationPage.World && o.Page == NavigationPage.OtherMap && o.WorldMapButton is not null
                       || (o.Page is NavigationPage.LocalMap or NavigationPage.TeleportDetail or NavigationPage.OverlapChoices)
                         && Displayed(o) is { } shown && (expectedLocalMap is null || shown == expectedLocalMap),
@@ -173,21 +199,107 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         if (current.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices)
         {
             await session.ActAsync(current, o => Displayed(o) == map.Id && o.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices,
-                (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Escape, ct), "关闭其他目标详情", token);
+                (o, ct) => { Guard(); return context.Input.PressKeyAsync(o.Frame, GameKey.Escape, ct); }, "关闭其他目标详情", token);
             current = await WaitAsync(session, o => o.Page == NavigationPage.LocalMap && Displayed(o) == map.Id && o.Registration is not null,
                 "返回指定地图", token);
         }
         if (current.Page != NavigationPage.LocalMap || current.Registration is null)
             throw new NavigationException("地区地图没能完成地形对齐，找不到这只 Boss 的图标位置。");
 
-        current = await BringIconIntoViewAsync(session, current, point, map, token);
-        await ClickIconAsync(session, current, point, token);
+        return await TravelFromLocalMapAsync(session, current, point, map, token, readCount);
+    }
+
+    // 从战后实际打开的地区地图取区号，接管别的战斗时也不使用任务目标的区号。
+    internal static BossFarmPoint? RecoveryPoint(IEnumerable<BossFarmPoint> all, string? mapId) =>
+        all.FirstOrDefault(p => p.MapId == mapId && p.Color == "yellow" && p.HasCoordinates);
+
+    internal async Task RecoverTeamAsync(IReadOnlyList<BossFarmPoint> all, CancellationToken token)
+    {
+        _generation = context.Execution.Generation;
+        var session = new NavigationSession(context, recognizer)
+        {
+            ObserveFrame = f =>
+            {
+                Guard();
+                if (context.Execution.IsObservationCurrent(f) && EnemyHealthBars.BossFrameOnly(f))
+                    throw new BossOnScreenException();
+            }
+        };
+        var world = await session.WaitAsync(o => o.Page == NavigationPage.World, "回血前确认大世界",
+            token, 6, 180, NavigationStability.Page, requestFreshFrame:true, observe:recognizer.ObserveWorldPageAsync);
+        await session.ActAsync(world, o => o.Page == NavigationPage.World, (o, ct) =>
+        {
+            Guard();
+            return context.Input.PressKeyAsync(o.Frame, GameKey.Map, ct);
+        }, "回血前打开当前地区", token, NavigationStability.Page, stableMilliseconds:0,
+            observeForInput:recognizer.ObserveWorldPageAsync);
+        var local = await WaitAsync(session, o => o.Page == NavigationPage.LocalMap && o.Registration != null
+            && (o.DisplayedMapId ?? o.Position?.MapId) != null, "回血前确认当前地图", token,
+            stability:NavigationStability.Registration);
+        Guard();
+        var id = local.DisplayedMapId ?? local.Position?.MapId;
+        var point = RecoveryPoint(all, id) ?? throw new NavigationException($"地区 {id} 没有可定位的黄色 Boss");
+        var map = recognizer.Maps.Single(m => m.Id == point.MapId);
+        context.Log($"战后回血，当前地区 {id}，只追踪「{point.Name}」一次，不挑战");
+        await TravelFromLocalMapAsync(session, local, point, map, token, readCount:false);
+        var arrival = new NavigationSession(context, recognizer);
+        await arrival.WaitAsync(o => o.Page == NavigationPage.World, "等待回血传送结束", token, 30, 500,
+            NavigationStability.Page, requestFreshFrame:true, observe:recognizer.ObserveWorldPageAsync);
+        Guard();
+        await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+        Guard();
+        context.Log("回血传送后已回到大世界，继续 Boss 速刷");
+    }
+
+    private async Task<int?> TravelFromLocalMapAsync(NavigationSession session, NavigationObservation current,
+        BossFarmPoint point, NavigationMap map, CancellationToken token, bool readCount)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            current = await BringIconIntoViewAsync(session, current, point, map, token);
+            try
+            {
+                await ClickIconAsync(session, point, token);
+                break;
+            }
+            catch (BossPanelChanged ex) when (attempt < 4 && context.Execution.Generation == _generation)
+            {
+                Guard();
+                if (attempt == 1) BossDiagnostics.Save(context, ex.Message + "，重定位前");
+                context.Log($"「{point.Name}」点击前{ex.Message}，丢弃旧坐标，等待地图稳定后重新定位（{attempt}/3）");
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(450), token);
+                current = await WaitAsync(session, o => o.Page == NavigationPage.LocalMap && Displayed(o,map)
+                    && o.Registration != null, "重新确认图标位置", token, stability:NavigationStability.Registration);
+                Guard();
+            }
+        }
         // 点完图标等 1.5 秒：面板/详情页在慢一点的机器上要一会儿才出来，紧接着点按钮容易点空。
         context.Log("等待 1.5 秒让 Boss 面板出现");
         await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
-        var remaining = readCount ? await ReadCountAsync(session, token) : null;
-        if (!readCount) context.Log("纯跑图模式：跳过读「本日剩余挑战次数」");
-        await TrackOrTeleportAsync(session, point, remaining, token);
+        Guard();
+        var remaining = readCount ? await ReadCountAsync(session,token) : null;
+        if (readCount && (remaining is null or 0))
+        {
+            var last=await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),token);
+            Guard();
+            if(remaining==null) BossDiagnostics.Save(context,"次数识别超时",last);
+            for(int close=0; close<2; close++)
+            {
+                Guard();
+                if(last==null || !NavigationSession.Fresh(last) || !context.Execution.IsObservationCurrent(last) ||
+                    BossSignals.Confirm(last)!=null ||
+                    (BossSignals.DailyLabel(last)==null && BossSignals.ActionButton(last,point.Color=="yellow")==null)) break;
+                await context.Input.PressKeyAsync(last,GameKey.Escape,token);
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(700),token);
+                var next=await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),token);
+                Guard();
+                if(next==null || next.Id<=last.Id || !last.SameViewport(next)) break;
+                last=next;
+            }
+            context.Log(remaining==0 ? "本日次数已用尽，跳过传送和战斗" : "次数未确认，跳过传送和战斗");
+            return remaining;
+        }
+        await TrackOrTeleportAsync(point,token);
         return remaining;
     }
 
@@ -265,33 +377,55 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         new(Math.Clamp(point.X + dx, 60, 1860), Math.Clamp(point.Y + dy, 60, 1020));
 
     /// <summary>点击图标。点击前用现有对齐结果重新推算一次，再取一帧新鲜画面去点。</summary>
-    private async Task ClickIconAsync(NavigationSession session, NavigationObservation current,
+    private async Task ClickIconAsync(NavigationSession session,
         BossFarmPoint point, CancellationToken token)
     {
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            if (current.Registration is not { } transform) throw new NavigationException("缺少地图坐标变换，找不到 Boss 图标位置。");
-            var fresh = transform.Unproject(point.X, point.Y);
-            if (!Clickable(fresh))
-                throw new NavigationException($"点击前推算点又跑出可点击范围（{fresh.X:0}, {fresh.Y:0}）。");
-            var target = new ClientPoint((int)Math.Round(fresh.X), (int)Math.Round(fresh.Y));
-            var frame = await context.Frames.ReadForInputCheckAsync(
-                Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token);
-            if (frame is not null)
+        Guard();
+        var map=recognizer.Maps.Single(m=>m.Id==point.MapId);
+        var check=await WaitAsync(session,o=>o.Page==NavigationPage.LocalMap && Displayed(o,map)
+            && o.Registration!=null,"点击前复核地图",token,stableMilliseconds:0,stability:NavigationStability.Registration);
+        var xy=check.Registration!.Unproject(point.X,point.Y);
+        if(!Clickable(xy)) throw new BossPanelChanged("图标已移出可点击范围");
+        var fresh=await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),token);
+        Guard();
+        if(fresh==null || fresh.Id<=check.Frame.Id || !NavigationSession.Fresh(fresh) || !context.Execution.IsObservationCurrent(fresh) ||
+            !check.Frame.SameViewport(fresh) || !SameCanvas(check.Frame,fresh))
+            throw new BossPanelChanged("地图已变化");
+        await context.Input.ClickAsync(fresh,new ClientPoint((int)Math.Round(xy.X),(int)Math.Round(xy.Y)),token);
+    }
+
+    // “取消追踪”里的追踪比独立的“追踪”向右约一个字。补点只允许居中的独立按钮。
+    internal static bool RetryTrackAllowed(ClientPoint previous,ClientPoint current) =>
+        Math.Abs(current.X-1668)<=6 && Math.Abs(previous.Y-current.Y)<=5 &&
+        (Math.Abs(previous.X-current.X)<=5 || previous.X-current.X is >=19 and <=31);
+
+    internal static bool CanClickWorldMap(FrameSnapshot basis,FrameSnapshot next,ClientPoint button)
+    {
+        if(!basis.SameViewport(next) || next.Id<=basis.Id || next.SystemTimestamp<=basis.SystemTimestamp ||
+            button.X<48 || button.X>=basis.Width-48 || button.Y<15 || button.Y>=basis.Height-15 ||
+            basis.Pixels.Length<basis.Stride*basis.Height || next.Pixels.Length<next.Stride*next.Height ||
+            !SameCanvas(basis,next)) return false;
+        int changed=0;
+        for(int y=button.Y-14;y<=button.Y+14;y+=2)
+            for(int x=button.X-46;x<=button.X+46;x+=2)
             {
-                try
-                {
-                    context.Log($"点击「{point.Name}」的地图图标：屏幕坐标 ({target.X}, {target.Y})");
-                    await context.Input.ClickAsync(frame, target, token);
-                    return;
-                }
-                catch (ObservationInvalidatedException) { context.Log("点击用的画面刚好过期，重新取一帧再点"); }
+                int pos=y*basis.Stride+x*4+1;
+                if(Math.Abs(basis.Pixels.Span[pos]-next.Pixels.Span[pos])>28) changed++;
             }
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(80), token);
-            current = await WaitAsync(session, o => o.Page == NavigationPage.LocalMap && o.Registration is not null,
-                "点击前重新对齐地图", token, stableMilliseconds: 0, stability: NavigationStability.Registration);
-        }
-        throw new NavigationException("连续几次都拿不到可用于点击的新画面，没能点 Boss 图标。");
+        return changed<42;
+    }
+
+    private static bool SameCanvas(FrameSnapshot a,FrameSnapshot b)
+    {
+        if (a.Width!=b.Width || a.Height!=b.Height) return false;
+        int changed=0;
+        for(int y=160;y<a.Height-150;y+=50)
+            for(int x=200;x<a.Width-200;x+=50)
+            {
+                int i=y*a.Stride+x*4;
+                if(Math.Abs(a.Pixels.Span[i+1]-b.Pixels.Span[i+1])>28) changed++;
+            }
+        return changed<45;
     }
 
     /// <summary>用现取的新鲜画面拖动画布（地图页点击/拖动都不能用配准帧，帧龄会超过 600ms）。</summary>
@@ -299,23 +433,23 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {
-            var frame = await context.Frames.ReadForInputCheckAsync(
-                Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token);
+            var frame = await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0), token);
             if (frame is not null)
             {
                 try
                 {
-                    await context.Input.DragAsync(frame, plan.From, plan.To, token);
+                    Guard();
+                    await context.Input.DragAsync(frame,plan.From,plan.To,token);
                     return;
                 }
-                catch (ObservationInvalidatedException) { context.Log("拖动用的画面刚好过期，重新取一帧再拖"); }
+                catch (ObservationInvalidatedException) { throw; }
             }
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(80), token);
         }
         throw new NavigationException("连续几次都拿不到可用于拖动的新画面，没能拖动画布。");
     }
 
-    /// <summary>读「本日剩余挑战次数 N/5」；读不到只记日志，不抛异常（调用方退回兜底规则）。</summary>
+    /// <summary>两张不同的新画面必须读到相同的 N/5，否则跳过。</summary>
     private async Task<int?> ReadCountAsync(NavigationSession session, CancellationToken token)
     {
         if (assets.CountRegion is not { } region)
@@ -324,20 +458,21 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
             return null;
         }
         var clock = Stopwatch.StartNew();
+        int? last=null;
+        long previousId=-1;
         for (var attempt = 1; clock.Elapsed < PanelReadWindow; attempt++)
         {
             try
             {
                 // **读次数不需要页面识别**：Boss 面板盖在地图上时页面就是 Unknown，
                 // 以前要求"页面能认出来"才读，结果每次白等 12 秒、两次就吃掉 16 秒窗口（实测晶晶萤点完图标卡 16 秒）。
-                var shotFrame = await context.Frames.ReadForInputCheckAsync(
-                    Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token);
-                if (shotFrame is not null
-                    && await BossCountReader.ReadRemainingAsync(ocr, shotFrame, region, token, context.Log) is { } counted)
-                {
-                    context.Log($"面板读到「本日剩余挑战次数 {counted}/5」");
-                    return counted;
-                }
+                var shotFrame = await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),token);
+                Guard();
+                int? count=shotFrame is null || !NavigationSession.Fresh(shotFrame) || !context.Execution.IsObservationCurrent(shotFrame) ? null : await BossCountReader.ReadRemainingAsync(ocr,shotFrame,region,token,context.Log);
+                Guard();
+                if(count!=null && count==last && shotFrame!.Id>previousId) return count;
+                previousId=shotFrame?.Id??-1;
+                last=count;
                 context.Log($"第 {attempt} 次没读到「本日剩余挑战次数」，{PanelPollInterval.TotalMilliseconds:0} 毫秒后重试");
             }
             catch (NavigationException ex)
@@ -346,154 +481,90 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
             }
             await context.Execution.DelayAsync(PanelPollInterval, token);
         }
-        context.Log($"面板次数没读到（{PanelReadWindow.TotalSeconds:0} 秒内），这次按每天 5 次的兜底规则走。");
+        context.Log("没有连续两帧可信的剩余次数，本次跳过");
         return null;
     }
 
     /// <summary>黄色点「追踪」再确认；红/蓝直接点「传送」。</summary>
-    private async Task TrackOrTeleportAsync(NavigationSession session, BossFarmPoint point, int? remaining, CancellationToken token)
+    private async Task TrackOrTeleportAsync(BossFarmPoint point,CancellationToken token)
     {
-        // **"次数够了就别传"的判断必须在点传送之前**：以前这里只判断 <c>remaining == 0</c>，
-        // 而 `剩余 &lt;= StopRemaining → 跳过` 的规则在外层、要等这一步返回后才判 ——
-        // 于是先把人传送过去、再判定"该跳过"，白传一次（23:24 柯瑞夏）。
-        if (remaining is { } leftNow && leftNow <= BossPointProgress.StopRemaining)
+        bool yellow=point.Color=="yellow";
+        var frame=await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),token);
+        Guard();
+        if(frame==null || !NavigationSession.Fresh(frame) || !context.Execution.IsObservationCurrent(frame) || BossSignals.DailyLabel(frame)==null || BossSignals.ActionButton(frame,yellow) is not { } action)
+            throw new BossPanelChanged("未确认 Boss 面板及操作按钮，不点击");
+        context.Log($"已确认面板，点击{(yellow?"追踪":"传送")} ({action.X},{action.Y})，帧 {frame.Id}");
+        await context.Input.ClickAsync(frame,action,token);
+        if(yellow)
         {
-            context.Log(leftNow == 0
-                ? "面板显示今日次数已用完，按 ESC 关掉面板，跳过这个点位（不传送）"
-                : $"面板显示今日剩余 {leftNow}/5（<= {BossPointProgress.StopRemaining}/5）→ 不传送，直接换下一个点位");
-            // **关面板只是收尾，绝不能把点位判死**：这一步以前会因"画面过期/帧龄大"抛异常 →
-            // 上层当成"地图面板那条路没走通"→ 红/蓝没有可回退的传统传送点 → 整点重来 → 又读成 0/5 →
-            // 又关面板失败 → 死循环（23:03 柯瑞夏）。关不掉就算了：下一个点位的面板步骤开头本来就会
-            // "按 ESC 关掉上一次留下的目标详情"。
-            try
+            var until=Stopwatch.StartNew();
+            int hits=0, gone=0, clicks=0;
+            long lastId=frame.Id;
+            int valid=0, unchanged=0;
+            bool retried=false, sawDialog=false;
+            var lastClick=TimeSpan.Zero;
+            while(until.Elapsed.TotalSeconds<10)
             {
-                var world = await WaitAsync(session, o => o.Page != NavigationPage.Unknown, "准备关闭面板", token,
-                    stableMilliseconds: 0, observationOnly: true);
-                await session.ActAsync(world, o => o.Page != NavigationPage.Unknown,
-                    (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Escape, ct), "关闭地图面板", token,
-                    stability: NavigationStability.Page, stableMilliseconds: 0);
-                await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                context.Log("关面板没成功（忽略，接着跳过这个点位）：" + ex.Message);
-            }
-            return;
-        }
-        if (point.Color == "yellow")
-        {
-            var track = assets.TrackButton ?? throw new NavigationException("layout.json 缺少黄色 Boss 的「追踪」按钮坐标。");
-            var confirm = assets.TrackConfirm ?? throw new NavigationException("layout.json 缺少「是否传送至目标附近？」的确认按钮坐标。");
-            await ClickPanelAsync(session, track, "追踪", token);
-            // 二次确认窗口什么时候弹出来不定；而且如果这只 Boss 已经在追踪中，按钮这时是「取消追踪」，
-            // 点它只会取消、不弹窗。所以：点一次等一等，没等到窗口就再点一次（这时按钮已变回「追踪」）。
-            var dialog = false;
-            for (var attempt = 1; attempt <= 3 && !dialog; attempt++)
-            {
-                if (attempt > 1) await ClickPanelAsync(session, track, "追踪（再点一次）", token);
-                dialog = await WaitForDialogAsync(token);
-                if (!dialog && attempt < 3)
-                    context.Log("没等到二次确认窗口（可能这一下点成了「取消追踪」），再点一次「追踪」");
-            }
-            if (!dialog)
-            {
-                context.Log("三次点「追踪」都没等到二次确认窗口，直接按确认坐标盲点一次收尾");
-                await ClickPanelAsync(session, confirm, "确认传送", token);
-                await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
-                return;
-            }
-            context.Log("二次确认窗口已出现，点「确认」");
-            for (var attempt = 1; attempt <= 3; attempt++)
-            {
-                await ClickPanelAsync(session, confirm, "确认传送", token);
-                if (await WaitForDialogAsync(token, gone: true))
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(180),token);
+                var shot=await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),token);
+                Guard();
+                if(shot==null || shot.Id<=lastId || !frame.SameViewport(shot) || !NavigationSession.Fresh(shot)
+                    || !context.Execution.IsObservationCurrent(shot))
                 {
-                    context.Log("确认框已关闭，传送开始");
-                    break;
+                    hits=gone=unchanged=0;
+                    continue;
                 }
-                context.Log($"确认框还在（第 {attempt} 次点击没生效），再点一次");
-            }
-        }
-        else
-        {
-            var teleport = assets.TeleportButton ?? throw new NavigationException("layout.json 缺少红/蓝 Boss 的「传送」按钮坐标。");
-            await ClickPanelAsync(session, teleport, "传送", token);
-        }
-        await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
-    }
-
-    /// <summary>点面板上的固定坐标按钮：先取一帧新画面再点。</summary>
-    private async Task ClickPanelAsync(NavigationSession session, BossFarmPoint2 button, string step, CancellationToken token)
-    {
-        _ = session;
-        context.Log($"点「{step}」：屏幕坐标 ({button.X}, {button.Y})");
-        // 面板按钮是固定坐标，不需要重新识别地图，只要一帧"够新"的画面。
-        // 之前拿通过地图配准得到的帧去点：配准本身要 600ms 左右，帧一过期就被输入层拒掉，
-        // 表现就是"点了追踪/确认没反应"（得手动点）。
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            var frame = await context.Frames.ReadForInputCheckAsync(
-                Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token);
-            if (frame is not null)
-            {
-                try
+                valid++;
+                lastId=shot.Id;
+                if (BossSignals.Confirm(shot) is { } confirm)
                 {
-                    await context.Input.ClickAsync(frame, new ClientPoint(button.X, button.Y), token);
-                    return;
+                    gone=0;
+                    sawDialog=true;
+                    if (++hits<2 || clicks>=2 || clicks>0 && until.Elapsed-lastClick<TimeSpan.FromSeconds(2)) continue;
+                    Guard();
+                    await context.Input.ClickAsync(shot,confirm,token);
+                    context.Log($"确认传送：地图面板和双按钮已连续识别，点击 ({confirm.X},{confirm.Y})");
+                    lastClick=until.Elapsed;
+                    hits=0;
+                    clicks++;
                 }
-                catch (ObservationInvalidatedException) { /* 帧又过期了，下一轮重取 */ }
+                else
+                {
+                    hits=0;
+                    bool panel=BossSignals.DailyLabel(shot)!=null;
+                    if(clicks>0)
+                    {
+                        if(panel) gone=0;
+                        else if(++gone>=3) break;
+                    }
+                    // 只对同一张稳定详情上的“追踪”补点一次，绝不对空白处补点确认。
+                    if(!sawDialog && !retried && until.Elapsed.TotalSeconds>=3 && panel &&
+                        BossSignals.ActionButton(shot,true) is { } retry &&
+                        RetryTrackAllowed(action,retry) && SameCanvas(frame,shot))
+                    {
+                        if(++unchanged<3) continue;
+                        Guard();
+                        BossDiagnostics.Save(context,"追踪未响应，补点前",shot);
+                        context.Log($"追踪后详情未变化，重新识别到追踪 ({retry.X},{retry.Y})，仅补点一次");
+                        await context.Input.ClickAsync(shot,retry,token);
+                        retried=true;
+                    }
+                    else unchanged=0;
+                }
             }
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(80), token);
-        }
-        throw new NavigationException($"连续几次都拿不到可用于点击的新画面，没能点「{step}」。");
-    }
-
-    /// <summary>等二次确认窗口出现（<paramref name="gone"/> 为真时改成等它消失）。</summary>
-    private async Task<bool> WaitForDialogAsync(CancellationToken token, bool gone = false)
-    {
-        var until = Stopwatch.GetElapsedTime(0) + DialogWait;
-        while (Stopwatch.GetElapsedTime(0) < until)
-        {
-            var frame = await context.Frames.ReadForInputCheckAsync(
-                Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token);
-            if (frame is not null && DialogVisible(frame) != gone) return true;
-            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(150), token);
-        }
-        return false;
-    }
-
-    /// <summary>对话框是不是在：白色底板区域的平均亮度足够高就算在（地图和世界画面都不会这么白）。</summary>
-    private static bool DialogVisible(FrameSnapshot frame)
-    {
-        if (DialogProbe.X + DialogProbe.Width >= frame.Width || DialogProbe.Y + DialogProbe.Height >= frame.Height) return false;
-        var pixels = frame.Pixels.Span;
-        var stride = frame.Stride;
-        long total = 0;
-        var count = 0;
-        for (var y = DialogProbe.Y; y < DialogProbe.Y + DialogProbe.Height; y += 4)
-        {
-            var row = y * stride;
-            for (var x = DialogProbe.X; x < DialogProbe.X + DialogProbe.Width; x += 4)
+            if(clicks==0 || gone<3)
             {
-                var i = row + 4 * x;
-                total += (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3;
-                count++;
+                var shot=await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),token);
+                if(shot!=null) BossDiagnostics.Save(context,"传送确认未完成",shot);
+                context.Log($"确认传送未完成：有效帧 {valid}，出现弹窗 {sawDialog}，补点追踪 {retried}，确认次数 {clicks}，消失帧 {gone}");
+                throw new BossConfirmationBlocked("无法确认传送弹窗状态，已停止本轮，未继续点击其他点位");
             }
+            context.Log("已确认传送弹窗消失");
         }
-        return count > 0 && total / count >= 195;
+        await context.Execution.DelayAsync(TimeSpan.FromSeconds(2),token);
+        Guard();
     }
 
-    /// <summary>看一眼是否已经离开地图页（说明确认框被点掉、传送已经开始）。读不到就当"还没走"。</summary>
-    private async Task<bool> LeftMapAsync(NavigationSession session, CancellationToken token)
-    {
-        try
-        {
-            await session.WaitAsync(o => o.Page is not (NavigationPage.LocalMap or NavigationPage.TeleportDetail or NavigationPage.OtherMap),
-                "等待传送开始", token, 0.9, 0, observationOnly: true);
-            return true;
-        }
-        catch (NavigationWaitTimeoutException) { return false; }
-    }
 
     /// <summary>观察封装：这一路只读画面，不点传送点，所以允许画面稍旧（地图配准本身要几百毫秒）。</summary>
     private Task<NavigationObservation> WaitAsync(NavigationSession session, Func<NavigationObservation, bool> accept, string step,
@@ -509,3 +580,6 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     private static bool Displayed(NavigationObservation observation, NavigationMap map) =>
         observation.DisplayedMapId == map.Id || (observation.DisplayedMapId is null && observation.Position?.MapId == map.Id);
 }
+
+internal sealed class BossPanelChanged(string reason) : Exception(reason);
+internal sealed class BossConfirmationBlocked(string reason) : Exception(reason);

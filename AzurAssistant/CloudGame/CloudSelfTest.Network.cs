@@ -10,7 +10,7 @@ internal sealed partial class CloudSelfTest
     /// <summary>How the window showed the last notification (Windows notification, tray balloon or the reason it failed).</summary>
     internal Func<string>? NotificationResult { get; init; }
 
-    private async Task<List<string>> NetworkAsync(CancellationToken token)
+    internal async Task<List<string>> NetworkAsync(CancellationToken token, bool testDesktopNotification = true)
     {
         var results = new List<string>();
         var thresholds = host.Network.Thresholds;
@@ -27,7 +27,7 @@ internal sealed partial class CloudSelfTest
             results.AddRange(await PauseGateAsync(token));
             results.Add(await SupervisorAsync(token));
             results.Add(await SimulationNoClickAsync(token));
-            results.Add(await NotificationAsync(token));
+            if (testDesktopNotification) results.Add(await NotificationAsync(token));
         }
         finally
         {

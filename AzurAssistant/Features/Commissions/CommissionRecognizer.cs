@@ -129,11 +129,12 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
         }
         CommissionObservation Result(CommissionPage page) => new(page, page == CommissionPage.Unknown ? new Dictionary<string, ClientPoint>() : targets)
             { Diagnostic = string.Join(",", diagnostic) };
-        async Task<IReadOnlyList<TextRegion>> Text(string id, int scale = 2, PixelRegion? region = null, bool keepLowConfidence = false)
+        async Task<IReadOnlyList<TextRegion>> Text(string id, int scale = 2, PixelRegion? region = null,
+            bool keepLowConfidence = false, OcrPreprocessing preprocessing = OcrPreprocessing.Original)
         {
             var area = region ?? layout.Regions[id];
             if (frame.DeferIfObscured(area.X, area.Y, area.Width, area.Height)) return [];
-            var text = await ocr.ReadAsync(frame, token, area, scale);
+            var text = await ocr.ReadAsync(frame, token, area, scale, preprocessing);
             diagnostic.Add(id + "=" + string.Join("/", text.Select(t => t.Text)));
             return keepLowConfidence ? text : text.Where(t => t.Confidence >= .80).ToArray();
         }
@@ -221,40 +222,46 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
         {
             var region = layout.Regions["crisis-list"];
             var words = await Text("crisis-list", 1, keepLowConfidence: true);
-            foreach (var word in words.Where(t => t.X >= region.X && t.X <= region.X + 57))
+            const int rowPitch = 72;
+            double? previous = null;
+            foreach (var word in words.Where(t => t.X >= region.X && t.X <= region.X + 57).OrderBy(t => t.Y))
             {
-                var candidate = word;
-                if (word.Confidence < .80)
-                {
-                    var top = Math.Max(region.Y, (int)Math.Floor(word.Y) - 6);
-                    var bottom = Math.Min(region.Y + region.Height, (int)Math.Ceiling(word.Y + word.Height) + 6);
-                    if (bottom <= top) continue;
-                    var row = new PixelRegion(region.X, top, region.Width, bottom - top);
-                    var retry = (await Text("crisis-row-" + top, 2, row, keepLowConfidence: true))
-                        .Where(t => t.X >= region.X && t.X <= region.X + 57
-                            && Math.Abs(t.Y + t.Height / 2 - (word.Y + word.Height / 2)) <= 12).ToArray();
-                    if (retry.Length != 1 || retry[0].Confidence < .80) continue;
-                    candidate = retry[0];
-                }
-                if (cloud?.CrisisNameReread == true && word.Confidence >= .80 && await RereadCrisisName(region, word) is { } reread) candidate = reread;
-                var name = Normalize(candidate.Text);
-                if (name.Length > 0) targets["name:" + name] = new((int)(candidate.X + candidate.Width / 2),
-                    (int)(candidate.Y + candidate.Height / 2));
+                var center = word.Y + word.Height / 2;
+                // A gap only identifies where to look. Never infer a name or a click from row order.
+                if (previous is { } above && Math.Abs(center - above - 2 * rowPitch) <= 12)
+                    await ReadRow((center + above) / 2);
+                previous = center;
+
+                var name = Normalize(word.Text);
+                if (word.Confidence >= .80 && CrisisNames.Contains(name))
+                    Add(name, word);
+                else if (word.Confidence < .80 || cloud?.CrisisNameReread != false)
+                    await ReadRow(center);
             }
-        }
-        // Cloud mode: the stream can drop a character of a confident name (「顺路帮个忙」 read as 「顺路帮个」). A name that is
-        // no known crisis name is re-read at 2x like a low-confidence one; the re-read is taken only when it is a known name.
-        async Task<TextRegion?> RereadCrisisName(PixelRegion region, TextRegion word)
-        {
-            var name = Normalize(word.Text);
-            if (name.Length == 0 || CrisisNames.Contains(name)) return null;
-            var top = Math.Max(region.Y, (int)Math.Floor(word.Y) - 6);
-            var bottom = Math.Min(region.Y + region.Height, (int)Math.Ceiling(word.Y + word.Height) + 6);
-            if (bottom <= top) return null;
-            var retry = (await Text("crisis-reread-" + top, 2, new PixelRegion(region.X, top, region.Width, bottom - top), keepLowConfidence: true))
-                .Where(t => t.X >= region.X && t.X <= region.X + 57
-                    && Math.Abs(t.Y + t.Height / 2 - (word.Y + word.Height / 2)) <= 12).ToArray();
-            return retry.Length == 1 && CrisisNames.Contains(Normalize(retry[0].Text)) ? retry[0] : null;
+
+            void Add(string name, TextRegion word) => targets["name:" + name] =
+                new((int)(word.X + word.Width / 2), (int)(word.Y + word.Height / 2));
+
+            async Task ReadRow(double center)
+            {
+                // Exclude adjacent rows and most of the dotted leader. An ellipsis can shift the first glyph inward.
+                var top = Math.Max(region.Y, (int)Math.Round(center) - 28);
+                var bottom = Math.Min(region.Y + region.Height, (int)Math.Round(center) + 28);
+                if (bottom <= top) return;
+                var row = new PixelRegion(region.X, top, Math.Min(region.Width, 320), bottom - top);
+                for (var scale = 2; scale <= 3; scale++)
+                {
+                    var retry = (await Text("crisis-row-" + top, scale, row, keepLowConfidence: true))
+                        .Where(t => t.X >= row.X && t.X <= row.X + 72
+                            && Math.Abs(t.Y + t.Height / 2 - center) <= 12).ToArray();
+                    if (retry.Length > 1) return;
+                    if (retry.Length == 0 || retry[0].Confidence < .80) continue;
+                    var name = Normalize(retry[0].Text);
+                    if (!CrisisNames.Contains(name)) continue;
+                    Add(name, retry[0]);
+                    return;
+                }
+            }
         }
         async Task<int?> AddHigherCrisisTiers(int? selectedTier)
         {
@@ -262,6 +269,28 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
             var level = templates.Match(frame, "crisis-level-tag");
             if (level is null) return selectedTier;
             var selectedY = level.Center.Y - 32;
+            if (selectedTier is null or 5 or 6)
+            {
+                var fifth = templates.Match(frame, "crisis-selected-five-public");
+                var sixth = templates.Match(frame, "crisis-selected-six-public");
+                var isFive = fifth is not null && Math.Abs(fifth.Center.Y - selectedY) <= 12;
+                var isSix = sixth is not null && Math.Abs(sixth.Center.Y - selectedY) <= 12;
+                if (isFive || isSix)
+                {
+                    targets.Remove("tier-5");
+                    targets.Remove("tier-6");
+                    if (isFive && isSix) return null;
+                    var current = isFive ? 5 : 6;
+                    var selected = (isFive ? fifth : sixth)!.Center;
+                    targets[$"tier-{current}"] = selected;
+                    // Only a visible adjacent numeral authorizes switching. A lock occupies the same slot.
+                    var neighbor = templates.Match(frame, isFive ? "crisis-choice-six-public" : "crisis-choice-five-public");
+                    var offset = isFive ? 117 : -117;
+                    if (neighbor is not null && Math.Abs(neighbor.Center.Y - selected.Y - offset) <= 12)
+                        targets[isFive ? "tier-6" : "tier-5"] = neighbor.Center;
+                    return current;
+                }
+            }
             var column = layout.Regions["crisis-tiers"];
             var visible = await Text("crisis-tiers", 2);
             foreach (var word in visible)
@@ -508,17 +537,14 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
                 if ((n <= 4 && Match($"crisis-tier-{n}-public", $"tier-{n}")) || Match($"crisis-tier-{n}", $"tier-{n}")) tier = n;
                 else if (n > 4 || !Match($"crisis-glyph-{n}-public", $"tier-{n}")) Match($"crisis-glyph-{n}", $"tier-{n}");
             }
-            if (targets.ContainsKey("solo") && templates.Match(frame, "crisis-selected-six-public") is { } sixth
-                && templates.Match(frame, "crisis-level-tag") is { } badge && Math.Abs(sixth.Center.Y + 32 - badge.Center.Y) <= 12)
-            {
-                tier = 6;
-                targets["tier-6"] = sixth.Center;
-                Match("crisis-choice-five-public", "tier-5");
-            }
-            if (targets.ContainsKey("solo") && (tier is null || targets.ContainsKey("tier-4") && !targets.ContainsKey("tier-6")))
+            if (targets.ContainsKey("solo") && (tier is null or 5 or 6 || targets.ContainsKey("tier-4") && !targets.ContainsKey("tier-6")))
                 tier = await AddHigherCrisisTiers(tier);
             if (read == CommissionRead.Choices) { await AddCrisisNames(); return Result(CommissionPage.Crisis) with { Difficulty = tier }; }
-            var name = ParseCrisisDetailName(await Text("crisis-name", keepLowConfidence: true));
+            var title = await Text("crisis-name", keepLowConfidence: true);
+            var name = ParseCrisisDetailName(title);
+            if (name.Length == 0 && title.Count(t => t.Height >= CrisisTitleMinHeight) == 1)
+                name = ParseCrisisDetailName(await Text("crisis-name", keepLowConfidence: true,
+                    preprocessing: OcrPreprocessing.LocalContrast));
             return (await Resources(Result(CommissionPage.Crisis))) with { Difficulty = tier, Name = name };
         }
         if (Match("hub-title"))

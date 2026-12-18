@@ -36,18 +36,14 @@ public sealed record BossFarmRect(int X, int Y, int Width, int Height);
 /// </summary>
 public sealed class BossFarmAssets
 {
-    private readonly Lazy<TemplateCatalog?> _templates;
+
     private readonly BossFarmLayout _layout;
     private bool _logged;
 
     public BossFarmAssets(string directory)
     {
         _layout = BossFarmLayout.Load(directory);
-        _templates = new Lazy<TemplateCatalog?>(() =>
-        {
-            if (!_layout.Configured || _layout.DefeatTemplate is null) return null;
-            return File.Exists(Path.Combine(directory, "recognition.json")) ? new TemplateCatalog(directory) : null;
-        });
+
     }
 
     /// <summary>地图详情面板右下角的「传送」按钮（红/蓝 Boss）。</summary>
@@ -80,9 +76,7 @@ public sealed class BossFarmAssets
     /// <summary>这一帧是不是战败结算窗口。</summary>
     public bool IsDefeat(FrameSnapshot frame)
     {
-        if (_layout.DefeatTemplate is not { } id || _templates.Value is not { } catalog) return false;
-        try { return catalog.Match(frame, id) is not null; }
-        catch (InvalidDataException) { return false; }
+        return BossSignals.Revive(frame)!=null;
     }
 
     /// <summary>只在第一次用到时提示一次，避免刷屏。</summary>
@@ -90,6 +84,6 @@ public sealed class BossFarmAssets
     {
         if (_logged || _layout.Configured) return;
         _logged = true;
-        log("团灭识别尚未校准：战败将按「战斗超过 5 分钟」判定，不会自动点「复苏」。");
+        log("战败识别：同时确认挑战失败标题和复苏按钮");
     }
 }

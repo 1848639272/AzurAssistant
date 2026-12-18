@@ -50,8 +50,7 @@ internal sealed class RouteCombat(TaskContext owner, CombatTemplate template, Fu
     public async Task FightAsync(FrameSnapshot initial, CancellationToken token, bool locked = false)
     {
         // This rotation belongs to one confirmed encounter, including its HUD-less skill animations.
-        var rotation = new FieldCombat(template, worldHud, resetAfterGap: false,
-            lockedTarget: locked ? frame => TargetLockMarker.Find(frame) is not null : null);
+        var rotation = new FieldCombat(template, worldHud, resetAfterGap: false, followLock: locked);
         var clear = new FieldClearConfirmation();
         var previous = initial;
         var generation = owner.Execution.Generation;
@@ -79,9 +78,10 @@ internal sealed class RouteCombat(TaskContext owner, CombatTemplate template, Fu
                     previous = frame;
                     var world = worldHud(frame);
                     var fighting = world && await rotation.ObserveAsync(frame, owner, ct);
-                    var clearWorld = world && !fighting && _signals.Value.Match(frame, "combat-combo") is null;
-                    if (clear.Observe(frame.SystemTimestamp, clearWorld)) return;
-                    if (clearWorld && !locked) await rotation.SearchViewAsync(frame, owner, ct);
+                    var pending = world && rotation.ConfirmingTarget;
+                    var clearWorld = world && (!fighting || pending) && _signals.Value.Match(frame, "combat-combo") is null;
+                    if (clear.Observe(frame.SystemTimestamp, clearWorld, pending)) return;
+                    if (clearWorld && !pending && !locked) await rotation.SearchViewAsync(frame, owner, ct);
                 }
                 await owner.Execution.DelayAsync(TimeSpan.FromMilliseconds(70), ct);
             }
@@ -97,10 +97,12 @@ internal sealed class FieldClearConfirmation
     private TimeSpan? _first, _last;
     private int _count;
     public void Reset() { _first = _last = null; _count = 0; }
-    public bool Observe(TimeSpan stamp, bool clear)
+    public bool Observe(TimeSpan stamp, bool clear, bool pending = false)
     {
         if (_last is { } previous && (stamp <= previous || stamp - previous > TimeSpan.FromMilliseconds(800))) Reset();
         if (!clear) { Reset(); return false; }
+        // A single unconfirmed flash neither cancels the observed quiet interval nor completes it.
+        if (pending) return false;
         _first ??= stamp;
         _last = stamp;
         return ++_count >= 3 && stamp - _first.Value >= TimeSpan.FromSeconds(3);

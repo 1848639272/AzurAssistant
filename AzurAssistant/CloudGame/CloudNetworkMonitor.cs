@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using AzurAssistant.Contracts;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -7,12 +10,25 @@ namespace AzurAssistant.CloudGame;
 
 internal enum CloudNetworkTier { Unknown, Good, Fluctuating, Severe }
 
-/// <summary>Why tasks must wait: none, the normal stream switch after the 1080p lock, the network, or the page not drawing.</summary>
-internal enum CloudPauseKind { None, Switching, Network, Render }
+internal enum CloudPauseKind { None, Switching, Resolution, Network, Blur, Capture, Frozen, Minimized, Render, Disconnected }
 
 internal sealed record CloudNetworkVerdict(CloudNetworkTier Tier, CloudPauseKind Pause, string Reasons)
 {
     public static readonly CloudNetworkVerdict Unknown = new(CloudNetworkTier.Unknown, CloudPauseKind.None, "");
+    public static string PauseName(CloudPauseKind kind) => kind switch
+    {
+        CloudPauseKind.Switching => "码流切换中",
+        CloudPauseKind.Resolution => "分辨率或画面比例异常",
+        CloudPauseKind.Network => "网络异常",
+        CloudPauseKind.Blur => "画面模糊",
+        CloudPauseKind.Capture => "取帧失败",
+        CloudPauseKind.Frozen => "网页帧率过低",
+        CloudPauseKind.Minimized => "云游戏窗口已最小化",
+        CloudPauseKind.Render => "画面停止刷新",
+        CloudPauseKind.Disconnected => "串流已断开",
+        _ => "正常"
+    };
+
     public string TierName => Tier switch
     {
         CloudNetworkTier.Good => "良好", CloudNetworkTier.Fluctuating => "一般", CloudNetworkTier.Severe => "很差", _ => "未知"
@@ -65,9 +81,6 @@ internal sealed record CloudNetworkThresholds
 internal sealed partial class CloudNetworkMonitor
 {
     private static TimeSpan Now => TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
-    private const int FrameHistory = 64;
-    /// <summary>Boss 速刷运行期间：掉帧/码流切换/模糊不触发暂停（只记日志）。</summary>
-    internal static bool TolerateDegradedForBossFarm { get; set; }
 
     private readonly CloudGameHost _host;
     private readonly object _gate = new();
@@ -78,7 +91,9 @@ internal sealed partial class CloudNetworkMonitor
     private TimeSpan _menuAt;
     private readonly Queue<(TimeSpan At, double Value)> _latencies = new(), _bandwidths = new(), _fpsSamples = new();
     private readonly Queue<(TimeSpan At, double Value)> _sharpBlur = new();
-    private readonly LinkedList<FrameSample> _frames = new();
+    // Frame numbers restart per source. Metadata-only copies retain the same owned pixel buffer.
+    private readonly ConditionalWeakTable<byte[], FrameSample> _samples = new();
+    private FrameSample? _lastFrame;
     private readonly Dictionary<string, Condition> _conditions = new();
     private TimeSpan _lastFluctuatingCause = TimeSpan.MinValue / 2; // halved: now − MinValue would throw OverflowException
     private string _lastFluctuatingReasons = "";
@@ -95,7 +110,7 @@ internal sealed partial class CloudNetworkMonitor
 
     public CloudNetworkMonitor(CloudGameHost host) => _host = host;
 
-    private sealed record FrameSample(long Id, TimeSpan At, int Width, int Height, CloudFrameMetrics? Metrics, bool LowRes, bool Blurry);
+    private sealed record FrameSample(int Width, int Height, CloudFrameMetrics? Metrics, bool LowRes, bool Blurry);
 
     private sealed class Condition
     {
@@ -112,7 +127,6 @@ internal sealed partial class CloudNetworkMonitor
         public readonly List<double> Latency = [], Blur = [];
         public double LossMax = -1, BandwidthMin = double.MaxValue, BandwidthMax = -1, FpsMin = double.MaxValue, FpsMax = -1;
         public double LowResSeconds, SevereSeconds, FluctuatingSeconds, NoPageSeconds;
-    public static bool TolerateDegradedForBossFarm { get; set; }
         public int Pauses, Frames;
     }
 
@@ -121,6 +135,24 @@ internal sealed partial class CloudNetworkMonitor
 
     public CloudPageNetwork? Page { get { lock (_gate) return Now - _pageAt <= _thresholds.PageDataStale ? _page : null; } }
     public CloudPageMenu? Menu { get { lock (_gate) return _menu; } }
+
+    internal void ResetStream()
+    {
+        lock (_gate)
+        {
+            _page = null;
+            _menu = null;
+            _pageAt = _lastJudgeableFrame = _lastFluctuatingCause = _lastMetricsAt = TimeSpan.MinValue / 2;
+            _latencies.Clear();
+            _bandwidths.Clear();
+            _fpsSamples.Clear();
+            _sharpBlur.Clear();
+            _conditions.Clear();
+            _samples.Clear();
+            _lastFrame = null;
+            _captureFailingSince = null;
+        }
+    }
 
     /// <summary>The bridge's state report (UI thread, every 500 ms): the page's network line and menu choices.</summary>
     internal void OnPageReport(CloudPageNetwork? page, CloudPageMenu? menu)
@@ -153,20 +185,15 @@ internal sealed partial class CloudNetworkMonitor
     }
 
     /// <summary>The frame source took a frame (capture thread). Metrics are null when they were not measured for this frame.</summary>
-    internal void OnFrame(long frameId, int width, int height, CloudFrameMetrics? metrics)
+    internal void OnFrame(FrameSnapshot? frame, int width, int height, CloudFrameMetrics? metrics, CloudGameElement stream)
     {
         var now = Now;
         lock (_gate)
         {
             _captureFailingSince = null;
             var t = _thresholds;
-            // 云串流画布常常是 1918×1080 这种"差两像素"的尺寸（浏览器取整），原来要求 >=1920 会永远判成低清、
-            // 任务一直暂停。归一化本来就会缩放到 1920×1080，所以这里给 8 像素容差。
-            const int tolerance = 8;
-            var minWidth = CloudGameOptions.ReferenceWidth - tolerance;
-            var minHeight = CloudGameOptions.ReferenceHeight - tolerance;
-            var lowRes = _host.Is1080pApplied && (width < minWidth || height < minHeight
-                || _host.Viewport is { } v && (v.Width < minWidth || v.Height < minHeight));
+            if (frame is not null && frame.ViewportVersion != _host.ViewportVersion) return;
+            var lowRes = !CloudGameOptions.IsUsableFrame(width, height, stream, _host.Is1080pApplied);
             var blurry = false;
             if (metrics is { Judgeable: true } m)
             {
@@ -184,10 +211,10 @@ internal sealed partial class CloudNetworkMonitor
                 Cond("blur-severe").Set(false, now);
                 Cond("blur-notice").Set(false, now);
             }
-            Cond("low-res").Set(lowRes, now, $"画面低于 1920×1080（截图 {width}×{height}" +
-                (_host.Viewport is { } g ? $"，码流 {g.Width}×{g.Height}）" : "）"));
-            _frames.AddLast(new FrameSample(frameId, now, width, height, metrics, lowRes, blurry));
-            while (_frames.Count > FrameHistory) _frames.RemoveFirst();
+            Cond("low-res").Set(lowRes, now,
+                $"网页区域 {stream.CssWidth:0.#}×{stream.CssHeight:0.#}，码流 {stream.Width}×{stream.Height}，截图 {width}×{height}");
+            _lastFrame = new FrameSample(width, height, metrics, lowRes, blurry);
+            if (frame is not null && MemoryMarshal.TryGetArray(frame.Pixels, out var pixels)) _samples.AddOrUpdate(pixels.Array!, _lastFrame);
             _window.Frames++;
             if (metrics is not null) _lastMetricsAt = now;
         }
@@ -223,39 +250,37 @@ internal sealed partial class CloudNetworkMonitor
         UpdatePageConditions(now);
         var network = new List<string>();
         if (status.Stage == CloudPageStage.Reconnecting) network.Add($"网页显示「{status.Description}」");
-        if (Cond("fps-stalled").Held(now, t.StalledFpsFor)) network.Add(Cond("fps-stalled").Detail);
         if (Cond("latency-severe").Held(now, t.SevereLatencyFor)) network.Add(Cond("latency-severe").Detail);
         if (Cond("loss-severe").Held(now, t.SevereLossFor)) network.Add(Cond("loss-severe").Detail);
-        if (Cond("blur-severe").Held(now, t.SevereBlurFor)) network.Add(Cond("blur-severe").Detail);
-        if (_captureFailingSince is { } failing && now - failing >= t.CaptureFailureFor) network.Add($"截图连续失败 {(now - failing).TotalSeconds:0} 秒");
-        var lowRes = Cond("low-res");
-        var switching = false;
-        if (lowRes.On)
-        {
-            if (now - _host.LockAppliedAt < t.LockSwitchGrace) switching = true;
-            else network.Add(lowRes.Detail);
-        }
-        string? render = _host.IsHostMinimized ? "云游戏窗口被最小化" : _host.StallReason;
-        if (status.Stage == CloudPageStage.Reconnecting || network.Count > 0)
+        if (network.Count > 0)
             return new(CloudNetworkTier.Severe, CloudPauseKind.Network, string.Join("；", network));
-        if (render is not null)
-            return new(CloudNetworkTier.Severe, Tolerant(CloudPauseKind.Render), render);
-        if (switching)
-            return new(CloudNetworkTier.Severe, Tolerant(CloudPauseKind.Switching), "码流正在切换到 1920×1080（" + lowRes.Detail + "）");
 
-        // Boss 速刷这类"有冗余判定"的任务由 BossFarmTask 打开这个开关：
-        // 掉帧/码流切换/画面糊都只记日志不暂停（暂停等于整天空转）；真正断流（Network）仍然暂停。
-        CloudPauseKind Tolerant(CloudPauseKind kind) => TolerateDegradedForBossFarm ? CloudPauseKind.None : kind;
         var fluctuating = new List<string>();
         if (Cond("latency").Held(now, t.FluctuatingLatencyFor)) fluctuating.Add(Cond("latency").Detail);
         if (Cond("loss").On) fluctuating.Add(Cond("loss").Detail);
-        if (Cond("fps-low").Held(now, t.StalledFpsFor)) fluctuating.Add(Cond("fps-low").Detail);
         if (Cond("bandwidth-low").Held(now, t.LowBandwidthFor)) fluctuating.Add(Cond("bandwidth-low").Detail);
-        if (Cond("blur-notice").Held(now, t.SevereBlurFor)) fluctuating.Add(Cond("blur-notice").Detail);
         if (fluctuating.Count > 0) { _lastFluctuatingCause = now; _lastFluctuatingReasons = string.Join("；", fluctuating); }
-        if (now - _lastFluctuatingCause < t.FluctuatingHold)
-            return new(CloudNetworkTier.Fluctuating, CloudPauseKind.None, fluctuating.Count > 0 ? _lastFluctuatingReasons : _lastFluctuatingReasons + "（刚恢复，观察中）");
-        return new(CloudNetworkTier.Good, CloudPauseKind.None, "");
+        var recent = now - _lastFluctuatingCause < t.FluctuatingHold;
+        var tier = recent ? CloudNetworkTier.Fluctuating
+            : now - _pageAt <= t.PageDataStale && _page is { LatencyMs: not null } or { LossPercent: not null } or { BandwidthMBps: not null }
+                ? CloudNetworkTier.Good : CloudNetworkTier.Unknown;
+
+        if (_host.IsHostMinimized) return new(tier, CloudPauseKind.Minimized, "请还原云游戏窗口，控制台可以保持最小化");
+        if (_host.StallReason is { } render) return new(tier, CloudPauseKind.Render, render);
+        if (_captureFailingSince is { } failing && now - failing >= t.CaptureFailureFor)
+            return new(tier, CloudPauseKind.Capture, $"连续 {(now - failing).TotalSeconds:0} 秒未取得画面");
+        if (Cond("fps-stalled").Held(now, t.StalledFpsFor)) return new(tier, CloudPauseKind.Frozen, Cond("fps-stalled").Detail);
+        if (Cond("low-res").On)
+        {
+            var switching = _host.Is1080pApplied && now - _host.LockAppliedAt < t.LockSwitchGrace;
+            return new(tier, switching ? CloudPauseKind.Switching : CloudPauseKind.Resolution, Cond("low-res").Detail);
+        }
+        if (Cond("blur-severe").Held(now, t.SevereBlurFor)) return new(tier, CloudPauseKind.Blur, Cond("blur-severe").Detail);
+        var notices = new List<string>();
+        if (recent) notices.Add(fluctuating.Count > 0 ? _lastFluctuatingReasons : _lastFluctuatingReasons + "（刚恢复，观察中）");
+        if (Cond("fps-low").Held(now, t.StalledFpsFor)) notices.Add(Cond("fps-low").Detail);
+        if (Cond("blur-notice").Held(now, t.SevereBlurFor)) notices.Add(Cond("blur-notice").Detail);
+        return new(tier, CloudPauseKind.None, string.Join("；", notices));
     }
 
     private void UpdatePageConditions(TimeSpan now)
@@ -311,22 +336,9 @@ internal sealed partial class CloudNetworkMonitor
         return sorted[(int)(sorted.Count * 0.9)];
     }
 
-    /// <summary>Frames after <paramref name="since"/> that are full size and not clearly blurry.</summary>
-    internal int GoodFramesSince(TimeSpan since)
-    {
-        lock (_gate) return _frames.Count(f => f.At > since && !f.LowRes && !f.Blurry);
-    }
-
-    /// <summary>False for a frame that must never reach a task (smaller than 1920×1080 while the page is locked to 1080p).</summary>
-    internal bool IsFrameUsable(long frameId)
-    {
-        lock (_gate)
-        {
-            for (var node = _frames.Last; node is not null; node = node.Previous)
-                if (node.Value.Id == frameId) return !node.Value.LowRes;
-            return true;
-        }
-    }
+    internal bool IsFrameUsable(FrameSnapshot frame, bool recovering = false) =>
+        MemoryMarshal.TryGetArray(frame.Pixels, out var pixels) && pixels.Array is not null
+        && _samples.TryGetValue(pixels.Array, out var sample) && !sample.LowRes && !(recovering && sample.Blurry);
 
     /// <summary>Extra wait after an input while the network fluctuates: latency above normal plus one frame, at most 600 ms.</summary>
     internal TimeSpan ExtraSettle()
@@ -334,7 +346,8 @@ internal sealed partial class CloudNetworkMonitor
         lock (_gate)
         {
             var verdict = EvaluateLocked(Now);
-            if (verdict.Tier != CloudNetworkTier.Fluctuating) return TimeSpan.Zero;
+            if (verdict.Tier != CloudNetworkTier.Fluctuating && !Cond("fps-low").Held(Now, _thresholds.StalledFpsFor)
+                && !Cond("blur-notice").Held(Now, _thresholds.SevereBlurFor)) return TimeSpan.Zero;
             var page = Now - _pageAt <= _thresholds.PageDataStale ? _page : null;
             var extra = 0.0;
             if (page?.LatencyMs is { } latency) extra += Math.Max(0, latency - BaselineLatency());

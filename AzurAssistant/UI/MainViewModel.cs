@@ -75,7 +75,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool IsDailyPage => SelectedPage == "daily";
     public bool IsRealtimePage => SelectedPage == "realtime";
     public bool IsRouteLibraryPage => SelectedPage == "routes";
-    internal string MarkerLogDirectory => log?.DirectoryPath ?? System.IO.Path.Combine(AppContext.BaseDirectory, "logs");
+    internal string MarkerLogDirectory => log?.DirectoryPath ?? System.IO.Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs");
     public bool IsRouteEditorPage => SelectedPage == "route-editor";
     public bool IsRoutesPage => IsRouteLibraryPage || IsRouteEditorPage;
     public bool IsCloudPage => SelectedPage == "cloud";
@@ -186,7 +186,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     private static readonly IReadOnlyDictionary<string, IReadOnlyList<int>> DailyTiers =
         Features.Commissions.CommissionOptions.DailyChoices.ToDictionary(d => d.Name,
             d => (IReadOnlyList<int>)Array.AsReadOnly(Enumerable.Range(d.MinDifficulty, d.MaxDifficulty - d.MinDifficulty + 1).ToArray()));
-    private CommissionOptions CommissionOptions => _commissionDraft ?? Features.Commissions.CommissionOptions.ForGroup(
+    private CommissionOptions CommissionOptions => _commissionDraft ?? Features.Commissions.CommissionOptions.ForEditing(
         Settings.GroupCommission, automation?.CommissionSettings?.Current ?? new(), Settings.DailyCommissions);
     public IReadOnlyList<string> DailyCategoryChoices => DailyCategories;
     public string DailyCategory
@@ -443,6 +443,48 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public string LaunchPathHint => string.IsNullOrWhiteSpace(Settings.GameExecutablePath)
         ? "请先在设置中选择游戏启动器" : Settings.GameExecutablePath;
     public bool AutoConnect { get => Settings.AutoConnect; set => SaveSettings(Settings with { AutoConnect = value }); }
+    private LoginStartup? _loginStartup;
+    private bool _startAtLogin;
+    private const string LoginHint = "当前账户登录 Windows 后以管理员权限启动助手，无需再次确认。";
+    public string LoginStartupHint { get; private set; } = LoginHint;
+    internal void AttachLoginStartup(LoginStartup startup)
+    {
+        _loginStartup = startup;
+        try
+        {
+            var state = startup.Initialize();
+            _startAtLogin = state.Enabled;
+            LoginStartupHint = state.Notice ?? LoginHint;
+        }
+        catch (Exception error) { LoginStartupHint = "登录项读取失败：" + error.Message; }
+        Notify(nameof(StartAtLogin));
+        Notify(nameof(LoginStartupHint));
+    }
+    public bool StartAtLogin
+    {
+        get => _startAtLogin;
+        set
+        {
+            if (value == _startAtLogin) return;
+            try
+            {
+                if (_loginStartup is null) throw new InvalidOperationException("当前测试环境未连接 Windows 登录项。");
+                _loginStartup.SetEnabled(value);
+                _startAtLogin = value;
+                LoginStartupHint = LoginHint;
+            }
+            catch (Exception error)
+            {
+                try { if (_loginStartup is not null) _startAtLogin = _loginStartup.Enabled; }
+                catch (Exception) { /* Keep the last confirmed state when the scheduler cannot be queried. */ }
+                LoginStartupHint = "登录项设置失败：" + error.Message;
+                log?.Write(LoginStartupHint, LogLevel.Warning);
+            }
+            Notify();
+            Notify(nameof(LoginStartupHint));
+        }
+    }
+
     public bool AutoRunDaily { get => Settings.AutoRunDaily; set => SaveSettings(Settings with { AutoRunDaily = value }); }
     public bool RandomInteractionDelay { get => Settings.RandomInteractionDelay; set => SaveSettings(Settings with { RandomInteractionDelay = value }); }
     public bool LowPerformanceMode { get => Settings.LowPerformanceMode; set => SaveSettings(Settings with { LowPerformanceMode = value }); }
@@ -786,6 +828,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             Notify(nameof(DailySelectionText));
         }
         foreach (var choice in OrderedDailyTasks) choice.Refresh();
+        RefreshBackgroundMill();
         var current = preview.Current;
         // A busy UI must not show a previously received frame as live after it ages out.
         var now = TimeSpan.FromSeconds((double)System.Diagnostics.Stopwatch.GetTimestamp() / System.Diagnostics.Stopwatch.Frequency);
@@ -825,7 +868,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         FrameTime = frame is null ? "—" : $"更新于 {frame.CapturedAt:HH:mm:ss}";
         if (log is not null)
         {
-            log.Maintain();
+            log.Maintain(onlyIfDue: true);
             foreach (var entry in log.ReadAfter(_lastLog))
             {
                 Logs.Insert(0, entry.ToString());

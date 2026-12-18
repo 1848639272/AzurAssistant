@@ -43,10 +43,11 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         for (var transition = 0; transition < 6; transition++)
         {
             if (Displayed(current) == mapId && current.Page is NavigationPage.LocalMap or NavigationPage.TeleportDetail or NavigationPage.OverlapChoices) break;
+            var openingFromWorld = current.Page == NavigationPage.World;
             var previousMap = Displayed(current);
             var expectWorldMap = false;
             var expectedLocalMap = previousMap;
-            if (current.Page == NavigationPage.World)
+            if (openingFromWorld)
             {
                 await session.ActAsync(current, o => o.Page == NavigationPage.World,
                     (o, ct) => context.Input.PressKeyAsync(o.Frame, GameKey.Map, ct), "打开当前地图", token,
@@ -80,6 +81,8 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
                       || (o.Page is NavigationPage.LocalMap or NavigationPage.TeleportDetail or NavigationPage.OverlapChoices)
                         && Displayed(o) is { } shown && (expectedLocalMap is null || shown == expectedLocalMap),
                 expectWorldMap ? $"等待世界地图上的{map.Name}入口" : "确认地图切换结果", token, stability: NavigationStability.Target);
+            // Only this stable frame precedes both the region switch and the first pan.
+            if (openingFromWorld) session.ObserveDepartureMap?.Invoke(current.Frame);
         }
         if (Displayed(current) != mapId) throw new NavigationException("未进入指定地图，已停止。");
         if (current.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices && current.SelectedName != target.Name)

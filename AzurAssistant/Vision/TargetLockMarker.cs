@@ -14,50 +14,50 @@ internal static class TargetLockMarker
         for (var y = 30; y < 985; y += 2)
         {
             var left = y < 425 ? 270 : 28;
-            var right = y < 105 ? 1245 : y < 520 || y > 595 ? 1650 : 1880;
+            var right = y < 105 ? 1245 : y >= 920 ? 1410 : y < 520 || y > 595 ? 1650 : 1880;
             for (var x = left; x < right; x += 2)
             {
                 var center = y * stride + 4 * x;
-                if (!BrightCore(pixels, center) || !White(pixels, center - 8) || !White(pixels, center + 8) ||
-                    !White(pixels, center - 2 * stride) || !White(pixels, center + 2 * stride)) continue;
-                // The horizontal and vertical points reach much farther than the white core's corners.
-                if (!Axis(pixels, center, 4, stride) || !Axis(pixels, center, stride, 4)) continue;
-                var diagonal = 8 * stride;
-                var corners = Mark(pixels, center - diagonal - 32) + Mark(pixels, center - diagonal + 32)
-                    + Mark(pixels, center + diagonal - 32) + Mark(pixels, center + diagonal + 32);
-                if (corners < 3) continue;
-                // The four narrow tips are surrounded by red, including beside the thin vertical arm.
-                if (Mark(pixels, center + 7 * stride - 20) + Mark(pixels, center + 7 * stride + 20) +
-                    Mark(pixels, center - 7 * stride - 20) + Mark(pixels, center - 7 * stride + 20) < 3) continue;
-                return new(x, y);
+                if (!BrightCore(pixels, center)) continue;
+                if (!BrightCore(pixels, center - 4) || !BrightCore(pixels, center + 4) ||
+                    !BrightCore(pixels, center - stride) || !BrightCore(pixels, center + stride)) continue;
+
+                // A thin arm is brighter than the glow on both sides. A uniformly pink surface is not a star.
+                var leftArm = ArmContrast(pixels, center, -4, stride);
+                if (leftArm < 34) continue;
+                var rightArm = ArmContrast(pixels, center, 4, stride);
+                var upperArm = ArmContrast(pixels, center, -stride, 4);
+                var lowerArm = ArmContrast(pixels, center, stride, 4);
+                if (rightArm < 34 || upperArm < 34 || lowerArm < 34 ||
+                    leftArm + rightArm + upperArm + lowerArm < 250) continue;
+                var diagonal = 6 * stride;
+                var corners = Glow(pixels, center, -diagonal - 24) + Glow(pixels, center, -diagonal + 24)
+                    + Glow(pixels, center, diagonal - 24) + Glow(pixels, center, diagonal + 24);
+                if (corners >= 3) return new(x, y);
             }
         }
         return null;
     }
 
-    private static bool Axis(ReadOnlySpan<byte> pixels, int center, int step, int perpendicular)
-        => Tip(pixels, center, step, perpendicular) && Tip(pixels, center, -step, perpendicular);
+    internal static bool Nearby(ClientPoint first, ClientPoint second) =>
+        Math.Abs(first.X - second.X) <= 85 && Math.Abs(first.Y - second.Y) <= 85;
 
-    private static bool Tip(ReadOnlySpan<byte> pixels, int center, int step, int perpendicular)
+    private static int ArmContrast(ReadOnlySpan<byte> pixels, int center, int step, int cross)
     {
-        if (!Glow(pixels, center + 12 * step) && !Glow(pixels, center + 10 * step)) return false;
-        for (var distance = 5; distance <= 6; distance++)
-        {
-            var sample = center + distance * step;
-            if (White(pixels, sample) || White(pixels, sample - perpendicular) || White(pixels, sample + perpendicular))
-                return true;
-        }
-        return false;
+        var tip = center + 7 * step;
+        var peak = Math.Max(pixels[tip + 1], Math.Max(pixels[tip - cross + 1], pixels[tip + cross + 1]));
+        var side = Math.Max(pixels[tip - 4 * cross + 1], pixels[tip + 4 * cross + 1]);
+        return peak - side;
     }
 
-    private static int Mark(ReadOnlySpan<byte> pixels, int i) => Glow(pixels, i) ? 1 : 0;
+    private static bool BrightCore(ReadOnlySpan<byte> pixels, int i) =>
+        pixels[i + 2] >= 195 && pixels[i + 1] >= 190 && pixels[i] >= 190 && pixels[i + 2] - pixels[i + 1] <= 22;
 
-    private static bool White(ReadOnlySpan<byte> pixels, int i) =>
-        pixels[i + 2] >= 211 && pixels[i + 1] >= 182 && pixels[i] >= 185;
-
-    private static bool BrightCore(ReadOnlySpan<byte> pixels, int i)
-        => pixels[i + 2] >= 235 && pixels[i + 1] >= 223 && pixels[i] >= 220;
-
-    private static bool Glow(ReadOnlySpan<byte> pixels, int i)
-        => pixels[i + 2] >= 115 && pixels[i + 2] - pixels[i + 1] >= 29 && pixels[i + 2] - pixels[i] >= 22;
+    private static int Glow(ReadOnlySpan<byte> pixels, int center, int offset)
+    {
+        var i = center + offset;
+        var red = pixels[i + 2];
+        return red >= 110 && red - pixels[i + 1] >= 23 && red - pixels[i] >= 14 &&
+            pixels[center + 1] - pixels[i + 1] >= 50 ? 1 : 0;
+    }
 }

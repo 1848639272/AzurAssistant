@@ -23,7 +23,7 @@ AppName=蔚蓝助手
 AppVersion={#ProductVersion}
 AppVerName=蔚蓝助手 v{#ProductVersion}
 AppPublisher=AzurAssistant
-VersionInfoVersion=1.0.4.0
+VersionInfoVersion=1.0.7.0
 VersionInfoDescription=蔚蓝助手完整安装包（支持应用内更新）
 DefaultDirName={autopf}\AzurAssistant
 DefaultGroupName=蔚蓝助手
@@ -58,16 +58,11 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 [Files]
 Source: "{#VCRedist}"; DestName: "vc_redist.x64.exe"; Flags: dontcopy noencryption
 #include RuntimeCheckFiles
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Excludes: "\routes\*"; Flags: ignoreversion overwritereadonly recursesubdirs createallsubdirs
-Source: "{#PayloadDir}\assets\routes\【内置】夏露露村-采集测试-816f2d3b.json"; DestDir: "{app}\routes"; Flags: ignoreversion overwritereadonly uninsneveruninstall
-Source: "{#PayloadDir}\assets\routes\【内置】新芽山谷-特殊奇波扫图测试-c3509736.json"; DestDir: "{app}\routes"; Flags: ignoreversion overwritereadonly uninsneveruninstall
-Source: "{#PayloadDir}\assets\routes\【内置】弗利斯城邦-特殊奇波扫图测试-7412284e.json"; DestDir: "{app}\routes"; Flags: ignoreversion overwritereadonly uninsneveruninstall
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Excludes: "\routes\*,\logs\*,\combat-templates\*,\cloudgame-data\*,\update-packages\*,\settings.json,\commissions.json,\weekly-progress.json,\update-state.json"; Flags: ignoreversion overwritereadonly recursesubdirs createallsubdirs
 
 [InstallDelete]
 Type: files; Name: "{app}\assets\routes\夏露露村测试.json"
 Type: files; Name: "{app}\assets\routes\【内置】夏露露村采集测试-816f2d3b.json"
-Type: files; Name: "{app}\routes\夏露露村测试.json"; Check: IsPreviousBuiltIn('夏露露村测试.json', '6d06c9551d2cb05b693e838c190a03400aa5e434ef1c6488d2de2b0ccf67aa6e')
-Type: files; Name: "{app}\routes\【内置】夏露露村采集测试-816f2d3b.json"; Check: IsPreviousBuiltIn('【内置】夏露露村采集测试-816f2d3b.json', '51134b9e7a75e69b9c5ff4a8ac7fb113f5a3df13cc60c8fd8041f92f1dae189b')
 
 [Messages]
 ErrorRenamingTemp=无法在目标目录替换文件。请关闭仍在使用该目录的程序，确认目录允许修改后重试。安装日志位于 %%TEMP%% 的 Setup Log 文件中。%n
@@ -82,10 +77,13 @@ Filename: "{app}\{code:SelectedHost}"; Parameters: "--skip-startup-actions"; Wor
 
 [UninstallDelete]
 Type: files; Name: "{app}\first-launch-notice.pending"
+Type: files; Name: "{app}\enable-update-check.pending"
 
 [Code]
 
 const
+  LoginKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  LoginName = 'AzurAssistant';
   SYNCHRONIZE = $00100000;
   WAIT_OBJECT_0 = 0;
   DesktopRuntimeUrl = 'https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0';
@@ -101,16 +99,6 @@ type
     Process, Thread: THandle;
     Pid, Tid: LongWord;
   end;
-function IsPreviousBuiltIn(FileName, Digest: String): Boolean;
-var
-  Path: String;
-begin
-  Path := ExpandConstant('{app}\routes\') + FileName;
-  Result := False;
-  if FileExists(Path) then
-    Result := CompareText(GetSHA256OfFile(Path), Digest) = 0;
-end;
-
 function CreateProbeProcess(Application: String; CommandLine, ProcessAttributes, ThreadAttributes: THandle;
   InheritHandles: Boolean; Flags: LongWord; Environment: THandle; Directory: String;
   var Startup: TProbeStartup; var Info: TProbeProcess): Boolean;
@@ -129,11 +117,86 @@ function CloseHandle(Handle: THandle): Boolean;
 var
   OldFiles, NewFiles: TArrayOfString;
   WasInstalled, RuntimeFilesReady, UseCompatHost: Boolean;
+  PreviousDir: String;
 
 function SelectedHost(Param: String): String;
 begin
   if UseCompatHost then Result := 'AzurAssistant-compat.exe'
   else Result := 'AzurAssistant.exe';
+end;
+
+function LoginCommand(Dir: String; Compat: Boolean): String;
+begin
+  Result := '"' + AddBackslash(Dir) + 'AzurAssistant-Login.exe" ';
+  if Compat then Result := Result + '--compat'
+  else Result := Result + '--standard';
+end;
+
+function OwnLoginCommand(Value, Dir: String): Boolean;
+begin
+  Result := (Dir <> '') and ((CompareText(Value, LoginCommand(Dir, False)) = 0) or
+    (CompareText(Value, LoginCommand(Dir, True)) = 0));
+end;
+
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  SetPreviousData(PreviousDataKey, 'AssistantDirectory', ExpandConstant('{app}'));
+end;
+
+procedure RemoveLegacyLogin(Dir: String);
+var Value: String;
+begin
+  if RegQueryStringValue(HKCU, LoginKey, LoginName, Value) and OwnLoginCommand(Value, Dir) then
+    if not RegDeleteValue(HKCU, LoginKey, LoginName) then Log('未能删除旧版蔚蓝助手登录项。');
+end;
+
+function IsAssistantLogin(Name, Source, Command, Arguments, WorkDir, Dir: String): Boolean;
+begin
+  Result := (Pos('AzurAssistant-Login-S-1-', Name) = 1) and
+    (Source = 'AzurAssistant.41485CB6-B2A3-4A39-A2EB-D3B8A15C70B4.Login') and (Arguments = '') and
+    (CompareText(RemoveBackslashUnlessRoot(WorkDir), RemoveBackslashUnlessRoot(Dir)) = 0) and
+    ((CompareText(Command, AddBackslash(Dir) + 'AzurAssistant.exe') = 0) or
+     (CompareText(Command, AddBackslash(Dir) + 'AzurAssistant-compat.exe') = 0));
+end;
+
+procedure RemoveLoginTasks(Dir: String);
+var
+  Service, Folder, Tasks, Task, Definition, Actions, Action: Variant;
+  Name: String;
+  I: Integer;
+begin
+  try
+    Service := CreateOleObject('Schedule.Service');
+    Service.Connect();
+    Folder := Service.GetFolder('\');
+    Tasks := Folder.GetTasks(0);
+    for I := Tasks.Count downto 1 do begin
+      try
+        Task := Tasks.Item(I);
+        Name := Task.Name;
+        if Pos('AzurAssistant-Login-S-1-', Name) = 1 then begin
+          Definition := Task.Definition;
+          Actions := Definition.Actions;
+          if Actions.Count = 1 then begin
+            Action := Actions.Item(1);
+            if IsAssistantLogin(Name, Definition.RegistrationInfo.Source, Action.Path, Action.Arguments,
+              Action.WorkingDirectory, Dir) then Folder.DeleteTask(Name, 0);
+          end;
+        end;
+      except
+        Log('检查登录任务失败：' + GetExceptionMessage());
+      end;
+    end;
+  except
+    Log('无法清理登录任务：' + GetExceptionMessage());
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep <> usUninstall then exit;
+  RemoveLegacyLogin(ExpandConstant('{app}'));
+  RemoveLoginTasks(ExpandConstant('{app}'));
 end;
 
 function IsOnlineUpdate(): Boolean;
@@ -206,6 +269,11 @@ var
   Created: Boolean;
 begin
   Dir := ExpandConstant('{app}');
+  if (CompareText(RemoveBackslashUnlessRoot(Dir), ExpandConstant('{localappdata}\AzurAssistant')) = 0) and
+     not FileExists(AddBackslash(Dir) + 'AzurAssistant.exe') then begin
+    Result := '该目录用于保存个人设置和路线，请选择其他程序安装目录。';
+    exit;
+  end;
   Result := '无法在安装目录创建、重命名或删除文件：' + Dir + '。请确认目标目录可修改。';
   Created := not DirExists(Dir);
   if Created and not ForceDirectories(Dir) then exit;
@@ -370,6 +438,7 @@ begin
   else if Pos('\', Path) = 0 then begin
     Extension := ExtractFileExt(Path);
     Result := (Extension = '.dll') or (Extension = '.pdb') or (Path = 'azurassistant.exe') or (Path = 'azurassistant-compat.exe') or
+      (Path = 'azurassistant-login.exe') or
       (Path = 'release.json') or (Path = 'update-source.json') or (Path = 'readme.txt') or (Path = 'license') or
       (Path = 'azurassistant.deps.json') or (Path = 'azurassistant.runtimeconfig.json');
   end
@@ -414,13 +483,16 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var I: Integer;
 begin
   if CurStep = ssInstall then begin
+    PreviousDir := GetPreviousData('AssistantDirectory', '');
     WasInstalled := FileExists(ExpandConstant('{app}\AzurAssistant.exe')) or FileExists(ExpandConstant('{app}\payload-files.txt'));
     LoadStringsFromFile(ExpandConstant('{app}\payload-files.txt'), OldFiles);
   end;
   if CurStep = ssPostInstall then begin
-    if not IsOnlineUpdate() then
-      if not SaveStringToFile(ExpandConstant('{app}\enable-update-check.pending'), '1', False) then
-        Log('无法保存自动检查更新设置标记');
+    RemoveLegacyLogin(ExpandConstant('{app}'));
+    if (PreviousDir <> '') and (CompareText(PreviousDir, ExpandConstant('{app}')) <> 0) then begin
+      RemoveLegacyLogin(PreviousDir);
+      if not DirExists(PreviousDir) then RemoveLoginTasks(PreviousDir);
+    end;
     if not WasInstalled then
       if not SaveStringToFile(ExpandConstant('{app}\first-launch-notice.pending'), '1', False) then
         Log('无法保存首次启动使用说明标记');

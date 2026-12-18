@@ -118,10 +118,10 @@ public partial class CloudGamePanel : UserControl
             _networkLineFailed = true;
             (text, tier) = ("", CloudNetworkTier.Unknown);
         }
-        if (_host.NetworkPaused && text.Length > 0) text = "任务已因网络暂停 · " + text;
+        if (_host.NetworkPaused && text.Length > 0) text = "任务已暂停 · " + text;
         NetworkText.Text = text;
         NetworkText.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (tier == CloudNetworkTier.Severe) NetworkText.Foreground = ErrorBrush;
+        if (_host.NetworkPaused || tier == CloudNetworkTier.Severe) NetworkText.Foreground = ErrorBrush;
         else if (tier == CloudNetworkTier.Fluctuating) NetworkText.Foreground = PromptBrush;
         else NetworkText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
     }

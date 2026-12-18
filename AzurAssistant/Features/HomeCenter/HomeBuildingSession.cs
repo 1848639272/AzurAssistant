@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Ui;
-using AzurAssistant.Runtime;
 using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.HomeCenter;
@@ -16,8 +15,7 @@ internal sealed class HomeBuildingSession(
     UiNavigator navigator,
     IBuildingCardReader? reader,
     PpOcrReader? ocr,
-    TaskContext context,
-    string? diagnosticDirectory = null)
+    TaskContext context)
 {
     private readonly Dictionary<int, BuildingIdentity> _identities = [];
 
@@ -56,34 +54,31 @@ internal sealed class HomeBuildingSession(
     public async Task<BuildingIdentity?> TryIdentifyVisibleAsync(ObservedUi buildings, int number, CancellationToken token)
     {
         if (_identities.TryGetValue(number, out var cached)) return cached;
+        var identity = await ReadVisibleIdentityAsync(buildings, number, token);
+        if (identity is not null) Remember(number, identity);
+        return identity;
+    }
+
+    // Always read the requested card from this frame. A contradictory or obscured observation
+    // must neither authorize input nor overwrite an identity confirmed on the detail page.
+    public async Task<BuildingIdentity?> ReadVisibleIdentityAsync(ObservedUi buildings, int number, CancellationToken token)
+    {
         if (!buildings.Ui.Targets.TryGetValue("building-no:" + number, out var label)
             || !buildings.Ui.Has("building-open:" + number))
             return null;
 
         if (reader?.TryIdentifyByTemplate(buildings.Frame, label) is { } byTemplate)
-        {
-            Remember(number, byTemplate);
             return byTemplate;
-        }
-
-        BuildingIdentity? byOcr = null;
         if (reader is not null)
-            byOcr = await reader.TryIdentifyByListOcrAsync(buildings.Frame, label, token);
-        else if (ocr is not null)
-            byOcr = await BuildingNumberReader.ReadCardIdentityByOcrAsync(ocr, buildings.Frame, label, token);
-
-        if (byOcr is not null) Remember(number, byOcr);
-        return byOcr;
+            return await reader.TryIdentifyByListOcrAsync(buildings.Frame, label, token);
+        return ocr is null ? null : await BuildingNumberReader.ReadCardIdentityByOcrAsync(ocr, buildings.Frame, label, token);
     }
 
     /// <summary>打开指定编号的建筑详情页，通过页面类型或两段式标题 OCR 权威确认身份并写入缓存。</summary>
-    public async Task<OpenedFacility> OpenAndIdentifyAsync(int number, string label, CancellationToken token,
-        bool saveDiagnosticShot = false)
+    public async Task<OpenedFacility> OpenAndIdentifyAsync(int number, string label, CancellationToken token)
     {
         var key = "building-open:" + number;
         var list = await navigator.WaitAsync("打开前确认生产建筑列表已显示", token, key, DailyPage.Buildings);
-        if (saveDiagnosticShot)
-            SaveOpenShot(list, number, label, $"打开 NO.{number} {label}");
 
         var opened = await navigator.TransitionAsync(list, key, $"打开 NO.{number} {label}", token,
             accept: AcceptOpenedFacilityAsync,
@@ -297,17 +292,6 @@ internal sealed class HomeBuildingSession(
                 return fresh;
             }
         }
-    }
-
-    private void SaveOpenShot(ObservedUi page, int number, string name, string description)
-    {
-        if (string.IsNullOrWhiteSpace(diagnosticDirectory))
-        {
-            context.Log($"{description}：未配置日志目录，未保存诊断截图");
-            return;
-        }
-        var path = DiagnosticScreenshotStore.TrySave(diagnosticDirectory, page.Frame, "craft", $"NO-{number}-{name}", "open-click", out var error);
-        context.Log(path is null ? $"{description}：诊断截图保存失败：{error}" : $"{description}：诊断截图 {path}");
     }
 
     internal static bool IsQualifiedObservationAge(FrameSnapshot frame)

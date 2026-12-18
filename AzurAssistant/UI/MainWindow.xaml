@@ -346,7 +346,7 @@
     <StackPanel Grid.Row="3" Margin="5,0,0,0">
      <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,0,0,16" />
      <TextBlock Text="AZUR ASSISTANT" Foreground="{DynamicResource Subtle}" FontSize="10" FontWeight="SemiBold" />
-     <TextBlock Text="v1.0.4" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
+     <TextBlock Text="v1.0.7" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
     </StackPanel>
    </Grid>
   </Border>
@@ -571,6 +571,12 @@
             <TextBox Text="{Binding KiboRoundsText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="每组刷取轮次"/>
             <TextBlock Text="轮"/>
            </StackPanel>
+           <CheckBox x:Name="KiboAtlasFilterOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding KiboAtlasFilterEnabled}" Margin="0,10,0,0" AutomationProperties.Name="图鉴过滤模式">
+            <StackPanel>
+             <TextBlock Text="图鉴过滤模式" FontWeight="SemiBold"/>
+             <TextBlock Text="跳过已完成的奇波，按剩余次数和同组同名数量缩减轮次。进度不明时按设置刷取。首次使用请在本地扫描星临图志。" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+           </CheckBox>
           </StackPanel>
           <TextBlock Text="{Binding KiboInputError}" Foreground="#E5484D" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
                      Visibility="{Binding HasKiboInputError, Converter={StaticResource BoolVisibility}}" />
@@ -657,6 +663,54 @@
           </StackPanel>
          </StackPanel>
         </Border>
+        <Border x:Name="KiboAtlasCard" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel>
+          <DockPanel>
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="StartKiboAtlasButton" Content="开始" Click="OnRunKiboAtlasScan" IsEnabled="{Binding CanRunKiboAtlasScan}" Style="{StaticResource PrimaryAction}" MinWidth="72" AutomationProperties.Name="开始星临图志扫描" />
+            <Button Content="停止" Click="OnStopKiboAtlasScan" MinWidth="60" Margin="8,0,0,0" />
+            <Button Content="打开结果" Click="OnOpenKiboAtlasFile" IsEnabled="{Binding HasKiboAtlasResult}" MinWidth="74" Margin="8,0,0,0" AutomationProperties.Name="打开星临图志扫描结果" />
+           </StackPanel>
+           <StackPanel>
+            <TextBlock Text="星临图志扫描（测试）" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding KiboAtlasMessage}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+           </StackPanel>
+          </DockPanel>
+          <TextBlock Text="{Binding KiboAtlasSummary}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
+                     Visibility="{Binding HasKiboAtlasResult, Converter={StaticResource BoolVisibility}}" />
+         </StackPanel>
+        </Border>
+        <Border x:Name="BackgroundMillCard" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel>
+          <DockPanel>
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="StartBackgroundMillButton" Content="开始" Click="OnRunBackgroundMill" IsEnabled="{Binding CanRunBackgroundMill}" Style="{StaticResource PrimaryAction}" MinWidth="72" AutomationProperties.Name="开始自动磨坊" />
+            <Button x:Name="StopBackgroundMillButton" Content="停止" IsEnabled="{Binding IsBackgroundMillRunning}" Click="OnStopBackgroundMill" MinWidth="60" Margin="8,0,0,0" />
+            <ToggleButton x:Name="BackgroundMillSettingsToggle" IsChecked="False" Style="{StaticResource TaskSettingsToggleStyle}" Margin="8,0,0,0" ToolTip="展开或收起自动磨坊参数" AutomationProperties.Name="展开或收起自动磨坊参数"/>
+           </StackPanel>
+           <StackPanel>
+            <TextBlock Text="自动磨坊" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding BackgroundMillMessage}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+           </StackPanel>
+          </DockPanel>
+          <StackPanel x:Name="BackgroundMillParameters" IsEnabled="{Binding CanConfigure}" Margin="0,10,0,0" Visibility="{Binding IsChecked, ElementName=BackgroundMillSettingsToggle, Converter={StaticResource BoolVisibility}}">
+           <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+            <TextBlock Text="检查间隔" VerticalAlignment="Center" FontSize="12" />
+            <TextBox Text="{Binding BackgroundMillPollSecondsText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBox}" Width="52" Height="28" Padding="4,2" MaxLength="3" TextAlignment="Center" Margin="6,0" AutomationProperties.Name="自动磨坊检查间隔秒数" />
+            <TextBlock Text="秒（5–600）" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource Muted}" />
+           </StackPanel>
+           <TextBlock Text="按列表顺序补满空位，从 1 星用到 5 星，可能消耗高星原料。独立于一条龙库存上限。" FontSize="11" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,8" />
+           <ItemsControl x:Name="MillRecipeList" ItemsSource="{Binding BackgroundMillRecipes}">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate><DataTemplate>
+             <CheckBox Content="{Binding Name}" IsChecked="{Binding Enabled}" Style="{StaticResource FeatureOption}" MinWidth="112" Margin="0,0,10,6" />
+            </DataTemplate></ItemsControl.ItemTemplate>
+           </ItemsControl>
+          </StackPanel>
+          <TextBlock Text="{Binding BackgroundMillInputError}" Foreground="#E5484D" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
+                     Visibility="{Binding HasBackgroundMillInputError, Converter={StaticResource BoolVisibility}}" />
+         </StackPanel>
+        </Border>
        </StackPanel>
        <ui:CloudGameSettingsCard x:Name="CloudGameSettings" Visibility="{Binding IsCloudPage, Converter={StaticResource BoolVisibility}}" />
        <StackPanel x:Name="SettingsPage" Visibility="{Binding IsSettingsPage, Converter={StaticResource BoolVisibility}}">
@@ -665,6 +719,9 @@
          <Border Background="{DynamicResource TileBackground}" BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,9" Margin="0,0,8,0"><TextBox x:Name="GameExecutablePathBox" Text="{Binding GameExecutablePath, Mode=OneWay}" IsReadOnly="True" BorderThickness="0" Background="Transparent" Padding="0" FontSize="12" VerticalContentAlignment="Center" ToolTip="{Binding GameExecutablePath}" AutomationProperties.Name="游戏启动器路径" /></Border>
          <Button x:Name="ChooseGameExecutableButton" Grid.Column="1" Content="选择文件" Click="OnChooseGameExecutable" Padding="14,9" />
         </Grid>
+        <CheckBox x:Name="StartAtLoginOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding StartAtLogin}" Margin="0,0,0,18">
+         <StackPanel><TextBlock Text="开机自启动" FontWeight="SemiBold" /><TextBlock Text="{Binding LoginStartupHint}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" HorizontalAlignment="Left" TextWrapping="Wrap" /></StackPanel>
+        </CheckBox>
         <CheckBox x:Name="AutoConnectOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoConnect}" Content="启动助手后自动连接游戏画面" Margin="0,0,0,18" />
         <CheckBox x:Name="AutoRunDailyOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoRunDaily}" Content="启动助手后自动运行一条龙" Margin="0,0,0,18" />
         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,4,0,20" />
@@ -1021,6 +1078,7 @@
                        IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource RouteActionPicker}" AutomationProperties.Name="添加角色操作">
               <ComboBoxItem Content="添加角色操作" IsEnabled="False"/>
               <ComboBoxItem Content="普攻" Tag="attack"/>
+              <ComboBoxItem Content="重击" Tag="heavy-attack" ToolTip="原地长按鼠标左键 1 秒"/>
               <ComboBoxItem Content="切换角色 1 号" Tag="1"/>
               <ComboBoxItem Content="切换角色 2 号" Tag="2"/>
               <ComboBoxItem Content="切换角色 3 号" Tag="3"/>

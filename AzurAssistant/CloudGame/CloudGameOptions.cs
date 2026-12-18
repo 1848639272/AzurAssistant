@@ -11,6 +11,25 @@ public static class CloudGameOptions
     public const string SelfTestHost = "azur-selftest.local";
     public static string SelfTestUrl => $"https://{SelfTestHost}/selftest.html";
 
+    // The page can round the stream independently on each axis while its CSS box stays at 1080p.
+    internal const int StreamTolerance = 8;
+
+    internal static bool HasReferenceAspect(double width, double height) =>
+        width > 0 && height > 0 && Math.Abs(width / height - (double)ReferenceWidth / ReferenceHeight) <= 0.02;
+
+    internal static bool IsFullSize(int width, int height) =>
+        HasReferenceAspect(width, height) &&
+        (width >= ReferenceWidth && height >= ReferenceHeight ||
+         Math.Abs(width - ReferenceWidth) <= StreamTolerance && Math.Abs(height - ReferenceHeight) <= StreamTolerance);
+
+    internal static bool IsFullStream(CloudGameElement? stream) =>
+        stream is not null && IsFullSize(stream.Width, stream.Height) && HasReferenceAspect(stream.CssWidth, stream.CssHeight);
+
+    internal static bool IsUsableFrame(int width, int height, CloudGameElement stream, bool locked) =>
+        locked ? IsFullSize(width, height) && IsFullStream(stream)
+            : HasReferenceAspect(width, height) && HasReferenceAspect(stream.Width, stream.Height)
+                && HasReferenceAspect(stream.CssWidth, stream.CssHeight);
+
     /// <summary>Keeps Chromium painting, decoding and running timers while the assistant window is covered by other windows.</summary>
     public const string BrowserArguments =
         "--disable-features=CalculateNativeWinOcclusion " +

@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Media;
@@ -431,8 +433,7 @@ public partial class MainWindow : Window
         if (kind is null || !ViewModel.CanChangeDraft) return;
         if (kind is "1" or "2" or "3") ViewModel.AddAction(new("switch", Slot: kind[0] - '0'));
         else if (kind is "Q" or "E" or "R") ViewModel.AddAction(new("skill", Key: kind));
-        else if (kind == "attack") ViewModel.AddAction(new(kind));
-        else if (kind == RouteDefinition.SweepAction) ViewModel.AddAction(new(kind));
+        else if (kind is "attack" or RouteDefinition.HeavyAttackAction or RouteDefinition.SweepAction) ViewModel.AddAction(new(kind));
         else if (kind == "wait") AddTimedRouteStep(kind, "原地等待", RouteDefinition.WaitLimitSeconds, "60");
     }
 
@@ -508,6 +509,15 @@ public partial class MainWindow : Window
     {
         if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.RecordBossPoint(id);
     }
+    private void OnRunKiboAtlasScan(object sender, RoutedEventArgs e) => ViewModel.RunKiboAtlasScan();
+    private void OnStopKiboAtlasScan(object sender, RoutedEventArgs e) => ViewModel.StopKiboAtlasScan();
+    private void OnOpenKiboAtlasFile(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.KiboAtlasFilePath is { } path && File.Exists(path))
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    }
+    private void OnRunBackgroundMill(object sender, RoutedEventArgs e) => ViewModel.RunBackgroundMill();
+    private async void OnStopBackgroundMill(object sender, RoutedEventArgs e) => await ViewModel.StopBackgroundMillAsync();
     private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute(route =>
         new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private async void OnTestRoutePoints(object sender, RoutedEventArgs e) => await ViewModel.TestDraftAsync(route =>

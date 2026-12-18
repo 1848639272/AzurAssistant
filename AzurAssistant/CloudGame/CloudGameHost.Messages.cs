@@ -183,6 +183,9 @@ public sealed partial class CloudGameHost
             h.TryGetProperty("snippet", out var s) ? s.GetString() ?? "" : "")).Where(h => h.Item1.Length > 0).ToArray();
     }
 
+    private static string ViewportKey(CloudGameElement game) =>
+        $"{game.Uid}|{game.Kind}|{game.Width}x{game.Height}|{Math.Round(game.X)},{Math.Round(game.Y)},{Math.Round(game.CssWidth)},{Math.Round(game.CssHeight)}";
+
     private void OnState(JsonElement m)
     {
         var now = Now;
@@ -211,15 +214,18 @@ public sealed partial class CloudGameHost
         CloudPageStage stage;
         string description;
         string? viewportLog = null;
+        bool newStream;
         lock (_gate)
         {
             _stateReports++;
+            newStream = game is not null && _viewport?.Uid != game.Uid;
+            if (newStream) _lastDecoded = -1;
             if (game is not null)
             {
                 _gameMissingSince = null;
                 if (game.DecodedFrames is { } decoded) { if (decoded != _lastDecoded) { _lastDecoded = decoded; _lastDecodedChange = now; } }
                 else _lastDecoded = -1;
-                var key = $"{game.Uid}|{game.Kind}|{game.Width}x{game.Height}|{Math.Round(game.X)},{Math.Round(game.Y)},{Math.Round(game.CssWidth)},{Math.Round(game.CssHeight)}";
+                var key = ViewportKey(game);
                 if (key != _viewportKey)
                 {
                     _viewportKey = key;
@@ -267,8 +273,14 @@ public sealed partial class CloudGameHost
             else if (game is not null) { stage = CloudPageStage.Streaming; description = "游戏中"; _wasStreaming = true; }
             else if (notInGame.Length > 0) { stage = CloudPageStage.NotInGame; description = notInGame[0].Text; }
             else { stage = CloudPageStage.NotInGame; description = "未进入游戏画面（登录、排队或尚未开始游戏）"; }
-            if (stage == CloudPageStage.NotInGame) _viewport = null;
+            if (stage == CloudPageStage.NotInGame && _viewport is not null)
+            {
+                _viewport = null;
+                _viewportKey = null;
+                _viewportVersion++;
+            }
         }
+        if (newStream) Network.ResetStream();
         if (viewportLog is not null) _log(viewportLog);
         // While the page shows 「网络重连中」 in a guarded run, a missing picture is part of the reconnect and the network pause
         // gate decides. Once the page stops reconnecting without a picture, it counts again.
