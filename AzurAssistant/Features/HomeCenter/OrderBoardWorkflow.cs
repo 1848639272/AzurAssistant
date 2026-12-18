@@ -554,7 +554,7 @@ internal sealed class OrderBoardWorkflow(
                 }
                 if (_lastTop is int previous)
                 {
-                    var moved = moveUp ? previous - top : top - previous;
+                    var moved = moveUp ? top - previous : previous - top;
                     _upStreak = moved > LayoutJitter ? _upStreak + 1 : 0;
                 }
                 _lastTop = top;
