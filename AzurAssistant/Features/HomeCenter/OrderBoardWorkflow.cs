@@ -202,6 +202,8 @@ internal sealed class OrderBoardWorkflow(
     private const int LayoutJitter = 8;
     private const int DragSettleMilliseconds = 500;
     private const int ReobserveDelayMilliseconds = 250;
+    private const int ResetConfirmDelayMilliseconds = 500;
+    private const int ResetConfirmAttempts = 2;
     private const int GutterX = 628;
 
     private enum OrderBoardPhase { Refresh, Submit }
@@ -216,6 +218,9 @@ internal sealed class OrderBoardWorkflow(
 
     private int? _lastRefreshCount;
     private int? _lastOrderLimit;
+    private string? _lastRefreshCountText;
+    private string? _lastOrderLimitText;
+    private int _observationLogCount;
     private int _restarts;
     private int _refreshClicks;
     private int _submitted;
@@ -268,6 +273,8 @@ internal sealed class OrderBoardWorkflow(
                     context.Log($"[订单看板] WARN 检测到盘面重置信号（{reset.Message}），丢弃旧盘面结果，从顶部重新读取（第{_restarts}次）");
                     _lastRefreshCount = null;
                     _lastOrderLimit = null;
+                    _lastRefreshCountText = null;
+                    _lastOrderLimitText = null;
                     _unresolved.Clear();
                     refresh = true;
                 }
@@ -319,38 +326,90 @@ internal sealed class OrderBoardWorkflow(
     private async Task<OrderBoardSnapshot> ObserveAsync(CancellationToken token)
     {
         var snapshot = await host.ObserveAsync(token);
-        DetectWorldChange(snapshot);
+        snapshot = await VerifyWorldChangeAsync(snapshot, token);
+        LogObservation(snapshot);
         return snapshot;
     }
 
-    private void DetectWorldChange(OrderBoardSnapshot snapshot)
+    /// <summary>
+    /// 盘面重置（跨4点）信号：刷新次数或订单上限增加。单帧 OCR 会把“总刷新次数：3”瞬时读成 13，
+    /// 这类读数增加必须经过隔离等待后的连续复核确认，才允许丢弃旧盘面从头重扫。
+    /// </summary>
+    private async Task<OrderBoardSnapshot> VerifyWorldChangeAsync(OrderBoardSnapshot snapshot, CancellationToken token)
+    {
+        var signal = DescribeWorldIncrease(snapshot);
+        if (signal is null)
+        {
+            RememberWorldCounts(snapshot);
+            return snapshot;
+        }
+        if (_restarts >= MaxWorldRestarts)
+        {
+            context.Log($"[订单看板] WARN {signal}，但重扫次数已达上限，本次忽略该信号");
+            RememberWorldCounts(snapshot);
+            return snapshot;
+        }
+
+        context.Log($"[订单看板] 疑似盘面重置信号（{signal}），先隔离等待 {ResetConfirmDelayMilliseconds}ms 后复核，单帧读数不直接重扫");
+        OrderBoardSnapshot confirm = snapshot;
+        var confirmed = 0;
+        for (var attempt = 1; attempt <= ResetConfirmAttempts; attempt++)
+        {
+            await host.WaitAsync(TimeSpan.FromMilliseconds(ResetConfirmDelayMilliseconds), token);
+            confirm = await host.ObserveAsync(token);
+            var again = DescribeWorldIncrease(confirm);
+            if (again is null)
+            {
+                context.Log($"[订单看板] WARN 盘面重置信号复核未通过（第{attempt}次复核={DescribeWorldCounts(confirm)}），"
+                    + $"按单帧读数抖动忽略，继续当前流程；待判定信号=[{signal}]");
+                RememberWorldCounts(confirm);
+                return confirm;
+            }
+            confirmed++;
+            context.Log($"[订单看板] 重置信号复核 {attempt}/{ResetConfirmAttempts}：读数仍增加（{DescribeWorldCounts(confirm)}）");
+            signal = again;
+        }
+        throw new OrderBoardResetException($"{signal}（连续{confirmed}次复核仍增加）");
+    }
+
+    private string? DescribeWorldIncrease(OrderBoardSnapshot snapshot)
+    {
+        var parts = new List<string>();
+        if (snapshot.RefreshCount is int refresh && _lastRefreshCount is int previousRefresh && refresh > previousRefresh)
+            parts.Add($"刷新次数增加 {previousRefresh}→{refresh}（上次原文=[{_lastRefreshCountText ?? ""}]，本次原文=[{snapshot.RefreshCountText}]）");
+        if (snapshot.OrderLimitCount is int limit && _lastOrderLimit is int previousLimit && limit > previousLimit)
+            parts.Add($"订单上限增加 {previousLimit}→{limit}（上次原文=[{_lastOrderLimitText ?? ""}]，本次原文=[{snapshot.OrderLimitText}]）");
+        return parts.Count > 0 ? string.Join("；", parts) : null;
+    }
+
+    private void RememberWorldCounts(OrderBoardSnapshot snapshot)
     {
         if (snapshot.RefreshCount is int refresh)
         {
-            if (_lastRefreshCount is int previous && refresh > previous)
-            {
-                if (_restarts >= MaxWorldRestarts)
-                {
-                    context.Log($"[订单看板] WARN 刷新次数增加 {previous}→{refresh}，但重扫次数已达上限，本次忽略该信号");
-                    _lastRefreshCount = refresh;
-                }
-                else throw new OrderBoardResetException($"刷新次数增加 {previous}→{refresh}");
-            }
-            else _lastRefreshCount = refresh;
+            _lastRefreshCount = refresh;
+            _lastRefreshCountText = snapshot.RefreshCountText;
         }
         if (snapshot.OrderLimitCount is int limit)
         {
-            if (_lastOrderLimit is int previous && limit > previous)
-            {
-                if (_restarts >= MaxWorldRestarts)
-                {
-                    context.Log($"[订单看板] WARN 订单上限 {previous}→{limit}，但重扫次数已达上限，本次忽略该信号");
-                    _lastOrderLimit = limit;
-                }
-                else throw new OrderBoardResetException($"订单上限 {previous}→{limit}");
-            }
-            else _lastOrderLimit = limit;
+            _lastOrderLimit = limit;
+            _lastOrderLimitText = snapshot.OrderLimitText;
         }
+    }
+
+    private static string DescribeWorldCounts(OrderBoardSnapshot snapshot) =>
+        $"刷新次数={(snapshot.RefreshCount?.ToString() ?? "未识别")} 原文=[{snapshot.RefreshCountText}]；"
+        + $"订单上限={(snapshot.OrderLimitCount?.ToString() ?? "未识别")} 原文=[{snapshot.OrderLimitText}]";
+
+    private void LogObservation(OrderBoardSnapshot snapshot)
+    {
+        var rows = FullRows(snapshot.Cards);
+        var refreshSource = snapshot.RefreshCountDiagnostic.Length > 0
+            ? $" 刷新解析=[{snapshot.RefreshCountDiagnostic}]" : "";
+        var limitSource = snapshot.OrderLimitDiagnostic.Length > 0
+            ? $" 上限解析=[{snapshot.OrderLimitDiagnostic}]" : "";
+        context.Log($"[订单看板] 观察 第{++_observationLogCount}次：{DescribeWorldCounts(snapshot)}{refreshSource}{limitSource} "
+            + $"卡数={snapshot.Cards.Count} 完整可见行={rows.Count} "
+            + $"首行Top={(rows.Count > 0 ? rows[0].Top.ToString() : "无")}");
     }
 
     private async Task<bool> ScanPhaseAsync(OrderBoardPhase phase, CancellationToken token)

@@ -21,7 +21,7 @@ public static class JourneyAssets
         using (var stream = File.OpenRead(Path.Combine(directory, "age-rating.png")))
             if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(settings.AgeSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("适龄标识模板校验失败。");
-        daily ??= new DailyUiRecognizer(new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "daily")), new WorldHudReader(ocr));
+        daily ??= new DailyUiRecognizer(new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "daily")), new WorldHudReader(ocr), ocr);
         async Task<JourneyPage> ReadGamePage(FrameSnapshot frame, CancellationToken token) =>
             (await daily.ObserveAsync(frame, token)).Page switch
         {

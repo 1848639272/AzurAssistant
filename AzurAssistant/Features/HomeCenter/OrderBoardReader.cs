@@ -56,7 +56,13 @@ public sealed record OrderBoardSnapshot(
     string OrderLimitText)
 {
     public bool HasClippedCards => Cards.Any(card => !card.FullyVisible);
+
+    // 诊断信息只用于日志回溯（每轮 OCR 的原文与解析路径），不参与判定。
+    public string RefreshCountDiagnostic { get; init; } = "";
+    public string OrderLimitDiagnostic { get; init; } = "";
 }
+
+public sealed record BoardCountRead(int? Count, string Text, string Diagnostic);
 
 /// <summary>订单看板的纯视觉读取：OCR 文本给出卡位/类型/金额/按钮，模板匹配给出刷新键与禁用货物图标。</summary>
 public sealed class OrderBoardReader(TemplateCatalog templates, PpOcrReader ocr)
@@ -102,17 +108,22 @@ public sealed class OrderBoardReader(TemplateCatalog templates, PpOcrReader ocr)
             new PixelRegion(PanelLeft, PanelTop, PanelRight - PanelLeft, PanelBottom - PanelTop));
         token.ThrowIfCancellationRequested();
         var cards = ParseCards(frame, regions, settings);
-        var (refreshCount, refreshText) = await ReadRefreshCountAsync(frame, token);
+        var refreshRead = await ReadRefreshCountAsync(frame, token);
         token.ThrowIfCancellationRequested();
-        var (orderLimit, limitText) = await ReadOrderLimitAsync(frame, token);
-        return new OrderBoardSnapshot(Order(cards).ToArray(), refreshCount, refreshText, orderLimit, limitText);
+        var limitRead = await ReadOrderLimitAsync(frame, token);
+        return new OrderBoardSnapshot(Order(cards).ToArray(), refreshRead.Count, refreshRead.Text, limitRead.Count, limitRead.Text)
+        {
+            RefreshCountDiagnostic = refreshRead.Diagnostic,
+            OrderLimitDiagnostic = limitRead.Diagnostic,
+        };
     }
 
-    public async Task<(int? Count, string Text)> ReadRefreshCountAsync(FrameSnapshot frame, CancellationToken token)
+    public async Task<BoardCountRead> ReadRefreshCountAsync(FrameSnapshot frame, CancellationToken token)
     {
         ValidateFrame(frame);
         var region = new PixelRegion(1680, 980, 235, 65);
         var texts = new List<string>();
+        var attempts = new List<string>();
         // 原始 2 倍会偶发漏读末位数字，依次用 3 倍与白字预处理补读；只有前一遍读不出数字才追加开销。
         foreach (var (scale, preprocessing) in new[]
         {
@@ -124,33 +135,49 @@ public sealed class OrderBoardReader(TemplateCatalog templates, PpOcrReader ocr)
             var regions = await ocr.ReadAsync(frame, token, region, scale, preprocessing);
             var text = JoinRegions(regions);
             if (text.Length > 0) texts.Add(text);
-            if (TryParseRefreshCount(text, out var count)) return (count, text);
+            attempts.Add($"{scale}x/{preprocessing}=[{text}]");
+            if (TryParseRefreshCount(text, out var count, out var parsePath))
+                return new(count, text, $"{scale}x/{preprocessing} {parsePath}；尝试=[{string.Join(" | ", attempts)}]");
         }
-        return (null, string.Join(" | ", texts));
+        return new(null, string.Join(" | ", texts), $"未解析；尝试=[{string.Join(" | ", attempts)}]");
     }
 
-    private static bool TryParseRefreshCount(string text, out int count)
+    private static bool TryParseRefreshCount(string text, out int count, out string parsePath)
     {
         count = 0;
+        parsePath = "";
         var compact = RemoveSpaces(text);
         var match = CountPattern.Match(compact);
         if (match.Success && int.TryParse(match.Groups[1].Value, out count))
+        {
+            parsePath = "正则命中";
             return true;
-        // 个别帧 OCR 会把标签与数字分别识别，退回到数字收集。
-        var digits = new string(compact.Where(char.IsDigit).ToArray());
-        return digits.Length is >= 1 and <= 3 && int.TryParse(digits, out count);
+        }
+        // 个别帧 OCR 会把标签与数字分别识别，退回到数字收集；但只接受区域内唯一的连续数字段，
+        // 且文本仍带“次数/刷新”标签线索，避免把零散数字（如 1 与 3）拼成 13 的串台读数。
+        var runs = Regex.Matches(compact, "[0-9]+");
+        if (runs.Count == 1 && runs[0].Length is >= 1 and <= 3
+            && (compact.Contains("次数", StringComparison.Ordinal) || compact.Contains("刷新", StringComparison.Ordinal))
+            && int.TryParse(runs[0].Value, out count))
+        {
+            parsePath = "兜底单段数字";
+            return true;
+        }
+        count = 0;
+        return false;
     }
 
-    public async Task<(int? Count, string Text)> ReadOrderLimitAsync(FrameSnapshot frame, CancellationToken token)
+    public async Task<BoardCountRead> ReadOrderLimitAsync(FrameSnapshot frame, CancellationToken token)
     {
         ValidateFrame(frame);
         var regions = await ocr.ReadAsync(frame, token, new PixelRegion(1080, 75, 330, 65));
         var text = JoinRegions(regions);
-        var match = OrderLimitPattern.Match(RemoveSpaces(text));
+        var compact = RemoveSpaces(text);
+        var match = OrderLimitPattern.Match(compact);
         if (match.Success && int.TryParse(match.Groups[1].Value, out var count) && count >= 0
             && int.TryParse(match.Groups[2].Value, out var capacity) && capacity > 0 && count <= capacity)
-            return (count, text);
-        return (null, text);
+            return new(count, text, $"1x/Original 正则命中；原文=[{compact}] 解析={count}/{capacity}");
+        return new(null, text, $"1x/Original 正则未命中或超出容量；原文=[{compact}]");
     }
 
     private enum AnchorKind { Type, Amount, Button }
@@ -237,7 +264,20 @@ public sealed class OrderBoardReader(TemplateCatalog templates, PpOcrReader ocr)
                 var fullyVisible = topRounded >= ListTop && topRounded + CardHeight <= ListBottom;
                 var type = typeAnchor?.Type ?? OrderCardType.Unknown;
                 var button = buttonAnchor?.Button ?? OrderButtonState.Unknown;
+                var buttonText = buttonAnchor?.Raw ?? "";
+                var buttonPoint = buttonAnchor?.Point;
                 var amount = amountAnchor?.Amount;
+                if (buttonAnchor is null && fullyVisible)
+                {
+                    // 按钮文字 OCR 读不出时才用按钮小图兜底定位与状态；OCR 仍是主识别。
+                    var fallback = MatchButtonTemplate(frame, left, topRounded);
+                    if (fallback.Button != OrderButtonState.Unknown)
+                    {
+                        button = fallback.Button;
+                        buttonText = fallback.Text;
+                        buttonPoint = fallback.Point;
+                    }
+                }
 
                 double refreshScore = 0;
                 var refreshEvaluated = false;
@@ -263,12 +303,43 @@ public sealed class OrderBoardReader(TemplateCatalog templates, PpOcrReader ocr)
                 }
 
                 cards.Add(new OrderBoardCard(group.Key, left, topRounded, fullyVisible, title, type,
-                    typeAnchor?.Raw ?? "", amount, amountAnchor?.Raw ?? "", button, buttonAnchor?.Raw ?? "",
-                    buttonAnchor?.Point, refreshScore, refreshEvaluated, refreshPoint,
+                    typeAnchor?.Raw ?? "", amount, amountAnchor?.Raw ?? "", button, buttonText,
+                    buttonPoint, refreshScore, refreshEvaluated, refreshPoint,
                     forbiddenScore, forbiddenMatched, forbiddenKnown));
             }
         }
         return cards;
+    }
+
+    private (OrderButtonState Button, string Text, ClientPoint? Point) MatchButtonTemplate(
+        FrameSnapshot frame, int left, int top)
+    {
+        var region = new PixelRegion(left + 20, top + 388, 270, 80);
+        var best = 0d;
+        var state = OrderButtonState.Unknown;
+        var text = "";
+        ClientPoint? point = null;
+        foreach (var (id, candidate, label) in new[]
+        {
+            ("order-submit-button", OrderButtonState.SubmitOrder, "提交订单"),
+            ("order-insufficient-button", OrderButtonState.Insufficient, "材料不足"),
+        })
+        {
+            try
+            {
+                var match = templates.Match(frame, id, out var score, region);
+                if (match is null || score < 0.85 || score <= best) continue;
+                best = score;
+                state = candidate;
+                text = label;
+                point = match.Center;
+            }
+            catch (InvalidDataException)
+            {
+                // 旧资源包可能缺少按钮兜底模板，保持 OCR 结果不中断。
+            }
+        }
+        return (state, text, point);
     }
 
     private (double Score, bool Matched, bool Known) MatchForbidden(FrameSnapshot frame, int left, int top,

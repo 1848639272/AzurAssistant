@@ -920,6 +920,44 @@
         "Height": 28
       }
     },
+    "order-submit-button": {
+      "File": "order-submit-button.png",
+      "Search": {
+        "X": 586,
+        "Y": 140,
+        "Width": 1300,
+        "Height": 820
+      },
+      "Threshold": 0.85,
+      "Source": "订单看板 · 提交订单按钮（242×55，OCR 失败兜底）",
+      "Version": "2026.12.18",
+      "Sha256": "FA200E5590810824C06B9FC592879E208E2782B7EA63430E28F3516AA41C3B61",
+      "Crop": {
+        "X": 0,
+        "Y": 0,
+        "Width": 242,
+        "Height": 55
+      }
+    },
+    "order-insufficient-button": {
+      "File": "order-insufficient-button.png",
+      "Search": {
+        "X": 586,
+        "Y": 140,
+        "Width": 1300,
+        "Height": 820
+      },
+      "Threshold": 0.85,
+      "Source": "订单看板 · 材料不足按钮（242×53，OCR 失败兜底）",
+      "Version": "2026.12.18",
+      "Sha256": "AF052CA78C56C753A0AD228797F6590D6EAB777FE30D2267C19A1018C2BC1EF8",
+      "Crop": {
+        "X": 0,
+        "Y": 0,
+        "Width": 242,
+        "Height": 53
+      }
+    },
     "order-refresh": {
       "File": "order-refresh.png",
       "Search": {
