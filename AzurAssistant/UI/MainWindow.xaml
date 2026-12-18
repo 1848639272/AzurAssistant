@@ -149,6 +149,25 @@
     <StackPanel Visibility="{Binding HomeDining, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
      <CheckBox Content="只使用波波饼" IsChecked="{Binding HomeCakesOnly}" Style="{StaticResource FeatureOption}" />
     </StackPanel>
+    <CheckBox Content="订单看板" IsChecked="{Binding HomeOrderBoard}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
+    <StackPanel Visibility="{Binding HomeOrderBoard, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
+     <TextBlock Text="高级订单金额刷新门槛" FontWeight="SemiBold" Margin="0,0,0,4" />
+     <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+      <RadioButton Content="50000" GroupName="HomeOrderMinAmount" IsChecked="{Binding HomeOrderAmount50000}" Margin="0,0,14,0" />
+      <RadioButton Content="160000" GroupName="HomeOrderMinAmount" IsChecked="{Binding HomeOrderAmount160000}" Margin="0,0,14,0" />
+      <RadioButton Content="260000" GroupName="HomeOrderMinAmount" IsChecked="{Binding HomeOrderAmount260000}" Margin="0,0,14,0" />
+     </StackPanel>
+     <TextBlock Text="高级订单金额低于所选数值时刷新" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" />
+     <TextBlock Text="高级订单禁用货物" FontWeight="SemiBold" Margin="0,10,0,4" />
+     <ItemsControl ItemsSource="{Binding HomeOrderForbiddenChoices}">
+      <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate><DataTemplate>
+       <CheckBox Content="{Binding Name}" IsChecked="{Binding Selected}" Style="{StaticResource FeatureOption}" MinWidth="122" Margin="0,0,10,8" />
+      </DataTemplate></ItemsControl.ItemTemplate>
+     </ItemsControl>
+     <TextBlock Text="高级订单金额低于所选数值，或包含已勾选的禁用货物时，消耗刷新次数刷新该订单。仅高级订单参与刷新判定：普通、中级订单不参与刷新判定，将直接提交（材料不足时跳过）。禁用货物列表后续可继续追加。"
+                Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" />
+    </StackPanel>
     <TextBlock Text="配方上限可输入 0 至 99999，默认 1000。持有量达到或超过上限时跳过该配方；上限为 0 时本轮不制作。空值、小数或越界不会保存，失焦后回退为上次已保存的值。关闭上级开关只隐藏下级，已保存的开关和上限仍保留。"
                Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,12,0,0" />
    </StackPanel>

@@ -82,7 +82,7 @@ public sealed class FeatureCatalog : IDisposable
         _logDirectory = logDirectory;
         _specialDungeonNotice = new(() => new SpecialDungeonNoticeReader(_dailyTemplates.Value));
         _daily = new(() => new DailyUiRecognizer(_dailyTemplates.Value,
-            new WorldHudReader(_ocr)));
+            new WorldHudReader(_ocr), _ocr));
         _journey = new(() => JourneyAssets.CreateRecognizer(_ocr, _daily.Value));
         _shop = new(() => new ShopRecognizer(_daily.Value, new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "shop"))));
         _pickupPreferences = pickupPreferences;
@@ -261,7 +261,8 @@ public sealed class FeatureCatalog : IDisposable
             : [];
         return new HomeCenterTask(recognizer, _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly,
             settings.HomeCollectHatched, settings.HomeStartHatching, combat, production, _ocr,
-            settings.HomeDining, settings.HomeHatchery, _logDirectory, needBuildings ? _buildingReader.Value : null)
+            settings.HomeDining, settings.HomeHatchery, _logDirectory, needBuildings ? _buildingReader.Value : null,
+            new OrderBoardReader(_dailyTemplates.Value, _ocr), OrderBoardSettings.From(settings))
         {
             SeedsToBuy = seeds,
             CreateSeedShop = settings.HomeBuySeeds
