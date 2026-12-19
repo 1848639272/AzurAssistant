@@ -336,6 +336,8 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
         _lastDetailName = "";
         _lastSelectedIndex = -1;
 
+        var pileName = pileNumber is int number ? $"NO.{number}" : "孵化桩";
+
         async Task<HatchPileView> ReadPile(CancellationToken ct)
         {
             current = await navigator.WaitAsync("确认孵化桩界面", ct, "close", DailyPage.Hatchery,
@@ -354,19 +356,41 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
             }
             if (current.Ui.Page != DailyPage.Hatchery)
                 throw new UiStepException($"筛选时当前不在孵化桩界面（{current.Ui.Page}）");
+            // 进桩时若按钮已是「取消孵化」，说明有残留选中态（且该蛋可能正在孵化）：先清掉再筛选。
+            if (current.Ui.Has("cancel-egg"))
+                current = await ClearSelectionAsync(current, "进入筛选前发现残留选中态（按钮为取消孵化）", ct);
             if (!SlotsKnown(current))
                 current = await WaitForHatcherySlotsAsync(current, "确认孵化桩槽位", ct);
-            var cards = current.Ui.Targets
-                .Where(pair => pair.Key.StartsWith("egg-", StringComparison.Ordinal)
-                    && int.TryParse(pair.Key.AsSpan(4), out _))
-                .Select(pair => new HatchEggCard(int.Parse(pair.Key.AsSpan(4)), pair.Value))
-                .OrderBy(card => card.Index)
-                .ToArray();
-            return new HatchPileView(Count(current, "slot-idle-"), Count(current, "slot-occupied-"), cards,
-                false, cards.Length >= 25);
+            var (cards, busy) = HatchEggTargetPicker.Select(current.Ui.Targets);
+            var idle = Count(current, "slot-idle-");
+            var occupied = Count(current, "slot-occupied-");
+            if (busy.Count > 0)
+                navigator.Log($"{pileName} busy 蛋卡不参与筛选（已在孵化中/已选中）：卡位="
+                    + string.Join("、", busy.Select(index => index + 1))
+                    + $"；槽位 空闲={idle} 占用={occupied}；候选卡位="
+                    + (cards.Count == 0 ? "无" : string.Join("、", cards.Select(card => card.Index + 1))));
+            if (cards.Count == 0 && busy.Count == 0)
+                navigator.Log($"{pileName} 本屏没有可点选的蛋卡（egg-* 一个都没命中），槽位 空闲={idle} 占用={occupied}");
+            return new HatchPileView(idle, occupied, cards, false, cards.Count + busy.Count >= 25);
         }
 
-        async Task<HatchEggDetail?> SelectAndRead(HatchEggCard card, CancellationToken ct)
+        async Task<ObservedUi> ClearSelectionAsync(ObservedUi page, string reason, CancellationToken ct)
+        {
+            if (!page.Ui.Has("cancel-egg")) return page;
+            navigator.Log($"{pileName} 清理选中态（{reason}）：点击「取消孵化」");
+            try
+            {
+                return await navigator.TransitionAsync(page, "cancel-egg", "取消当前选中的奇波蛋", ct,
+                    allowRetry: false, pages: [DailyPage.Hatchery]);
+            }
+            catch (UiStepException error)
+            {
+                navigator.Log($"{pileName} 清理选中态失败（{reason}）：{error.Message}");
+                return page;
+            }
+        }
+
+        async Task<HatchEggPick> SelectAndRead(HatchEggCard card, CancellationToken ct)
         {
             var sameAsLast = card.Index == _lastSelectedIndex;
             var previousName = _lastDetailName;
@@ -379,10 +403,18 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
                     current = await navigator.TransitionAsync(current, "egg-" + card.Index,
                         $"选择第 {card.Index + 1} 张奇波蛋", ct, allowRetry: false, pages: [DailyPage.Hatchery]);
                 }
-                catch (UiStepException)
+                catch (UiStepException error)
                 {
-                    navigator.Log($"卡位={card.Index} 点选未能确认，准备重试");
+                    navigator.Log($"{pileName} 卡位={card.Index} 点选未能确认，准备重试：{error.Message}");
                     continue;
+                }
+                // 选中后按钮若变成「取消孵化」，说明这张蛋已经在孵化中：按 busy 跳过并清掉选中态。
+                if (current.Ui.Has("cancel-egg") || current.Ui.Has($"busy-egg-{card.Index}"))
+                {
+                    navigator.Log($"{pileName} 卡位={card.Index} 选中后按钮为「取消孵化」/徽章 busy，判定该蛋已在孵化中，"
+                        + "清理选中态并跳过");
+                    current = await ClearSelectionAsync(current, "该蛋已在孵化中（busy）", ct);
+                    return new HatchEggPick(null, "该蛋已在孵化中（busy）");
                 }
                 string? stable = null;
                 for (var poll = 0; poll < 8; poll++)
@@ -396,26 +428,30 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
                         {
                             _lastDetailName = detail.Name;
                             _lastSelectedIndex = card.Index;
-                            return detail;
+                            return new HatchEggPick(detail, "");
                         }
                         if (detail.Name == stable && !changed) stableSameName = detail;
                         stable = detail.Name;
                     }
                     if (poll >= 3) await Task.Delay(180, ct);
                     current = await navigator.ObserveFreshAsync("读取奇波蛋详情", ct);
-                    if (current.Ui.Page != DailyPage.Hatchery) return null;
+                    if (current.Ui.Page != DailyPage.Hatchery)
+                    {
+                        return new HatchEggPick(null, "详情读取时离开孵化桩界面");
+                    }
                 }
             }
             // 蛋名与上一张相同可能只是重名：若金色描边确认该卡已被选中，接受这次稳定读数（不做其它猜测）。
             if (stableSameName is { } fallback && current.Ui.Has($"start-egg-{card.Index}"))
             {
-                navigator.Log($"卡位={card.Index} 蛋名与上一张相同，但金色描边确认该卡已选中，按同蛋名接受详情（可能重名）");
+                navigator.Log($"{pileName} 卡位={card.Index} 蛋名与上一张相同，但金色描边确认该卡已选中，按同蛋名接受详情（可能重名）");
                 _lastDetailName = fallback.Name;
                 _lastSelectedIndex = card.Index;
-                return fallback;
+                return new HatchEggPick(fallback, "");
             }
-            navigator.Log($"卡位={card.Index} 点选后详情未刷新（蛋名未变化/不读可），跳过，不盲判");
-            return null;
+            navigator.Log($"{pileName} 卡位={card.Index} 点选后详情未刷新（蛋名未变化/不读可），跳过，不盲判");
+            current = await ClearSelectionAsync(current, "详情未刷新", ct);
+            return new HatchEggPick(null, "详情未刷新");
         }
 
         async Task<bool> StartHatch(CancellationToken ct)
@@ -451,19 +487,32 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
 
         async Task<HatchStartResult> StartHatchWithRetryAsync(CancellationToken ct)
         {
+            navigator.Log($"{pileName} 开始孵化定位：模板 id={HatchStartRetrier.TemplateId}；"
+                + $"单次上限 {HatchStartRetrier.AttemptTimeout.TotalSeconds:0}s，总预算 {HatchStartRetrier.TotalBudget.TotalSeconds:0}s；"
+                + $"当帧元素=[{string.Join("、", current.Ui.Targets.Keys)}]；存在取消孵化={current.Ui.Has("cancel-egg")}");
             var retrier = new HatchStartRetrier(RelocateStartAsync, ClickStartAsync,
                 navigator.Log, ct2 => Task.Delay(TimeSpan.FromMilliseconds(500), ct2));
 
             async Task<ObservedUi?> RelocateStartAsync(CancellationToken inner)
             {
                 navigator.ForgetFailedAction(DailyPage.Hatchery, "start");
-                return await navigator.WaitAsync("点击开始孵化前取新帧并重新定位按钮", inner, "start", DailyPage.Hatchery);
+                try
+                {
+                    return await navigator.WaitAsync("点击开始孵化前取新帧并重新定位按钮", inner, "start", DailyPage.Hatchery);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    throw new UiStepException($"「开始孵化」id={HatchStartRetrier.TemplateId} 在本帧未识别（等待超时）；"
+                        + $"当前元素=[{string.Join("、", current.Ui.Targets.Keys)}]；存在取消孵化={current.Ui.Has("cancel-egg")}");
+                }
             }
 
             async Task<HatchStartResult> ClickStartAsync(ObservedUi fresh, CancellationToken inner)
             {
                 if (fresh.Ui.Page != DailyPage.Hatchery)
                     return new HatchStartResult(false, "开始孵化按钮未识别", false);
+                if (fresh.Ui.Has("cancel-egg"))
+                    return new HatchStartResult(false, "按钮为取消孵化（该蛋已在孵化中/busy）", false);
                 current = fresh;
                 var depletedBefore = _cardDepleted;
                 var started = await StartHatch(inner);
@@ -473,12 +522,18 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
                 return new HatchStartResult(false, "开始孵化未确认（队列未变化）", false);
             }
 
-            return await retrier.RunAsync(ct);
+            var outcome = await retrier.RunAsync(ct);
+            if (!outcome.Started && !outcome.StageEnded)
+            {
+                // 任何跳过分支都先清掉选中态，避免残留选中影响后续蛋的判定。
+                current = await ClearSelectionAsync(current, "本张蛋开始孵化失败", ct);
+            }
+            return outcome;
         }
 
         var engine = new HatchSiftEngine(_eggFilter,
             new HatchSiftIo(ReadPile, SelectAndRead, StartHatchWithRetryAsync, navigator.Log),
-            pileNumber is int number ? $"NO.{number}" : "孵化桩");
+            pileName);
         await engine.RunAsync(token);
         SiftScanned += engine.Scanned;
         SiftPassed += engine.Passed;
