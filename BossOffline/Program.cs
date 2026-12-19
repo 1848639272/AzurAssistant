@@ -14,6 +14,7 @@ Check(BossApproach.AllowStep(6,6,58.1) && !BossApproach.AllowStep(6,0,58.1)
 Check(!BossFarmTask.Summary(0,1,["阿玛尔蒂亚"]).Success &&
     !BossFarmTask.Summary(1,2,["角斗蜥"]).Success && BossFarmTask.Summary(2,2,[]).Success,
     "未完成误报成功");
+await R7Replay.RunAsync();
 var roster = new SwitchMonitor();
 TimeSpan tick = TimeSpan.Zero;
 void Slot(int n,double delta=0.2) => roster.Observe(n,tick+=TimeSpan.FromSeconds(delta),Console.WriteLine);
@@ -165,7 +166,14 @@ await Playback.Run(target,1920,false,wrongMap:true);
 await Playback.Run(target,1920,false,drift:true);
 var loaded=BossFarmPoints.Load();
 Check(loaded.Count==27 && loaded.All(p=>p.X>0 && p.Y>0),"实际读取点位失败");
-Console.WriteLine("PASS 客户端载入本地 27 个点位");
+Console.WriteLine("PASS 客户端载入 27 个点位");
+var bundled = BossFarmPoints.Load(BossFarmPoints.FilePath);
+Check(bundled.Count == 27 && bundled.All(p => p.HasCoordinates && p.TakeOffSeconds > 0)
+    && bundled.Sum(p => p.Waypoints.Count) == 6, "默认点位缺少路线或起飞时间");
+var albi = bundled.Single(p => p.Id == "golden-albi");
+Check(albi.TakeOff == 16.5 && albi.RouteToBoss.SequenceEqual([(2615d,4407d),(1929d,4519d),(1550d,4971d)]),
+    "黄羽阿尔比路线与顺序");
+Console.WriteLine("PASS 不依赖本地覆盖文件的 27 个默认点位、6 个中转点与黄羽阿尔比路线");
 using var reader=new PpOcrReader(args[3]);
 var errors=new List<string>();
 void Verify(bool condition,string name){if(!condition) errors.Add(name);}
@@ -301,5 +309,5 @@ var changedMap=normal.ToArray();
 for(int y=1010;y<1040;y++)Array.Fill(changedMap,(byte)255,y*7680+1730*4,90*4);
 Check(!BossPanelStep.CanClickWorldMap(oldMap,freshMap with {Pixels=changedMap},mapKey),"世界地图按钮已变");
 Console.WriteLine("PASS 慢配准后复核新帧，拒绝旧帧、视口变化和按钮变化");
-foreach(var scenario in new[]{"drift","direct","cross","pause","revive","heal","confirm","retry","no-dialog"})
+foreach(var scenario in new[]{"late-map","drift","direct","cross","pause","revive","heal","confirm","retry","no-dialog"})
     await new PanelReplay().Run(args[2],reader,scenario);

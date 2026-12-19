@@ -97,7 +97,8 @@ public static class BossFarmPoints
                 X = recorded.X > 0 || recorded.Y > 0 ? recorded.X : p.X,
                 Y = recorded.X > 0 || recorded.Y > 0 ? recorded.Y : p.Y,
                 MapId = string.IsNullOrWhiteSpace(recorded.MapId) ? p.MapId : recorded.MapId,
-                Route = recorded.Route is { Count: > 0 } route ? route : p.Route,
+                // 空数组表示用户已清路，缺省才继承随包路线。
+                Route = recorded.Route ?? p.Route,
                 TakeOffSeconds = recorded.TakeOffSeconds ?? p.TakeOffSeconds,
             }
             : p).ToList();
@@ -154,7 +155,7 @@ public static class BossFarmPoints
         local.Add(new LocalEntry(point.Id, point.Name,
             previous?.MapId is { Length: > 0 } map ? map : point.MapId, point.TeleportId,
             previous?.X ?? point.X, previous?.Y ?? point.Y, point.Kind,
-            previous?.Route ?? point.Route, Math.Abs(value - BossFarmPoint.DefaultTakeOffSeconds) < .001 ? null : value));
+            previous?.Route ?? point.Route, value));
         Directory.CreateDirectory(DirectoryPath);
         File.WriteAllText(LocalPath, JsonSerializer.Serialize(new LocalFile(CurrentSchema, local), WriteJson));
         return value;

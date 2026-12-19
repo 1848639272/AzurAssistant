@@ -73,6 +73,18 @@ public sealed class BossFarmTask(
     public const int WalkHopLimit = 16;
     private static TimeSpan Now => Stopwatch.GetElapsedTime(0);
 
+    private BossRunJournal journal = new(points, walkOnly);
+    internal IGameTask WithReport(IGameTask task, bool cloud)
+    {
+        journal.EnvironmentName = cloud ? "云游戏" : "本地游戏";
+        return new BossRunJournal.ReportingTask(task, journal);
+    }
+    internal BossFarmTask Restart()
+    {
+        journal.Interrupt("云端重连后重新确认点位");
+        return new BossFarmTask(recognizer, points, combat, report, ocr, walkOnly) { journal = this.journal };
+    }
+
     public string Id => "boss-farm";
     public string Name => "每日 Boss 速刷";
 
@@ -109,23 +121,34 @@ public sealed class BossFarmTask(
         var fight = context with { Frames = diagnostics };
         var assets = new BossFarmAssets(BossFarmPoints.DirectoryPath);
         assets.LogOnce(context.Log);
-        var skipped = new List<string>();
-        var finished = 0;
+
         try
         {
-            for (var index = 0; index < points.Count; index++)
+            while (true)
             {
                 token.ThrowIfCancellationRequested();
                 await fight.Execution.WaitAsync(token);
+                var index = journal.Next();
+                if (index == points.Count)
+                {
+                    if (journal.PrepareNextPass() is not { } delay) break;
+                    fight.Input.ReleaseAll();
+                    var pending = journal.Rows.Where(r => !r.Complete && !r.Permanent).Select(r => r.Name);
+                    context.Log($"第 {journal.Pass-1} 轮补跑将在 {delay.TotalSeconds:0} 秒后开始，目标 {string.Join("、",pending)}");
+                    await fight.Execution.DelayAsync(delay,token);
+                    continue;
+                }
+                journal.Begin();
+                var row = journal.Rows[index];
                 var point = points[index];
                 context.Log($"Boss 点位 {index + 1}/{points.Count}：{point.Display}（{point.Color}）");
                 if (!point.HasCoordinates)
                 {
-                    skipped.Add($"{point.Name}（坐标未录入）");
+                    journal.Finish(false, "坐标未录入", permanent:true);
                     context.Log($"点位 {point.Display} 的坐标还没录入，先跳过");
                     continue;
                 }
-                Progress(index, point, 0, "开始");
+                Progress(index, point, row.Kills, journal.Pass == 1 ? "开始" : $"补跑第 {journal.Pass-1} 轮");
                 // 先不做放弃：同一点位出错就重来（最多 3 次），别因为一次异常把整只 Boss 跳过。
                 var outsideRetries = 0;
                 var blockRetries = 0;
@@ -147,10 +170,12 @@ public sealed class BossFarmTask(
                         {
                             if (!result.Checked && await RetryInterruptedAsync(fight,diagnostics,result.Message,token))
                             {
-                                if (walkOnly) { finished++; break; }
+                                if (walkOnly) { journal.Finish(true,"纯跑图见血条"); break; }
                                 await FinishExistingBattleAsync(fight,assets,token);
                                 continue;
                             }
+                            row.Retries++;
+                            row.Issue(result.Message);
                             blockRetries++;
                             // **落地后 30 秒内先别判失败**（用户 12-14 硬规定，修正版）：压一次再决定重传。
                             await HoldFailureVerdictAsync(fight, token);
@@ -159,8 +184,7 @@ public sealed class BossFarmTask(
                             await fight.Execution.DelayAsync(TimeSpan.FromSeconds(3), token);
                             continue;
                         }
-                        if (result.Retry || result.Message.Contains("跳过")) skipped.Add(point.Name+"（"+result.Message+"）");
-                        else finished++;
+                        journal.Finish(!result.Retry && !result.Incomplete, result.Message, permanent:ocr == null);
                         if (result.Retry)
                             context.Log($"点位 {point.Display} 重传后仍未完成（{result.Message}），换下一个点位");
                         context.Log($"点位 {point.Display} 结束：{result.Message}");
@@ -173,9 +197,11 @@ public sealed class BossFarmTask(
                         // 等待期间照常看 Boss 血条。刚落地就被异常判死、整点重传，是最气人的一种失败。
                         if (attempt < PointRetries || outsideRetries < OutsideRetries)
                         {
+                            row.Retries++;
+                            row.Issue(ex.Message);
                             if (await RetryInterruptedAsync(fight,diagnostics,ex.Message,token))
                             {
-                                if (walkOnly) { finished++; break; }
+                                if (walkOnly) { journal.Finish(true,"纯跑图见血条"); break; }
                                 await FinishExistingBattleAsync(fight,assets,token);
                                 continue;
                             }
@@ -199,14 +225,14 @@ public sealed class BossFarmTask(
                             attempt = 0;
                             continue;
                         }
-                        skipped.Add($"{point.Name}（{ex.Message}）");
+                        journal.Finish(false, ex.Message);
                         context.Log($"点位 {point.Display} 连续 {PointRetries} 次没走通，先跳过：{ex.Message}");
                         Progress(index, point, 0, "跳过：" + ex.Message);
                         break;
                     }
                 }
             }
-            return Summary(finished, points.Count, skipped);
+            return Summary(journal.Completed, points.Count, journal.Unfinished);
         }
         catch (BossConfirmationBlocked ex) { BossDiagnostics.Save(fight,ex.Message); return new(false, ex.Message); }
         catch (RouteCombatException ex) { BossDiagnostics.Save(fight,ex.Message); return new(false, ex.Message); }
@@ -247,6 +273,7 @@ public sealed class BossFarmTask(
                 if (BossSignals.Revive(fresh)!=null)
                 {
                     BossDiagnostics.Save(fight,"战败，复苏前",fresh);
+                    if (journal.Current is { } defeated) defeated.Defeats++;
                     await RecoverFromDefeatAsync(fight,token);
                     throw new NavigationException("战败后重新确认目标");
                 }
@@ -315,6 +342,7 @@ public sealed class BossFarmTask(
         fight.Log("先完成当前 Boss 战斗，结束后重新读取目标面板，不直接计入目标次数");
         var switches = new SwitchMonitor();
         var outcome=await FightAsync(current,fight,assets,BlueFightLimit,token,switches);
+        if (outcome == FightOutcome.Killed) journal.UnassignedKills++;
         if (outcome == FightOutcome.Killed && switches.UnavailableSlot > 0)
             await RecoverTeamAsync(fight, assets, token);
         if (outcome==FightOutcome.Timeout)
@@ -328,6 +356,7 @@ public sealed class BossFarmTask(
         try
         {
             await new BossPanelStep(fight, recognizer, assets, ocr).RecoverTeamAsync(BossFarmPoints.Load(), token);
+            if (journal.Current is { } row) row.Heals++;
         }
         catch (BossOnScreenException)
         {
@@ -337,13 +366,14 @@ public sealed class BossFarmTask(
         catch (Exception ex) when (ex is NavigationException or InputUnavailableException or
             ObservationInvalidatedException or BossPanelChanged && !token.IsCancellationRequested)
         {
+            journal.Current?.Issue("战后回血未确认");
             BossDiagnostics.Save(fight, "战后回血未确认");
             fight.Log($"战后回血未确认，本场不再重复追踪，重新确认任务页面。{ex.Message}");
         }
     }
 
     private sealed record PointResult(int Kills, string Message, bool Retry = false,
-        bool Checked = false, bool Resume = false, int Left = 0);
+        bool Checked = false, bool Resume = false, int Left = 0, bool Incomplete = false);
 
     internal enum FightOutcome { Killed, Defeated, Timeout }
 
@@ -357,6 +387,7 @@ public sealed class BossFarmTask(
         if (await fight.Frames.ReadForInputCheckAsync(Now,token) is { } start && assets.IsDefeat(start))
         {
             BossDiagnostics.Save(fight,"开始点位时发现战败",start);
+            if (journal.Current is { } defeated) defeated.Defeats++;
             await RecoverFromDefeatAsync(fight,token);
         }
         if (!walkOnly && await BossBattleGate.ProbeAsync(fight,token)!=null)
@@ -365,7 +396,7 @@ public sealed class BossFarmTask(
         var target = map.Position(point.X, point.Y);
         // 首选正确路径：开地图 → 点这只 Boss 的图标 → 读面板剩余次数 → 黄色点「追踪」、红蓝点「传送」。
         // 这条路没走通（layout 没校准、面板没弹、OCR 没读到又能点空……）就退回"直接传送到传统节点"。
-        if (ocr is null) return new PointResult(0,"缺少面板识别，跳过");
+        if (ocr is null) return new PointResult(0,"缺少面板识别，跳过", Incomplete:true);
         int? remaining;
         try
         {
@@ -373,7 +404,8 @@ public sealed class BossFarmTask(
             {
                 try
                 {
-                    remaining=await new BossPanelStep(fight,recognizer,assets,ocr).OpenAndTravelAsync(point,token,readCount:!walkOnly);
+                    remaining=await new BossPanelStep(fight,recognizer,assets,ocr).OpenAndTravelAsync(point,token,readCount:!walkOnly,
+                        makeup:journal.Pass > 1, issue:journal.Rows[index].Issue);
                     break;
                 }
                 catch (BossOnScreenException)
@@ -383,14 +415,15 @@ public sealed class BossFarmTask(
                 }
             }
         }
-        catch (BossPanelChanged ex) { BossDiagnostics.Save(fight,ex.Message); return new PointResult(0,"跳过："+ex.Message); }
-        if (!walkOnly && remaining==null) return new PointResult(0,"次数不可信，跳过");
+        catch (BossPanelChanged ex) { BossDiagnostics.Save(fight,ex.Message); return new PointResult(0,"跳过："+ex.Message, Incomplete:true); }
+        if (!walkOnly && remaining==null) return new PointResult(0,"次数不可信，跳过", Incomplete:true);
+        if (remaining is { } read) journal.Current?.PanelReads.Add(read);
         fight.Log(walkOnly ? "纯走位，面板操作已确认" : $"面板确认剩余 {remaining}/5");
         // 剩余次数 <= StopRemaining（正式版 = 0）就跳过这个点位。
         if (priorLeft.HasValue && remaining == 0)
             return new PointResult(priorKills, $"回血后确认次数已用尽，已击杀 {priorKills} 次");
         if (priorLeft.HasValue && remaining > priorLeft)
-            return new PointResult(priorKills, $"回血后次数异常增加至 {remaining}/5，跳过");
+            return new PointResult(priorKills, $"回血后次数异常增加至 {remaining}/5，跳过", Incomplete:true);
         if (remaining is { } left && left <= StopRemaining)
             return new PointResult(0, $"面板显示本日剩余次数 {left}/5，次数已用尽，无需挑战");
         // **入场动画的 SKIP 逻辑已整体删除**（用户 12-14 要求）：那几下点击一旦落在大世界里就是普通左键（平A）。
@@ -508,6 +541,7 @@ public sealed class BossFarmTask(
                 if (outcome == FightOutcome.Killed)
                 {
                     progress.Kill(fight.Execution.Elapsed);
+                    journal.Rows[index].Kills++;
                     defeats = 0;
                     int total = priorKills + progress.Kills;
                     Progress(index, point, total, $"已击杀 {total} 次");
@@ -524,6 +558,7 @@ public sealed class BossFarmTask(
                     token.ThrowIfCancellationRequested();
                     if (centre == CentreResult.Hold)
                     {
+                        journal.Current?.Issue("回中心未确认");
                         fight.Log("回中心未确认，已停止移动，保留剩余刷新时间");
                         try { await BossBattleGate.ReturnToWorldAsync(fight,recognizer,token); }
                         catch (Exception ex) when (ex is NavigationException or InputUnavailableException)
@@ -535,13 +570,14 @@ public sealed class BossFarmTask(
                     continue; // 以新帧决定是否开打，回中心耗时已包含在刷新窗口内。
                 }
                 defeats++;
+                journal.Current?.Issue(outcome == FightOutcome.Defeated ? "战败" : "战斗超时");
                 var reason = outcome == FightOutcome.Defeated ? "战败" : "战斗超时";
                 if (defeats < MaxConsecutiveDefeats && fight.Frames is BossDiagnostics diagnostics)
                     resumeBattle=await RetryInterruptedAsync(fight,diagnostics,reason,token);
                 else if (outcome==FightOutcome.Timeout) BossDiagnostics.Save(fight,reason);
                 fight.Log($"{reason}（第 {defeats}/{MaxConsecutiveDefeats} 次），这一场不计入进度");
                 if (defeats >= MaxConsecutiveDefeats)
-                    return new PointResult(priorKills + progress.Kills, $"连续 {defeats} 次{reason}，跳过这个点位");
+                    return new PointResult(priorKills + progress.Kills, $"连续 {defeats} 次{reason}，跳过这个点位", Incomplete:true);
                 break; // 回到外层：重新走到战位再观察
             }
         }
@@ -561,7 +597,8 @@ public sealed class BossFarmTask(
             .Select(step => map.Position(step.X, step.Y)).ToList();
         fight.Log("走位方式：飞行坐骑");
         fight.Log($"起飞爬升：{takeOff:0.#} 秒");
-        var mover = new BossFlyMover(fight, recognizer, takeOff, ocr);
+        var mover = new BossFlyMover(fight, recognizer, takeOff, ocr)
+        { ReportIssue = message => journal.Current?.Issue(message) };
         try
         {
             var outcome = await mover.FlyRouteAsync(map.Id, route, token);
@@ -676,6 +713,7 @@ public sealed class BossFarmTask(
                     if (!EnemyHealthBars.BossGauge(resumed)) throw new NavigationException("恢复后未见原 Boss，重新确认目标");
                     generation=fight.Execution.Generation;
                     previous=initial=resumed;
+                    journal.Current?.Issue("战斗画面恢复");
                     fight.Log("恢复后确认 Boss 血槽，继续当前战斗");
                     continue;
                 }
@@ -701,6 +739,7 @@ public sealed class BossFarmTask(
                 {
                     fight.Input.ReleaseAll();
                     BossDiagnostics.Save(fight,"战败，复苏前",frame);
+                    if (journal.Current is { } active) active.Defeats++;
                     await RecoverFromDefeatAsync(fight,ct);
                     return FightOutcome.Defeated;
                 }

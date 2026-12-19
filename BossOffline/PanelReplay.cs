@@ -15,6 +15,7 @@ internal sealed class PanelReplay : TaskExecution
     {
         var frames = new Dictionary<int,byte[]>();
         bool retry=scenario=="retry";
+        bool late=scenario=="late-map"; int timeouts=0;
         bool heal=scenario=="heal";
         bool drift=scenario=="drift", changed=false;
         bool confirm=scenario=="confirm" || retry || heal;
@@ -49,6 +50,7 @@ internal sealed class PanelReplay : TaskExecution
         }
         var feed=MockDevice.Make<IFrameFeed>((n,args)=>Read(n));
         var input=MockDevice.Make<IGameInput>((n,a)=>{
+            if(late && n=="ReleaseAll") return null;
             if(heal && n=="PressKeyAsync" && (GameKey)a[1]! == GameKey.Map && page==5)
             {
                 page=18;
@@ -82,6 +84,7 @@ internal sealed class PanelReplay : TaskExecution
             if(name=="BeginLocalization")return null;
             if(!name.StartsWith("Observe"))throw new Exception(name);
             var f=(FrameSnapshot)args[0]!;
+            if(late && page==10 && timeouts==0) throw new NavigationWaitTimeoutException("模拟补跑地图迟到");
             if(heal && page is 5 or 10) return Task.FromResult(new NavigationObservation(f, NavigationPage.World));
             var id=page==11?"101000":map.Id;
             var offset=resumed||changed?50:0;
@@ -113,7 +116,9 @@ internal sealed class PanelReplay : TaskExecution
                     Console.WriteLine("PASS 同区首黄回血只追踪和确认一次，回到大世界");
                     return;
                 }
-                var count=await panel.OpenAndTravelAsync(new("test","用例",map.Id,"",900,500,yellow?"yellow":"red"),limit.Token,!yellow);
+                var count=await panel.OpenAndTravelAsync(new("test","用例",map.Id,"",900,500,yellow?"yellow":"red"),limit.Token,!yellow,makeup:late,
+                    issue:message=>{ if(message=="补跑开图超时") timeouts++; });
+                if(late && timeouts!=1) throw new Exception("超时后未重新观察");
                 if(confirm)
                 {
                     if(count!=null || page!=10 || clicks!=(retry?4:3) || escapes!=0) throw new Exception("传送确认异常");

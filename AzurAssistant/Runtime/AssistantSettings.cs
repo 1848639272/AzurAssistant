@@ -196,7 +196,7 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool BossFarmWalkOnly { get; init; } = true;
     /// <summary>
     /// 跑哪些点位（中文指令，留空或无效=全量跑）：
-    /// 「指定位置：菜鸡」= 从菜鸡开始往后跑；「指定boss：菜鸡,森境鹿;」= 只跑这几只（逗号分隔，分号结束）。
+    /// 「指定位置：菜鸡」= 从菜鸡开始往后跑；「指定boss：菜鸡,森境鹿;」= 只跑这几只。排除boss：菜鸡,森境鹿 可反选。
     /// </summary>
     public string BossRunSpec { get; init; } = "";
 

@@ -23,6 +23,7 @@ namespace AzurAssistant.Features.BossFarm;
 public sealed partial class BossFlyMover(TaskContext context, INavigationRecognizer recognizer, double takeOffSeconds = 6,
     PpOcrReader? ocr = null)
 {
+    internal Action<string>? ReportIssue { get; init; }
     /// <summary>骑乘/飞行状态：模板识别（<see cref="MountHud"/>）在飞行坐骑 HUD 上不可靠，改用提示文字兜底。</summary>
     internal enum MountState { Unknown, OnFoot, Mounted, Flying }
     private readonly int _epoch=context.Execution.Generation;
@@ -263,6 +264,7 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
         }
         catch (LostApproachException ex)
         {
+            ReportIssue?.Invoke("走位中止，"+ex.Message);
             context.Log($"停止走位：{ex.Message}");
             return new(false, true);
         }
@@ -1494,6 +1496,7 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
         }
         catch (NavigationWaitTimeoutException ex)
         {
+            ReportIssue?.Invoke("飞行中定位超时");
             context.Log("飞行中定位超时：" + ex.Message);
             if (!allowFullFallback) return null;
             // 小地图认不出地形（贴墙、跑出地形边缘、游戏卡顿掉帧）时，退回完整识别再试一次。

@@ -56,16 +56,31 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     /// 在面板这一步加容错即可）。以前这类瞬时异常直接让整步失败，外部"重试一次 → 改用直接传送"，
     /// 红/蓝 Boss 没有可回退的传统传送点 → 整个点位重来，看着就是卡住不动（22:57 柯瑞夏）。
     /// </summary>
-    public async Task<int?> OpenAndTravelAsync(BossFarmPoint point, CancellationToken token, bool readCount = true)
+    public async Task<int?> OpenAndTravelAsync(BossFarmPoint point, CancellationToken token, bool readCount = true,
+        bool makeup = false, Action<string>? issue = null)
     {
         for (var attempt = 1; ; attempt++)
         {
+            token.ThrowIfCancellationRequested();
+            await context.Execution.WaitAsync(token);
             _generation=context.Execution.Generation;
             try { return await OpenAndTravelCoreAsync(point, token, readCount); }
+            catch (NavigationWaitTimeoutException) when (makeup && attempt < 3 && !token.IsCancellationRequested)
+            {
+                // 开图动画、传送加载或迟到的地图都可能让上次等待失效。丢掉会话，从新页面判断是否需要再按 M。
+                issue?.Invoke("补跑开图超时");
+                context.Input.ReleaseAll();
+                BossDiagnostics.Save(context,"补跑开图超时");
+                context.Log($"补跑地图超时，重新确认页面（{attempt}/2），不复用上次坐标");
+                await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+                if (readCount && await BossBattleGate.ProbeAsync(context,token) != null)
+                    throw new BossOnScreenException();
+            }
             catch (BossPanelChanged) when (attempt < 4 && _generation!=context.Execution.Generation) { BossDiagnostics.Save(context,"暂停后面板变化"); context.Log("面板页面改变，重新定位"); }
             catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException
                 && !token.IsCancellationRequested && attempt < 4)
             {
+                issue?.Invoke("面板瞬时失效");
                 BossDiagnostics.Save(context,"面板瞬时失效-"+ex.Message);
                 context.Log($"面板这一步遇到瞬时失效（第 {attempt}/3 次，{ex.Message}）→ 2 秒后重新来一遍");
                 await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
@@ -123,7 +138,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                 break;
             }
             var expectWorldMap = false;
-            var expectedLocalMap = Displayed(current);
+            var expectedLocalMap = current.Page == NavigationPage.World ? null : Displayed(current);
             if (current.Page == NavigationPage.World)
             {
                 context.Log("按 M 打开当前地区的地图");

@@ -397,18 +397,10 @@ public sealed class FeatureCatalog : IDisposable
         return new BossFarmTask(Navigation, points, combat, null, _ocr, settings.BossFarmWalkOnly);
     }
 
-    /// <summary>
-    /// 按中文指令决定跑哪些点位。
-    /// <list type="bullet">
-    /// <item><c>指定位置：菜鸡</c> —— 从这只 Boss 开始往后跑；</item>
-    /// <item><c>指定boss：菜鸡,森境鹿,晶晶萤;</c> —— 只跑列出的这几只（逗号分隔，分号结束，分号可省）。</item>
-    /// </list>
-    /// 留空、写错、认不出来 —— **一律按全量跑**（不报错，不让用户卡在启动这一步）。
-    /// 名字匹配三级容错：完全相同 → 去掉标点/空格后相同 → 互相包含（应对错一个字、多打一两个字）。
-    /// </summary>
-    private static IReadOnlyList<BossFarmPoint> ApplyRunSpec(IReadOnlyList<BossFarmPoint> points, string? spec)
+    // 保留原有的指定位置、指定名单和裸名称写法。排除名单逐项校验，避免拼错后误跑全部。
+    internal static IReadOnlyList<BossFarmPoint> ApplyRunSpec(IReadOnlyList<BossFarmPoint> points, string? spec)
     {
-        var text = (spec ?? "").Replace('　', ' ').Trim().TrimEnd('；', ';', '。', '，', ',');
+        var text = (spec ?? "").Replace('　', ' ').Trim().TrimEnd('；', ';', '。', '，', ',', '：', ':');
         if (text.Length == 0) return points;
         var list = points.ToList();
         if (text.StartsWith("指定位置", StringComparison.Ordinal))
@@ -416,6 +408,28 @@ public sealed class FeatureCatalog : IDisposable
             var name = TrimSpecValue(text["指定位置".Length..]);
             var index = name.Length == 0 ? -1 : list.FindIndex(p => SameName(p.Name, name));
             return index <= 0 ? points : list.Skip(index).ToList();
+        }
+        if (text.StartsWith("排除", StringComparison.Ordinal))
+        {
+            var command = text.Replace(" ", "");
+            if (!command.StartsWith("排除boss", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("请按「排除boss：菜鸡,森境鹿」填写。");
+            var names = TrimSpecValue(command["排除boss".Length..]).Split([',','，','、',';','；'],
+                StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (names.Length == 0) throw new InvalidDataException("请填写要排除的 Boss 名称。");
+            var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in names)
+            {
+                var matches = points.Where(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (matches.Count == 0 && name.Length >= 2)
+                    matches = points.Where(p => p.Name.Contains(name, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (matches.Count != 1)
+                    throw new InvalidDataException($"排除名单中的「{name}」没有唯一匹配，请核对名称。");
+                excluded.Add(matches[0].Id);
+            }
+            var remaining = points.Where(p => !excluded.Contains(p.Id)).ToArray();
+            if (remaining.Length == 0) throw new InvalidDataException("已排除全部 Boss，请至少保留一只。");
+            return remaining;
         }
         if (text.StartsWith("指定boss", StringComparison.OrdinalIgnoreCase))
         {

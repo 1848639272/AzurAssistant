@@ -1,5 +1,6 @@
 using System.IO;
 using AzurAssistant.Contracts;
+using AzurAssistant.Features.BossFarm;
 using AzurAssistant.Platform;
 using AzurAssistant.Runtime;
 using AzurAssistant.Features.Commissions;
@@ -367,8 +368,8 @@ public sealed class AutomationController(
         lock (_completionGate) return IsBackgroundMillRunning ? runner.StopAsync() : Task.CompletedTask;
     }
 
-    /// <summary>每日 Boss 速刷的运行预算：每个点位按 12 分钟估（传送 + 走位 + 5 次击杀与复活等待）。</summary>
-    public static TimeSpan BossFarmBudget => TimeSpan.FromMinutes(240);
+    /// <summary>整轮含所有补跑和云端恢复，暂停时间沿用任务框架的处理。</summary>
+    public static TimeSpan BossFarmBudget => TimeSpan.FromHours(12);
 
     public bool StartBossFarm()
     {
@@ -381,9 +382,13 @@ public sealed class AutomationController(
             IGameTask first;
             try { first = createBossFarm(snapshot); }
             catch (System.IO.InvalidDataException ex) { return RejectStart(ex.Message); }
-            var task = superviseBossFarm is null ? first : superviseBossFarm(first, () => createBossFarm(snapshot));
+            // 云端重建战斗和页面状态，但保留本轮已完成点位和统计。
+            var farm = first as BossFarmTask;
+            IGameTask Resume() => farm?.Restart() ?? createBossFarm(snapshot);
+            var task = superviseBossFarm is null ? first : superviseBossFarm(first, Resume);
+            if (farm != null) task = farm.WithReport(task, snapshot.IsCloudMode);
             return Start(() => task,
-                new TaskRunOptions(BossFarmBudget + (resumeBudget ?? TimeSpan.Zero),
+                new TaskRunOptions(BossFarmBudget,
                     RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
         }
