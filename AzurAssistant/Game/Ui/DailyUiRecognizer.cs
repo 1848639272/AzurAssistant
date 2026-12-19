@@ -15,6 +15,8 @@ public record DailyUiObservation(DailyPage Page, IReadOnlyDictionary<string, Cli
     public bool Has(string target) => Targets.ContainsKey(target);
     public string Diagnostic { get; init; } = "";
     public string EvidenceKey { get; init; } = "";
+    /// <summary>过渡态：标题区被弹窗遮罩压暗或整帧接近全黑（淡入淡出/过场），此时模板全部落空，上层应等待重采而不是判失败。</summary>
+    public bool SuspectedTransition { get; init; }
 }
 
 public interface IDailyUiRecognizer
@@ -179,8 +181,13 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
             return (Result(DailyPage.ShinyTreasure), false);
         }
         if (templateDiagnostic.Length > 0) scores.Add(templateDiagnostic);
-        // Translucent HUD backgrounds invalidate image correlation; full text is the world-page evidence.
-        return (Result(DailyPage.Unknown), true);
+        // 过渡态判定：标题区被暗遮罩压住，或整帧接近全黑（淡入淡出/过场）。截帧正好落在过渡上时任何模板都会落空，
+        // 上层（如闪亮奇珍点 MAX 后的遮罩）应等待重采，不能当作“界面未响应”去重复点击。
+        var titleNormal = TitleAreaLooksNormal(frame);
+        var blackFrame = FrameNearlyBlack(frame);
+        var transition = !titleNormal || blackFrame;
+        if (transition) scores.Add($"过渡态=疑似遮罩/全暗(标题区亮度正常={titleNormal} 全黑帧={blackFrame})");
+        return (Result(DailyPage.Unknown) with { SuspectedTransition = transition }, true);
     }
 
     private async Task ReadHomeShinyEntryAsync(FrameSnapshot frame, Dictionary<string, ClientPoint> targets,
@@ -289,6 +296,24 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
             count += 3;
         }
         return count > 0 && (double)sum / count >= 190;
+    }
+
+    /// <summary>整帧接近全黑：淡入淡出/过场截帧的特征，用于识别过渡态而非失败。</summary>
+    private static bool FrameNearlyBlack(FrameSnapshot frame)
+    {
+        if (frame.Width <= 0 || frame.Height <= 0) return false;
+        long sum = 0;
+        var count = 0;
+        var pixels = frame.Pixels.Span;
+        for (var y = 0; y < frame.Height; y += 16)
+        for (var x = 0; x < frame.Width; x += 16)
+        {
+            var index = y * frame.Stride + x * 4;
+            if (index + 2 >= pixels.Length) continue;
+            sum += pixels[index] + pixels[index + 1] + pixels[index + 2];
+            count += 3;
+        }
+        return count > 0 && (double)sum / count < 20;
     }
 
     private static string RemoveSpaces(string text) =>

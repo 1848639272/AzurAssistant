@@ -68,7 +68,11 @@ internal sealed class ShinyTreasureHost(
         if (dialog.Screen is ShinyTreasureScreen.PurchaseDialog or ShinyTreasureScreen.CompleteDialog)
             return new(dialog.Screen, Purchase: dialog.Purchase, Complete: dialog.Complete, Balance: dialog.Balance,
                 Diagnostic: dialog.Diagnostic);
-        return ShinyTreasureObservation.Unknown(observed.Ui.Diagnostic + "；" + dialog.Diagnostic);
+        // 点 MAX/购买/关闭后游戏会盖一层约 1s+ 的过渡遮罩：此时页面与弹窗都识别不到，标记为过渡态供工作流等待重采，
+        // 不能当作“界面未响应”去重复点击（实机 W955：点 MAX 后 400ms 采样命中遮罩被误判 Unknown）。
+        var transitional = observed.Ui.SuspectedTransition;
+        return new(ShinyTreasureScreen.Unknown, Diagnostic: observed.Ui.Diagnostic + "；" + dialog.Diagnostic)
+            { Transitional = transitional };
     }
 
     public async Task<bool> ClickAsync(ClientPoint point, CancellationToken token)
@@ -212,8 +216,19 @@ internal sealed class ShinyTreasureWorkflow(TaskContext context, IShinyTreasureH
     private const int ScrollDragTopY = 300;
     private const int ScrollDragTopEndY = 800;
     private const int DragSettleMilliseconds = 700;
-    private const int MaxClickMilliseconds = 400;
-    private const int CloseWaitMilliseconds = 500;
+    private const int CardDialogFirstWaitMilliseconds = 1000;
+    private const int CardDialogPollMilliseconds = 600;
+    private const int CardDialogTimeoutMilliseconds = 2500;
+    private const int MaxFirstWaitMilliseconds = 800;
+    private const int MaxPollMilliseconds = 400;
+    private const int MaxSettleTimeoutMilliseconds = 3000;
+    private const int TransitionalGraceMilliseconds = 2000;
+    private const int BuyFirstWaitMilliseconds = 1000;
+    private const int BuyPollMilliseconds = 400;
+    private const int BuyTimeoutMilliseconds = 3000;
+    private const int CloseFirstWaitMilliseconds = 500;
+    private const int ClosePollMilliseconds = 300;
+    private const int CloseTimeoutMilliseconds = 2000;
     private const int EscapeWaitMilliseconds = 800;
     private const int InputRetryDelayMilliseconds = 200;
 
@@ -224,6 +239,7 @@ internal sealed class ShinyTreasureWorkflow(TaskContext context, IShinyTreasureH
     private int _scrollDrags;
     private int _rowsScanned;
     private int _purchased;
+    private int _maxClicks;
     private int _skipped;
     private int _skippedUnknown;
     private int _balanceReadFailures;
@@ -310,7 +326,7 @@ internal sealed class ShinyTreasureWorkflow(TaskContext context, IShinyTreasureH
     private ShinyTreasureOutcome Outcome(string endReason, bool completed)
     {
         var elapsed = host.Elapsed - _started;
-        var summary = $"[闪亮奇珍] 结束汇总：购买={_purchased}，跳过={_skipped}，未识别={_skippedUnknown}，扫描行={_rowsScanned}，"
+        var summary = $"[闪亮奇珍] 结束汇总：购买={_purchased}，MAX点击={_maxClicks}，跳过={_skipped}，未识别={_skippedUnknown}，扫描行={_rowsScanned}，"
             + $"观察={_observations}，滚动={_scrollDrags}，最终余额={(_snapshot?.Balance.Amount is long balance ? balance.ToString() : "未识别")}，"
             + $"耗时={elapsed.TotalSeconds:F1}s，结束原因={endReason}";
         Log(summary);
@@ -635,11 +651,50 @@ internal sealed class ShinyTreasureWorkflow(TaskContext context, IShinyTreasureH
         var beforeBalance = _snapshot?.Balance;
         Log($"购买开始：行顶{card.Top} 列{card.Column + 1} 名称=[{card.Name}] 购买前余额=[{beforeBalance?.Describe() ?? "无"}]");
 
-        ShinyTreasureObservation? dialog = null;
+        var dialog = await OpenPurchaseDialogAsync(card, token);
+        if (dialog.Purchase is not { } purchase)
+            throw new ShinyTreasureException($"购买弹窗未读到 MAX/购买按钮：行顶{card.Top} 列{card.Column + 1} 名称=[{card.Name}]");
+        Log($"购买弹窗已确认：{purchase.Describe()}；弹窗内余额={dialog.Balance?.Describe() ?? "未读到"}");
+        if (dialog.Balance is { Known: true, Amount: long dialogBalance } && dialogBalance <= settings.BalanceThreshold)
+            throw new ShinyBalanceStopException($"余额≤阈值（购买弹窗前复核：余额={dialogBalance}，阈值={settings.BalanceThreshold}），停止整轮");
+
+        purchase = await ConfirmMaxAsync(purchase, token);
+        var completeDialog = await ConfirmPurchaseAsync(purchase, dialog.Balance, token);
+        Log($"完成弹窗已确认：{completeDialog.Describe()}");
+        await ConfirmClosedAsync(completeDialog, token);
+
+        _purchased++;
+        _snapshot = await ObserveShopAsync(token);
+        Log($"单件购买完成：累计购买={_purchased} MAX实际点击={_maxClicks} 购买前余额=[{beforeBalance?.Describe() ?? "无"}] "
+            + $"购买后余额=[{_snapshot.Balance.Describe()}]；重新采集本屏={_snapshot.Cards.Count}张并继续左→右、上→下扫描");
+        return _snapshot;
+    }
+
+    /// <summary>
+    /// 点卡片等购买弹窗：首次等 1s，未出现继续每 600ms 轮询到最多 2.5s（过渡态继续等待）；
+    /// 只有复核确认仍停在商店且弹窗未出现时才允许再次点击，避免点在已弹出的弹窗上。
+    /// </summary>
+    private async Task<ShinyTreasureObservation> OpenPurchaseDialogAsync(ShinyTreasureCard card, CancellationToken token)
+    {
         for (var attempt = 1; attempt <= MaxActionAttempts; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            Log($"点卡片 第{attempt}/{MaxActionAttempts}次：坐标=({card.Center.X},{card.Center.Y}) 预期信号=购买弹窗(数量/MAX/购买) 等待=1s");
+            if (attempt > 1)
+            {
+                var check = await host.ObserveAsync(token);
+                Log($"点卡片 第{attempt}/{MaxActionAttempts}次前复核：画面={check.Screen} 过渡态={(IsTransitional(check) ? "是" : "否")} 诊断=[{check.Diagnostic}]");
+                if (check.Screen == ShinyTreasureScreen.PurchaseDialog) return check;
+                if (check.Screen != ShinyTreasureScreen.Shop)
+                {
+                    Log($"WARN 复核画面={check.Screen} 不是商店：不重复点击卡片（避免点在已弹出的弹窗上），先等过渡态恢复");
+                    var grace = await PollAsync("点卡片后过渡等待", CardDialogPollMilliseconds, CardDialogPollMilliseconds,
+                        TransitionalGraceMilliseconds, IsPurchaseDialog, token);
+                    if (grace.Screen == ShinyTreasureScreen.PurchaseDialog) return grace;
+                    continue;
+                }
+            }
+            Log($"点卡片 第{attempt}/{MaxActionAttempts}次：坐标=({card.Center.X},{card.Center.Y}) 预期信号=购买弹窗(数量/MAX/购买) "
+                + $"首次等待=1s，未出现则每600ms轮询至最多2.5s");
             var clicked = await host.ClickAsync(card.Center, token);
             if (!clicked)
             {
@@ -647,47 +702,60 @@ internal sealed class ShinyTreasureWorkflow(TaskContext context, IShinyTreasureH
                 await host.WaitAsync(TimeSpan.FromMilliseconds(InputRetryDelayMilliseconds), token);
                 continue;
             }
-            await host.WaitAsync(TimeSpan.FromSeconds(1), token);
-            var obs = await host.ObserveAsync(token);
-            Log($"点卡片 第{attempt}次实际信号：画面={obs.Screen} 诊断=[{obs.Diagnostic}]");
-            if (obs.Screen == ShinyTreasureScreen.PurchaseDialog) { dialog = obs; break; }
+            var obs = await PollAsync("点卡片", CardDialogFirstWaitMilliseconds, CardDialogPollMilliseconds,
+                CardDialogTimeoutMilliseconds, IsPurchaseDialog, token);
+            if (obs.Screen == ShinyTreasureScreen.PurchaseDialog) return obs;
+            Log($"点卡片 第{attempt}次等待结束仍未出现购买弹窗：画面={obs.Screen} 过渡态={(IsTransitional(obs) ? "是" : "否")}；下一轮点击前会先复核是否仍停在商店");
         }
-        if (dialog?.Purchase is not { } purchase)
-            throw new ShinyTreasureException($"点击卡片后未等到购买弹窗（重试 {MaxActionAttempts} 次）：行顶{card.Top} 列{card.Column + 1} 名称=[{card.Name}]");
-        Log($"购买弹窗已确认：{purchase.Describe()}；弹窗内余额={dialog.Balance?.Describe() ?? "未读到"}");
-        if (dialog.Balance is { Known: true, Amount: long dialogBalance } && dialogBalance <= settings.BalanceThreshold)
-            throw new ShinyBalanceStopException($"余额≤阈值（购买弹窗前复核：余额={dialogBalance}，阈值={settings.BalanceThreshold}），停止整轮");
+        throw new ShinyTreasureException($"点击卡片后未等到购买弹窗（重试 {MaxActionAttempts} 次）：行顶{card.Top} 列{card.Column + 1} 名称=[{card.Name}]");
+    }
 
-        var maxConfirmed = false;
+    /// <summary>
+    /// 点 MAX 只点 1 次：首次等 800ms，之后每 400ms 轮询到最多 3s；点 MAX 后游戏会盖约 1s+ 的过渡遮罩，
+    /// 期间画面/弹窗都识别不到（过渡态），继续等待而不是重复点击。成功=购买弹窗仍在（数量不可读时用退化判据）。
+    /// </summary>
+    private async Task<ShinyPurchaseDialog> ConfirmMaxAsync(ShinyPurchaseDialog purchase, CancellationToken token)
+    {
+        var delivered = false;
         for (var attempt = 1; attempt <= MaxActionAttempts; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            Log($"点MAX 第{attempt}/{MaxActionAttempts}次：坐标=({purchase.MaxPoint.X},{purchase.MaxPoint.Y}) 预期信号=数量更新且购买弹窗保持 等待=400ms");
             var clicked = await host.ClickAsync(purchase.MaxPoint, token);
             if (!clicked)
             {
-                Log("WARN MAX 点击未能发出（输入不可用），重试");
+                Log("WARN MAX 点击未能发出（输入不可用），重试（尚未产生实际点击）");
                 await host.WaitAsync(TimeSpan.FromMilliseconds(InputRetryDelayMilliseconds), token);
                 continue;
             }
-            await host.WaitAsync(TimeSpan.FromMilliseconds(MaxClickMilliseconds), token);
-            var obs = await host.ObserveAsync(token);
-            Log($"点MAX 第{attempt}次实际信号：画面={obs.Screen} 诊断=[{obs.Diagnostic}]");
-            if (obs.Screen == ShinyTreasureScreen.PurchaseDialog && obs.Purchase is { } refreshed)
-            {
-                purchase = refreshed;
-                maxConfirmed = true;
-                break;
-            }
+            delivered = true;
+            break;
         }
-        if (!maxConfirmed)
-            throw new ShinyTreasureException($"点击 MAX 后未确认购买弹窗（重试 {MaxActionAttempts} 次）");
+        if (!delivered) throw new ShinyTreasureException("点击 MAX 未能发出（输入不可用，重试 3 次）");
 
+        _maxClicks++;
+        Log($"点MAX 实际点击第{_maxClicks}次：坐标=({purchase.MaxPoint.X},{purchase.MaxPoint.Y}) 本次购买内 MAX 只点 1 次；"
+            + $"首次等待=800ms，之后每400ms轮询至最多3s（过渡遮罩继续等待，最多再延2s）");
+        var obs = await PollAsync("点MAX", MaxFirstWaitMilliseconds, MaxPollMilliseconds,
+            MaxSettleTimeoutMilliseconds, IsPurchaseDialog, token);
+        if (obs.Screen != ShinyTreasureScreen.PurchaseDialog)
+        {
+            Log($"WARN 点MAX 后等待上限内仍未确认购买弹窗：画面={obs.Screen} 过渡态={(IsTransitional(obs) ? "是" : "否")} 诊断=[{obs.Diagnostic}]");
+            throw new ShinyTreasureException($"点击 MAX 后未确认购买弹窗（MAX 只点击 1 次，等待 {MaxSettleTimeoutMilliseconds}ms+过渡宽限）");
+        }
+        Log("MAX 已确认：数量文本变化不可读，采用退化判据「购买弹窗仍在且点击后 ≥800ms 未消失」；继续点购买");
+        return obs.Purchase ?? purchase;
+    }
+
+    /// <summary>点购买等完成弹窗：首次等 1s，未出现每 400ms 轮询到最多 3s；过渡态继续等待；弹窗仍在才重试点击。</summary>
+    private async Task<ShinyCompleteDialog> ConfirmPurchaseAsync(ShinyPurchaseDialog purchase, ShinyTreasureBalance? balanceBefore,
+        CancellationToken token)
+    {
         ShinyTreasureObservation? complete = null;
         for (var attempt = 1; attempt <= MaxActionAttempts; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            Log($"点购买 第{attempt}/{MaxActionAttempts}次：坐标=({purchase.BuyPoint.X},{purchase.BuyPoint.Y}) 预期信号=购买完成弹窗(获得/点击下方空白处关闭) 等待=1s");
+            Log($"点购买 第{attempt}/{MaxActionAttempts}次：坐标=({purchase.BuyPoint.X},{purchase.BuyPoint.Y}) "
+                + $"预期信号=完成弹窗(获得/点击下方空白处关闭) 首次等待=1s，未出现则每400ms轮询至最多3s 点击前余额=[{balanceBefore?.Describe() ?? "未读到"}]");
             var clicked = await host.ClickAsync(purchase.BuyPoint, token);
             if (!clicked)
             {
@@ -695,22 +763,33 @@ internal sealed class ShinyTreasureWorkflow(TaskContext context, IShinyTreasureH
                 await host.WaitAsync(TimeSpan.FromMilliseconds(InputRetryDelayMilliseconds), token);
                 continue;
             }
-            await host.WaitAsync(TimeSpan.FromSeconds(1), token);
-            var obs = await host.ObserveAsync(token);
-            Log($"点购买 第{attempt}次实际信号：画面={obs.Screen} 诊断=[{obs.Diagnostic}]");
+            var obs = await PollAsync("点购买", BuyFirstWaitMilliseconds, BuyPollMilliseconds,
+                BuyTimeoutMilliseconds, IsCompleteDialog, token);
             if (obs.Screen == ShinyTreasureScreen.CompleteDialog) { complete = obs; break; }
-            if (obs.Screen == ShinyTreasureScreen.PurchaseDialog && obs.Purchase is { } refreshed) purchase = refreshed;
+            if (obs.Screen == ShinyTreasureScreen.PurchaseDialog)
+            {
+                if (obs.Purchase is { } refreshed) purchase = refreshed;
+                Log($"点购买 第{attempt}次未出现完成弹窗：购买弹窗仍在（未扣款），重试点击购买");
+                continue;
+            }
+            Log($"点购买 第{attempt}次未出现完成弹窗：画面={obs.Screen} 过渡态={(IsTransitional(obs) ? "是" : "否")} 诊断=[{obs.Diagnostic}]；"
+                + "若实际为余额不足等用户暂未提供的界面，待用户补图后补充处理");
         }
         if (complete?.Complete is not { } completeDialog)
             throw new ShinyTreasureException($"点击购买后未等到完成弹窗（重试 {MaxActionAttempts} 次）；若实际为余额不足等用户暂未提供的界面，待用户补图后补充处理");
+        return completeDialog;
+    }
 
-        Log($"完成弹窗已确认：{completeDialog.Describe()}");
+    /// <summary>点完成弹窗空白处关闭：首次等 0.5s，未回到商店每 300ms 轮询到最多 2s。</summary>
+    private async Task ConfirmClosedAsync(ShinyCompleteDialog completeDialog, CancellationToken token)
+    {
         var closePoint = completeDialog.ClosePoint;
         var closed = false;
         for (var attempt = 1; attempt <= MaxActionAttempts; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            Log($"关闭完成弹窗 第{attempt}/{MaxActionAttempts}次：坐标=({closePoint.X},{closePoint.Y}) 预期信号=回到闪亮奇珍商店 等待=0.5s");
+            Log($"关闭完成弹窗 第{attempt}/{MaxActionAttempts}次：坐标=({closePoint.X},{closePoint.Y}) 预期信号=回到闪亮奇珍商店 "
+                + "首次等待=0.5s，未出现则每300ms轮询至最多2s");
             var clicked = await host.ClickAsync(closePoint, token);
             if (!clicked)
             {
@@ -718,22 +797,59 @@ internal sealed class ShinyTreasureWorkflow(TaskContext context, IShinyTreasureH
                 await host.WaitAsync(TimeSpan.FromMilliseconds(InputRetryDelayMilliseconds), token);
                 continue;
             }
-            await host.WaitAsync(TimeSpan.FromMilliseconds(CloseWaitMilliseconds), token);
-            var obs = await host.ObserveAsync(token);
-            Log($"关闭完成弹窗 第{attempt}次实际信号：画面={obs.Screen} 诊断=[{obs.Diagnostic}]");
+            var obs = await PollAsync("关闭完成弹窗", CloseFirstWaitMilliseconds, ClosePollMilliseconds,
+                CloseTimeoutMilliseconds, IsShop, token);
             if (obs.Screen == ShinyTreasureScreen.Shop) { closed = true; break; }
             if (obs.Screen == ShinyTreasureScreen.CompleteDialog && obs.Complete is { } refreshedComplete)
                 closePoint = refreshedComplete.ClosePoint;
+            Log($"关闭完成弹窗 第{attempt}次未回到商店：画面={obs.Screen} 过渡态={(IsTransitional(obs) ? "是" : "否")} 诊断=[{obs.Diagnostic}]");
         }
         if (!closed)
             throw new ShinyTreasureException($"关闭完成弹窗后未回到闪亮奇珍商店（重试 {MaxActionAttempts} 次）");
-
-        _purchased++;
-        _snapshot = await ObserveShopAsync(token);
-        Log($"单件购买完成：累计购买={_purchased} 购买前余额=[{beforeBalance?.Describe() ?? "无"}] "
-            + $"购买后余额=[{_snapshot.Balance.Describe()}]；重新采集本屏={_snapshot.Cards.Count}张并继续左→右、上→下扫描");
-        return _snapshot;
     }
+
+    /// <summary>
+    /// 轮询观察：首次等 firstWaitMs，之后每 intervalMs 采样一次，直到 success 命中或等待上限；
+    /// 命中过渡态（遮罩/全暗）时继续等待且不计入重试，最多再把上限延长 transitionalGraceMs。
+    /// </summary>
+    private async Task<ShinyTreasureObservation> PollAsync(string stage, int firstWaitMs, int intervalMs, int timeoutMs,
+        Func<ShinyTreasureObservation, bool> success, CancellationToken token)
+    {
+        var waited = firstWaitMs;
+        await host.WaitAsync(TimeSpan.FromMilliseconds(firstWaitMs), token);
+        var polls = 0;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            polls++;
+            var obs = await host.ObserveAsync(token);
+            var transitional = IsTransitional(obs);
+            Log($"{stage} 轮询第{polls}次：已等待={waited}ms 画面={obs.Screen} 过渡态={(transitional ? "是→继续等待(不计重试)" : "否")} "
+                + $"过渡态标记={obs.Transitional} 诊断=[{obs.Diagnostic}]");
+            if (success(obs)) return obs;
+            var limit = transitional ? timeoutMs + TransitionalGraceMilliseconds : timeoutMs;
+            if (waited >= limit)
+            {
+                Log($"{stage} 轮询结束：已达等待上限 {limit}ms（过渡态宽限{(transitional ? "已用" : "未用")}），画面={obs.Screen}");
+                return obs;
+            }
+            await host.WaitAsync(TimeSpan.FromMilliseconds(intervalMs), token);
+            waited += intervalMs;
+        }
+    }
+
+    /// <summary>过渡态：画面无法识别（遮罩/淡入淡出/全暗/弹窗未画完）。等待重采，既不计重试也不判失败。</summary>
+    private static bool IsTransitional(ShinyTreasureObservation observation) =>
+        observation.Screen == ShinyTreasureScreen.Unknown;
+
+    private static bool IsPurchaseDialog(ShinyTreasureObservation observation) =>
+        observation.Screen == ShinyTreasureScreen.PurchaseDialog;
+
+    private static bool IsCompleteDialog(ShinyTreasureObservation observation) =>
+        observation.Screen == ShinyTreasureScreen.CompleteDialog;
+
+    private static bool IsShop(ShinyTreasureObservation observation) =>
+        observation.Screen == ShinyTreasureScreen.Shop;
 
     // ---------------- 行/布局签名 ----------------
 

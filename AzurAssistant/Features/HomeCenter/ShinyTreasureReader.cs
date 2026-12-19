@@ -124,6 +124,9 @@ public sealed record ShinyTreasureObservation(
     ShinyTreasureBalance? Balance = null,
     string Diagnostic = "")
 {
+    /// <summary>过渡态（遮罩/淡入淡出/全暗）截帧：画面无法识别但不是失败，调用方应继续等待重采。</summary>
+    public bool Transitional { get; init; }
+
     public static ShinyTreasureObservation Unknown(string diagnostic) => new(ShinyTreasureScreen.Unknown, Diagnostic: diagnostic);
     public static ShinyTreasureObservation Home(string diagnostic) => new(ShinyTreasureScreen.Home, Diagnostic: diagnostic);
 }
