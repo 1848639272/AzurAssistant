@@ -212,6 +212,8 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             try
             {
                 Sub(collectHatched ? "孵化收取" : "孵化开始");
+                if (startHatching)
+                    context.Log("孵化词条筛选：" + (HatchEggFilter ?? HatchEggFilterOptions.Default).Describe());
                 buildings = await EnsureBuildingsAsync();
                 hatchery = new HatcheryWorkflow(navigator, buildingSession, collectHatched, startHatching, async current =>
                 {
@@ -460,6 +462,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
     private static string HatcheryOutcome(HatcheryWorkflow hatchery)
     {
         var note = $"孵化桩已处理 {hatchery.Piles} 个，收取 {hatchery.Collected}，开始孵化 {hatchery.Started}";
+        if (hatchery.SiftSummary.Length > 0) note += $"；词条筛选：{hatchery.SiftSummary}";
         return note;
     }
 
