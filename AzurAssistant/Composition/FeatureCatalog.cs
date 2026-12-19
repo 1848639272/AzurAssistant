@@ -278,6 +278,10 @@ public sealed class FeatureCatalog : IDisposable
             new OrderBoardReader(_dailyTemplates.Value, _ocr), OrderBoardSettings.From(settings),
             new ShinyTreasureReader(_ocr), ShinyTreasureSettings.From(settings))
         {
+            HatchEggFilter = HatchEggFilterOptions.From(settings.HomeHatchTraitQuality, settings.HomeHatchTraitSunburst,
+                settings.HomeHatchTraitShine, settings.HomeHatchExcludeNoTrait, settings.HomeHatchSpecialSmooth,
+                settings.HomeHatchSpecialEverglow, settings.HomeHatchSpecialDawn),
+            HatchEggReader = new HatcheryEggDetailReader(_ocr),
             SeedsToBuy = seeds,
             CreateSeedShop = settings.HomeBuySeeds
                 ? context => new HomeSeedShop(context, _daily.Value, _realtimeAssets.Value, _ocr, timing,

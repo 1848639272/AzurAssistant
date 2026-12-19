@@ -134,6 +134,34 @@
     <StackPanel Visibility="{Binding HomeHatchery, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
      <CheckBox Content="收取" IsChecked="{Binding HomeCollectHatched}" Style="{StaticResource FeatureOption}" />
      <CheckBox Content="孵化（优先靠前的蛋）" IsChecked="{Binding HomeStartHatching}" Margin="0,8,0,0" Style="{StaticResource FeatureOption}" />
+     <StackPanel Visibility="{Binding HomeStartHatching, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
+      <TextBlock Text="词条筛选（三类各选一档，全部通过才孵）" FontSize="11" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,4" />
+      <WrapPanel>
+       <TextBlock Text="资质" Width="44" FontSize="12" VerticalAlignment="Center" />
+       <RadioButton Content="不限" GroupName="HatchTraitQuality" IsChecked="{Binding HatchQualityUnlimited}" Margin="0,0,14,4" />
+       <RadioButton Content="概率增高" GroupName="HatchTraitQuality" IsChecked="{Binding HatchQualityProbability}" Margin="0,0,14,4" />
+       <RadioButton Content="必定" GroupName="HatchTraitQuality" IsChecked="{Binding HatchQualityCertain}" Margin="0,0,14,4" />
+      </WrapPanel>
+      <WrapPanel>
+       <TextBlock Text="星彩" Width="44" FontSize="12" VerticalAlignment="Center" />
+       <RadioButton Content="不限" GroupName="HatchTraitSunburst" IsChecked="{Binding HatchSunburstUnlimited}" Margin="0,0,14,4" />
+       <RadioButton Content="概率增高" GroupName="HatchTraitSunburst" IsChecked="{Binding HatchSunburstProbability}" Margin="0,0,14,4" />
+       <RadioButton Content="必定" GroupName="HatchTraitSunburst" IsChecked="{Binding HatchSunburstCertain}" Margin="0,0,14,4" />
+      </WrapPanel>
+      <WrapPanel>
+       <TextBlock Text="闪光" Width="44" FontSize="12" VerticalAlignment="Center" />
+       <RadioButton Content="不限" GroupName="HatchTraitShine" IsChecked="{Binding HatchShineUnlimited}" Margin="0,0,14,4" />
+       <RadioButton Content="概率增高" GroupName="HatchTraitShine" IsChecked="{Binding HatchShineProbability}" Margin="0,0,14,4" />
+       <RadioButton Content="必定" GroupName="HatchTraitShine" IsChecked="{Binding HatchShineCertain}" Margin="0,0,14,4" />
+      </WrapPanel>
+      <CheckBox Content="排除无词条蛋（0 词条不孵）" IsChecked="{Binding HomeHatchExcludeNoTrait}" Style="{StaticResource FeatureOption}" Margin="0,4,0,0" />
+      <TextBlock Text="特殊蛋（默认只孵普通蛋；勾选后仍要过上面的词条条件）" FontSize="11" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,6,0,4" />
+      <WrapPanel>
+       <CheckBox Content="光滑的" IsChecked="{Binding HomeHatchSpecialSmooth}" Style="{StaticResource FeatureOption}" MinWidth="90" Margin="0,0,12,4" />
+       <CheckBox Content="恒光的" IsChecked="{Binding HomeHatchSpecialEverglow}" Style="{StaticResource FeatureOption}" MinWidth="90" Margin="0,0,12,4" />
+       <CheckBox Content="曦光之蛋" IsChecked="{Binding HomeHatchSpecialDawn}" Style="{StaticResource FeatureOption}" MinWidth="100" Margin="0,0,12,4" />
+      </WrapPanel>
+     </StackPanel>
     </StackPanel>
     <CheckBox Content="制作材料" IsChecked="{Binding HomeCraftMaterials}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
     <ItemsControl ItemsSource="{Binding HomeMaterialBuildings}" ItemTemplate="{StaticResource HomeBuildingRecipesTemplate}"

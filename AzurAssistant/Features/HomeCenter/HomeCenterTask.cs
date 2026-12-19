@@ -17,6 +17,10 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
     public string Name => "家园中枢";
     internal Func<TaskContext, HomeSeedShop>? CreateSeedShop { get; init; }
     internal IReadOnlyList<HomeSeed> SeedsToBuy { get; init; } = [];
+    /// <summary>孵化词条筛选条件（默认三类「概率增高」、只孵普通蛋）。</summary>
+    internal HatchEggFilterOptions? HatchEggFilter { get; init; }
+    /// <summary>右侧详情读取器；为空时回退旧的「优先靠前的蛋」逻辑。</summary>
+    internal HatcheryEggDetailReader? HatchEggReader { get; init; }
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
@@ -215,7 +219,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                     if (!current.Ui.Has("buildings-claim-label"))
                         current = await navigator.WaitAsync("确认建筑收取入口", token, "buildings-claim-label", DailyPage.Buildings);
                     return await CollectAsync(current, "buildings-claim-label", "建筑", offsetY: 98);
-                });
+                }, HatchEggFilter, HatchEggReader);
                 buildings = await hatchery.RunAsync(buildings, token);
                 collectionOutcomes.Add(HatcheryOutcome(hatchery));
             }
