@@ -18,6 +18,7 @@ internal sealed class CloudGameComposition
         "shop",
         "home-center",
         "claim-battle-pass",
+        "ancestral-war-song",
         "weekly-echoes",
         "daily-commissions",
         "crisis-raids",
@@ -58,6 +59,7 @@ internal sealed class CloudGameComposition
         {
             WrapRealtimeRecognizer = RealtimeDiagnostics.Wrap,
             WrapNavigationRecognizer = NavigationDiagnostics.Wrap,
+            AncestralProgress = () => _activeRun?.Progress.Ancestral,
             PriorCommissionClaims = (kind, type) => _activeRun?.Progress.ClaimsFor(kind, type) ?? 0,
             SaveDiagnosticFrame = (frame, tag, frameLog) => CloudDiagnosticFrames.SaveAsync(host.LogDirectory, frame, tag, frameLog)
         };

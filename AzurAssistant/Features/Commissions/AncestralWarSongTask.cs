@@ -4,11 +4,28 @@ using static AzurAssistant.Features.Commissions.CommissionPage;
 
 namespace AzurAssistant.Features.Commissions;
 
+/// <summary>One run owns this state across reconnects. Only a verified settlement clears a pending claim.</summary>
+internal sealed class AncestralWarSongProgress
+{
+    public int Claimed { get; private set; }
+    public int Rounds { get; private set; }
+    public bool ClaimPending { get; private set; }
+
+    public void BeginClaim() => ClaimPending = true;
+
+    public void ConfirmClaim(int portions)
+    {
+        Claimed += portions;
+        Rounds++;
+        ClaimPending = false;
+    }
+}
+
 /// <summary>Only a confirmed return to the same chapter can authorize the next round.</summary>
 internal sealed class AncestralWarSongTask(ICommissionRecognizer recognizer, CommissionLayout layout,
     DailyUiTiming timing, CommissionActionTiming actions, TimeSpan loadingTimeout, TimeSpan battleTimeout,
     bool keepMenuOpen, CombatMenuRecovery? combat = null, int? claimLimit = 1,
-    string chapter = CommissionOptions.DefaultAncestralChapter) : IGameTask
+    string chapter = CommissionOptions.DefaultAncestralChapter, Func<AncestralWarSongProgress?>? resume = null) : IGameTask
 {
     public string Id => "ancestral-war-song";
     public string Name => "祖灵战歌【限时】";
@@ -17,7 +34,13 @@ internal sealed class AncestralWarSongTask(ICommissionRecognizer recognizer, Com
     {
         if (!CommissionOptions.AncestralChapters.Contains(chapter)) return new(false, "祖灵战歌章节无效");
         if (claimLimit is < 1 or > 999) return new(false, "祖灵战歌领取次数应为 1 至 999 的整数");
+        var progress = resume?.Invoke() ?? new AncestralWarSongProgress();
+        if (progress.ClaimPending)
+            return new(false, $"{Name}中断前已尝试领取，结果不确定，请核对体力和奖励后再运行。") { AllowPageRecovery = false };
+        if (progress.Claimed >= claimLimit || progress.Rounds >= CommissionResourcePlan.MaxRuns)
+            return new(true, $"{Name}已领取 {progress.Claimed} 份，达到本次上限，跳过");
         var s = new CommissionSession(context, recognizer, layout, timing);
+        if (progress.Claimed > 0) s.Log($"恢复祖灵战歌，已确认领取 {progress.Claimed} 份，继续计入本次上限");
         var submission = "";
         async Task<CommissionFrame> Enter()
         {
@@ -36,9 +59,8 @@ internal sealed class AncestralWarSongTask(ICommissionRecognizer recognizer, Com
 
             await s.ClickAsync(selected, "view", "前往祖灵战歌", token);
             var stage = await SelectChapterAsync(s, token);
-            var claims = 0;
             s.Log(claimLimit is int limit ? $"本次最多领取 {limit} 份，首次免费计 1 份" : "按剩余体力领取，不补充体力");
-            for (var run = 1; run <= CommissionResourcePlan.MaxRuns; run++)
+            for (var run = progress.Rounds + 1; run <= CommissionResourcePlan.MaxRuns; run++)
             {
                 var unit = stage.Ui.Cost;
                 if (unit is int price && stage.Ui.Stamina < price)
@@ -58,19 +80,20 @@ internal sealed class AncestralWarSongTask(ICommissionRecognizer recognizer, Com
                         u => u.Page == Battle || Chest(u), token);
                 await s.RunAutoBattleAsync(battle, Chest, actions, battleTimeout, token);
 
-                var chest = await PrepareClaimAsync(s, unit, claims, token);
+                var chest = await PrepareClaimAsync(s, unit, progress.Claimed, token);
                 var before = chest.Ui.Stamina ?? stage.Ui.Stamina;
                 var portions = chest.Ui.Multiplier ?? 1;
                 var charge = chest.Ui.Cost;
                 var detail = charge is null ? "首次免费" : $"{portions} 倍，消耗 {charge} 体力";
                 submission = $"{chapter}第 {run} 场已发起领取（{detail}，开箱体力 {before?.ToString() ?? "未知"}）";
+                progress.BeginClaim();
                 await s.ClickAsync(chest, "claim", submission, token);
                 var result = await s.WaitAsync("等待结算标题和返回按钮", u => u.Page == Result && u.Has("return"),
                     token, timeout: loadingTimeout);
                 await s.ClickAsync(result, "return", "返回章节核对本场领取", token);
 
                 // Each paid round needs its own confirmed debit. A free round cannot authorize another free round.
-                var atLimit = claims + portions >= claimLimit;
+                var atLimit = progress.Claimed + portions >= claimLimit;
                 stage = await s.WaitAsync($"等待返回「{chapter}」并核对体力", u => u.Page == AncestralStage
                     && u.Name == chapter && u.Stamina >= 0 && BalanceMatches(before, u.Stamina.Value, charge)
                     && (u.Resource == RewardResource.Stamina && u.Cost > 0 && (unit is null || u.Cost == unit)
@@ -79,13 +102,13 @@ internal sealed class AncestralWarSongTask(ICommissionRecognizer recognizer, Com
                     token, timeout: loadingTimeout);
 
                 submission = "";
-                claims += portions;
-                var progress = $"{chapter}已领取 {claims} 份，剩余体力 {stage.Ui.Stamina}";
-                s.Log($"第 {run} 场确认{detail}，{progress}");
+                progress.ConfirmClaim(portions);
+                var summary = $"{chapter}已领取 {progress.Claimed} 份，剩余体力 {stage.Ui.Stamina}";
+                s.Log($"第 {run} 场确认{detail}，{summary}");
                 if (atLimit || stage.Ui.Stamina < stage.Ui.Cost)
-                    return await FinishAsync(s, stage, progress + (atLimit ? "，达到领取上限" : "，体力不足"), token);
+                    return await FinishAsync(s, stage, summary + (atLimit ? "，达到领取上限" : "，体力不足"), token);
             }
-            return await FinishAsync(s, stage, $"达到单项 {CommissionResourcePlan.MaxRuns} 场上限，已领取 {claims} 份", token);
+            return await FinishAsync(s, stage, $"达到单项 {CommissionResourcePlan.MaxRuns} 场上限，已领取 {progress.Claimed} 份", token);
         }
         catch (Exception ex) when (ex is CommissionStepException or InputUnavailableException or UiStepException)
         {

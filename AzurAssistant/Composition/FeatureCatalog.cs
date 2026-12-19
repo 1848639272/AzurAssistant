@@ -178,7 +178,7 @@ public sealed class FeatureCatalog : IDisposable
                     new AncestralWarSongRecognizer(_commissions.Value, _commissionTemplates.Value, _ocr, _commissionLayout.Value),
                     _commissionLayout.Value, timing, actionTiming, loadingTimeout, battleTimeout, keepMenuOpen, combat.Value,
                     commissionOptions.AncestralClaimLimitEnabled ? commissionOptions.AncestralClaimLimit : null,
-                    commissionOptions.AncestralChapter),
+                    commissionOptions.AncestralChapter, _cloud?.AncestralProgress),
                 "claim-activity" => new ActivityClaimsTask(_activity.Value, timing, keepMenuOpen, combat.Value),
                 "claim-battle-pass" => new BattlePassTask(_battlePass.Value, timing, keepMenuOpen, combat.Value),
                 "daily-commissions" => CreateCommission(CommissionKind.Daily, keepMenuOpen, menuTasks[i].Entry, menuTasks[i].Index),

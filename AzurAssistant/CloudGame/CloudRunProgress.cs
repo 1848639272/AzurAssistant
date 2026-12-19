@@ -31,6 +31,8 @@ internal sealed class CloudRunProgress
     private readonly Dictionary<(CommissionKind, string?), int> _claims = new();
     private readonly List<string> _incomplete = [];
 
+    public AncestralWarSongProgress Ancestral { get; } = new();
+
     public void Observe(string message)
     {
         var m = Prefixed.Match(message);

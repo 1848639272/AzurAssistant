@@ -48,6 +48,8 @@ public sealed record CloudTolerances
     /// </summary>
     internal Func<Game.Navigation.INavigationRecognizer, Vision.PpOcrReader, Game.Navigation.INavigationRecognizer>? WrapNavigationRecognizer { get; init; }
 
+    internal Func<Features.Commissions.AncestralWarSongProgress?>? AncestralProgress { get; init; }
+
     /// <summary>Claims a commission confirmed before a disconnect (by kind and crisis type); null starts from 0 like upstream.</summary>
     internal Func<Features.Commissions.CommissionKind, string?, int>? PriorCommissionClaims { get; init; }
 }
