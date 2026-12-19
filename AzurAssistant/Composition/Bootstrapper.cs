@@ -24,7 +24,7 @@ public static class Bootstrapper
         var log = startupLog ?? new DailyLogStore(Path.Combine(dataDirectory, "logs"));
         log.Write("蔚蓝助手 v1.0.7 已就绪");
         var settings = new SettingsStore(settingsPath ?? Path.Combine(dataDirectory, "settings.json"),
-            preferences => PickupAllowlistCatalog.Default.Normalize(preferences));
+            preferences => PickupAllowlistCatalog.Default.Normalize(preferences), message => log.Write(message));
         // The game mode is fixed at start-up; the local client path is unchanged.
         var cloud = settings.Current.IsCloudMode ? new CloudGameHost(dataDirectory, log.Write) : null;
         if (cloud is not null) log.Write("运行模式：云游戏（官方网页）");

@@ -1,5 +1,6 @@
 using System.Globalization;
 using AzurAssistant.Features.HomeCenter;
+using AzurAssistant.Runtime;
 
 namespace AzurAssistant.UI;
 
@@ -93,18 +94,59 @@ public sealed partial class MainViewModel
         SaveSettings(Settings with { HomeShinyCycles = next });
     }
 
+    private string? _homeShinyBalanceText;
+    private string? _homeShinyBalanceError;
+
+    /// <summary>
+    /// 输入框显示的是草稿：合法（0–100000000 的整数）才写入设置；非法时保持上一次已保存值，
+    /// 草稿留在框里并在下方红字提示（与「关闭前等待时间」同款口径，不静默截断、不悄悄回填）。
+    /// </summary>
     public string HomeShinyBalanceText
     {
-        get => Settings.HomeShinyBalanceThreshold.ToString(CultureInfo.InvariantCulture);
+        get => _homeShinyBalanceText ?? Settings.HomeShinyBalanceThreshold.ToString(CultureInfo.InvariantCulture);
         set
         {
-            var text = (value ?? "").Trim();
-            if (int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var threshold)
-                && threshold is >= 0 and <= ShinyTreasurePreferences.MaxBalanceThreshold
-                && threshold != Settings.HomeShinyBalanceThreshold)
+            var draft = value ?? "";
+            _homeShinyBalanceText = draft;
+            if (ShinyTreasurePreferences.TryParseBalanceThreshold(draft, out var threshold))
+            {
+                HomeShinyBalanceError = null;
                 SaveSettings(Settings with { HomeShinyBalanceThreshold = threshold });
-            // 空值、小数、越界或其他非法输入不保存；通知刷新后回退为上次已保存的阈值。
+            }
+            else
+            {
+                HomeShinyBalanceError = $"家园币余额阈值只接受 {ShinyTreasurePreferences.MinBalanceThreshold}–"
+                    + $"{ShinyTreasurePreferences.MaxBalanceThreshold} 的整数；当前输入「{draft}」未保存，仍用上次值 "
+                    + $"{Settings.HomeShinyBalanceThreshold}。";
+                log?.Write($"闪亮奇珍余额阈值输入被拦截：原值「{draft}」，采用值={Settings.HomeShinyBalanceThreshold}（保持上次已保存值）",
+                    LogLevel.Warning);
+            }
             Notify(nameof(HomeShinyBalanceText));
+            Notify(nameof(HomeShinyBalanceError));
+            Notify(nameof(HasHomeShinyBalanceError));
         }
+    }
+
+    public string? HomeShinyBalanceError
+    {
+        get => _homeShinyBalanceError;
+        private set
+        {
+            if (_homeShinyBalanceError == value) return;
+            _homeShinyBalanceError = value;
+            Notify(nameof(HomeShinyBalanceError));
+            Notify(nameof(HasHomeShinyBalanceError));
+        }
+    }
+
+    public bool HasHomeShinyBalanceError => _homeShinyBalanceError is not null;
+
+    /// <summary>输入框直接拦下的内容（非数字、空格等）也给一条可见提示，避免“按了没反应”。</summary>
+    public void ReportHomeShinyBalanceBlockedInput(string detail)
+    {
+        HomeShinyBalanceError = $"家园币余额阈值{detail}；只允许 {ShinyTreasurePreferences.MinBalanceThreshold}–"
+            + $"{ShinyTreasurePreferences.MaxBalanceThreshold} 的整数，当前仍用上次值 {Settings.HomeShinyBalanceThreshold}。";
+        log?.Write($"闪亮奇珍余额阈值输入被拦截：{detail}，采用值={Settings.HomeShinyBalanceThreshold}（保持上次已保存值）",
+            LogLevel.Warning);
     }
 }

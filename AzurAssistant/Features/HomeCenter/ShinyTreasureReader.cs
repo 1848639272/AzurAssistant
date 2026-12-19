@@ -11,7 +11,10 @@ public static class ShinyTreasurePreferences
 {
     public const int AnyDiscount = 0;
     public const int DefaultBalanceThreshold = 1_000_000;
-    public const int MaxBalanceThreshold = 2_000_000_000;
+    /// <summary>余额阈值下限（含）：0 表示永不因余额停止购买。</summary>
+    public const int MinBalanceThreshold = 0;
+    /// <summary>余额阈值上限（含）：一亿家园币，输入框只接受 0–100000000 的整数。</summary>
+    public const int MaxBalanceThreshold = 100_000_000;
     public const string CycleDaily = "每日";
     public const string CycleWeekly = "每周";
     public const string CyclePermanent = "永久限购";
@@ -31,7 +34,24 @@ public static class ShinyTreasurePreferences
     }
 
     public static int Discount(int configured) => DiscountOptions.Contains(configured) ? configured : AnyDiscount;
-    public static int BalanceThreshold(int configured) => configured is >= 0 and <= MaxBalanceThreshold ? configured : DefaultBalanceThreshold;
+    public static int BalanceThreshold(int configured) => configured is >= MinBalanceThreshold and <= MaxBalanceThreshold ? configured : DefaultBalanceThreshold;
+
+    /// <summary>
+    /// 输入框口径：只接受纯十进制整数（不允许小数、负号、正号、字母、空白或其他字符），
+    /// 且必须落在 0–100000000（含两端）。空串/纯空白视为非法（调用方保持上一次已保存值并给出提示）。
+    /// </summary>
+    public static bool TryParseBalanceThreshold(string? text, out int threshold)
+    {
+        threshold = DefaultBalanceThreshold;
+        var trimmed = (text ?? "").Trim();
+        if (trimmed.Length is 0 or > 9) return false;
+        foreach (var c in trimmed)
+            if (c is < '0' or > '9') return false;
+        if (!int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)) return false;
+        if (parsed is < MinBalanceThreshold or > MaxBalanceThreshold) return false;
+        threshold = parsed;
+        return true;
+    }
 }
 
 public sealed record ShinyTreasureSettings(

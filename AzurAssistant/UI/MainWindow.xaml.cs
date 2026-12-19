@@ -543,6 +543,21 @@ public partial class MainWindow : Window
     private void OnOpenLogs(object sender, RoutedEventArgs e) => ViewModel.OpenLogs();
     private void OnRestartElevated(object sender, RoutedEventArgs e) => ViewModel.RestartElevated();
 
+    /// <summary>闪亮奇珍余额阈值：只允许 0–9 键入，小数/负号/字母/空格等在输入阶段就拦掉。</summary>
+    private void OnHomeShinyBalancePreviewTextInput(object sender, TextCompositionEventArgs e) =>
+        e.Handled = e.Text.Any(c => c is < '0' or > '9');
+
+    /// <summary>闪亮奇珍余额阈值：粘贴内容只要含非数字就整段拒绝（不截断、不改写），并给出可见提示。</summary>
+    private void OnHomeShinyBalancePasting(object sender, DataObjectPastingEventArgs e)
+    {
+        var text = e.DataObject.GetDataPresent(DataFormats.UnicodeText)
+            ? e.DataObject.GetData(DataFormats.UnicodeText) as string
+            : null;
+        if (text is { Length: > 0 } && text.All(c => c is >= '0' and <= '9')) return;
+        e.CancelCommand();
+        ViewModel.ReportHomeShinyBalanceBlockedInput("粘贴内容包含非数字（只接受整数）");
+    }
+
     private void OnDailyDragStart(object sender, MouseButtonEventArgs e)
     {
         _dailyDragStart = e.GetPosition(this);
