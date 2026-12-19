@@ -454,6 +454,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool AutoConnect { get => Settings.AutoConnect; set => SaveSettings(Settings with { AutoConnect = value }); }
     private LoginStartup? _loginStartup;
     private bool _startAtLogin;
+    internal Func<bool>? ConfirmLoginStartup { get; set; }
     private const string LoginHint = "当前账户登录 Windows 后以管理员权限启动助手，无需再次确认。";
     public string LoginStartupHint { get; private set; } = LoginHint;
     internal void AttachLoginStartup(LoginStartup startup)
@@ -494,8 +495,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             try
             {
                 if (_loginStartup is null) throw new InvalidOperationException("当前测试环境未连接 Windows 登录项。");
-                _loginStartup.SetEnabled(value);
-                _startAtLogin = value;
+                if (_loginStartup.SetEnabled(value, ConfirmLoginStartup)) _startAtLogin = value;
                 LoginStartupHint = LoginHint;
             }
             catch (Exception error)

@@ -99,6 +99,8 @@ internal sealed class WindowsLoginTasks(SecurityIdentifier user)
         if (string.IsNullOrWhiteSpace(name)) return false;
         if (name.StartsWith("S-", StringComparison.OrdinalIgnoreCase)) return name == user.Value;
         using var current = WindowsIdentity.GetCurrent();
-        return current.User is { } account && user.Equals(account) && name.Equals(current.Name, StringComparison.OrdinalIgnoreCase);
+        if (user == current.User) return name.Equals(current.Name, StringComparison.OrdinalIgnoreCase);
+        // Task Scheduler may return a qualified logon name instead of a SID for another session.
+        return new NTAccount(name).Translate(typeof(SecurityIdentifier)).Equals(user);
     }
 }

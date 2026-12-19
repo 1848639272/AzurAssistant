@@ -104,7 +104,7 @@ internal sealed class LoginStartup(string directory, bool compatibility, Func<Lo
         }
     }
 
-    internal void SetEnabled(bool enable)
+    internal bool SetEnabled(bool enable, Func<bool>? confirmEnable = null)
     {
         if (!interactiveAdmin())
             throw new InvalidOperationException("请用当前登录 Windows 的管理员账户设置开机自启动。");
@@ -118,7 +118,13 @@ internal sealed class LoginStartup(string directory, bool compatibility, Func<Lo
         {
             RequireAcknowledged();
             validate(Target);
-            if (previous is { Enabled: true } && Equal(previous.Executable, Target)) return;
+            if (previous is { Enabled: true } && Equal(previous.Executable, Target)) return true;
+            if (confirmEnable is not null)
+            {
+                if (!confirmEnable()) return false;
+                if (read() != previous) throw new IOException("确认期间登录任务发生变化，请重新检查。");
+                validate(Target);
+            }
             Save(previous);
         }
         else if (previous is not null)
@@ -126,5 +132,6 @@ internal sealed class LoginStartup(string directory, bool compatibility, Func<Lo
             write(null, true);
             if (read() is not null) throw new IOException("登录任务未能删除，请检查任务计划程序。");
         }
+        return true;
     }
 }

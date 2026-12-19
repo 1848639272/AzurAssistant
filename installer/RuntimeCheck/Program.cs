@@ -20,18 +20,25 @@ internal static class Program
             var folder = Path.TrimEndingDirectorySeparator(target);
             var compat = Path.GetFileName(Environment.ProcessPath) == "RuntimeCheck-compat.exe";
             var executable = Path.Combine(folder, compat ? "AzurAssistant-compat.exe" : "AzurAssistant.exe");
+            var guard = InstallGuard.Open(folder, Path.GetFileName(executable));
             switch (operation)
             {
-                case "inspect":
                 case "prepare":
-                    if (File.Exists(Path.Combine(folder, "payload-files.txt")))
-                        LoginProgramDirectory.Validate(executable);
-                    else LoginProgramDirectory.PrepareInstall(folder, create: operation == "prepare");
+                    return guard.Prepare();
+                case "begin":
+                    guard.Begin();
+                    return 0;
+                case "verify":
+                    guard.Verify();
+                    return 0;
+                case "commit":
+                case "rollback":
+                    guard.Finish(rollback: operation == "rollback");
                     return 0;
                 case "repair":
                     LoginProgramDirectory.VerifyRepair(folder, installer);
                     return 0;
-                case "verify":
+                case "verify-repair":
                     LoginProgramDirectory.Validate(executable);
                     return 0;
                 case "enroll":
@@ -67,16 +74,6 @@ internal static class Program
                     }
                 default: return 2;
             }
-        }
-        catch (LoginDirectoryPermissionsException) when (operation == "inspect")
-        {
-            try
-            {
-                File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "suggested.txt"),
-                    LoginProgramDirectory.RepairTarget(target), System.Text.Encoding.UTF8);
-                return 3;
-            }
-            catch { return 4; }
         }
         catch (Exception ex)
         {

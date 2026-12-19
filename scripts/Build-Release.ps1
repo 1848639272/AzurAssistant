@@ -95,6 +95,12 @@ $probe = Join-Path $stage 'runtime-check'
 $probeProject = Join-Path $projectRoot 'installer/RuntimeCheck/RuntimeCheck.csproj'
 & dotnet publish $probeProject -c Release --artifacts-path (Join-Path $stage 'probe-build') -o $probe '-p:DebugType=None' "-p:RestorePackagesPath=$cache" "-p:RestoreConfigFile=$(Join-Path $projectRoot 'NuGet.config')"
 if ($LASTEXITCODE -ne 0) { throw 'Installer runtime check build failed.' }
+# Use the installer's own inventory for verification and rollback, never an old user-editable manifest.
+$inventory = foreach ($relative in @($managedFiles) + 'payload-files.txt') {
+    $digest = (Get-FileHash -LiteralPath (Join-Path $program $relative) -Algorithm SHA256).Hash
+    "$digest $relative"
+}
+[IO.File]::WriteAllLines((Join-Path $probe 'RuntimeCheck.payload'), [string[]]$inventory)
 # Reference the same payload paths so Inno Setup stores each shared runtime file only once.
 $probeFiles = foreach ($file in Get-ChildItem -LiteralPath $probe -File) {
     if ($file.Name -like 'RuntimeCheck*') { $path = $file.FullName }

@@ -47,6 +47,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = ViewModel = viewModel;
+        ViewModel.ConfirmLoginStartup = () => MessageBox.Show(this,
+            "是否开启开机自启动？当前账户登录 Windows 后，蔚蓝助手将以管理员权限自动启动，无需再次确认。",
+            "蔚蓝助手 · 开机自启动", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
         ThemePalette.Apply(this, ViewModel.EffectiveDarkMode);
         ViewModel.ThemeChanged += dark =>
         {
