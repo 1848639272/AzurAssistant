@@ -20,6 +20,8 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
     private readonly HashSet<int> _processedPiles = [];
     private readonly HatchEggFilterOptions _eggFilter = eggFilter ?? HatchEggFilterOptions.Default;
     private readonly HatcheryEggDetailReader? _eggReader = eggReader;
+    /// <summary>W988：本次日常运行内的选蛋起始位置记忆（全局已跳过数 + 各桩在孵数）；不落盘，一轮日常一个实例。</summary>
+    private readonly HatchRunState _hatchRun = new();
     private string _lastDetailName = "";
     private int _lastSelectedIndex = -1;
     private bool CanIncubate => incubate && !_cardDepleted;
@@ -628,7 +630,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
 
         var engine = new HatchSiftEngine(_eggFilter,
             new HatchSiftIo(ReadPile, SelectAndRead, StartHatchWithRetryAsync, navigator.Log),
-            pileName);
+            pileName, _hatchRun, pileNumber);
         await engine.RunAsync(token);
         SiftScanned += engine.Scanned;
         SiftPassed += engine.Passed;
