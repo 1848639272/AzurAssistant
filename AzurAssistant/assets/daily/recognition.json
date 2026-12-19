@@ -403,7 +403,7 @@
       },
       "Version": "2026.12.01"
     },
-        "dining-title": {
+    "dining-title": {
       "File": "dining-title.png",
       "Search": {
         "X": 60,
@@ -862,7 +862,26 @@
         "Width": 158,
         "Height": 67
       }
+    },
+    "shiny-title": {
+      "File": "shiny-title.png",
+      "Search": {
+        "X": 20,
+        "Y": 8,
+        "Width": 300,
+        "Height": 88
+      },
+      "Threshold": 0.85,
+      "Sha256": "8F1D0B460FC8148891C965182E16BD7FDBF6011D38C2F53DE9D7F4078951C094",
+      "Source": "游戏界面 · 闪亮奇珍 2026-12-19",
+      "SourceCrop": {
+        "X": 44,
+        "Y": 22,
+        "Width": 164,
+        "Height": 50
+      },
+      "Version": "2026.12.19"
     }
   },
-  "AssetVersion": "2026.11.29"
+  "AssetVersion": "2026.12.19"
 }

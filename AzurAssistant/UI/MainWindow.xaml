@@ -149,6 +149,35 @@
     <StackPanel Visibility="{Binding HomeDining, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
      <CheckBox Content="只使用波波饼" IsChecked="{Binding HomeCakesOnly}" Style="{StaticResource FeatureOption}" />
     </StackPanel>
+    <CheckBox Content="闪亮奇珍" IsChecked="{Binding HomeShinyTreasure}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
+    <StackPanel Visibility="{Binding HomeShinyTreasure, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
+     <TextBlock Text="商品折扣" FontWeight="SemiBold" Margin="0,0,0,4" />
+     <WrapPanel Margin="0,0,0,2">
+      <RadioButton Content="不限" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscountAny}" Margin="0,0,14,4" />
+      <RadioButton Content="-90%" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscount90}" Margin="0,0,14,4" />
+      <RadioButton Content="-85%" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscount85}" Margin="0,0,14,4" />
+      <RadioButton Content="-70%" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscount70}" Margin="0,0,14,4" />
+      <RadioButton Content="-60%" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscount60}" Margin="0,0,14,4" />
+      <RadioButton Content="-50%" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscount50}" Margin="0,0,14,4" />
+      <RadioButton Content="-40%" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscount40}" Margin="0,0,14,4" />
+     </WrapPanel>
+     <TextBlock Text="读商品卡左上角折扣，按优惠力度绝对值比较：实际折扣不低于所选值才符合（选 -85% 时 -85%、-90% 可买，-70% 及更弱不买；不限=全部）。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" />
+     <TextBlock Text="商品刷新周期" FontWeight="SemiBold" Margin="0,10,0,4" />
+     <WrapPanel Margin="0,0,0,2">
+      <CheckBox Content="每日" IsChecked="{Binding HomeShinyCycleDaily}" Style="{StaticResource FeatureOption}" MinWidth="90" Margin="0,0,10,4" />
+      <CheckBox Content="每周" IsChecked="{Binding HomeShinyCycleWeekly}" Style="{StaticResource FeatureOption}" MinWidth="90" Margin="0,0,10,4" />
+      <CheckBox Content="永久限购" IsChecked="{Binding HomeShinyCyclePermanent}" Style="{StaticResource FeatureOption}" MinWidth="110" Margin="0,0,10,4" />
+      <CheckBox Content="本期限购" IsChecked="{Binding HomeShinyCyclePeriod}" Style="{StaticResource FeatureOption}" MinWidth="110" Margin="0,0,10,4" />
+     </WrapPanel>
+     <TextBlock Text="四种周期默认全部勾选；全不勾选时不购买任何商品，正常按 ESC 返回家园中枢结束（不算报错）。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" />
+     <TextBlock Text="家园币余额阈值" FontWeight="SemiBold" Margin="0,10,0,4" />
+     <StackPanel Orientation="Horizontal">
+      <TextBox x:Name="HomeShinyBalanceBox" Style="{StaticResource CompactTextBox}" Width="120" Text="{Binding HomeShinyBalanceText, UpdateSourceTrigger=LostFocus}" VerticalAlignment="Center" AutomationProperties.Name="闪亮奇珍家园币余额阈值" PreviewTextInput="OnHomeShinyBalancePreviewTextInput" DataObject.Pasting="OnHomeShinyBalancePasting" />
+      <TextBlock Text="单位：家园币，填整数，1万=10000，范围 0–100000000" Foreground="{DynamicResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap" />
+     </StackPanel>
+     <TextBlock Text="每次点击购买前读右上角余额；余额 ≤ 阈值就不买并停止整轮。默认 1000000。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+     <TextBlock Text="{Binding HomeShinyBalanceError}" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding HasHomeShinyBalanceError, Converter={StaticResource BoolVisibility}}" />
+    </StackPanel>
     <TextBlock Text="配方上限可输入 0 至 99999，默认 1000。持有量达到或超过上限时跳过该配方；上限为 0 时本轮不制作。空值、小数或越界不会保存，失焦后回退为上次已保存的值。关闭上级开关只隐藏下级，已保存的开关和上限仍保留。"
                Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,12,0,0" />
    </StackPanel>

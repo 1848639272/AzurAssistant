@@ -543,6 +543,28 @@ public partial class MainWindow : Window
     private void OnOpenLogs(object sender, RoutedEventArgs e) => ViewModel.OpenLogs();
     private void OnRestartElevated(object sender, RoutedEventArgs e) => ViewModel.RestartElevated();
 
+    /// <summary>
+    /// 闪亮奇珍余额阈值：非数字键入不吞字（吞掉「万」会让「100万」静默变成 100 存进去），
+    /// 字符照常进入输入框，由失焦校验整段拒绝，同时立刻给出可见提示。
+    /// </summary>
+    private void OnHomeShinyBalancePreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        if (HomeShinyBalanceInput.IsAllowedTypedText(e.Text)) return;
+        e.Handled = false;
+        ViewModel.ReportHomeShinyBalanceNonDigitInput();
+    }
+
+    /// <summary>闪亮奇珍余额阈值：粘贴内容只要含非数字（含「万」）就整段拒绝，并复用同一句提示。</summary>
+    private void OnHomeShinyBalancePasting(object sender, DataObjectPastingEventArgs e)
+    {
+        var text = e.DataObject.GetDataPresent(DataFormats.UnicodeText)
+            ? e.DataObject.GetData(DataFormats.UnicodeText) as string
+            : null;
+        if (HomeShinyBalanceInput.IsAllowedPasteText(text)) return;
+        e.CancelCommand();
+        ViewModel.ReportHomeShinyBalanceNonDigitInput();
+    }
+
     private void OnDailyDragStart(object sender, MouseButtonEventArgs e)
     {
         _dailyDragStart = e.GetPosition(this);

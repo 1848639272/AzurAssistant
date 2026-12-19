@@ -343,7 +343,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
             DailyPage.World, DailyPage.Menu, DailyPage.HomeCenter, DailyPage.Buildings, DailyPage.Ranch,
             DailyPage.HomeReward, DailyPage.DiningTable, DailyPage.HomeLevelUp, DailyPage.FarmHut, DailyPage.SeedWarehouse,
             DailyPage.HomeProduction, DailyPage.Hatchery, DailyPage.HatchConfirmation, DailyPage.HatchedPet,
-            DailyPage.HatchCardDepleted, DailyPage.Unknown
+            DailyPage.HatchCardDepleted, DailyPage.ShinyTreasure, DailyPage.Unknown
         };
         for (var transitions = 0; transitions < 6; transitions++)
         {
@@ -368,6 +368,9 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                     break;
                 case DailyPage.DiningTable:
                     await TransitionAsync(current, "dining-close", "关闭奇波餐桌", token, pages: [DailyPage.HomeCenter]);
+                    break;
+                case DailyPage.ShinyTreasure:
+                    await TransitionAsync(current, null, "按 ESC 返回家园中枢（闪亮奇珍）", token, pages: [DailyPage.HomeCenter]);
                     break;
                 case DailyPage.Ranch:
                     await TransitionAsync(current, current.Ui.Has("ranch-close") ? "ranch-close" : "ranch-title", "返回家园中枢",
@@ -445,7 +448,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         // MailEmpty belongs to the mail feature's acknowledgement flow.
         var pages = new[] { DailyPage.World, DailyPage.Menu, DailyPage.Mail, DailyPage.MailReward,
             DailyPage.HomeCenter, DailyPage.Buildings, DailyPage.Ranch, DailyPage.HomeReward, DailyPage.DiningTable, DailyPage.HomeLevelUp,
-            DailyPage.FarmHut, DailyPage.SeedWarehouse, DailyPage.HomeProduction };
+            DailyPage.FarmHut, DailyPage.SeedWarehouse, DailyPage.HomeProduction, DailyPage.ShinyTreasure };
         for (var transitions = 0; transitions < 5; transitions++)
         {
             var current = await WaitAsync("确认返回页面", token, null, pages);
@@ -469,6 +472,9 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                     break;
                 case DailyPage.DiningTable:
                     await TransitionAsync(current, "dining-close", "关闭奇波餐桌", token, pages: [DailyPage.HomeCenter]);
+                    break;
+                case DailyPage.ShinyTreasure:
+                    await TransitionAsync(current, null, "按 ESC 返回家园中枢（闪亮奇珍）", token, pages: [DailyPage.HomeCenter]);
                     break;
                 case DailyPage.Ranch:
                     await TransitionAsync(current, current.Ui.Has("ranch-close") ? "ranch-close" : "ranch-title", "返回家园中枢", token, pages: [DailyPage.HomeCenter]);
@@ -507,6 +513,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         {
             DailyPage.HomeCenter => SameWindow(left, right) && TargetNear(left, right, "home-title") && (target is null || TargetNear(left, right, target)),
             DailyPage.Buildings => SameWindow(left, right) && TargetNear(left, right, "buildings-title") && (target is null || TargetNear(left, right, target)),
+            DailyPage.ShinyTreasure => SameWindow(left, right) && TargetNear(left, right, "shiny-title") && (target is null || TargetNear(left, right, target)),
             _ => Same(left, right)
         };
     private static bool TargetNear(ObservedUi left, ObservedUi right, string target) =>
