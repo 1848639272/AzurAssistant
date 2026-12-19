@@ -370,6 +370,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
         {
             var sameAsLast = card.Index == _lastSelectedIndex;
             var previousName = _lastDetailName;
+            HatchEggDetail? stableSameName = null;
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 if (attempt > 0) navigator.ForgetFailedAction(DailyPage.Hatchery, "egg-" + card.Index);
@@ -397,12 +398,21 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
                             _lastSelectedIndex = card.Index;
                             return detail;
                         }
+                        if (detail.Name == stable && !changed) stableSameName = detail;
                         stable = detail.Name;
                     }
                     if (poll >= 3) await Task.Delay(180, ct);
                     current = await navigator.ObserveFreshAsync("读取奇波蛋详情", ct);
                     if (current.Ui.Page != DailyPage.Hatchery) return null;
                 }
+            }
+            // 蛋名与上一张相同可能只是重名：若金色描边确认该卡已被选中，接受这次稳定读数（不做其它猜测）。
+            if (stableSameName is { } fallback && current.Ui.Has($"start-egg-{card.Index}"))
+            {
+                navigator.Log($"卡位={card.Index} 蛋名与上一张相同，但金色描边确认该卡已选中，按同蛋名接受详情（可能重名）");
+                _lastDetailName = fallback.Name;
+                _lastSelectedIndex = card.Index;
+                return fallback;
             }
             navigator.Log($"卡位={card.Index} 点选后详情未刷新（蛋名未变化/不读可），跳过，不盲判");
             return null;
@@ -439,8 +449,35 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
             return confirmed;
         }
 
+        async Task<HatchStartResult> StartHatchWithRetryAsync(CancellationToken ct)
+        {
+            var retrier = new HatchStartRetrier(RelocateStartAsync, ClickStartAsync,
+                navigator.Log, ct2 => Task.Delay(TimeSpan.FromMilliseconds(500), ct2));
+
+            async Task<ObservedUi?> RelocateStartAsync(CancellationToken inner)
+            {
+                navigator.ForgetFailedAction(DailyPage.Hatchery, "start");
+                return await navigator.WaitAsync("点击开始孵化前取新帧并重新定位按钮", inner, "start", DailyPage.Hatchery);
+            }
+
+            async Task<HatchStartResult> ClickStartAsync(ObservedUi fresh, CancellationToken inner)
+            {
+                if (fresh.Ui.Page != DailyPage.Hatchery)
+                    return new HatchStartResult(false, "开始孵化按钮未识别", false);
+                current = fresh;
+                var depletedBefore = _cardDepleted;
+                var started = await StartHatch(inner);
+                if (started) return new HatchStartResult(true, "", false);
+                if (_cardDepleted && !depletedBefore) return new HatchStartResult(false, "星结卡不足", true);
+                if (_cardDepleted) return new HatchStartResult(false, "星结卡不足", true);
+                return new HatchStartResult(false, "开始孵化未确认（队列未变化）", false);
+            }
+
+            return await retrier.RunAsync(ct);
+        }
+
         var engine = new HatchSiftEngine(_eggFilter,
-            new HatchSiftIo(ReadPile, SelectAndRead, StartHatch, navigator.Log),
+            new HatchSiftIo(ReadPile, SelectAndRead, StartHatchWithRetryAsync, navigator.Log),
             pileNumber is int number ? $"NO.{number}" : "孵化桩");
         await engine.RunAsync(token);
         SiftScanned += engine.Scanned;

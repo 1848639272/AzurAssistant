@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using AzurAssistant.Contracts;
+using AzurAssistant.Game.Ui;
 
 namespace AzurAssistant.Features.HomeCenter;
 
@@ -11,7 +12,7 @@ internal sealed record HatchPileView(int IdleSlots, int OccupiedSlots, IReadOnly
 /// <summary>筛选流程依赖的外部动作，便于离线自检用假实现替换真实导航。</summary>
 internal sealed record HatchSiftIo(Func<CancellationToken, Task<HatchPileView>> ReadPile,
     Func<HatchEggCard, CancellationToken, Task<HatchEggDetail?>> SelectAndRead,
-    Func<CancellationToken, Task<bool>> StartHatch, Action<string> Log);
+    Func<CancellationToken, Task<HatchStartResult>> StartHatch, Action<string> Log);
 
 /// <summary>
 /// 单桩筛选：按行优先遍历可见蛋卡 → 点选读详情 → 三档判定 → 通过点开始孵化 / 不通过点下一张。
@@ -62,8 +63,21 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
             {
                 token.ThrowIfCancellationRequested();
                 var started = Stopwatch.GetTimestamp();
+                io.Log($"{pileLabel} 卡位={card.Index} 进入点选 坐标=({card.Point.X},{card.Point.Y})");
+                HatchEggDetail? detail = null;
                 var cached = _cache.TryGetValue(card.Index, out var cachedDetail);
-                var detail = cached ? cachedDetail : await io.SelectAndRead(card, token);
+                try
+                {
+                    detail = cached ? cachedDetail : await io.SelectAndRead(card, token);
+                }
+                catch (UiStepException error)
+                {
+                    if (!cached) DetailFailures++;
+                    _cache[card.Index] = null;
+                    _skips["点选异常"] = _skips.GetValueOrDefault("点选异常") + 1;
+                    io.Log($"{pileLabel} 卡位={card.Index} 点选/读取详情异常，跳过本张（不影响后续）：{error.Message}");
+                    continue;
+                }
                 if (!cached)
                 {
                     _cache[card.Index] = detail;
@@ -72,6 +86,7 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                 if (detail is null)
                 {
                     if (!cached) DetailFailures++;
+                    _skips["详情读取失败"] = _skips.GetValueOrDefault("详情读取失败") + 1;
                     io.Log($"{pileLabel} 卡位={card.Index} 详情读取失败，跳过（不盲判、不点开始孵化）");
                     continue;
                 }
@@ -83,15 +98,33 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                       + $"闪光:{HatchEggClassifier.LevelName(traits.Shine)}"
                     : "无词条";
                 var hatchClicked = false;
+                var startReason = "";
+                var stageEnded = false;
                 if (decision.Pass)
                 {
                     Passed++;
-                    hatchClicked = await io.StartHatch(token);
-                    if (hatchClicked)
+                    try
                     {
-                        Hatched++;
-                        _cache.Clear();
-                        hatchedThisRound = true;
+                        var start = await io.StartHatch(token);
+                        hatchClicked = start.Started;
+                        startReason = start.SkipReason;
+                        stageEnded = start.StageEnded;
+                        if (hatchClicked)
+                        {
+                            Hatched++;
+                            _cache.Clear();
+                            hatchedThisRound = true;
+                        }
+                        else
+                        {
+                            _skips[startReason.Length > 0 ? startReason : "开始孵化失败"] =
+                                _skips.GetValueOrDefault(startReason.Length > 0 ? startReason : "开始孵化失败") + 1;
+                        }
+                    }
+                    catch (UiStepException error)
+                    {
+                        startReason = "开始孵化异常（" + error.Message + "）";
+                        _skips["开始孵化异常"] = _skips.GetValueOrDefault("开始孵化异常") + 1;
                     }
                 }
                 else
@@ -103,7 +136,16 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                 io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 详情OCR标签=[{traits.LabelText}] "
                     + $"说明=[{traits.DescriptionText}] 最低置信={traits.MinConfidence:F2} 词条={traitText} "
                     + $"判定={(decision.Pass ? "通过" : "不通过")}({decision.Reason}) "
-                    + $"开始孵化={(hatchClicked ? "是" : "否")} 坐标=({card.Point.X},{card.Point.Y}) 耗时={elapsed:0}ms");
+                    + $"开始孵化={(hatchClicked ? "是" : "否")}"
+                    + $"{(startReason.Length > 0 ? "(跳过原因=" + startReason + ")" : "")} "
+                    + $"坐标=({card.Point.X},{card.Point.Y}) 耗时={elapsed:0}ms");
+                if (stageEnded)
+                {
+                    CardDepleted = true;
+                    EndReason = "星结卡不足，停止孵化并跳过整段";
+                    io.Log($"{pileLabel} {EndReason}");
+                    return;
+                }
                 if (hatchClicked) break;
             }
 
