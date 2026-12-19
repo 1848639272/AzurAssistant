@@ -61,7 +61,7 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
             var x = 585 + index % 5 * 127;
             var y = 250 + index / 5 * 149;
             var cell = new PixelRegion(x - 61, y - 67, 121, 128);
-            if (templates.Match(frame, "egg-nest", cell) is null)
+            if (templates.Match(frame, "egg-nest", cell) is not { } nest)
             {
                 if (EmptyCell(frame, x, y)) { targets["egg-list-end"] = new(x, y); break; }
                 // An unreadable earlier card cannot be skipped in favour of spending on a later one.
@@ -70,7 +70,8 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
             if (Badge(frame, "egg-ready", cell))
             { targets[$"ready-egg-{index}"] = new(x, y); continue; }
             if (Badge(frame, "egg-running", cell) || Badge(frame, "egg-queued", cell)) continue;
-            var point = new ClientPoint(x,y);
+            // 点击点用模板命中中心（比网格中心稳），网格中心只在模板没给出中心时兜底。
+            var point = nest.Center;
             candidates.Add((index, point, SelectedRim(frame, x, y)));
             // A running/queued badge is only painted by the owning pile; expose every candidate so a busy first card can be skipped.
             targets[$"egg-{index}"] = point;

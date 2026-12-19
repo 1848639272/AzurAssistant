@@ -4,13 +4,23 @@ using AzurAssistant.Game.Ui;
 namespace AzurAssistant.Features.HomeCenter;
 
 internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSession session, bool collect, bool incubate,
-    Func<ObservedUi, Task<ObservedUi>>? collectObscuringOutput = null)
+    Func<ObservedUi, Task<ObservedUi>>? collectObscuringOutput = null, HatchEggFilterOptions? eggFilter = null,
+    HatcheryEggDetailReader? eggReader = null)
 {
     public int Piles { get; private set; }
     public int Collected { get; private set; }
     public int Started { get; private set; }
+    /// <summary>W982 词条筛选统计：扫描/通过/孵化/详情失败/跳过分布/结束原因。</summary>
+    public int SiftScanned { get; private set; }
+    public int SiftPassed { get; private set; }
+    public int SiftDetailFailures { get; private set; }
+    public string SiftSummary { get; private set; } = "";
     private bool _cardDepleted;
     private readonly HashSet<int> _processedPiles = [];
+    private readonly HatchEggFilterOptions _eggFilter = eggFilter ?? HatchEggFilterOptions.Default;
+    private readonly HatcheryEggDetailReader? _eggReader = eggReader;
+    private string _lastDetailName = "";
+    private int _lastSelectedIndex = -1;
     private bool CanIncubate => incubate && !_cardDepleted;
 
     public async Task<ObservedUi> RunAsync(ObservedUi buildings, CancellationToken token)
@@ -180,7 +190,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
                 continue;
             }
             navigator.ForgetFailedAction(DailyPage.Buildings, key);
-            pile = await ProcessPileAsync(pile, token);
+            pile = await ProcessPileAsync(pile, token, number);
             _processedPiles.Add(number);
             Piles++;
             return (await session.CloseFacilityAsync(pile, $"NO.{number} 孵化桩", token), true);
@@ -208,7 +218,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
                 var hasIdle = Count(pile, "slot-idle-") > 0;
                 if (collect && hasReady || CanIncubate && hasIdle)
                 {
-                    pile = await ProcessPileAsync(pile, token);
+                    pile = await ProcessPileAsync(pile, token, number);
                     _processedPiles.Add(number);
                     Piles++;
                 }
@@ -239,7 +249,7 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
         return pile;
     }
 
-    private async Task<ObservedUi> ProcessPileAsync(ObservedUi pile, CancellationToken token)
+    private async Task<ObservedUi> ProcessPileAsync(ObservedUi pile, CancellationToken token, int? pileNumber = null)
     {
         while (collect)
         {
@@ -260,6 +270,14 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
                 pages: [DailyPage.Hatchery]);
             Collected++;
         }
+        if (CanIncubate)
+            pile = _eggReader is null ? await IncubateLegacyAsync(pile, token) : await SiftAndHatchAsync(pile, pileNumber, token);
+        return pile;
+    }
+
+    /// <summary>未装配详情读取器时的旧「优先靠前的蛋」逻辑（保留作兜底，正常路径走 SiftAndHatchAsync）。</summary>
+    private async Task<ObservedUi> IncubateLegacyAsync(ObservedUi pile, CancellationToken token)
+    {
         var nextEggIndex = 0;
         while (CanIncubate)
         {
@@ -305,6 +323,130 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
             nextEggIndex = eggIndex + 1;
         }
         return pile;
+    }
+
+    /// <summary>
+    /// W982：逐张蛋卡筛选。遍历可见蛋卡（行优先、左→右）→ 点选读右侧详情 → 三类词条逐条判定；
+    /// 通过则点「开始孵化」，不通过直接点下一张。四桩共用同一条件；没有合格蛋属正常结束。
+    /// </summary>
+    private async Task<ObservedUi> SiftAndHatchAsync(ObservedUi pile, int? pileNumber, CancellationToken token)
+    {
+        var current = pile;
+
+        async Task<HatchPileView> ReadPile(CancellationToken ct)
+        {
+            current = await navigator.WaitAsync("确认孵化桩界面", ct, "close", DailyPage.Hatchery,
+                DailyPage.HatchedPet, DailyPage.HatchConfirmation, DailyPage.HatchCardDepleted);
+            if (current.Ui.Page == DailyPage.HatchedPet)
+                current = await navigator.TransitionAsync(current, "pet-close", "关闭奇波展示", ct, pages: [DailyPage.Hatchery]);
+            if (current.Ui.Page == DailyPage.HatchConfirmation)
+                current = await navigator.TransitionAsync(current, "confirm", "确认上一次孵化", ct,
+                    pages: [DailyPage.Hatchery, DailyPage.HatchCardDepleted]);
+            if (current.Ui.Page == DailyPage.HatchCardDepleted)
+            {
+                _cardDepleted = true;
+                current = await navigator.TransitionAsync(current, "confirm-card-cancel",
+                    "默认星结卡不足，请自行补充或切换默认星结卡。", ct, "close", pages: [DailyPage.Hatchery]);
+                return new HatchPileView(0, 0, [], true, false);
+            }
+            if (current.Ui.Page != DailyPage.Hatchery)
+                throw new UiStepException($"筛选时当前不在孵化桩界面（{current.Ui.Page}）");
+            if (!SlotsKnown(current))
+                current = await WaitForHatcherySlotsAsync(current, "确认孵化桩槽位", ct);
+            var cards = current.Ui.Targets
+                .Where(pair => pair.Key.StartsWith("egg-", StringComparison.Ordinal)
+                    && int.TryParse(pair.Key.AsSpan(4), out _))
+                .Select(pair => new HatchEggCard(int.Parse(pair.Key.AsSpan(4)), pair.Value))
+                .OrderBy(card => card.Index)
+                .ToArray();
+            return new HatchPileView(Count(current, "slot-idle-"), Count(current, "slot-occupied-"), cards,
+                false, cards.Length >= 25);
+        }
+
+        async Task<HatchEggDetail?> SelectAndRead(HatchEggCard card, CancellationToken ct)
+        {
+            var sameAsLast = card.Index == _lastSelectedIndex;
+            var previousName = _lastDetailName;
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                if (attempt > 0) navigator.ForgetFailedAction(DailyPage.Hatchery, "egg-" + card.Index);
+                try
+                {
+                    current = await navigator.TransitionAsync(current, "egg-" + card.Index,
+                        $"选择第 {card.Index + 1} 张奇波蛋", ct, allowRetry: false, pages: [DailyPage.Hatchery]);
+                }
+                catch (UiStepException)
+                {
+                    navigator.Log($"卡位={card.Index} 点选未能确认，准备重试");
+                    continue;
+                }
+                string? stable = null;
+                for (var poll = 0; poll < 8; poll++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var detail = await _eggReader!.ReadAsync(current.Frame, ct);
+                    if (detail is { Name.Length: > 0 })
+                    {
+                        var changed = sameAsLast || detail.Name != previousName;
+                        if (detail.Name == stable && changed)
+                        {
+                            _lastDetailName = detail.Name;
+                            _lastSelectedIndex = card.Index;
+                            return detail;
+                        }
+                        stable = detail.Name;
+                    }
+                    if (poll >= 3) await Task.Delay(180, ct);
+                    current = await navigator.ObserveFreshAsync("读取奇波蛋详情", ct);
+                    if (current.Ui.Page != DailyPage.Hatchery) return null;
+                }
+            }
+            navigator.Log($"卡位={card.Index} 点选后详情未刷新（蛋名未变化/不读可），跳过，不盲判");
+            return null;
+        }
+
+        async Task<bool> StartHatch(CancellationToken ct)
+        {
+            var idle = Count(current, "slot-idle-");
+            var occupied = Count(current, "slot-occupied-");
+            bool Confirmed(ObservedUi page) => page.Ui.Page == DailyPage.Hatchery && SlotsKnown(page)
+                && Count(page, "slot-idle-") == idle - 1 && Count(page, "slot-occupied-") == occupied + 1;
+            var page = await navigator.TransitionAsync(current, "start", "开始孵化奇波蛋", ct, allowRetry: false,
+                accept: (observed, _) => Task.FromResult(observed.Ui.Page is DailyPage.HatchConfirmation
+                    or DailyPage.HatchCardDepleted || Confirmed(observed)),
+                pages: [DailyPage.Hatchery, DailyPage.HatchConfirmation, DailyPage.HatchCardDepleted]);
+            if (page.Ui.Page == DailyPage.HatchConfirmation)
+                page = await navigator.TransitionAsync(page, "confirm", "确认本次孵化并检查孵化队列", ct,
+                    allowRetry: false,
+                    accept: (observed, _) => Task.FromResult(observed.Ui.Page == DailyPage.HatchCardDepleted
+                        || Confirmed(observed)),
+                    pages: [DailyPage.Hatchery, DailyPage.HatchCardDepleted]);
+            if (page.Ui.Page == DailyPage.HatchCardDepleted)
+            {
+                _cardDepleted = true;
+                current = await navigator.TransitionAsync(page, "confirm-card-cancel",
+                    "默认星结卡不足，请自行补充或切换默认星结卡。", ct, "close", pages: [DailyPage.Hatchery]);
+                return false;
+            }
+            var confirmed = Confirmed(page);
+            current = page.Ui.Page == DailyPage.Hatchery
+                ? page
+                : await navigator.WaitAsync("确认孵化结果", ct, "close", DailyPage.Hatchery);
+            if (confirmed) Started++;
+            return confirmed;
+        }
+
+        var engine = new HatchSiftEngine(_eggFilter,
+            new HatchSiftIo(ReadPile, SelectAndRead, StartHatch, navigator.Log),
+            pileNumber is int number ? $"NO.{number}" : "孵化桩");
+        await engine.RunAsync(token);
+        SiftScanned += engine.Scanned;
+        SiftPassed += engine.Passed;
+        SiftDetailFailures += engine.DetailFailures;
+        SiftSummary = $"扫描 {engine.Scanned}，通过 {engine.Passed}，孵化 {engine.Hatched}，"
+            + $"详情失败 {engine.DetailFailures}，跳过={engine.DescribeSkips()}，结束={engine.EndReason}";
+        navigator.Log("孵化词条筛选汇总：" + SiftSummary);
+        return current;
     }
 
     private static string? First(ObservedUi pile, string prefix) => pile.Ui.Targets.Keys.FirstOrDefault(k =>
