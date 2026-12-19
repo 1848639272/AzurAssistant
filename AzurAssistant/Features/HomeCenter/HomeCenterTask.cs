@@ -9,7 +9,8 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
     bool keepMenuOpen = false, bool cakesOnly = false, bool collectHatched = false, bool startHatching = false,
     CombatMenuRecovery? combat = null, HomeProductionOptions? production = null, PpOcrReader? ocr = null,
     bool diningEnabled = true, bool hatcheryEnabled = true, string? logDirectory = null,
-    BuildingNumberReader? buildingReader = null) : IGameTask
+    BuildingNumberReader? buildingReader = null, ShinyTreasureReader? shinyReader = null,
+    ShinyTreasureSettings? shinySettings = null) : IGameTask
 {
     public string Id => "home-center";
     public string Name => "家园中枢";
@@ -30,6 +31,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
         ObservedUi? buildings = null;
         var plan = production ?? new(false, false, false, false, new HashSet<string>());
         var diningOutcome = "餐桌未执行";
+        var shinyOutcome = "";
         var seedIssues = new List<string>();
         void Sub(string? name) => context.SetSubLog(name);
         context.Log("本轮家园中枢使用："
@@ -37,7 +39,8 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             + $"孵化={HomeSettingsLog.On(hatcheryEnabled)}（收取={HomeSettingsLog.On(collectHatched)}，开始={HomeSettingsLog.On(startHatching)}），"
             + $"添种={HomeSettingsLog.On(plan.AddSeeds)}，"
             + $"制作材料={HomeSettingsLog.On(plan.CraftMaterials)}，制作食物={HomeSettingsLog.On(plan.CraftFood)}，制作商品={HomeSettingsLog.On(plan.CraftGoods)}，"
-            + $"禁用建筑={HomeSettingsLog.Join(plan.DisabledBuildings is null ? [] : plan.DisabledBuildings.ToList())}，未勾选配方={HomeSettingsLog.Join(plan.DisabledRecipes.ToList())}");
+            + $"禁用建筑={HomeSettingsLog.Join(plan.DisabledBuildings is null ? [] : plan.DisabledBuildings.ToList())}，未勾选配方={HomeSettingsLog.Join(plan.DisabledRecipes.ToList())}，"
+            + $"闪亮奇珍={HomeSettingsLog.On(shinySettings is { Enabled: true })}");
 
         async Task<ObservedUi> CollectAsync(ObservedUi source, string target, string name, int offsetY = 0)
         {
@@ -360,6 +363,43 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             if (!await RecoverAsync("餐桌", error)) return StopRemaining();
         }
 
+        if (shinySettings is { Enabled: true })
+        {
+            if (shinyReader is null)
+            {
+                shinyOutcome = "闪亮奇珍已开启但未配置识别器，跳过";
+                Sub("闪亮奇珍");
+                context.Log("闪亮奇珍已开启但未配置识别器，跳过该子项（WARN）");
+                Sub(null);
+            }
+            else try
+            {
+                Sub("闪亮奇珍");
+                center = await EnsureCenterAsync();
+                var host = new ShinyTreasureHost(context, navigator, shinyReader);
+                var outcome = await new ShinyTreasureWorkflow(context, host, shinySettings).RunAsync(token);
+                shinyOutcome = outcome.Summary;
+                if (!outcome.Completed) incomplete.Add("闪亮奇珍：" + outcome.EndReason);
+                center = await EnsureCenterAsync();
+            }
+            catch (UiStepException error)
+            {
+                if (!await RecoverAsync("闪亮奇珍", error)) return StopRemaining();
+                shinyOutcome = "闪亮奇珍未完成：" + error.Message;
+            }
+            finally
+            {
+                Sub(null);
+            }
+        }
+        else
+        {
+            shinyOutcome = "闪亮奇珍未开启，跳过该子项";
+            Sub("闪亮奇珍");
+            context.Log(shinyOutcome);
+            Sub(null);
+        }
+
         Sub(null);
         string endpoint;
         try
@@ -371,7 +411,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             context.Log("任务收尾未完成：" + error.Message + "；不因此停止整项家园中枢");
             endpoint = "收尾未完成：" + error.Message;
         }
-        var message = string.Join("；", collectionOutcomes.Append(diningOutcome).Append(endpoint));
+        var message = string.Join("；", collectionOutcomes.Append(diningOutcome).Append(shinyOutcome).Append(endpoint));
         var stayInHome = endpoint.Contains("建筑列表", StringComparison.Ordinal)
             || endpoint.Contains("收尾未完成", StringComparison.Ordinal)
             || endpoint.Contains("未能返回", StringComparison.Ordinal);

@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.KiboFarm;
 
 namespace AzurAssistant.Runtime;
@@ -72,6 +73,11 @@ public record DailyTaskSettings
     public const int MinHomeRecipeLimit = 0;
     public const int MaxHomeRecipeLimit = 99_999;
     public bool HomeCenter { get; init; }
+    /// <summary>家园中枢「闪亮奇珍」商店自动购买：与孵化桩同级的一级开关，下面三项为折扣/刷新周期/余额阈值。</summary>
+    public bool HomeShinyTreasure { get; init; } = true;
+    public int HomeShinyDiscount { get; init; } = ShinyTreasurePreferences.AnyDiscount;
+    public IReadOnlyList<string> HomeShinyCycles { get; init; } = ShinyTreasurePreferences.Cycles(null);
+    public int HomeShinyBalanceThreshold { get; init; } = ShinyTreasurePreferences.DefaultBalanceThreshold;
     public bool ClaimActivity { get; init; }
     public bool ClaimBattlePass { get; init; }
     public bool DailyCommissions { get; init; }
@@ -109,6 +115,10 @@ public record DailyTaskSettings
         HomeDisabledRecipes = HomeDisabledRecipes,
         HomeRecipeLimits = HomeRecipeLimits,
         HomeCenter = HomeCenter,
+        HomeShinyTreasure = HomeShinyTreasure,
+        HomeShinyDiscount = HomeShinyDiscount,
+        HomeShinyCycles = [.. HomeShinyCycles ?? []],
+        HomeShinyBalanceThreshold = HomeShinyBalanceThreshold,
         ClaimActivity = ClaimActivity,
         ClaimBattlePass = ClaimBattlePass,
         DailyCommissions = DailyCommissions,

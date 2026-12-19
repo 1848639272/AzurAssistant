@@ -1,4 +1,5 @@
 using System.IO;
+using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.KiboFarm;
 using System.Text.Json;
 
@@ -117,7 +118,10 @@ public sealed class SettingsStore
                 .Select(name => name.Trim()).ToArray()),
             HomeDisabledRecipes = HomePreferences.Names(value.HomeDisabledRecipes),
             HomeDisabledBuildings = HomePreferences.Names(value.HomeDisabledBuildings),
-            HomeRecipeLimits = HomePreferences.Limits(value.HomeRecipeLimits) };
+            HomeRecipeLimits = HomePreferences.Limits(value.HomeRecipeLimits),
+            HomeShinyDiscount = ShinyTreasurePreferences.Discount(value.HomeShinyDiscount),
+            HomeShinyCycles = ShinyTreasurePreferences.Cycles(value.HomeShinyCycles),
+            HomeShinyBalanceThreshold = ShinyTreasurePreferences.BalanceThreshold(value.HomeShinyBalanceThreshold) };
     }
 
     private static bool InvalidRecipeKey(string? key) =>
