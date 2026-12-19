@@ -332,6 +332,9 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
     private async Task<ObservedUi> SiftAndHatchAsync(ObservedUi pile, int? pileNumber, CancellationToken token)
     {
         var current = pile;
+        // 每个桩位重新开始确认：上一个桩的已选卡索引不能用于判断"详情是否变化"。
+        _lastDetailName = "";
+        _lastSelectedIndex = -1;
 
         async Task<HatchPileView> ReadPile(CancellationToken ct)
         {
