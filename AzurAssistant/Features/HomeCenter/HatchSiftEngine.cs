@@ -4,6 +4,9 @@ using AzurAssistant.Game.Ui;
 
 namespace AzurAssistant.Features.HomeCenter;
 
+/// <summary>孵化阶段的致命异常（页面无法恢复/连续 Unknown/取帧失败等）：不按单卡跳过，直接停止孵化阶段并给出可理解原因。</summary>
+internal sealed class HatchStageFatalException(string message) : Exception(message);
+
 internal sealed record HatchEggCard(int Index, ClientPoint Point);
 
 /// <summary>点选一张蛋卡的结果：读到详情，或给出可跳过原因（busy/详情未刷新/点选异常）。</summary>
@@ -40,6 +43,68 @@ internal static class HatchEggTargetPicker
 internal sealed record HatchSiftIo(Func<CancellationToken, Task<HatchPileView>> ReadPile,
     Func<HatchEggCard, CancellationToken, Task<HatchEggPick>> SelectAndRead,
     Func<CancellationToken, Task<HatchStartResult>> StartHatch, Action<string> Log);
+
+/// <summary>筛选/开始孵化的纯判定与有界轮询策略（可离线自检）。</summary>
+internal static class HatchSiftDecisions
+{
+    public static readonly TimeSpan PollDelay = TimeSpan.FromMilliseconds(200);
+    public static readonly TimeSpan CardBudget = TimeSpan.FromSeconds(2);
+    public static readonly TimeSpan UnknownRecoverTimeout = TimeSpan.FromSeconds(3);
+    public const int ClickAttempts = 2;
+    public const int DetailPolls = 10;
+
+    /// <summary>「开始孵化」按钮是否就绪：页面=Hatchery、命中 id=start、且不是「取消孵化」（该蛋已在孵化中）。
+    /// 同时命中 start 与 start-egg-{i} 时直接算就绪，不要求整页目标集合稳定。</summary>
+    public static bool StartReady(ObservedUi page) =>
+        page.Ui.Page == DailyPage.Hatchery && page.Ui.Has("start") && !page.Ui.Has("cancel-egg");
+
+    /// <summary>当前帧是否显示该蛋已在孵化中：按钮为「取消孵化」或存在任意 busy-egg-* 徽章。</summary>
+    public static bool IsBusyButton(ObservedUi page) =>
+        page.Ui.Has("cancel-egg")
+        || page.Ui.Targets.Keys.Any(key => key.StartsWith("busy-egg-", StringComparison.Ordinal));
+
+    /// <summary>异常消息是否为「识别帧已过期」：必须重新取帧再判定，不能拿同一帧重试。</summary>
+    public static bool IsStaleFrameError(UiStepException error) =>
+        error.Message.Contains("识别帧已过期", StringComparison.Ordinal);
+
+    /// <summary>该跳过原因是否属于「该蛋已在孵化中」类（重试无意义，直接跳过本张）。</summary>
+    public static bool IsBusySkipReason(string reason) =>
+        reason.StartsWith("按钮为取消孵化", StringComparison.Ordinal)
+        || reason.Contains("已在孵化中", StringComparison.Ordinal);
+
+    /// <summary>
+    /// 有界重试：每次尝试前先调用 <paramref name="refresh"/> 取新鲜帧（绝不复用上一帧），
+    /// 尝试失败/帧过期/timeout 后固定等待 <see cref="PollDelay"/> 再重试，最多 <see cref="ClickAttempts"/> 次且总耗时受 <see cref="CardBudget"/> 约束。
+    /// </summary>
+    public static async Task<(bool Ok, int Attempts)> AttemptWithFreshFrameAsync(
+        Func<CancellationToken, Task<ObservedUi>> refresh,
+        Func<ObservedUi, CancellationToken, Task<bool>> attempt,
+        CancellationToken token, Action<string>? log = null)
+    {
+        var startedAt = Stopwatch.GetTimestamp();
+        var attempts = 0;
+        var refreshed = 0;
+        while (attempts < ClickAttempts && Stopwatch.GetElapsedTime(startedAt) < CardBudget)
+        {
+            attempts++;
+            token.ThrowIfCancellationRequested();
+            var fresh = await refresh(token);
+            refreshed++;
+            try
+            {
+                if (await attempt(fresh, token)) return (true, attempts);
+            }
+            catch (UiStepException error)
+            {
+                log?.Invoke($"第 {attempts}/{ClickAttempts} 次尝试失败：{error.Message}；已取新帧 {refreshed} 次，"
+                    + (IsStaleFrameError(error) ? "识别帧已过期→重新取帧后重试" : "重新取帧后重试"));
+            }
+            if (attempts < ClickAttempts)
+                await Task.Delay(PollDelay, token);
+        }
+        return (false, attempts);
+    }
+}
 
 /// <summary>
 /// 单桩筛选：按行优先遍历可见蛋卡 → 点选读详情 → 三档判定 → 通过点开始孵化 / 不通过点下一张。
