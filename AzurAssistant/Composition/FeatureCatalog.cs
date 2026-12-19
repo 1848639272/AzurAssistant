@@ -20,6 +20,7 @@ using AzurAssistant.Features.LinkGame;
 using AzurAssistant.Features.Lockpick;
 using AzurAssistant.Features.Rhythm;
 using AzurAssistant.Features.Routes;
+using AzurAssistant.Features.BossFarm;
 using AzurAssistant.Features.KiboFarm;
 using AzurAssistant.Features.KiboAtlas;
 using AzurAssistant.Game.Kibo;
@@ -361,5 +362,101 @@ public sealed class FeatureCatalog : IDisposable
             layout.SkillMaxCount,
             onCompleted,
             reportProgress);
+    }
+
+    /// <summary>「记录战位」：定位一次并输出当前坐标，供把点位填进 points.json。</summary>
+    /// <summary>
+    /// 记录与标定工具：
+    /// <c>calibrate</c> = 走位标定；<c>walk:&lt;点位Id&gt;</c> = 只测走位；
+    /// <c>spot</c>/空 = 记战位；其余当作点位 Id 逐只录地图坐标。
+    /// </summary>
+    public IGameTask CreateBossRecorder(string? label)
+    {
+        if (label is not null && label.StartsWith("walk:", StringComparison.Ordinal))
+            return new BossWalkTestTask(Navigation, label[5..]);
+        if (label is not null && label.StartsWith("route:", StringComparison.Ordinal))
+            return new BossMapPointRecorderTask(Navigation, label[6..], waypoints: true);
+        if (label is not null && label.StartsWith("clearrow:", StringComparison.Ordinal))
+            return new BossRouteClearTask(label[9..]);
+        return string.IsNullOrWhiteSpace(label) || label == "spot"
+            ? new BossPointRecorderTask(Navigation, null)
+            : new BossMapPointRecorderTask(Navigation, label);
+    }
+
+    /// <summary>
+    /// 每日 Boss 速刷：按设置里勾选的点位，逐个「开地图传送 → 走到战位 → 打到今天刷满」。
+    /// 点位数据来自 <c>assets/boss/points.json</c>，与导航共用同一套地图与像素坐标系。
+    /// </summary>
+    public IGameTask CreateBossFarm(AssistantSettings settings)
+    {
+        var points = BossFarmPoints.Select(BossFarmPoints.Load(), Navigation.Maps, settings.BossPointIds);
+        var combat = string.IsNullOrWhiteSpace(settings.BossCombatTemplate)
+            ? CombatTemplates.Default
+            : CombatTemplates.Load(settings.BossCombatTemplate!);
+        points = ApplyRunSpec(points, settings.BossRunSpec);
+        return new BossFarmTask(Navigation, points, combat, null, _ocr, settings.BossFarmWalkOnly);
+    }
+
+    // 保留原有的指定位置、指定名单和裸名称写法。排除名单逐项校验，避免拼错后误跑全部。
+    internal static IReadOnlyList<BossFarmPoint> ApplyRunSpec(IReadOnlyList<BossFarmPoint> points, string? spec)
+    {
+        var text = (spec ?? "").Replace('　', ' ').Trim().TrimEnd('；', ';', '。', '，', ',', '：', ':');
+        if (text.Length == 0) return points;
+        var list = points.ToList();
+        if (text.StartsWith("指定位置", StringComparison.Ordinal))
+        {
+            var name = TrimSpecValue(text["指定位置".Length..]);
+            var index = name.Length == 0 ? -1 : list.FindIndex(p => SameName(p.Name, name));
+            return index <= 0 ? points : list.Skip(index).ToList();
+        }
+        if (text.StartsWith("排除", StringComparison.Ordinal))
+        {
+            var command = text.Replace(" ", "");
+            if (!command.StartsWith("排除boss", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("请按「排除boss：菜鸡,森境鹿」填写。");
+            var names = TrimSpecValue(command["排除boss".Length..]).Split([',','，','、',';','；'],
+                StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            if (names.Length == 0) throw new InvalidDataException("请填写要排除的 Boss 名称。");
+            var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var name in names)
+            {
+                var matches = points.Where(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (matches.Count == 0 && name.Length >= 2)
+                    matches = points.Where(p => p.Name.Contains(name, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (matches.Count != 1)
+                    throw new InvalidDataException($"排除名单中的「{name}」没有唯一匹配，请核对名称。");
+                excluded.Add(matches[0].Id);
+            }
+            var remaining = points.Where(p => !excluded.Contains(p.Id)).ToArray();
+            if (remaining.Length == 0) throw new InvalidDataException("已排除全部 Boss，请至少保留一只。");
+            return remaining;
+        }
+        if (text.StartsWith("指定boss", StringComparison.OrdinalIgnoreCase))
+        {
+            var body = TrimSpecValue(text["指定boss".Length..]);
+            var names = body.Split([',', '，', '、'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (names.Length == 0) return points;
+            var picked = list.Where(p => names.Any(n => SameName(p.Name, n))).ToList();
+            return picked.Count == 0 ? points : picked;
+        }
+        // 没写前缀但正好是一只 Boss 的名字：当「指定位置」用；认不出就全量跑。
+        var single = list.FindIndex(p => SameName(p.Name, text));
+        return single <= 0 ? points : list.Skip(single).ToList();
+    }
+
+    private static string TrimSpecValue(string value) =>
+        value.TrimStart('：', ':', ' ', '　').Trim().TrimEnd('；', ';', '。', '，', ',');
+
+    /// <summary>名字匹配：先完全相同，再忽略标点空格，最后互相包含。</summary>
+    private static bool SameName(string left, string right)
+    {
+        var a = left.Trim();
+        var b = right.Trim();
+        if (a.Length == 0 || b.Length == 0) return false;
+        if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+        var sa = a.Replace(" ", "").Replace("　", "");
+        var sb = b.Replace(" ", "").Replace("　", "");
+        if (string.Equals(sa, sb, StringComparison.OrdinalIgnoreCase)) return true;
+        return sa.Contains(sb, StringComparison.OrdinalIgnoreCase) || sb.Contains(sa, StringComparison.OrdinalIgnoreCase);
     }
 }

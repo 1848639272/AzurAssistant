@@ -83,7 +83,8 @@ public partial class App : Application
             _log = new DailyLogStore(Path.Combine(paths.UserDirectory, "logs"));
             _log.Write($"助手进程启动：{System.IO.Path.GetFileName(Environment.ProcessPath)}；Windows {Environment.OSVersion.Version}；目标游戏进程：AzurPromilia.exe");
             MainWindow = Bootstrapper.CreateWindow(options.RunDaily, enableStartupActions: !options.SkipStartupActions,
-                exitAfterDaily: options.ExitAfterDaily, startupLog: _log, startupTaskGroup: options.TaskGroup);
+                exitAfterDaily: options.ExitAfterDaily, startupLog: _log, startupTaskGroup: options.TaskGroup,
+                startupWalkTest: options.BossWalkTest, startupFarmTest: options.BossFarmTest, startupRecord: options.BossRecord, startupRoute: options.BossRoute);
             if (splash != null)
             {
                 var intro = splash;

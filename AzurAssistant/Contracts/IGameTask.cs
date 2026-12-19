@@ -92,7 +92,9 @@ public sealed record HumanClickOptions(int DriftTolerancePixels = 14, int MinMov
     public static HumanClickOptions Default { get; } = new();
 }
 public enum GameKey { Escape = 0x1B, Interact = 0x46, AutoBattle = 0x70, Slot1 = 0x31, Slot2 = 0x32, Slot3 = 0x33, Q = 0x51, E = 0x45, R = 0x52,
-    Map = 0x4D, HomePortal = 0x48, Forward = 0x57, Left = 0x41, Backward = 0x53, Right = 0x44, Mount = 0x54, MovementMode = 0x11, Jump = 0x20 }
+    Map = 0x4D, HomePortal = 0x48, Forward = 0x57, Left = 0x41, Backward = 0x53, Right = 0x44, Mount = 0x54, MovementMode = 0x11, Jump = 0x20,
+    /// <summary>左 Shift：长按跑步。游戏里 Ctrl 只是切走路，Shift 才是真的加速。</summary>
+    Sprint = 0x10 }
 
 /// <summary>A single held movement key that expires without fresh observations; pause, cancellation and disposal release it.</summary>
 public interface IContinuousKeyHold : IDisposable
@@ -103,6 +105,8 @@ public interface IContinuousKeyHold : IDisposable
     Task RefreshAsync(FrameSnapshot observation, CancellationToken token);
     /// <summary>Taps Space once during the forward hold, or twice 50 ms apart for a confirmed retry.</summary>
     Task JumpAsync(FrameSnapshot observation, CancellationToken token, bool doubleJump = false) => throw new NotSupportedException("当前输入不支持向前跳跃。");
+    /// <summary>在按住前进键期间补按一下其它键（例如飞行坐骑的 Shift 加速），不松开前进键。</summary>
+    Task TapAsync(FrameSnapshot observation, GameKey key, CancellationToken token, TimeSpan? hold = null) => throw new NotSupportedException("当前输入不支持长按期间补按其它键。");
 }
 
 /// <summary>One simultaneous A/D hold for a rhythm note; release is explicit and disposal is always safe.

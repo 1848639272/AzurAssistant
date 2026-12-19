@@ -183,6 +183,22 @@ public sealed record AssistantSettings : DailyTaskSettings
     // 工具页的选择独立于一条龙任务组及其库存上限。
     public IReadOnlyList<string> BackgroundMillRecipes { get; init; } = HomePreferences.Names(null);
     public int BackgroundMillPollSeconds { get; init; } = 30;
+    /// <summary>每日 Boss 速刷：勾选的点位 Id（逗号分隔；留空表示全部点位）。</summary>
+    public string BossPointIds { get; init; } = "";
+    /// <summary>每日 Boss 速刷：整轮重复次数。</summary>
+    public int BossCycles { get; init; } = 1;
+    /// <summary>每日 Boss 速刷：使用的战斗模板名（留空=内置默认方案）。</summary>
+    public string? BossCombatTemplate { get; init; }
+    /// <summary>
+    /// 纯跑图模式：只做「面板/追踪 → 走位」，到达后立刻换下一个点位，不开打。
+    /// 用来单独检验走位质量、找出需要补中转点的点位。
+    /// </summary>
+    public bool BossFarmWalkOnly { get; init; } = true;
+    /// <summary>
+    /// 跑哪些点位（中文指令，留空或无效=全量跑）：
+    /// 「指定位置：菜鸡」= 从菜鸡开始往后跑；「指定boss：菜鸡,森境鹿;」= 只跑这几只。排除boss：菜鸡,森境鹿 可反选。
+    /// </summary>
+    public string BossRunSpec { get; init; } = "";
 
     /// <summary>"Local" or "Cloud" (official web cloud game); applied on the next start.</summary>
     public string GameMode { get; init; } = GameModes.Local;

@@ -88,6 +88,8 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         return ReadLocalAnchorAsync(null, _identity, 0, true, token, expectedMapId: mapId);
     }
     private TimeSpan _after = Now;
+    /// <summary>云模式下容忍码流分辨率/视口抖动（不把一次视口变化当成任务失败）。</summary>
+    internal static bool TolerateViewportChange { get; set; }
     private long _lastId;
     private FrameSnapshot? _identity;
     private bool _started;
@@ -142,7 +144,9 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 CheckMovementGeneration();
                 if (generation != context.Execution.Generation || !context.Execution.IsObservationCurrent(frame))
                 { diagnostic = "识别期间任务或视口已变化"; previous = null; continue; }
-                if (!(observationOnly ? Fresh(frame, 2000) : Fresh(frame)))
+                // 读取类等待（observationOnly，例如地图页配准）放宽到 4 秒：地图配准本身要 1~3 秒，
+                // 按输入级的 600ms 卡会把有效结果全丢掉（红/蓝 Boss 就是这样 12 秒确认不了）。按键仍走新的帧。
+                if (!(observationOnly ? Fresh(frame, 4000) : Fresh(frame)))
                 {
                     diagnostic = $"识别后画面过期，帧龄 {Age(frame).TotalMilliseconds:F0}ms；{observation.Diagnostic}；位置{(observation.Position is null ? "未知" : "有效")}";
                     previous = null;
@@ -181,7 +185,14 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         _identity ??= frame;
         if ((_identity.WindowHandle, _identity.ProcessId, _identity.ViewportVersion, _identity.ClientLeft, _identity.ClientTop,
             _identity.Width, _identity.Height) != (frame.WindowHandle, frame.ProcessId, frame.ViewportVersion, frame.ClientLeft,
-            frame.ClientTop, frame.Width, frame.Height)) throw new InputUnavailableException("导航期间窗口或视口改变，请重新开始定位。");
+            frame.ClientTop, frame.Width, frame.Height))
+        {
+            // 云端码流会在 1920×1080 / 1280×720 / 1918×1080 之间抖动：直接抛异常会让任务
+            // 陷入"输入被拒→等前台→再被拒"的死循环（实测连续 74 次）。
+            // 云模式（TolerateViewportChange）下改成"换一帧重新采样"，让任务自己接上。
+            if (!TolerateViewportChange) throw new InputUnavailableException("导航期间窗口或视口改变，请重新开始定位。");
+            _identity = frame; return false;
+        }
         _after = frame.SystemTimestamp; _lastId = frame.Id;
         return true;
     }

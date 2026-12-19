@@ -1,0 +1,1515 @@
+using System.Diagnostics;
+using System.IO;
+using AzurAssistant.Contracts;
+using AzurAssistant.Game.Navigation;
+using AzurAssistant.Runtime;
+using AzurAssistant.Vision;
+
+namespace AzurAssistant.Features.BossFarm;
+
+/// <summary>
+/// 飞行坐骑走位，按用户给的时序：
+/// <list type="number">
+/// <item>短按 T → <b>2.5 秒</b> → 空格 → <b>0.4 秒</b> → 空格 → <b>长按空格 3 秒</b>（爬升）；</item>
+/// <item><b>一定要先对准</b>：转视角 + 飞一小步，用**两次坐标差算出的真实前进方向**和目标方位比，
+///       差多少转多少，反复直到偏差 ≤8°。**不以小地图箭头为准**——悬停时转镜头角色不转身，
+///       箭头数值不变，用它当基准会永远收敛不了（这就是之前"怎么都对不准"的根因）；</item>
+/// <item>对准后按住 W 前进，**每 6.5 秒补按一次 Shift**（离目标 30 以内不按）；
+///       途中仍用实测位移方向做小幅修正；</item>
+/// <item>连续 3 秒没靠近 → 长按空格 1 秒抬升，继续；</item>
+/// <item>距目标 ≤10 → 松开 W → 短按 T 降落。</item>
+/// </list>
+/// </summary>
+public sealed partial class BossFlyMover(TaskContext context, INavigationRecognizer recognizer, double takeOffSeconds = 6,
+    PpOcrReader? ocr = null)
+{
+    internal Action<string>? ReportIssue { get; init; }
+    /// <summary>骑乘/飞行状态：模板识别（<see cref="MountHud"/>）在飞行坐骑 HUD 上不可靠，改用提示文字兜底。</summary>
+    internal enum MountState { Unknown, OnFoot, Mounted, Flying }
+    private readonly int _epoch=context.Execution.Generation;
+    private IGameInput CurrentInput => context.Execution.Generation==_epoch ? context.Input :
+        throw new NavigationException("暂停后重新确认页面，取消旧走位");
+    internal static bool Grounded(MountState a,MountState b) => a==b && a is MountState.OnFoot or MountState.Mounted;
+    private async Task<MountState> ReadStateAsync(NavigationSession session,CancellationToken token)
+    {
+        var f=await FreshFrameAsync(session,token);
+        if (_epoch!=context.Execution.Generation) throw new NavigationException("暂停后丢弃骑乘状态");
+        if (f.Id<=_lastStateFrame || !context.Execution.IsObservationCurrent(f)) return MountState.Unknown;
+        _lastStateFrame=f.Id;
+        if (MountHud.CanRead(f))
+        {
+            if(_hud.IsWheelOpen(f)) return MountState.Unknown;
+            if(_hud.IsFlying(f)) return MountState.Flying;
+            if(_hud.IsGroundMount(f)) return MountState.Mounted;
+            if(_hud.IsOnFoot(f)) return MountState.OnFoot;
+        }
+        return await MountStateAsync(f,token);
+    }
+
+    private async Task<MountState> RequireStateAsync(NavigationSession session,CancellationToken token,
+        params MountState[] allowed)
+    {
+        var last=MountState.Unknown;
+        for(int n=0;n<7;n++)
+        {
+            token.ThrowIfCancellationRequested();
+            var state=await ReadStateAsync(session,token);
+            if(allowed.Contains(state) && state==last)
+            {
+                if(_epoch!=context.Execution.Generation) throw new NavigationException("暂停后需重新确认坐骑");
+                return state;
+            }
+            last=state;
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(320),token);
+        }
+        throw new NavigationException($"无法连续确认骑乘状态（最后为 {last}），停止走位");
+    }
+    /// <summary>离目标多近算「已经在点位上」（对准阶段用）。</summary>
+    public const double ArrivalRadius = 10;
+    /// <summary>
+    /// 离目标这个距离就收工落地：**松 W → 按 S 刹住 → 降高度 → 下坐骑 → 走路补最后一段**。
+    /// 60 米（实测：贴着点位悬停反而容易冲过头再来回纠，落地走路每次都稳）。
+    /// </summary>
+    public const double DismountDistance = 60;
+    /// <summary>进入精细靠近的距离（从这开始改短脉冲，速度压到 ~20px/s）。</summary>
+    /// <summary>精细靠近时，剩这么点就直接落地走路。</summary>
+    /// <summary>精细靠近时被推远这么多就退回连续飞行。</summary>
+    /// <summary>精细靠近的单次前进脉冲时长（现在按距离算，300~700ms）。</summary>
+    /// <summary>精细靠近最多打多少个脉冲，超过就就地落地交给走路。</summary>
+    /// <summary>精细靠近冲过头时，按 S 倒退一次的时长。</summary>
+    /// <summary>精细靠近掉头时允许的最大鼠标位移（≈190°）。</summary>
+    /// <summary>
+    /// 预测刹车余量（秒）：松手时还没真正停下，惯性 + 定位延迟会再往前滑一段。
+    /// 实测：0.45 秒 × 速度在低速时刚好，但加速飞时（70~80px/s）会冲过头（音霸蛙就是这么飞过点位的）；
+    /// 1.2 秒又太保守（提前 69 松手，落点还差 68）。取 0.5 秒并保证至少 DismountDistance。
+    /// </summary>
+    private const double BrakeLeadSeconds = 1.6;
+    /// <summary>右侧操作提示文字区域（含「提升高度/退出骑乘」与「唤回奇波」两套），用来判断骑乘状态。</summary>
+    private static readonly PixelRegion HintRegion = new(1640, 550, 280, 330);
+    /// <summary>离目标多近不再按 Shift（40 米内不再加速，避免冲过头）。</summary>
+    public const double BoostStopDistance = 40;
+    /// <summary>对准容差（度）。</summary>
+    private const double AlignTolerance = 12;
+    /// <summary>鼠标灵敏度（度/像素）：实测约 480 像素 ≈ 44°，对准循环会自己纠正。</summary>
+    private double _gain = .09;
+    /// <summary>两次定位之间的位移小于它就当"没在动"，不拿这点位移算方向。</summary>
+    private const double MotionNoiseFloor = 10;
+    /// <summary>飞行中单次转向的最大鼠标位移（像素）；原来 120 像素只有 11°，偏差 90° 时永远修不回来。</summary>
+    private const int CorrectionMaxPixels = 400;
+
+    private static readonly TimeSpan MountSettle = TimeSpan.FromMilliseconds(2500);
+    private static readonly TimeSpan SpaceGap = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan ClimbAfterTakeOff = TimeSpan.FromSeconds(6); // 默认值，实际用 takeOffSeconds
+    /// <summary>找方向用的探测步：短按，快。</summary>
+    private static readonly TimeSpan ProbeStep = TimeSpan.FromMilliseconds(700);
+    /// <summary>短按探测位移太小、测不准时的兜底探测时长。</summary>
+    private static readonly TimeSpan ProbeStepLong = TimeSpan.FromMilliseconds(1200);
+    /// <summary>巡航时每段前进时长：700ms（仍低于长按 800ms 上限，但比 400ms 少 40% 的抓帧/识别次数）。</summary>
+    private static readonly TimeSpan ForwardSegment = TimeSpan.FromMilliseconds(780);
+    private static readonly TimeSpan BoostInterval = TimeSpan.FromSeconds(6.5);
+    /// <summary>刚重新按住 W 之后多久内不许按 Shift（镜头会被冲歪）。</summary>
+    private static readonly TimeSpan BoostAfterRestart = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan BoostHold = TimeSpan.FromMilliseconds(900);
+    private static readonly TimeSpan ClimbHold = TimeSpan.FromSeconds(3);
+    /// <summary>连着撞山时逐级加长的抬升时长。</summary>
+    private static readonly TimeSpan MidClimbHold = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan LongClimbHold = TimeSpan.FromSeconds(8);
+    /// <summary>连抬 3 次没进展时的后退时长（按住 S）。</summary>
+    private static readonly TimeSpan RetreatHold = TimeSpan.FromSeconds(5);
+    /// <summary>下坐骑前原地悬停的时长（按用户要求：不降高度，停 1 秒直接下）。</summary>
+    private static readonly TimeSpan HoverBeforeDismount = TimeSpan.FromMilliseconds(1000);
+    /// <summary>降落时按 T 的时长：**0.1 秒**。长按会开骑乘轮盘（下不来），太短游戏又读不到。</summary>
+    /// <summary>
+    /// 按 T 的按住时长。**100 毫秒在云游戏里也会送不到**（21:04 蓝晶刺：第 1 次 T 只有 106 毫秒，
+    /// 键确实发出去了但游戏没反应，白等 15 秒落地窗口，第 2 次才生效）→ 加到 150 毫秒。
+    /// 上限不能过 200：长按 T（约 300 毫秒）会打开骑乘轮盘，人反而下不来。
+    /// </summary>
+    private static readonly TimeSpan MountPressHold = TimeSpan.FromMilliseconds(100);
+    /// <summary>降落时按 S 抵消前进的时长。</summary>
+    private static readonly TimeSpan ReverseTap = TimeSpan.FromMilliseconds(500);
+    /// <summary>后退后再爬升的时长。</summary>
+    private static readonly TimeSpan RetreatClimb = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan StuckWindow = TimeSpan.FromSeconds(3);
+    /// <summary>
+    /// **撞不过去就别再撞**：连续这么久没有"靠近 3 米以上"的进展（摆头/抬升都试过了），
+    /// 就松手落地，剩下的走路补（用户在 20:19 火岩卫上实测：磨了一分多钟还蹭到地图外）。
+    /// </summary>
+    private static readonly TimeSpan StuckGiveUpAfter = TimeSpan.FromSeconds(35);
+    /// <summary>卡住时左右摆头：每次 A/D 按住时长、两次之间的间隔、一共几下。</summary>
+    private static readonly TimeSpan WiggleTap = TimeSpan.FromMilliseconds(130);
+    private static readonly TimeSpan WiggleGap = TimeSpan.FromMilliseconds(60);
+    private const int WiggleTaps = 6;
+    /// <summary>摆头期间一直按住空格的时长（覆盖一整轮摆头）。</summary>
+    private static readonly TimeSpan WiggleClimbHold = TimeSpan.FromMilliseconds(2000);
+    /// <summary>对准最多试多少次（到上限不放弃点位，只按当前朝向起飞，巡航里继续修）。</summary>
+    private const int AlignMaxAttempts = 24;
+    /// <summary>
+    /// **单段飞行**（一次巡航：起飞点→中转点，或中转点→Boss）的时长上限：到了就地降落按当前位置处理，
+    /// **不放弃点位**。正常一段只要 10~60 秒，所以这只是"绝不允许无限悬空飞"的兜底。
+    /// 用户 12-14：12 分钟太长（出问题时会白看它转 12 分钟），改成 **4 分钟**。
+    /// </summary>
+    private static readonly TimeSpan CruiseLimit = TimeSpan.FromMinutes(4);
+    /// <summary>降落之后走最后一段：目标半径、单步探测时长、总时限、最多几轮。</summary>
+    public const double FinalRadius = 12;
+    private static readonly TimeSpan FootJump = TimeSpan.FromMilliseconds(300);
+    private const int BlindStallFixes = 2;
+    /// <summary>最后一段离目标超过这个距离时，走不动才跳一下（近处平坦不跳）。</summary>
+    private const double JumpWalkRadius = 30;
+    /// <summary>
+    /// 最后一段走路的时限。**跟着 <see cref="MaxBlockDetours"/> 一起放宽**（用户 12-14：
+    /// "容错能不能高一点"）：10 次绕路每次约 3~4 秒，加上正常走路，给到 2 分钟。
+    /// 反正超时也只是"没走到战位"→ 上层重新传送这个点位，不会乱跑。
+    /// </summary>
+    private static readonly TimeSpan FinalApproachLimit = TimeSpan.FromSeconds(120);
+    private const int FinalApproachRounds = 60;   // 定位/开图失败时每轮要 3~6 秒，24 轮会被吃光（23:18 阿玛尔蒂亚）
+    private const int SmoothPacket = 80;
+    private static readonly TimeSpan SmoothGap = TimeSpan.FromMilliseconds(25);
+    /// <summary>
+    /// 巡航中"用实测位移方向纠正镜头"的三个门槛（用户 12-14：明明对准了还在修）：
+    /// 位移太小（&lt;60px）时算出来的方向全是噪声，直接不修；偏差 &gt;25° 才算真偏；
+    /// 两次修正至少间隔 3 秒（原来是 1 秒，噪声一起就来回甩）。
+    /// </summary>
+    /// <summary>
+    /// 方向修正的门槛（用户 12-14 调参：10px→60px 那一步太大，60px 直接让修正不触发）。
+    /// 现在噪声靠"长基线"压（两个坐标至少隔 <see cref="CorrectionBaselineGap"/>），
+    /// 所以门槛只要 30px 就够，阈值 18°，两次修正至少隔 2 秒。
+    /// </summary>
+    private const double CorrectionNoiseFloor = 30;
+    private const double CorrectionThreshold = 18;
+    private static readonly TimeSpan CorrectionMinGap = TimeSpan.FromSeconds(2);
+    /// <summary>方向修正用的"长基线"：至少隔这么久、位移 ≥ 30px 才拿两个坐标算方向（噪声远小于单帧）。</summary>
+    private static readonly TimeSpan CorrectionBaselineGap = TimeSpan.FromMilliseconds(1200);
+    /// <summary>连续这么久没有靠近、但位移又很大 → 不是撞墙而是**飞偏/飞过头**（要转镜头，不是摆头爬升）。</summary>
+    private const double WrongWayTravel = 40;
+    /// <summary>走位阶段"两次大地图校准之间走的方向"偏多少度才转镜头（走路方向是真实坐标算的，噪声小）。</summary>
+    private const double FinalWalkCorrectionThreshold = 20;
+
+    /// <summary>
+    /// **两次按 T 之间至少隔这么久**（用户要求："可以慢一些，但是别犯错"，并提议给 T 加最小间隔）。
+    /// 云游戏里 T 的判定、OCR 的骑乘状态都可能延迟/读错，连着按就会变成"招出来→下去→再招出来"，
+    /// 用户看到的就是"落地之后反复骑坐骑"。宁可多等几秒，也不许连着按。
+    /// </summary>
+    private static readonly TimeSpan MountKeyCooldown = TimeSpan.FromSeconds(6);
+    /// <summary>一个点位走位里最多按几次 T（正常：上坐骑 1 次 + 降落 2 次）。超了就一次都不再按。</summary>
+    /// <summary>
+    /// 最后一段连续被挡时最多绕几次路（只绕路，**绝不重新起飞**）。
+    /// 用户 12-14：4 次太少，"一次被挡检测才几秒，你多设计几次不行吗" → 10 次。
+    /// </summary>
+    private const int MaxBlockDetours = 10;
+    /// <summary>
+    /// 离 Boss 多远算"已经进了 Boss 场景"：**这个圈里只允许 WASD 走路，不许跳跃、不许骑乘**。
+    /// （按用户 12-14 的规则：Boss 附近 25 米内乱按空格/T 就是"乱飞"的唯一来源。）
+    /// </summary>
+    public const double BossZoneRadius = 25;
+    /// <summary>
+    /// 离起飞点（传送落点）多远算"还在起点附近"：**这个圈里按空格不设限**，
+    /// 保证"掉进水里/踩空"时一定能重新起飞（起飞点附近起飞本来就是正常动作）。
+    /// </summary>
+    public const double StartZoneRadius = 25;
+    /// <summary>最后一段结束时离目标还超过这个距离，就认为"被挡住了、没走到战位" → 上层重新传送这个点位。</summary>
+    public const double BlockedWalkRadius = 30;
+
+    private long _lastStateFrame = -1;
+    private readonly MountHud _hud = new();
+
+    /// <summary>这一趟走位里**有没有看到过 Boss 血条**（看到了就是"已经到点位"的硬证据）。</summary>
+    private bool _barSeen;
+
+    /// <summary>**已经在 Boss 点位落过地**（用户铁律：落地之后不再骑坐骑 → 再也不按 T）。</summary>
+    private bool _landedAtBoss;
+
+    /// <summary>
+    /// **落地的时刻**（和 <c>BossFarmTask.Now</c> 同一时钟）。上层拿它做"落地后 30 秒内不判失败"的把关。
+    /// 必须在这里记而不是等整趟走位返回：异常常常发生在走位**内部**（最后一段转镜头），
+    /// 那时上层那行赋值根本没执行，30 秒保护就完全失效（21:40 铁鬓霸主就是这样被重传的）。
+    /// </summary>
+    public TimeSpan? LandedAt { get; private set; }
+
+    /// <summary>这一趟起飞时的位置（用来判断"还在起点附近"）。</summary>
+    private MapPosition? _routeStart;
+
+    /// <summary>
+    /// 按完 T 之后**最多等这么久**再看状态：飞行中按 T 是先俯冲落地，落地后人还可能自己就下来了。
+    /// 以前只等 1.6 秒就读一次，读到"还在 Flying"就又按 T → 对着已经站在地上的人又招出坐骑
+    /// （19:30 音霸蛙"下来之后又骑了一次"）。
+    /// 用户 12-14：**飞行坐骑速度快的话（800+）落地要 6 秒甚至 10 秒**，所以窗口给到 15 秒；
+    /// 而且**"还在 Flying"绝不提前结束等待**，只有"I'm on foot / 落在地上了"才提前收工。
+    /// </summary>
+    private static readonly TimeSpan MountKeySettleWindow = TimeSpan.FromSeconds(15);
+    /// <summary>等落地稳定时每隔多久读一帧。</summary>
+    private static readonly TimeSpan MountKeySettleStep = TimeSpan.FromMilliseconds(800);
+
+    /// <summary>上一次按 T 的时刻（T 的冷却，跨阶段生效）。</summary>
+    private TimeSpan _lastMountKeyAt = TimeSpan.FromSeconds(-120);
+
+    /// <summary>走完整条航线的结果：路上是否已经看到 Boss 血条、以及最后一段是否被挡住没走到战位。</summary>
+    public readonly record struct FlyOutcome(bool BarSeen, bool Blocked);
+
+    /// <summary>走完整条航线。返回值见 <see cref="FlyOutcome"/>。</summary>
+    public async Task<FlyOutcome> FlyRouteAsync(string mapId, IReadOnlyList<MapPosition> targets, CancellationToken token)
+    {
+        if (targets.Count == 0) return new FlyOutcome(false, false);
+        var session = MonitoredSession();
+        try
+        {
+            try { await FlyAsync(session, mapId, targets, token); }
+            catch (BarReachedException) { context.Log("已见 Boss 血条，取消航线并确认落地"); }
+            var landing = new NavigationSession(context,recognizer)
+            {
+                ObserveFrame = f => _barSeen |= EnemyHealthBars.BossFrameOnly(f)
+            };
+            await DismountAsync(landing, mapId, token);
+            if (_barSeen) return new(true, false);
+            return await FinishLandingAsync(targets[^1], token);
+        }
+        catch (LostApproachException ex)
+        {
+            ReportIssue?.Invoke("走位中止，"+ex.Message);
+            context.Log($"停止走位：{ex.Message}");
+            return new(false, true);
+        }
+        finally { context.Input.ReleaseAll(); }
+    }
+
+    private async Task FlyAsync(NavigationSession session, string mapId, IReadOnlyList<MapPosition> targets, CancellationToken token)
+    {
+        // 刚确认传送后游戏还在读条，这时候要坐标经常只能读到"Unknown"（加载画面）→ 直接判失败。
+        // 这里给最多 6 次、每次间隔 1.5 秒的重试，等大世界真的出来。
+        NavigationObservation? world = null;
+        for (var attempt = 1; ; attempt++)
+        {
+            try { world = await session.PrepareRouteAsync(token, mapId); break; }
+            catch (Exception ex) when (ex is not (OperationCanceledException or BarReachedException or LostApproachException))
+            {
+                if (attempt >= 6) throw;
+                context.Log($"传送后大世界还没就绪（第 {attempt} 次）：{ex.Message}；1.5 秒后重试");
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1500), token);
+            }
+        }
+        if (world.Position is not { } start) throw new NavigationException("没能读出当前位置，无法开始飞行。");
+        _routeStart = start;
+        context.Log(targets.Count > 1
+            ? $"飞行开始（{targets.Count} 站，含 {targets.Count - 1} 个中转点）：从 ({start.X:0}, {start.Y:0}) 到 ({targets[^1].X:0}, {targets[^1].Y:0})，直线 {start.DistanceTo(targets[^1]):0}"
+            : $"飞行开始：从 ({start.X:0}, {start.Y:0}) 到 ({targets[0].X:0}, {targets[0].Y:0})，直线 {start.DistanceTo(targets[0]):0}");
+
+        // 云端画面偶尔"观察帧已过期/窗口状态变化"，别把这个当成点位失败（否则整轮重开：开地图→追踪→传送）。
+        // 这里在原地等画面恢复后重试起飞，最多 6 次；仍失败才往上抛。
+        for (var attempt = 1; ; attempt++)
+        {
+            try { await MountAndTakeOffAsync(session, mapId, token); break; }
+            catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException
+                && attempt < 6)
+            {
+                context.Log($"起飞时画面失效（第 {attempt} 次）：{ex.Message}；等 2 秒重试");
+                await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+            }
+        }
+        try
+        {
+            for (var index = 0; index < targets.Count; index++)
+            {
+                var target = targets[index];
+                if (targets.Count > 1)
+                    context.Log(index == targets.Count - 1
+                        ? "飞向最后一段：Boss 所在位置"
+                        : $"飞向第 {index + 1}/{targets.Count} 站中转点 ({target.X:0}, {target.Y:0})");
+                // 对准/巡航阶段同样：画面短暂失效就地重试，不把整段作废。
+                for (var leg = 1; ; leg++)
+                {
+                    try
+                    {
+                        var aligned = await AlignByMotionAsync(session, mapId, target, token);
+                        // 对准阶段已经看到血条 = 已经在点位上 → 不用再巡航，直接去降落。
+                        if (_barSeen)
+                        {
+                            context.Log("已经看到 Boss 血条，跳过巡航，直接降落");
+                            break;
+                        }
+                        await CruiseAsync(session, mapId, target, token, aligned, index==targets.Count-1);
+                        if(index==targets.Count-1 && !_barSeen) await ApproachAboveTargetAsync(session,mapId,target,token);
+                        break;
+                    }
+                    catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException
+                        or NavigationWaitTimeoutException && leg < 8)
+                    {
+                        context.Log($"飞行中画面失效（第 {leg} 次）：{ex.Message}；等 2 秒后从当前位置重新对准");
+                        await context.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+                    }
+                }
+                if (_barSeen) break;
+            }
+        }
+        catch (BarReachedException)
+        {
+            context.Log("已见 Boss 血条，取消航线并确认落地");
+        }
+    }
+    // ───────────── 起飞：短按 T → 2.5s → 空格 → 0.4s → 空格 → 长按空格 3s ─────────────
+
+    private async Task MountAndTakeOffAsync(NavigationSession session, string mapId, CancellationToken token)
+    {
+        // 定位可能返回 null（云端小地图经常认不出地形）：所有取值都必须空值安全，否则就是 NullReferenceException。
+        var state=await RequireStateAsync(session,token,MountState.OnFoot,MountState.Mounted,MountState.Flying);
+        for(int attempt=1;state==MountState.OnFoot && attempt<=2;attempt++)
+        {
+            // 传送刚结束时 T 可能被游戏丢弃。只有冷却后仍连续看到步行才允许补按。
+            var wait=MountKeyCooldown-(Stopwatch.GetElapsedTime(0)-_lastMountKeyAt);
+            if(wait>TimeSpan.Zero)
+            {
+                await context.Execution.DelayAsync(wait,token);
+                state=await RequireStateAsync(session,token,MountState.OnFoot,MountState.Mounted,MountState.Flying);
+                if(state!=MountState.OnFoot) break;
+            }
+            context.Log($"确认步行，第 {attempt} 次短按 T 上坐骑");
+            if(!await PressMountKeyAsync(session,token)) throw new NavigationException("未能上坐骑");
+            await context.Execution.DelayAsync(MountSettle,token);
+            state=await RequireStateAsync(session,token,MountState.OnFoot,MountState.Mounted,MountState.Flying);
+            context.Log($"骑乘后双帧确认 {state}");
+        }
+        if(state==MountState.OnFoot) throw new NavigationException("两次上坐骑后仍为步行，停止起飞");
+        if(state==MountState.Mounted)
+        {
+            session.SetMount(true,false);
+            var first=await FreshFrameAsync(session,token);
+            await CurrentInput.PressKeyAsync(first,GameKey.Jump,token);
+            await context.Execution.DelayAsync(SpaceGap,token);
+            var second=await FreshFrameAsync(session,token);
+            await CurrentInput.PressKeyAsync(second,GameKey.Jump,token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(600),token);
+        }
+        await RequireStateAsync(session,token,MountState.Flying);
+        session.SetMount(true,true);
+        await PressForAsync(session,mapId,GameKey.Jump,TimeSpan.FromSeconds(takeOffSeconds),token);
+        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(800),token);
+        await RequireStateAsync(session,token,MountState.Flying);
+    }
+
+    /// <summary>
+    /// 用右侧操作提示文字判断骑乘状态：飞在天上时提示是「提升高度 Space / 降低高度 Ctrl / 退出骑乘 T」，
+    /// 站在地上时是「骑乘 T / 唤回奇波」。模板识别在这套 HUD 上一直读不到（导致把"还在天上"当成"已经落地"），
+    /// 所以这里用 OCR 兜底；OCR 不可用时返回 Unknown，由调用方退回模板判断。
+    /// </summary>
+    private async Task<MountState> MountStateAsync(FrameSnapshot frame, CancellationToken token)
+    {
+        if (ocr is null || !MountHud.CanRead(frame)) return MountState.Unknown;
+        try
+        {
+            var texts = await ocr.ReadAsync(frame, token, HintRegion, 2, OcrPreprocessing.WhiteText);
+            var joined = string.Concat(texts.Select(t => t.Text));
+            var state = ClassifyMountHints(joined);
+            if (joined.Length > 0)
+                context.Log($"读骑乘状态：提示文字「{joined}」→ {state}");
+            return state;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            context.Log("读骑乘状态失败：" + ex.Message);
+            return MountState.Unknown;
+        }
+    }
+
+    /// <summary>
+    /// 提示文字 → 骑乘状态。**飞在天上那组提示里有一行「开启骑乘轮盘 长按 T」，它本身就含「骑乘」两个字**：
+    /// OCR 只要漏掉「退出骑乘」那一行，旧写法（只判断"有没有出现 骑乘"）就会把"还在天上"读成"站在地上"。
+    /// 12-14 18:51 黄羽阿尔比就是这样：人还悬在 Boss 正上方，日志却写"已不在骑乘状态，降落完成"，
+    /// 于是没下坐骑、也没再按 T，最后因为高度太高看不到血条被判成"到达即完成"。
+    /// 所以：只要读到**只有骑着才会出现**的行（退出骑乘 / 开启骑乘轮盘），就先判成还骑着。
+    /// 「提升高度/降低高度」不能当判据——站在地上只要附近能召唤飞行坐骑也会出现。
+    /// 反过来，**真正站在地上时提示里根本没有「骑乘」两个字**（19:05 实测：「起飞双击Space / 星结奇波 G /
+    /// 动作表情 U / 唤回奇波」），只有「唤回奇波」可认；所以用「唤」当"没骑着"的正向证据，
+    /// 以前认不出就返回 Unknown → 第 1 轮一律当"还骑着" → 对着站着的人狂按 T，把坐骑招出来再下来，
+    /// 用户看到的就是"落地之后反复骑坐骑"。
+    /// </summary>
+    internal static MountState ClassifyMountHints(string joined)
+    {
+        if (joined.Length == 0) return MountState.Unknown;
+        // 用户 12-14 实测的三条游戏 HUD 事实（判断全靠它们）：
+        // ① **站在地上时也会冒出「提升高度 Space / 降低高度 Ctrl」，但那时没有「退出骑乘 T」**（游戏小 bug）
+        //    → 「提升高度/降低高度」**绝不能单独**当作"在天上"的判据，「退出骑乘」才是关键。
+        // ② **「起飞双击 Space」一定在地面**（这时是骑乘的"爬行/待命"态，不是在天上）。
+        // ③ 有些坐骑**没有爬行中间态**：按 T 直接起飞、落地直接变站地 —— 两种都要认。
+        // **只有「退出骑乘」才是"正在骑"的标志**：用户 12-14 实测，站在地上（没骑坐骑）时
+        // 屏幕上照样有「骑乘 T」和「开启骑乘轮盘 长按 T」——把「开启骑乘轮盘」当证据就会误判成
+        // "已经在骑乘" → 跳过按 T 上坐骑 → 人一直步行到 Boss（21:40 铁鬓霸主就是这样）。
+        // **OCR 会把「退出骑乘」读错**（实测 22:05 读成「退出發乘」「退出跨乘」「退出騎乖」），
+        // 于是 exitHint 为 false → 被当成"站在地上" → 判成已落地，人其实还在天上（之后整段走路都在空中做，
+        // 用户看到的就是"在 Boss 头顶左右摇摆、不下坐骑"）。所以只要「退出」+「乘」同时出现就算。
+        var exitHint = joined.Contains("退出骑乘")
+            || (joined.Contains("退出") && joined.Contains("乘"));
+        var groundTakeOff = joined.Replace(" ","").Contains("起飞双击");
+        var airborneHint = joined.Contains("提升高度") || joined.Contains("降低高度");
+        if(groundTakeOff) return MountState.Mounted;
+        if(exitHint && airborneHint && !groundTakeOff) return MountState.Flying;
+
+        if(!exitHint && (joined.Contains("唤回奇波") || joined.StartsWith("骑乘",StringComparison.Ordinal))) return MountState.OnFoot;
+        return MountState.Unknown;
+    }
+
+    /// <summary>
+    /// **唯一允许按 T 的地方**：上坐骑和下坐骑都走这里，硬约束只有一条——
+    /// **两次按 T 之间至少隔 <see cref="MountKeyCooldown"/>（6 秒）**，不够就先等。
+    /// （用户 12-14：次数上限"没什么实际意义"，关键是别连着按；落地之后本来就不该再起飞。）
+    /// 按法固定是「长按 + <see cref="MountPressHold"/> 后立刻松开」（短按 60ms 常常读不到，
+    /// 长按 T 又会打开骑乘轮盘，人下不来）。返回 false = 这次根本没按。
+    /// </summary>
+    private async Task<bool> PressMountKeyAsync(NavigationSession session, CancellationToken token)
+    {
+        // **硬闸门**：一旦在 Boss 点位落过地，就再也不许按 T（用户反复强调的铁律：
+        // 落地之后不骑坐骑）。任何未来新增的路径都不可能再把坐骑招出来。
+        if (_landedAtBoss)
+        {
+            context.Log("已经落地了，按规则不再按 T（不骑坐骑）");
+            return false;
+        }
+        var since = Stopwatch.GetElapsedTime(0) - _lastMountKeyAt;
+        if (since < MountKeyCooldown)
+        {
+            var wait = MountKeyCooldown - since;
+            context.Log($"距上次按 T 才 {since.TotalSeconds:F1} 秒，先等 {wait.TotalSeconds:F1} 秒再按（防止来回骑坐骑）");
+            await context.Execution.DelayAsync(wait, token);
+        }
+        _lastMountKeyAt = Stopwatch.GetElapsedTime(0);
+        var frame = await FreshFrameAsync(session, token);
+        var press = await CurrentInput.BeginKeyHoldAsync(frame, GameKey.Mount, token);
+        try { await context.Execution.DelayAsync(MountPressHold, token); }
+        finally { press.Dispose(); }
+        return true;
+    }
+
+    /// <summary>
+    /// 确认现在**确实站在地上**（读不出来一律当"不是"）。
+    /// 用途：跳跃（空格）在"招出了飞行坐骑"的情况下等于起飞，宁可少跳一次也不能误起飞。
+    /// </summary>
+    private async Task<bool> OnFootConfirmedAsync(NavigationSession session, CancellationToken token)
+    {
+        try
+        {
+            var frame = await FreshFrameAsync(session, token);
+            return await MountStateAsync(frame, token) is MountState.OnFoot;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 最后一段**能不能按空格（跳跃）**，按用户 12-14 的分区规则：
+    /// 1. 离 Boss ≤ <see cref="BossZoneRadius"/>（25 米）→ **一律不许**：Boss 场景乱按空格就是"乱飞"的来源；
+    /// 2. 离起飞点 ≤ <see cref="StartZoneRadius"/>（25 米）→ **一律允许**，不读骑乘状态，保证踩空/落水后一定能起飞；
+    /// 3. 中间地带 → 必须 OCR 明确读到"站在地上"才跳，读不出来就不跳。
+    /// </summary>
+    private async Task<bool> JumpAllowedAsync(NavigationSession session, MapPosition? here, MapPosition boss,
+        CancellationToken token)
+    {
+        if (here is { } position)
+        {
+            if (position.DistanceTo(boss) <= BossZoneRadius) return false;
+            if (_routeStart is { } start && position.DistanceTo(start) <= StartZoneRadius) return true;
+        }
+        return await OnFootConfirmedAsync(session, token);
+    }
+
+    /// <summary>
+    /// 按完 T 之后**等落地这件事真的结束**：每隔 <see cref="MountKeySettleStep"/> 读一次骑乘状态，
+    /// 最多等 <see cref="MountKeySettleWindow"/>（15 秒）。
+    /// **提前收工的条件只有两个**：连续两次读到 OnFoot（人下来了）、或连续两次读到 Mounted（落在地上了还骑着）。
+    /// **读到 Flying 一律继续等**（坐骑快的时候俯冲落地要 6~10 秒），等满窗口还是 Flying 才认为这记 T 没生效。
+    /// </summary>
+
+
+    // ───────────── 对准：以实测位移方向为准（关键） ─────────────
+
+    /// <summary>
+    /// 找方向：**短按探测**（400ms）量实测前进方向，修完再量一次确认；
+    /// **连续两次偏差都在容差内才算对准**，避免被一次噪声骗过去。
+    /// </summary>
+    private async Task<MapPosition?> AlignByMotionAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
+    {
+        double? lastError = null;
+        int? lastTurn = null;
+        var gainUpdates = 0;
+        // **小地图认不出地形时的兜底**（12-15 01:19 黄羽阿尔比半空悬停 81 秒）：
+        // 那一段是水面/空旷地形，小地图连续"地形证据不足"；而一次定位要白等 3 秒 + 完整识别 3 秒，
+        // 然后 `continue` 又算掉一次尝试 —— 24 次尝试就是 2 分多钟悬在天上不动，
+        // 日志里只剩"飞行中定位超时"刷屏，用户只能手动取消。
+        // 现在的规则：**连丢 2 次定位就开大地图读一次真实坐标，然后把这一段交给巡航**——
+        var locateMisses = 0;
+        var minimapDead = false;
+        var lastKnown = (MapPosition?)null;
+
+        // 小地图瞎了：开大地图读一次真实坐标，并结束对准（返回可交给巡航的坐标）。
+        async Task<MapPosition?> HandOverToCruiseAsync(string where)
+        {
+            context.Log($"对准时小地图连续 {locateMisses} 次读不到坐标（{where}）→ 开大地图读真实坐标");
+            var fix = (await MapFixAsync(session, target, double.PositiveInfinity, token)).Position;
+            if (fix.DistanceTo(target) <= ArrivalRadius)
+            {
+                context.Log($"大地图显示已经在目标点内（距目标 {fix.DistanceTo(target):F0}）→ 不用再对准");
+                return fix;
+            }
+            context.Log($"大地图读到坐标，距目标 {fix.DistanceTo(target):F0}：小地图认不出地形，交给巡航边飞边校正方向");
+            return fix;
+        }
+
+        // 一旦在这次对准里丢过定位，后面的定位都改成"短等待、不做完整识别兜底"
+        // （和巡航里的 minimapDead 同一个道理：小地图瞎的时候完整识别也是白等 3 秒）。
+        async Task<NavigationObservation?> AlignLocateAsync() => minimapDead
+            ? await TryLocateAsync(session, mapId, token, allowFullFallback: false, timeoutSeconds: 1)
+            : await TryLocateAsync(session, mapId, token);
+
+        for (var attempt = 1; attempt <= AlignMaxAttempts; attempt++)
+        {
+            token.ThrowIfCancellationRequested();
+            // **对准阶段也要看 Boss 血条**（用户铁律：血条优先于一切定位）。
+            // 以前这里不看，血条亮了还要把剩下的对准做完才落到巡航里去发现——
+            // 21:52 炎鬃霸主就是这样白等 6 秒。
+            if (await BossBarShowingAsync(session, token))
+            {
+                context.Log("对准阶段屏幕上已经出现 Boss 血条 → 到点位了，不用再对准");
+                return lastKnown;
+            }
+            var before = await AlignLocateAsync();
+            if (before?.Position is not { } from)
+            {
+                // 丢定位不算"对准了一次"：丢满 2 次就开图，别在这里原地悬停。
+                minimapDead = true;
+                if (++locateMisses < 2) continue;
+                return await HandOverToCruiseAsync("出发前");
+            }
+            locateMisses = 0;
+            lastKnown = from;
+            if (from.DistanceTo(target) <= ArrivalRadius) return from;
+
+            // 先短按探测；位移太小（可能被地形挡住）就用长一点的探测再量一次。
+            // 探测步要够长：400ms 只飞 8px，坐标量化噪声就有 ±2px（≈±14°），
+            // 拿这种方向去修镜头只会来回甩（实测偏差 110°→147°→-135° 这么跳）。
+            await PressForAsync(session, mapId, GameKey.Forward, ProbeStep, token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(150), token);
+            var after = await AlignLocateAsync();
+            if (after?.Position is not { } to)
+            {
+                minimapDead = true;
+                if (++locateMisses < 2) continue;
+                return await HandOverToCruiseAsync("探测后");
+            }
+            var moved = from.DistanceTo(to);
+            if (moved < 6)
+            {
+                context.Log($"对准第 {attempt} 次：短按只移动 {moved:F1}px，用长一点的探测再量");
+                await PressForAsync(session, mapId, GameKey.Forward, ProbeStepLong, token);
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(150), token);
+                var after2 = await AlignLocateAsync();
+                if (after2?.Position is not { } to2)
+                {
+                    minimapDead = true;
+                    if (++locateMisses < 2) continue;
+                    return await HandOverToCruiseAsync("长探测后");
+                }
+                moved = to.DistanceTo(to2);
+                if (moved < 6)
+                {
+                    context.Log($"对准第 {attempt} 次：还是只移动 {moved:F1}px（被挡住？），按空格抬升 {ClimbHold.TotalSeconds:0} 秒");
+                    await PressForAsync(session, mapId, GameKey.Jump, ClimbHold, token);
+                    continue;
+                }
+                from = to;
+                to = to2;
+                after = after2;
+            }
+            var actualHeading = CameraSteering.Bearing(from, to);
+            var wanted = CameraSteering.Bearing(to, target);
+            var error = CameraSteering.Difference(wanted, actualHeading);
+            context.Log($"对准第 {attempt} 次：位移 {moved:F1}px，实测前进方向 {actualHeading:F0}°，目标方位 {wanted:F0}°，偏差 {error:F0}°");
+            // 用「上一轮转了多少、偏差实际降了多少」在线标定鼠标灵敏度，
+            // 但只在**信号明显大于噪声**时才学：位移只有 8~19px、角度噪声就 ±10°，
+            // 拿噪声去学最会把灵敏度越学越小（实测掉到 0.028°/px，于是每次都转过量、来回摆）。
+            if (gainUpdates < 2 && lastError is { } lastErr && lastTurn is { } lastPixels
+                && Math.Abs(lastPixels) >= 150 && Math.Abs(lastErr) >= 30 && Math.Sign(lastErr) == Math.Sign(error))
+            {
+                var achieved = Math.Abs(lastErr) - Math.Abs(error);
+                if (achieved >= 15)
+                {
+                    var measured = _gain * achieved / Math.Abs(lastErr);
+                    if (measured is > .04 and < .16)
+                    {
+                        _gain = .5 * _gain + .5 * measured;
+                        gainUpdates++;
+                    }
+                }
+            }
+            if (Math.Abs(error) <= AlignTolerance)
+            {
+                // 二次确认：连续两次都在容差内才算真的对准。
+                if (lastError is { } previous && Math.Abs(previous) <= AlignTolerance)
+                {
+                    context.Log($"已对准并二次确认（上一次 {previous:F0}°，这次 {error:F0}°），开始长按飞行");
+                    return lastKnown;
+                }
+                lastError = error;
+                lastTurn = null;
+                context.Log("  这一轮已在容差内，再量一次确认");
+                continue;
+            }
+            lastError = error;
+            var dx = Math.Clamp((int)Math.Round(error / _gain * .8), -CorrectionMaxPixels, CorrectionMaxPixels);
+            lastTurn = dx;
+            context.Log($"  转视角：鼠标 {dx} 像素（当前灵敏度 {_gain:F3}°/px）");
+            await RotateAsync(session, after.Frame, dx, token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(180), token);
+        }
+        // **不再因为"没对准"放弃点位**：走到这一步说明方向已经大致对了，
+        // 后面巡航里的位移采样会继续修（实测 12 次卡在 ±10° 就整只 Boss 被跳过）。
+        context.Log($"对准 {AlignMaxAttempts} 次仍在 ±{AlignTolerance:0}° 边界徘徊（最后偏差 {lastError:F0}°），先按当前朝向起飞，巡航中继续修方向");
+        return lastKnown;
+    }
+
+    // ───────────── 前进：按住 W + 每 6.5 秒 Shift + 卡住抬升 ─────────────
+
+    /// <summary>
+    /// 巡航：**按住 W 不再松手**（真正连续飞行）。
+    /// 续期用"廉价帧"（不触发识别，每 150ms 一次），完整定位降到 1.2 秒一次；
+    /// 续期失败就用最新帧重建长按——这样既连续又不会被 800ms 续期规则踢掉。
+    /// <paramref name="knownStart"/>：对准阶段已经拿到的坐标（小地图瞎了时是大地图读到的），
+    /// 巡航自己的定位读不到时沿用它当起点 —— 否则 best 会退化成 MaxValue，推算和距离全是废数。
+    /// </summary>
+    private async Task CruiseAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token,
+        MapPosition? knownStart = null, bool final = false)
+    {
+        var clock = Stopwatch.StartNew();
+        _brakePosition = null;
+        var world = await TryLocateAsync(session, mapId, token);
+        // 拿不到起点坐标时不能当成"已在目标点"（否则距离=0 会立刻判定到达）。
+        var positionKnown = world?.Position is not null;
+        var position = world?.Position ?? target;
+        if (!positionKnown && knownStart is { } start)
+        {
+            positionKnown = true;
+            position = start;
+            context.Log($"巡航起点小地图读不到，沿用对齐阶段读到的坐标 ({start.X:0}, {start.Y:0})，距目标 {start.DistanceTo(target):0}");
+        }
+        if (!positionKnown)
+        {
+            position = (await MapFixAsync(session,target,double.PositiveInfinity,token)).Position;
+            positionKnown = true;
+        }
+        if (position.DistanceTo(target) <= (final ? BossApproach.Brake(0) : DismountDistance))
+        {
+            _brakePosition = position;
+            return;
+        }
+        var motionHeading = double.NaN;
+        var best = positionKnown ? position.DistanceTo(target) : double.MaxValue;
+        var lastBoost = TimeSpan.Zero;
+        var lastGainAt = clock.Elapsed;
+        // 上一次"靠近"时的坐标：用来区分"撞墙"（位移小）和"飞偏"（位移大却没靠近）。
+        var lastGainPosition = position;
+        // 卡死救援的计时锚点（见 StuckGiveUpAfter）。
+        var lastStuckRescue = TimeSpan.Zero;
+        // 方向修正的长基线锚点（见 CorrectionBaselineGap）。
+        var directionAnchor = position;
+        var directionAnchorAt = clock.Elapsed;
+        var climbs = 0;
+        var lastCorrection = TimeSpan.Zero;
+        var lastLocate = clock.Elapsed;
+        var lastSpeedAt = TimeSpan.Zero;
+        var speed = 0d;
+        var blind = 0;
+        // **小地图这段时间一直认不出地形**：和 blind 不同，大地图定位成功不会把它清掉
+        // （大地图只能救位置，救不了小地图识别）。用它来决定"要不要走短定位等待"，
+        // 否则每次开完图 blind 归零 → 下一轮又去等 2 秒 + 完整识别 1.5 秒 → W 被松开 → 只飞 1.8 秒。
+        var minimapDead = false;
+        // 连续几次开大地图都没靠近（盲飞兜圈的判据，见 BlindStallFixes）。
+        var stalledFixes = 0;
+        var focusLosses = 0;
+        // 推算用的锚点：最后一次可信坐标的时间，和最近一次有效的实际前进方向。
+        var lastFixAt = clock.Elapsed;
+        var flightDrift = new DistanceGuard();
+        var flyingHeading = double.NaN;
+        var lastFixDistance = best;
+        // 精细靠近模式已取消（见下方"到位就落地"的注释）；保留字段只为兼容旧的续期分支判断。
+        var crawling = false;
+        // 精细靠近模式：进入最后一两百米就改成"短脉冲前进"，把速度压到 ~20px/s，
+        // 让落点能压在十几米内（一直按住 W 时，一次定位+识别就要 0.5 秒以上，
+        // 60px/s 的话决策周期内已经飞出去 30 多米，必然冲过头再走回来）。
+        double? pendingError = null;
+        var stallAnchor = position;
+        var renewed = await FreshFrameAsync(session, token);
+        var hold = await CurrentInput.BeginKeyHoldAsync(renewed, GameKey.Forward, token);
+        // 刚重新按住 W 的时刻：**前 2 秒内不许按 Shift**（用户实测：撞障碍后恢复前进时，
+        // 一上来就 Shift 加速会把镜头冲歪，方向跟着废掉）。每次重建长按都重新计时。
+        var wSince = clock.Elapsed;
+        context.Log("开始按住 W 连续飞行");
+
+        /// **保证"一直按住 W"**：输入层会因为"一段时间没收到新定位"自动松开 W（日志
+        /// 「持续移动未收到新定位，已自动松开W」），所以每次盲飞分支走完都来这里补一次。
+        async Task EnsureForwardHoldAsync()
+        {
+            var fresh = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
+            if (fresh is null || fresh.Id <= renewed.Id || !renewed.SameViewport(fresh)) return;
+            try { await hold.RefreshAsync(fresh, token); renewed = fresh; return; }
+            catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException
+                or InvalidOperationException)
+            {
+                try { hold.Dispose(); } catch (InvalidOperationException) { }
+                var frame = (await session.WorldForInputAsync(fresh, token)).Frame;
+                hold = await CurrentInput.BeginKeyHoldAsync(frame, GameKey.Forward, token);
+                renewed = frame;
+                wSince = clock.Elapsed;
+                context.Log("W 被自动松开了，重新按住继续飞");
+            }
+        }
+
+        /// 卡住时的「左右摆头」：**不松 W**，快速交替补按 A / D，靠来回蹭把负角度的墙面爬上去。
+        /// 不动鼠标 → 镜头方向不变，所以不会把已经对准的方向搞废。
+        async Task WiggleAsync(int taps)
+        {
+            for (var i = 0; i < taps; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var key = i % 2 == 0 ? GameKey.Left : GameKey.Right;
+                var fresh = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
+                if (fresh is not null && fresh.Id > renewed.Id && renewed.SameViewport(fresh))
+                {
+                    try { await hold.RefreshAsync(fresh, token); renewed = fresh; }
+                    catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException)
+                    {
+                        context.Log("摆头续期失败：" + ex.Message);
+                        return;
+                    }
+                }
+                try { await hold.TapAsync(renewed, key, token, WiggleTap); }
+                catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException or NotSupportedException)
+                {
+                    context.Log($"摆头按 {key} 没成功：{ex.Message}");
+                }
+                await context.Execution.DelayAsync(WiggleGap, token);
+            }
+        }
+        try
+        {
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                // 飞太久也不放弃点位（先跑通：宁可慢也不要跳过），只是放开手脚按当前位置降落。
+                if (clock.Elapsed > CruiseLimit)
+                {
+                    throw new LostApproachException("巡航超时，不在未知位置降落");
+                }
+                // ① 廉价续期：只读画面，不做识别。精细靠近时不用长按，所以跳过。
+                if (!crawling)
+                {
+                    var next = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
+                    if (next is not null && next.Id > renewed.Id && renewed.SameViewport(next))
+                    {
+                    CheckBar(next);
+                    try { await hold.RefreshAsync(next, token); renewed = next; }
+                        catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException)
+                        {
+                            // 续不上就重建长按，保持"一直按住 W"。
+                            try { hold.Dispose(); } catch (InvalidOperationException) { }
+                            var fresh = (await session.WorldForInputAsync(next, token)).Frame;
+                            hold = await CurrentInput.BeginKeyHoldAsync(fresh, GameKey.Forward, token);
+                            renewed = fresh;
+                            wSince = clock.Elapsed;
+                        }
+                    }
+                    await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(120), token);
+                }
+                // ② 完整定位：远距离 1.2 秒一次；进入 250 以内加密到 350ms；
+                // 精细靠近时定位一有结果就马上再看，保证每个脉冲都能及时刹车。
+                var locateInterval = crawling ? TimeSpan.Zero : BossApproach.PollInterval(best);
+                if (clock.Elapsed - lastLocate < locateInterval) continue;
+                lastLocate = clock.Elapsed;
+                // **盲飞阶段必须用很短的定位等待**（0.6 秒、不做完整识别兜底）：
+                // 小地图认不出地形时，一次定位要等 3 秒、再加完整识别 3 秒 = 6 秒；
+                // 而"按住 W"要求 800 毫秒内必须有新帧续期，于是每轮循环只能飞 0.8 秒就被自动松键
+                // （19:37~19:39 菇噜噜：日志里"持续移动未收到新定位，已自动松开W"每分钟 5~6 次，
+                // 人物就在 Boss 上空 20 米蠕动 + 每 10 秒开一次地图）。
+                // 盲飞阶段本来也不指望小地图了，位置靠大地图（每 10 秒一次真实坐标）校正。
+                // 盲飞时定位只等 0.25 秒：整轮迭代必须短于"按住 W"的 800ms 续期期限，
+                // 否则每轮都会被自动松键（19:52 菇噜噜：0.6 秒 + 取帧 = 0.9 秒，W 每轮都掉）。
+                var now = minimapDead
+                    ? await TryLocateAsync(session, mapId, token, allowFullFallback: false, timeoutSeconds: 0.25)
+                    : await TryLocateAsync(session, mapId, token, allowFullFallback: true, timeoutSeconds: 2, fallbackSeconds: 1.5);
+                if (now?.Position is not { } moved)
+                {
+                    // **读不到坐标也照样按住 W 飞**（用户要求：第一次定位成功后，就按 W 一直前进）。
+                    // 小地图在水面/空旷地带没有地形特征，会连续认不出来——这时候停下等定位
+                    // 只会让飞行变成"走两步停三秒"。改成按「上次可信坐标 + 朝向 × 速度 × 时间」推算距离，
+                    // 定位一恢复立刻用真实坐标校正。
+                    blind++;
+                    // 小地图这一轮又没认出来：从现在起一直走"短等待"（大地图定位成功也不解除）。
+                    minimapDead = true;
+                    var since = (clock.Elapsed - lastFixAt).TotalSeconds;
+                    // 沿"最后一段可信方向"把距离线性缩短：比二维外推稳得多
+                    // （二维外推在飞过目标后会算出"越来越远"这种离谱数字，日志里出现过 994）。
+                    var estimate = Math.Max(0, lastFixDistance - Math.Max(45, speed) * since);
+                    if (blind == 1 || blind % 5 == 0)
+                        context.Log($"小地图认不出地形（连续第 {blind} 次），继续按住 W 飞：{speed:F0}px/s，距目标约 {estimate:F0}");
+                    if (blind == 3)
+                    {
+                        // 连丢 3 次：存一张当时的画面（水面/空旷地带就是这样），方便判断是不是定位策略要改。
+                        try
+                        {
+                            if (await context.Frames.ReadForInputCheckAsync(
+                                    Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token) is { } shot)
+                            {
+                                BossDiagnostics.Save(context,"飞行定位连续失效",shot);
+                            }
+                        }
+                        catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException)
+                        {
+                            context.Log("存诊断截图时没拿到画面：" + ex.Message);
+                        }
+                    }
+                    // **Boss 血条优先，且不受任何冷却/优先级限制**（用户反复强调：看见血条 = 已经在点位上）。
+                    // 以前这一支被塞在下面"开大地图"的冷却分支里，于是"刚开过图就不能看血条"，
+                    // 人就在 Boss 上空却只能接着盲飞（19:38 菇噜噜就是这么绕了 1 分多钟）。
+                    if (await BossBarShowingAsync(session, token))
+                    {
+                        context.Log("屏幕上已经出现 Boss 血条 → 直接落地");
+                        try { hold.Dispose(); } catch (InvalidOperationException) { }
+                        return;
+                    }
+                    // 冷却从地图确实关闭开始算。推算只用于松键，不作为降落证据。
+                    var soon = estimate <= BossApproach.Brake(speed) + 15;
+                    if (!soon && !MapReady(lastFixDistance, speed))
+                    {
+                        await EnsureForwardHoldAsync();
+                        continue;
+                    }
+                    hold.Dispose();
+                    var fix = (await MapFixAsync(session, target, lastFixDistance, token, speed)).Position;
+                    var previousFix = position;
+                    var previousDistance = lastFixDistance;
+                    position = fix;
+                    best = lastFixDistance = fix.DistanceTo(target);
+                    lastFixAt = clock.Elapsed;
+                    blind = 0;
+                    context.Log($"大地图确认距离 {best:F1}");
+                    if (best <= (final ? BossApproach.Brake(speed) : DismountDistance))
+                    {
+                        _brakePosition = fix;
+                        return;
+                    }
+                    stalledFixes = best < previousDistance - 5 ? 0 : stalledFixes + 1;
+                    if (stalledFixes >= BlindStallFixes)
+                        throw new LostApproachException("连续两次开图未靠近，停止飞行");
+                    if (positionKnown && previousFix.DistanceTo(fix) >= CorrectionNoiseFloor)
+                    {
+                        var error = CameraSteering.Difference(CameraSteering.Bearing(fix,target),
+                            CameraSteering.Bearing(previousFix,fix));
+                        if (Math.Abs(error) > CorrectionThreshold)
+                            await TurnStoppedAsync(session, error, token);
+                    }
+                    positionKnown = true;
+                    renewed = await FreshFrameAsync(session,token);
+                    CheckBar(renewed);
+                    hold = await CurrentInput.BeginKeyHoldAsync(renewed, GameKey.Forward, token);
+                    lastGainPosition = directionAnchor = fix;
+                    lastSpeedAt = lastGainAt = lastFixAt = directionAnchorAt = wSince = clock.Elapsed;
+                    flightDrift.Reset();
+                    continue;
+                }
+                // **看到 Boss 血条且还在天上飞 → 立刻停下落地**（用户要求）：
+                // 否则会出现"已经在点位正上方、却一直兜圈子飞"的死循环。
+                if (await BossBarShowingAsync(session, token))
+                {
+                    context.Log("飞行中已经看到 Boss 血条 → 停止飞行，落地");
+                    try { hold.Dispose(); } catch (InvalidOperationException) { }
+                    return;
+                }
+                blind = 0;
+                minimapDead = false;
+                lastFixAt = clock.Elapsed;
+                positionKnown = true;
+                if (!moved.SameMap(target) || !double.IsFinite(moved.DistanceTo(target)))
+                    throw new LostApproachException("巡航坐标异常");
+                var travelled = position.DistanceTo(moved);
+                var distance = moved.DistanceTo(target);
+                var dt = Math.Max(.15, (clock.Elapsed - (lastSpeedAt == TimeSpan.Zero ? TimeSpan.Zero : lastSpeedAt)).TotalSeconds);
+                // 速度取「这次实测」和「上次的 70%」中较大者：既不错过突然加速，也会自然衰减，
+                // 否则一旦加速到 80px/s，后面慢下来还按 80 算刹车余量，会提前太多松手。
+                // 速度取「这次实测」和「上次的 70%」中较大者：既不错过突然加速，也会自然衰减；
+                // 上限 140：定位空窗结束后的第一帧位移会很大（日志里出现过"1.2 秒前进 210"），
+                // 不封顶就会把刹车余量算成 100+ 直接飞过头。
+                if (travelled >= 1.2) speed = Math.Min(140, Math.Max(travelled / dt, speed * .7));
+                lastFixDistance = distance;
+                // 方向只在「真的在动」时才算：位移太小时两点之间的方位全是噪声，
+                // 之前就是拿这种噪声去甩镜头，导致偏差一会儿 +90° 一会儿 -44°，越修越偏。
+                motionHeading = travelled >= MotionNoiseFloor ? CameraSteering.Bearing(position, moved) : double.NaN;
+                if (!double.IsNaN(motionHeading)) flyingHeading = motionHeading;
+                lastSpeedAt = clock.Elapsed;
+                position = moved;
+                var brake = final ? BossApproach.Brake(speed) : Math.Max(DismountDistance, speed * BrakeLeadSeconds);
+                if (distance <= brake)
+                {
+                    _brakePosition = moved;
+                    context.Log($"到点位附近了（剩 {distance:F1}，速度 {speed:F0}px/s，提前 {brake:F0} 收工）→ 落地走过去");
+                    // 按 S 之前必须先松开 W 的长按（输入层不允许长按期间补按其它键）。
+                    try { hold.Dispose(); } catch (InvalidOperationException) { }
+                    return;
+                }
+                // 冲过头兜底：最近进过 220 以内、现在反而更远 → 就地降落，别再往前飞。
+                if (flightDrift.Receding(distance) || best < 220 && distance > best + 15)
+                {
+                    hold.Dispose();
+                    var check = await MapFixAsync(session,target,distance,token,speed);
+                    if (check.Position.DistanceTo(target) <= brake) return;
+                    throw new LostApproachException("飞行持续远离目标，大地图复核后仍超出降落范围");
+                }
+                if (distance < best - 1.5)
+                {
+                    best = distance;
+                    lastGainAt = clock.Elapsed;
+                    lastGainPosition = position;
+                    climbs = 0;
+                    if (distance < 120) continue; // 接近时不再加速，专心降落
+                    if (Math.Round(clock.Elapsed.TotalSeconds) % 5 == 0)
+                        context.Log($"飞行中：({position.X:0}, {position.Y:0})，距目标 {distance:F0}");
+                }
+                // 每 6.5 秒按一次 Shift 加速；**离目标 40 以内、或已经进入刹车余量的两倍范围内都不按**
+                // （实测：上一次采样 41 米时按了 Shift，下一秒就冲到 87 米，直接飞过头）。
+                // 刚按住 W 的前 2 秒内也不按（撞障碍恢复前进时立刻加速会把镜头冲歪）。
+                var boostFloor = Math.Max(BoostStopDistance, brake * 2);
+                if (distance > boostFloor && clock.Elapsed - lastBoost >= BoostInterval
+                    && clock.Elapsed - wSince >= BoostAfterRestart)
+                {
+                    lastBoost = clock.Elapsed;
+                    try
+                    {
+                        await hold.TapAsync(renewed, GameKey.Sprint, token, BoostHold);
+                        context.Log($"按一次 Shift 加速（距目标 {distance:F0}）");
+                    }
+                    catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException or NotSupportedException)
+                    {
+                        context.Log("这次 Shift 没按下去：" + ex.Message);
+                    }
+                }
+                // 途中偏了：用实测位移方向算偏差。**连续两次同号才修**，单次噪声会让镜头来回甩。
+                // **必须用"长基线"位移**（最近 1.5~2 秒前的坐标 → 现在）：单帧位移在近处只有 14~25px
+                // （0.35 秒一帧 × 40px/s），方向噪声 ±15~20°；但把门槛直接提到 60px 又会让修正
+                // **永远不触发**（20:24 森境鹿就是这么一路飞偏、一次都没修，371→650）。
+                // 所以：位移用长基线算（噪声小），门槛仍是 60px，但这里比的是基线位移而不是单帧位移。
+                if (!double.IsNaN(motionHeading) && clock.Elapsed - lastCorrection >= CorrectionMinGap
+                    && clock.Elapsed - directionAnchorAt >= CorrectionBaselineGap
+                    && directionAnchor.DistanceTo(position) >= CorrectionNoiseFloor)
+                {
+                    var measured = CameraSteering.Bearing(directionAnchor, position);
+                    var error = CameraSteering.Difference(CameraSteering.Bearing(position, target), measured);
+                    var consistent = pendingError is { } previous && Math.Sign(previous) == Math.Sign(error);
+                    pendingError = error;
+                    if (Math.Abs(error) > CorrectionThreshold && consistent)
+                    {
+                        lastCorrection = clock.Elapsed;
+                        pendingError = null;
+                        var dx = Math.Clamp((int)Math.Round(error / _gain * .55), -CorrectionMaxPixels, CorrectionMaxPixels);
+                        context.Log($"飞行中修正方向：偏差 {error:F0}°，鼠标 {dx} 像素（{clock.Elapsed.TotalSeconds - directionAnchorAt.TotalSeconds:F1} 秒前进 {directionAnchor.DistanceTo(position):F0}）");
+                        try { await RotateAsync(session, renewed, dx, token); }
+                        catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException) { }
+                        motionHeading = double.NaN;
+                        directionAnchor = position;
+                        directionAnchorAt = clock.Elapsed;
+                    }
+                }
+                // 基线太久没刷新（一直没修/一直在靠近）就跟着走，别拿一个 10 秒前的坐标算方向。
+                if (clock.Elapsed - directionAnchorAt >= CorrectionBaselineGap * 2)
+                {
+                    directionAnchor = position;
+                    directionAnchorAt = clock.Elapsed;
+                }
+                // 连续 3 秒没靠近：**按住 W 快速交替点 A/D 左右摆头**（用户要求）——
+                // 这样负角度的墙面也能蹭上去，而且不用动鼠标，镜头方向不会变。
+                // 摆头还没进展时才额外长按空格抬升（撞的是一整片山壁时只摆头上不去）。
+                if (clock.Elapsed - lastGainAt >= StuckWindow)
+                {
+                    // **先分清"撞墙"还是"飞偏"**：这段时间位移很大（≥40）却没靠近 → 是在往反方向飞，
+                    // 该转镜头；只有位移很小才是真的撞在墙上（摆头+爬升）。
+                    // 20:24 森境鹿就是一路飞偏 371→650，却每 3 秒做一次摆头爬升，越折腾越远。
+                    var drift = lastGainPosition.DistanceTo(position);
+                    if (drift >= WrongWayTravel)
+                    {
+                        var wrongWay = CameraSteering.Difference(CameraSteering.Bearing(position, target),
+                            CameraSteering.Bearing(lastGainPosition, position));
+                        context.Log($"最近 {drift:F0} 的位移却没靠近（剩 {distance:F0}），偏差 {wrongWay:F0}° → 不是撞墙，是飞偏了，转镜头");
+                        var fixDx = Math.Clamp((int)Math.Round(wrongWay / _gain * .6), -CorrectionMaxPixels, CorrectionMaxPixels);
+                        try { await RotateAsync(session, renewed, fixDx, token); }
+                        catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException) { }
+                        lastGainAt = clock.Elapsed;
+                        lastGainPosition = position;
+                        directionAnchor = position;
+                        directionAnchorAt = clock.Elapsed;
+                        climbs = 0;
+                        continue;
+                    }
+                }
+                if (clock.Elapsed - lastGainAt >= StuckWindow)
+                {
+                    climbs++;
+                    if (climbs == 1) stallAnchor = position;
+                    context.Log($"连续 {StuckWindow.TotalSeconds:0} 秒没靠近（剩 {distance:F0}），按住 W + 按住空格爬升，同时快速左右摆头蹭（第 {climbs} 次）");
+                    // 摆头的同时**一直按住空格爬升**（不是先摆头、失败了再抬）。
+                    // 空格按下后不 await，让它和 A/D 交替同时进行；松手由 TapAsync 自己按预计时长处理。
+                    Task climbWhileWiggle;
+                    try { climbWhileWiggle = hold.TapAsync(renewed, GameKey.Jump, token, WiggleClimbHold); }
+                    catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException or NotSupportedException)
+                    {
+                        context.Log("摆头时按空格没成功：" + ex.Message);
+                        climbWhileWiggle = Task.CompletedTask;
+                    }
+                    await WiggleAsync(WiggleTaps);
+                    try { await climbWhileWiggle; }
+                    catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException or NotSupportedException)
+                    {
+                        context.Log("摆头时空格松手异常：" + ex.Message);
+                    }
+                    var afterWiggle = await TryLocateAsync(session, mapId, token);
+                    var progressed = afterWiggle?.Position is { } moved2 && moved2.DistanceTo(target) < distance - 3;
+                    // **卡死上限**：连续 35 秒左右都没法靠近，就说明撞不过去（山壁/地图边界）。
+                    // 以前这里会一直摆头+抬升磨下去，实测 20:19 火岩卫磨了 1 分多钟只前进 30 米，
+                    // 还一路蹭到地图外。用户原则：宁可慢别犯错 → 到点就松手落地，剩下的交给走路。
+                    if (afterWiggle?.Position is { } stuckAt)
+                    {
+                        if (lastStuckRescue == TimeSpan.Zero) lastStuckRescue = clock.Elapsed;
+                        else if (clock.Elapsed - lastStuckRescue >= StuckGiveUpAfter)
+                        {
+                            context.Log($"连续 {StuckGiveUpAfter.TotalSeconds:0} 秒都撞不过去（卡在距目标 {stuckAt.DistanceTo(target):F0} 米）→ 不磨了，就地降落走过去");
+                            try { hold.Dispose(); } catch (InvalidOperationException) { }
+                            return;
+                        }
+                    }
+                    if (progressed) lastStuckRescue = clock.Elapsed;
+                    if (!progressed && climbs >= 2)
+                    {
+                        try { hold.Dispose(); } catch (InvalidOperationException) { }
+                        if (climbs >= 5 && position.DistanceTo(stallAnchor) < 5)
+                        {
+                            context.Log($"摆头 {climbs} 次坐标几乎没变（卡死），按 S 后退 5 秒 + 空格 3 秒，然后继续飞");
+                            await PressForAsync(session, mapId, GameKey.Backward, RetreatHold, token);
+                            await PressForAsync(session, mapId, GameKey.Jump, RetreatClimb, token);
+                            climbs = 0;
+                            stallAnchor = (await TryLocateAsync(session, mapId, token))?.Position ?? position;
+                        }
+                        else
+                        {
+                            // 撞山多半是高度不够：连着撞就一次爬高一点（3 秒 → 5 秒 → 8 秒）。
+                            var climbFor = climbs >= 4 ? LongClimbHold : climbs == 3 ? MidClimbHold : ClimbHold;
+                            context.Log($"摆头没进展，再抬升 {climbFor.TotalSeconds:0} 秒（第 {climbs} 次）");
+                            await PressForAsync(session, mapId, GameKey.Jump, climbFor, token);
+                        }
+                        var settled = await TryLocateAsync(session, mapId, token);
+                        FrameSnapshot again;
+                        try { again = (await session.WorldForInputAsync(settled?.Frame ?? renewed, token)).Frame; }
+                        catch (Exception ex) when (ex is ObservationInvalidatedException or NavigationWaitTimeoutException)
+                        {
+                            // 抬升后拿不到可输入画面：下一轮循环会重新续期，别在这里把点位判死。
+                            context.Log("抬升后没拿到可输入画面，继续飞：" + ex.Message);
+                            continue;
+                        }
+                        hold = await CurrentInput.BeginKeyHoldAsync(again, GameKey.Forward, token);
+                        renewed = again;
+                        wSince = clock.Elapsed;
+                    }
+                    else if (progressed) climbs = 0;
+                    else lastGainAt = clock.Elapsed;
+                }
+                }
+                catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException
+                    or NavigationWaitTimeoutException or NavigationException)
+                {
+                    // 游戏窗口被别的程序抢了前台（实测浏览器/QQ 一抢，输入层就拒绝按键），
+                    // **不能因此把这一段飞行作废**：松开 W，等游戏回到前台，再接着飞。
+                    focusLosses++;
+                    // 只在第 1 次和每 5 次记一行，别把日志刷爆（云端抖一次就会连报几十行）。
+                    if (focusLosses == 1 || focusLosses % 5 == 0)
+                        context.Log($"飞行中输入被拒（画面抖动/失焦，第 {focusLosses} 次）：{ex.Message}");
+                    if (focusLosses >= 60)
+                    {
+                        context.Log($"连续 {focusLosses} 次输入被拒：放弃本段飞行，交给后续流程");
+                        return;
+                    }
+                    try { hold.Dispose(); } catch (InvalidOperationException) { }
+                    await WaitForegroundAsync("巡航", token);
+                    try
+                    {
+                        var resume = await context.Frames.ReadForInputCheckAsync(
+                            Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token);
+                        if (resume is not null)
+                        {
+                            hold = await CurrentInput.BeginKeyHoldAsync(resume, GameKey.Forward, token);
+                            renewed = resume;
+                            wSince = clock.Elapsed;
+                            lastGainAt = clock.Elapsed;
+                            context.Log("已重新按住 W 继续飞");
+                        }
+                    }
+                    catch (Exception again) when (again is InputUnavailableException or ObservationInvalidatedException)
+                    {
+                        context.Log("还没恢复到可输入状态，下一轮再试：" + again.Message);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            try { hold.Dispose(); } catch (InvalidOperationException) { }
+        }
+    }
+
+    private MapPosition? _brakePosition;
+
+    // 停止巡航后让惯性消退，再以实测位置判断是否还需要短按。
+    private async Task ApproachAboveTargetAsync(NavigationSession session,string mapId,MapPosition target,CancellationToken token)
+    {
+        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(900),token);
+        var from = await ConfirmAirPositionAsync(session,target,token);
+        var corrected=false;
+        async Task<MapPosition> RecheckDriftAsync(MapPosition before,double distance)
+        {
+            if (corrected) throw new LostApproachException("已纠偏一次，停止重复转向");
+            corrected=true;
+            context.Input.ReleaseAll();
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(700),token);
+            var anchor=await MapFixAsync(session,target,distance,token);
+            var verified=anchor.Position;
+            if(verified.DistanceTo(target)<=55) return verified;
+            if(verified.DistanceTo(target)>145 || before.DistanceTo(verified)<5 ||
+                before.DistanceTo(verified)>100)
+                throw new LostApproachException("惯性位移不可信，禁止继续转向");
+            var offset=CameraSteering.Difference(CameraSteering.Bearing(verified,target),
+                CameraSteering.Bearing(before,verified));
+            context.Log($"复核惯性位移，偏差 {offset:F1}°，只允许一次原地纠偏");
+            if (Math.Abs(offset)>12) await TurnStoppedAsync(session,offset,token);
+            return verified;
+        }
+        if (_brakePosition is { } stop && from.DistanceTo(target)>35 && stop.DistanceTo(from)>=6)
+        {
+            var coast = CameraSteering.Bearing(stop,from);
+            var error = CameraSteering.Difference(CameraSteering.Bearing(from,target),coast);
+            context.Log($"松键后距离 {stop.DistanceTo(target):F1} → {from.DistanceTo(target):F1}，方向偏差 {error:F0}°");
+            if (Math.Abs(error)>90 || from.DistanceTo(target)>stop.DistanceTo(target)+5)
+            {
+                from=await RecheckDriftAsync(stop,from.DistanceTo(target));
+                if (from.DistanceTo(target)<=55) return;
+            }
+            else if (Math.Abs(error)>15) await TurnStoppedAsync(session,error,token);
+        }
+        int gains=0;
+        for (var step=0;BossApproach.AllowStep(step,gains,from.DistanceTo(target));step++)
+        {
+            var distance = from.DistanceTo(target);
+            if (distance <= 35) return;
+            if (distance > 145) throw new LostApproachException("松键后位置异常，取消降落");
+            await RequireStateAsync(session,token,MountState.Flying);
+            var frame=await FreshFrameAsync(session,token);
+            CheckBar(frame);
+            // 没有小地图时保留上次已复核的起点，避免每步重复开图两次。
+            var duration=BossApproach.AirStep(distance);
+            if(airMapOnly && gains>=2 && distance>=65 && !corrected)
+                duration=TimeSpan.FromMilliseconds(Math.Min(400,duration.TotalMilliseconds+90));
+            await CurrentInput.HoldKeyAsync(frame,GameKey.Forward,duration,token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(800),token);
+            var to = await ConfirmAirPositionAsync(session,target,token);
+            var remaining = to.DistanceTo(target);
+            context.Log($"降落前短步 {step+1}，距离 {distance:F1} → {remaining:F1}");
+            if (remaining <= 35) return;
+            if (remaining >= distance - 1 || from.DistanceTo(to) > 48)
+            {
+                if (remaining>distance+3)
+                {
+                    from=await RecheckDriftAsync(from,remaining);
+                    if(from.DistanceTo(target)<=55) return;
+                    gains=0;
+                    continue;
+                }
+                var verified = await MapFixAsync(session,target,remaining,token);
+                if (verified.Position.DistanceTo(target)<=55) return;
+                throw new LostApproachException("大地图复核仍未靠近，停止前进");
+            }
+            gains++;
+            var error=CameraSteering.Difference(CameraSteering.Bearing(to,target),CameraSteering.Bearing(from,to));
+            if (Math.Abs(error)>12) await TurnStoppedAsync(session,error,token);
+            from=to;
+        }
+        if (from.DistanceTo(target)>55) throw new LostApproachException("降落前仍未接近目标");
+    }
+
+    private async Task DismountAsync(NavigationSession session, string mapId, CancellationToken token)
+    {
+        context.Input.ReleaseAll();
+        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
+        // **落地前不再按 S 刹车**（用户 12-14 要求关掉这个设计：松手直接落地就行）。
+        // 以前"松手前先按 0.5 秒 S 刹住前进"这一步（以及巡航各种落地分支里的那一下）已经删掉；
+        // 只剩"下坐骑之后按 0.5 秒 S 抵消前进"那一处保留。
+        // 按用户要求：**不降高度，原地停 1 秒直接下坐骑**（Ctrl 降高度的 3 次步骤删掉）。
+        context.Log($"原地停 {HoverBeforeDismount.TotalSeconds:0.#} 秒，然后直接下坐骑");
+        await context.Execution.DelayAsync(HoverBeforeDismount, token);
+        var state=await RequireStateAsync(session,token,MountState.Flying,MountState.OnFoot,MountState.Mounted);
+        if(state==MountState.Flying)
+        {
+            if(!await PressMountKeyAsync(session,token)) throw new NavigationException("无法执行降落");
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(800),token);
+        }
+        var watch=Stopwatch.StartNew();
+        var last=MountState.Unknown;
+        while(watch.Elapsed<MountKeySettleWindow)
+        {
+            var next=await ReadStateAsync(session,token);
+            if(Grounded(last,next))
+            {
+                _landedAtBoss=true;
+                LandedAt=Stopwatch.GetElapsedTime(0);
+                session.SetMount(next==MountState.Mounted,false);
+                context.Log($"连续确认落地状态 {next}");
+                return;
+            }
+            last=next;
+            await context.Execution.DelayAsync(MountKeySettleStep,token);
+        }
+        throw new NavigationException("未确认落地，禁止继续走位或开战");
+    }
+
+    // ───────────── 小工具 ─────────────
+
+    /// <summary>只取一帧新鲜画面（**不校验是不是大世界**）：开/关地图时世界画面本来就不在。</summary>
+    private async Task<FrameSnapshot> RawFrameAsync(CancellationToken token)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            if (await context.Frames.ReadForInputCheckAsync(
+                    Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token) is { } frame)
+                return frame;
+            if (attempt >= 6) throw new NavigationException("连续几次都拿不到新画面。");
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token);
+        }
+    }
+    /// <summary>看一眼屏幕正上方有没有 Boss 血条（有就等于"已经在点位上"）。</summary>
+    private async Task<bool> BossBarShowingAsync(NavigationSession session, CancellationToken token)
+    {
+        try
+        {
+            var frame = await FreshFrameAsync(session, token);
+            var visible = EnemyHealthBars.BossFrameOnly(frame);
+            if (visible) _barSeen = true;
+            return visible;
+        }
+        catch (Exception ex) when (ex is NavigationException or InputUnavailableException
+            or ObservationInvalidatedException or NavigationWaitTimeoutException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 如果现在停在游戏的暂停菜单（ESC 菜单）里，就按一次 ESC 回到大世界，
+    /// 并且**等到确认菜单关掉了**才返回（用户 12-14：考虑云游戏延迟，按完等 1 秒确认，
+    /// 防止连续按 ESC 一开一关）。两次按 ESC 之间还有 6 秒冷却。
+    /// 返回 true = 确实处理了一次（调用方可以重试取帧）。只在取帧失败时调用，正常路径不加开销。
+    /// </summary>
+    private static readonly TimeSpan MenuCloseWindow = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MenuEscapeCooldown = TimeSpan.FromSeconds(6);
+    private TimeSpan _lastMenuEscapeAt = TimeSpan.FromSeconds(-120);
+
+    private async Task<bool> TryLeaveMenuAsync(CancellationToken token)
+    {
+        try
+        {
+            // 刚按过 ESC 就别再按（云游戏有延迟，连着判到"还是菜单"就会 ESC 一开一关来回切）。
+            if (Stopwatch.GetElapsedTime(0) - _lastMenuEscapeAt < MenuEscapeCooldown) return false;
+            if (await context.Frames.ReadForInputCheckAsync(
+                    Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(400), token) is not { } probe) return false;
+            var page = (await recognizer.ObserveWorldPageAsync(probe, token)).Page;
+            if (page is not NavigationPage.MainMenu) return false;
+            context.Log("画面停在暂停菜单（ESC 菜单）→ 按一次 ESC 回到大世界");
+            _lastMenuEscapeAt = Stopwatch.GetElapsedTime(0);
+            await CurrentInput.PressKeyAsync(probe, GameKey.Escape, token);
+            // **按完必须确认菜单真的关掉了再继续飞**（用户 12-14 要求）：等 1 秒起、最多等
+            // MenuCloseWindow，读到页面不再是大世界以外的菜单才算关掉；一直没关掉就这一轮不再重复按。
+            var deadline = Stopwatch.GetElapsedTime(0) + MenuCloseWindow;
+            while (Stopwatch.GetElapsedTime(0) < deadline)
+            {
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(1000), token);
+                if (await context.Frames.ReadForInputCheckAsync(
+                        Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(600), token) is not { } after) continue;
+                var now = (await recognizer.ObserveWorldPageAsync(after, token)).Page;
+                if (now is not NavigationPage.MainMenu)
+                {
+                    context.Log($"暂停菜单已关掉（现在页面 {now}），继续飞");
+                    return true;
+                }
+            }
+            context.Log($"按了 ESC 之后暂停菜单还在，这一轮不再重复按（等 {MenuEscapeCooldown.TotalSeconds:0} 秒冷却）");
+            return false;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>取一帧"可以发按键"的新鲜画面（**不做坐标识别**，定位黑掉时也能用）。</summary>
+    private async Task<FrameSnapshot> FreshFrameAsync(NavigationSession session, CancellationToken token)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (await context.Frames.ReadForInputCheckAsync(
+                        Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token) is { } fresh)
+                    return (await session.WorldForInputAsync(fresh, token)).Frame;
+            }
+            catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException or NavigationWaitTimeoutException)
+            {
+                context.Log($"取可输入画面失败（第 {attempt} 次）：{ex.Message}");
+                // **误按出来的暂停菜单**会把后面所有"取帧/输入检查"都堵死（页面变成菜单，不是大世界）。
+                // 只在出错时才去判页面，所以不会给正常路径加开销。
+                if (await TryLeaveMenuAsync(token)) continue;
+            }
+            if (attempt >= 5) throw new NavigationException("连续 5 次都拿不到可输入的游戏画面。");
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
+        }
+    }
+
+    /// <summary>
+    /// 按住某个键总共 <paramref name="duration"/>，但**拆成 ≤400ms 的短段**执行。
+    /// 为什么不用一次长按：长按要求 800ms 内必须有"同一视口的新定位帧"续期，云游戏下经常续不上，
+    /// 直接被判超时强制松键（日志「持续移动未收到新定位 / 必须由同一视口的新定位帧续期」），
+    /// 于是角色一步都没走就抛错。每段 400ms 不需要续期，天然避开这个坑。
+    /// </summary>
+    private async Task PressForAsync(NavigationSession session, string mapId, GameKey key, TimeSpan duration, CancellationToken token)
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed < duration)
+        {
+            token.ThrowIfCancellationRequested();
+            var slice = TimeSpan.FromMilliseconds(Math.Clamp((duration - clock.Elapsed).TotalMilliseconds, 120, 400));
+            // **按键只需要"一帧新鲜画面"，和坐标识别无关。**
+            // 以前这里先做一次飞行定位，定位一失败（小地图地形证据不足）按键就抛异常，
+            // 整段飞行作废、点位重来——这才是"飞到一半不飞了"的真凶。
+            FrameSnapshot frame;
+            try
+            {
+                var fresh = await context.Frames.ReadForInputCheckAsync(
+                        Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token)
+                    ?? throw new InputUnavailableException("没拿到新画面");
+                frame = (await session.WorldForInputAsync(fresh, token)).Frame;
+            }
+            catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException or NavigationWaitTimeoutException)
+            {
+                context.Log($"按 {key} 前没拿到可输入画面（{ex.Message}），跳过这一小段");
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(200), token);
+                continue;
+            }
+            // WASD 一律走已验证的短步原语（自带新鲜帧校验与释放）；空格 / T 这类用短长按。
+            if (key is GameKey.Forward or GameKey.Backward or GameKey.Left or GameKey.Right)
+            {
+                await CurrentInput.HoldKeyAsync(frame, key, slice, token);
+            }
+            else
+            {
+                using var hold = await CurrentInput.BeginKeyHoldAsync(frame, key, token);
+                await context.Execution.DelayAsync(slice, token);
+            }
+        }
+    }
+
+    private async Task RotateAsync(NavigationSession session, FrameSnapshot basis, int dx, CancellationToken token)
+    {
+        if (dx == 0) return;
+        FrameSnapshot frame;
+        try { frame = (await session.WorldForInputAsync(basis, token)).Frame; }
+        catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException or NavigationWaitTimeoutException)
+        {
+            context.Log("转视角前没拿到可输入画面，这次不转：" + ex.Message);
+            return;
+        }
+        var sent = 0;
+        while (sent != dx)
+        {
+            var packet = Math.Clamp(dx - sent, -SmoothPacket, SmoothPacket);
+            // **这里的异常是 InputUnavailableException**（云游戏偶发"观察帧已过期，等待重新观察。"，
+            // 来自 CloudGameInput.cs），以前只接了 ObservationInvalidatedException → 异常漏出去 →
+            // 上层判"点位没走通 → 整点重传"（21:40 铁鬓霸主血条都亮了 3 秒，就因为转镜头这一步被传走）。
+            // 转镜头失败只是"这一步没转成"，绝不能把点位判死。
+            try { await CurrentInput.MovePointerRelativeAsync(frame, packet, 0, token); }
+            catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException)
+            {
+                context.Log("转视角中途画面失效，剩下的不转了：" + ex.Message);
+                break;
+            }
+            sent += packet;
+            await context.Execution.DelayAsync(SmoothGap, token);
+        }
+    }
+
+    /// <summary>
+    /// 定位。安静模式（巡航中的采样）**不强制抓新帧**，直接用最新画面，
+    /// 省掉一次抓帧 + 识别——这是降低游戏卡顿最直接的一环。
+    /// </summary>
+    private Task<NavigationObservation> LocateAsync(NavigationSession session, string mapId, CancellationToken token,
+        bool quiet = false, double timeoutSeconds = 3) =>
+        session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is not null,
+            quiet ? "飞行中定位" : "飞行前定位", token, timeoutSeconds, 0, NavigationStability.Position,
+            // observationOnly：飞行中定位只用来算距离/方向，不喂输入。飞行快、画面有动态模糊时
+            // 小地图识别偶尔要 1 秒以上，按"输入级新鲜度"（600ms）卡会把有效结果全丢掉，
+            // 表现就是飞着飞着突然「1.5 秒内未确认」，整个点位被跳过。
+            minimapOnly: true, observationOnly: quiet, requestFreshFrame: !quiet);
+
+    /// <summary>游戏窗口被别人抢前台时，等它回到前台（输入层只对前台窗口发按键）。</summary>
+    private async Task WaitForegroundAsync(string where, CancellationToken token)
+    {
+        for (var i = 1; i <= 20; i++)
+        {
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(700), token);
+            try
+            {
+                if (await context.Frames.ReadForInputCheckAsync(
+                        Stopwatch.GetElapsedTime(0) - TimeSpan.FromMilliseconds(300), token) is not null)
+                {
+                    context.Log($"{where}：游戏窗口已回到前台（等了 {i * 0.7:0.0} 秒），继续");
+                    return;
+                }
+            }
+            catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException)
+            {
+                // 还在失焦，继续等。
+            }
+        }
+        context.Log($"{where}：等了 14 秒游戏还不在前台，继续尝试（不放弃这个点位）");
+    }
+
+    /// <summary>飞行中定位：读不到就返回 null（不抛异常），由调用方按"丢一次定位"处理。</summary>
+    private async Task<NavigationObservation?> TryLocateAsync(NavigationSession session, string mapId, CancellationToken token,
+        bool allowFullFallback = true, double timeoutSeconds = 3, double fallbackSeconds = 3)
+    {
+        try { return await LocateAsync(session, mapId, token, quiet: true, timeoutSeconds: timeoutSeconds); }
+        // **云游戏偶尔抛"观察帧已过期/输入不可用"**：以前这里只接超时，这个异常会一路穿到上层，
+        // 被判成"点位没走通 → 整点重传"（21:29 火岩卫刚落地、正要进战斗就被传走）。
+        // 定位读不到就是读不到，返回 null 让调用方按"这一轮没位置"处理即可。
+        catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException)
+        {
+            context.Log("定位时画面失效（当这一轮没读到位置）：" + ex.Message);
+            return null;
+        }
+        catch (NavigationWaitTimeoutException ex)
+        {
+            ReportIssue?.Invoke("飞行中定位超时");
+            context.Log("飞行中定位超时：" + ex.Message);
+            if (!allowFullFallback) return null;
+            // 小地图认不出地形（贴墙、跑出地形边缘、游戏卡顿掉帧）时，退回完整识别再试一次。
+            try
+            {
+                return await session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is not null,
+                    "飞行中定位（完整识别）", token, fallbackSeconds, 0, NavigationStability.Position, observationOnly: true);
+            }
+            catch (NavigationWaitTimeoutException again)
+            {
+                context.Log("完整识别也没拿到坐标：" + again.Message);
+                return null;
+            }
+        }
+    }
+}

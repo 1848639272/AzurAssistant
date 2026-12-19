@@ -549,10 +549,11 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             dragging.Restart();
             _leftHeld = SendInput(2, [first, MouseEvent(0x0002)], Marshal.SizeOf<Input>()) == 2;
             if (!_leftHeld) throw new InvalidOperationException("Windows 拒绝拖动输入。");
-            for (var i = 1; i <= 8; i++)
+            // 按住时长从 320ms（8×40ms）提到 520ms（13×40ms）：+0.2 秒，地图加载卡一下也不容易拖失败。
+            for (var i = 1; i <= 13; i++)
             {
                 await Task.Delay(40, token);
-                var progress = i / 8d;
+                var progress = i / 13d;
                 var eased = 1 - Math.Pow(1 - progress, 3);
                 var point = new ClientPoint(from.X + (int)Math.Round((to.X - from.X) * eased),
                     from.Y + (int)Math.Round((to.Y - from.Y) * eased));
@@ -869,6 +870,9 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                 var hold = new ContinuousHold(this, frame, key, token);
                 _continuous = hold;
                 hold.Start();
+                // 注意：**故意不再自动补按 Shift**。步行时 Shift 是翻滚/后跳，
+                // 撞墙时自动按它会让角色往后弹（实测"卡住→按一次 Shift→继续撞墙"就是这么来的）。
+                // 坐骑上的 Shift 加速走 BossFlyMover 里的 TapAsync，不在这里做。
                 return Task.FromResult<IContinuousKeyHold>(hold);
             }
             catch { ReleaseAll(); throw; }
@@ -907,6 +911,40 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                 await Task.Delay(Math.Max(1, (int)Math.Ceiling(remaining.TotalMilliseconds)), cancellation).ConfigureAwait(false);
             }
             await TapJumpAsync(scan, observation, cancellation);
+        }
+
+        /// <summary>按住 W 期间补按一下其它键（飞行坐骑的 Shift 加速、组合方向键都是这么按的）。</summary>
+        public async Task TapAsync(FrameSnapshot observation, GameKey key, CancellationToken cancellation, TimeSpan? hold = null)
+        {
+            var scan = checked((ushort)MapVirtualKey((uint)key, 0));
+            if (scan == 0) throw new InvalidOperationException($"无法映射按键 {key}。");
+            lock (owner._holdGate)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                if (_stopped || owner._continuous != this || !_frame.SameViewport(observation))
+                    throw new ObservationInvalidatedException();
+                owner.ValidateHoldFrame(observation);
+                if (owner._heldScans.Contains(scan) || SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
+                    throw new InvalidOperationException($"Windows 拒绝按键 {key}。");
+                owner._heldScans.Add(scan);
+            }
+            try { await Task.Delay((int)(hold ?? TimeSpan.FromMilliseconds(120)).TotalMilliseconds, cancellation).ConfigureAwait(false); }
+            finally
+            {
+                lock (owner._holdGate)
+                {
+                    if (owner._continuous == this && owner._heldScans.Contains(scan))
+                    {
+                        if (SendInput(1, [KeyboardEvent(scan, true)], Marshal.SizeOf<Input>()) != 1)
+                        {
+                            owner.ReleaseAll();
+                            throw new InvalidOperationException("加速按键释放失败。");
+                        }
+                        owner._heldScans.Remove(scan);
+                    }
+                }
+            }
         }
 
         private async Task<long> TapJumpAsync(ushort scan, FrameSnapshot observation, CancellationToken cancellation)
@@ -1102,7 +1140,8 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         var releases = new List<Input>();
         if (_leftHeld) releases.Add(MouseEvent(0x0004));
         if (_middleHeld) releases.Add(MouseEvent(0x0040));
-        releases.AddRange(_heldScans.Select(scan => KeyboardEvent(scan, true)));
+        // 反过来释放：先松 Shift 再松 W（游戏里是"按住 W 再按 Shift 才跑"，反过来松更稳）。
+        releases.AddRange(_heldScans.AsEnumerable().Reverse().Select(scan => KeyboardEvent(scan, true)));
         if (releases.Count == 0) return;
         if (SendInput((uint)releases.Count, releases.ToArray(), Marshal.SizeOf<Input>()) != releases.Count)
             throw new InvalidOperationException("键鼠释放失败，请手动松开按键并停止功能。");

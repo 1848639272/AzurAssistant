@@ -31,6 +31,7 @@ internal sealed class CloudGameComposition
         "kibo-farm",
         "kibo-atlas",
         "background-mill",
+        "boss-farm",
     ];
     /// <summary>The message <c>TaskRunner</c> gives a run the user stopped (F10 or 停止); such a run keeps the game open.</summary>
     private const string UserStoppedMessage = "功能已取消";
@@ -49,6 +50,12 @@ internal sealed class CloudGameComposition
         _preview = preview;
         _settings = settings;
         _log = log;
+        // 云端：码流分辨率抖动不再把任务判死，换成"换帧重采"。
+        Game.Navigation.NavigationSession.TolerateViewportChange = true;
+        // 云端编码缓冲后帧龄常见 700~1200ms：输入级帧龄放宽到 1200ms（只影响云模式）。
+        // 输入帧龄上限保持 1200ms（用户 12-14：放宽到 2500ms 会让 ActAsync 拿 2.5 秒前的画面去点，
+        // 界面可能已经变了 → 点错位置。帧龄偶尔 1.3~1.6 秒的瞬时问题在面板步骤里加容错重试解决）。
+        Contracts.FrameSnapshot.NavigationInputMaxAge = TimeSpan.FromMilliseconds(1200);
         Launcher = new CloudGameLauncher(host, () => Math.Max(0, _settings().CloudMinFreeMinutes), log);
         Closer = new CloudGameCloser(host, log);
         RealtimeDiagnostics = new CloudRealtimeDiagnostics(host, () => _settings().CloudRealtimeSamples, log);
@@ -166,6 +173,8 @@ internal sealed class CloudGameComposition
                 return ValidateRealtime();
             case "navigation" or "route" or "recording":
                 return ValidateNavigation(kind);
+            case "boss-farm":
+                return ValidateFixedDisplayTool("每日 Boss 速刷");
             case "background-mill":
                 return ValidateFixedDisplayTool("自动磨坊");
             case "kibo-farm" or "kibo-atlas":
@@ -213,6 +222,7 @@ internal sealed class CloudGameComposition
             "route" => [(true, kind, "运行路线")],
             "recording" => [(true, kind, "路线录制")],
             "kibo-farm" => [(true, kind, "星临图志速刷")],
+            "boss-farm" => [(true, kind, "每日 Boss 速刷")],
             "kibo-atlas" => [(true, kind, "星临图志扫描")],
             "background-mill" => [(true, kind, "自动磨坊")],
             _ => [(settings.LaunchGame, "launch-game", "启动游戏"), (settings.EnterGame, "enter-game", "进入游戏"), (settings.ExitGame, "exit-game", "关闭游戏"),

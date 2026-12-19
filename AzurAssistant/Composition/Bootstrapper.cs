@@ -18,7 +18,8 @@ namespace AzurAssistant.Composition;
 public static class Bootstrapper
 {
     public static MainWindow CreateWindow(bool runDailyFromCommandLine = false, bool enableStartupActions = true, string? settingsPath = null,
-        bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true, string? startupTaskGroup = null)
+        bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true, string? startupTaskGroup = null,
+        string? startupWalkTest = null, string? startupFarmTest = null, string? startupRecord = null, string? startupRoute = null)
     {
         var dataDirectory = settingsPath is null ? DataRoot() : Path.GetDirectoryName(Path.GetFullPath(settingsPath))!;
         var log = startupLog ?? new DailyLogStore(Path.Combine(dataDirectory, "logs"));
@@ -131,6 +132,9 @@ public static class Bootstrapper
             createRouteRecording: cloudDaily is null ? features.CreateRouteRecording : report => cloudDaily.CreateRouteRecording(() => features.CreateRouteRecording(report)),
             createKiboFarm: (snapshot, onBatchDone, onAtlasScanned) => features.CreateKiboFarm(snapshot, onBatchDone, kiboAtlasStore, kiboFarmHistoryStore, onAtlasScanned),
             superviseKiboFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
+            createBossFarm: snapshot => features.CreateBossFarm(snapshot),
+            createBossRecorder: label => features.CreateBossRecorder(label),
+            superviseBossFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
             createKiboAtlasScan: (onCompleted, reportProgress) => features.CreateKiboAtlasScan(kiboAtlasStore, onCompleted, reportProgress),
             kiboAtlasStore: kiboAtlasStore,
             createBackgroundMill: snapshot =>
@@ -161,6 +165,10 @@ public static class Bootstrapper
             window.ViewModel.AttachLoginStartup(LoginStartup.ForCurrentUser(refreshHost: !enableStartupActions));
         window.AttachGamePresentation(cloud is null ? () => GameWindow.FindGameIfPresent() : () => null,
             enableStartupActions && !runDailyFromCommandLine);
+        window.StartupWalkTestPointId = startupWalkTest;
+        window.StartupFarmTestPointId = startupFarmTest;
+        window.StartupRecordPointId = startupRecord;
+        window.StartupRoutePointId = startupRoute;
         window.AttachCloudGame(cloud, log.DirectoryPath, log.Write, preview);
         try
         {

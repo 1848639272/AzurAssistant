@@ -74,6 +74,18 @@ public partial class MainWindow : Window
         _gameStatus?.Refresh(DateTimeOffset.UtcNow);
     }
 
+    /// <summary>命令行 --boss-walk-test=&lt;点位Id&gt;：启动后自动跑一次「只测走位」，方便无人值守验证。</summary>
+    public string? StartupWalkTestPointId { get; set; }
+
+    /// <summary>命令行 --boss-farm-test=&lt;点位Id&gt;：启动后自动完整跑这一个点位（面板/追踪 → 走位 → 开打）。</summary>
+    public string? StartupFarmTestPointId { get; set; }
+
+    /// <summary>命令行 --boss-record=&lt;点位Id&gt;：启动后自动开始录制这一只的地图坐标。</summary>
+    public string? StartupRecordPointId { get; set; }
+
+    /// <summary>命令行 --boss-route=&lt;点位Id&gt;：启动后自动进入中转点录制模式。</summary>
+    public string? StartupRoutePointId { get; set; }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (_startupHandled) return;
@@ -84,6 +96,32 @@ public partial class MainWindow : Window
         if (_closing || _closedCleanly) return;
         if (_updateLaunched || ViewModel.RestartRequested) return;
         ViewModel.Initialize();
+        if (StartupWalkTestPointId is { Length: > 0 } walkId)
+        {
+            // 给自动连接留出时间再触发走位测试；云游戏要等页面加载 + 进入游戏，所以多等久一点。
+            await Task.Delay(TimeSpan.FromSeconds(45));
+            ViewModel.TestBossWalk(walkId);
+        }
+        else if (StartupFarmTestPointId is { Length: > 0 } farmId)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10));
+            // 只在本次启动内临时过滤点位，跑起来后立刻恢复设置，
+            // 避免把测试用的点位写进 settings.json（之前就是这么把正式跑的过滤条件弄脏的）。
+            var previousIds = ViewModel.BossPointIds;
+            ViewModel.BossPointIds = farmId;
+            ViewModel.RunBossFarm();
+            ViewModel.BossPointIds = previousIds;
+        }
+        else if (StartupRecordPointId is { Length: > 0 } recordId)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8));
+            ViewModel.RecordBossPoint(recordId);
+        }
+        else if (StartupRoutePointId is { Length: > 0 } routeId)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8));
+            ViewModel.RecordBossWaypoints(routeId);
+        }
         await RestoreDownloadedUpdateAsync();
         if (!firstInstall && !_closing && !ViewModel.RestartRequested) await CheckUpdatesAsync(automatic: true);
     }
@@ -420,6 +458,57 @@ public partial class MainWindow : Window
             ViewModel.RunKiboFarm();
     }
     private void OnStopKiboFarm(object sender, RoutedEventArgs e) => ViewModel.StopKiboFarm();
+    private void OnRunBossFarm(object sender, RoutedEventArgs e)
+    {
+        ViewModel.RunBossFarm();
+        if (ViewModel.BossStartRejected is { Length: > 0 } reason)
+            MessageBox.Show(this, reason, "每日 Boss 速刷", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+    private void OnStopBossFarm(object sender, RoutedEventArgs e) => ViewModel.StopBossFarm();
+    private void OnRecordBossSpot(object sender, RoutedEventArgs e) => ViewModel.RecordBossSpot();
+    private void OnTestBossWalk(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.TestBossWalk(id);
+    }
+    private void OnRunBossFrom(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0)
+        {
+            ViewModel.RunBossFarmFrom(id);
+            if (ViewModel.BossStartRejected is { Length: > 0 } reason)
+                MessageBox.Show(this, reason, "每日 Boss 速刷", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+    private void OnToggleBossRow(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.ToggleBossRow(id);
+    }
+    /// <summary>「起飞 X 秒」输入框：失焦就保存（为空/乱写就回到默认 6 秒）。</summary>
+    private void OnBossTakeOffChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is TextBox { Tag: string id } box && id.Length > 0) ViewModel.SaveBossTakeOff(id, box.Text);
+    }
+    /// <summary>回车立刻生效，免得以为没保存。</summary>
+    private void OnBossTakeOffKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Enter || sender is not TextBox { Tag: string id } box || id.Length == 0) return;
+        e.Handled = true;
+        ViewModel.SaveBossTakeOff(id, box.Text);
+        System.Windows.Input.Keyboard.ClearFocus();
+    }
+    private void OnRecordBossWaypoint(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.RecordBossWaypoints(id);
+    }
+    private void OnClearBossRoute(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.ClearBossRoute(id);
+    }
+    private void OnTestFirstBossWalk(object sender, RoutedEventArgs e) => ViewModel.TestFirstBossWalk();
+    private void OnRecordOneBoss(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.RecordBossPoint(id);
+    }
     private void OnRunKiboAtlasScan(object sender, RoutedEventArgs e) => ViewModel.RunKiboAtlasScan();
     private void OnStopKiboAtlasScan(object sender, RoutedEventArgs e) => ViewModel.StopKiboAtlasScan();
     private void OnOpenKiboAtlasFile(object sender, RoutedEventArgs e)
