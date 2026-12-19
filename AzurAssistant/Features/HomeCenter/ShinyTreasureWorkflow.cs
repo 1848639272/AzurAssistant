@@ -229,6 +229,8 @@ internal sealed class ShinyTreasureWorkflow(TaskContext context, IShinyTreasureH
     private const int CloseFirstWaitMilliseconds = 500;
     private const int ClosePollMilliseconds = 300;
     private const int CloseTimeoutMilliseconds = 2000;
+    private const int MinCloseToCardCenterDistance = 160;
+    private const int ClosePointGridStep = 20;
     private const int EscapeWaitMilliseconds = 800;
     private const int InputRetryDelayMilliseconds = 200;
 
@@ -652,16 +654,31 @@ internal sealed class ShinyTreasureWorkflow(TaskContext context, IShinyTreasureH
         Log($"购买开始：行顶{card.Top} 列{card.Column + 1} 名称=[{card.Name}] 购买前余额=[{beforeBalance?.Describe() ?? "无"}]");
 
         var dialog = await OpenPurchaseDialogAsync(card, token);
+        if (dialog.Purchase is null)
+        {
+            Log("WARN 购买弹窗已出现但未读到「购买」按钮，等待重采（不点击）");
+            dialog = await PollAsync("购买弹窗按钮复核", CardDialogPollMilliseconds, CardDialogPollMilliseconds,
+                CardDialogTimeoutMilliseconds, o => o.Screen == ShinyTreasureScreen.PurchaseDialog && o.Purchase is not null, token);
+        }
         if (dialog.Purchase is not { } purchase)
-            throw new ShinyTreasureException($"购买弹窗未读到 MAX/购买按钮：行顶{card.Top} 列{card.Column + 1} 名称=[{card.Name}]");
+            throw new ShinyTreasureException($"未识别到购买弹窗的「MAX/购买」按钮（不盲点坐标）：行顶{card.Top} 列{card.Column + 1} 名称=[{card.Name}]");
         Log($"购买弹窗已确认：{purchase.Describe()}；弹窗内余额={dialog.Balance?.Describe() ?? "未读到"}");
         if (dialog.Balance is { Known: true, Amount: long dialogBalance } && dialogBalance <= settings.BalanceThreshold)
             throw new ShinyBalanceStopException($"余额≤阈值（购买弹窗前复核：余额={dialogBalance}，阈值={settings.BalanceThreshold}），停止整轮");
 
         purchase = await ConfirmMaxAsync(purchase, token);
-        var completeDialog = await ConfirmPurchaseAsync(purchase, dialog.Balance, token);
-        Log($"完成弹窗已确认：{completeDialog.Describe()}");
-        await ConfirmClosedAsync(completeDialog, token);
+        var (purchased, completeDialog) = await ConfirmPurchaseAsync(card, dialog.Balance, token);
+        if (!purchased)
+            throw new ShinyTreasureException($"购买结果无法确认（完成弹窗/余额下降/卡片变化都未出现）：行顶{card.Top} 列{card.Column + 1} 名称=[{card.Name}]");
+        if (completeDialog is { } complete)
+        {
+            Log($"完成弹窗已确认：{complete.Describe()}");
+            await ConfirmClosedAsync(token);
+        }
+        else
+        {
+            Log("购买已通过余额下降/卡片状态变化确认生效（未识别到完成弹窗），跳过关闭点击，直接重新采集本屏");
+        }
 
         _purchased++;
         _snapshot = await ObserveShopAsync(token);
@@ -746,17 +763,28 @@ internal sealed class ShinyTreasureWorkflow(TaskContext context, IShinyTreasureH
         return obs.Purchase ?? purchase;
     }
 
-    /// <summary>点购买等完成弹窗：首次等 1s，未出现每 400ms 轮询到最多 3s；过渡态继续等待；弹窗仍在才重试点击。</summary>
-    private async Task<ShinyCompleteDialog> ConfirmPurchaseAsync(ShinyPurchaseDialog purchase, ShinyTreasureBalance? balanceBefore,
-        CancellationToken token)
+    /// <summary>
+    /// 点购买（S-1 修复）：每次点击前必须当帧识别到购买弹窗并读到「购买」按钮，坐标取本次识别结果；
+    /// 识别不到只等待不点击。点后必须确认购买结果：完成弹窗 / 余额下降 / 该卡状态变化，
+    /// 三者都确认不到就报错结束阶段，不做盲点重试。
+    /// </summary>
+    private async Task<(bool Purchased, ShinyCompleteDialog? Dialog)> ConfirmPurchaseAsync(ShinyTreasureCard card,
+        ShinyTreasureBalance? balanceBefore, CancellationToken token)
     {
-        ShinyTreasureObservation? complete = null;
         for (var attempt = 1; attempt <= MaxActionAttempts; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            Log($"点购买 第{attempt}/{MaxActionAttempts}次：坐标=({purchase.BuyPoint.X},{purchase.BuyPoint.Y}) "
-                + $"预期信号=完成弹窗(获得/点击下方空白处关闭) 首次等待=1s，未出现则每400ms轮询至最多3s 点击前余额=[{balanceBefore?.Describe() ?? "未读到"}]");
-            var clicked = await host.ClickAsync(purchase.BuyPoint, token);
+            var frame = await PollAsync($"点购买 第{attempt}次前复核", BuyPollMilliseconds, BuyPollMilliseconds,
+                BuyTimeoutMilliseconds, o => o.Screen == ShinyTreasureScreen.PurchaseDialog && o.Purchase is not null, token);
+            if (frame.Screen != ShinyTreasureScreen.PurchaseDialog || frame.Purchase is not { } fresh)
+            {
+                Log($"WARN 点购买第{attempt}次前未识别到购买弹窗/「购买」按钮：画面={frame.Screen}，不点击（不盲点坐标）");
+                break;
+            }
+            var buyPoint = fresh.BuyPoint;
+            Log($"点购买 第{attempt}/{MaxActionAttempts}次：坐标=({buyPoint.X},{buyPoint.Y}) 来源=当帧OCR「购买」按钮 "
+                + $"预期信号=完成弹窗/余额下降/卡片变化 首次等待=1s，未出现则每400ms轮询至最多3s 点击前余额=[{balanceBefore?.Describe() ?? "未读到"}]");
+            var clicked = await host.ClickAsync(buyPoint, token);
             if (!clicked)
             {
                 Log("WARN 购买点击未能发出（输入不可用），重试；若实际为余额不足等用户暂未提供的界面，待用户补图后补充处理");
@@ -765,32 +793,89 @@ internal sealed class ShinyTreasureWorkflow(TaskContext context, IShinyTreasureH
             }
             var obs = await PollAsync("点购买", BuyFirstWaitMilliseconds, BuyPollMilliseconds,
                 BuyTimeoutMilliseconds, IsCompleteDialog, token);
-            if (obs.Screen == ShinyTreasureScreen.CompleteDialog) { complete = obs; break; }
+            if (obs.Screen == ShinyTreasureScreen.CompleteDialog && obs.Complete is { } complete)
+                return (true, complete);
+            if (await ConfirmPurchaseEffectAsync(card, balanceBefore, token))
+                return (true, null);
             if (obs.Screen == ShinyTreasureScreen.PurchaseDialog)
             {
-                if (obs.Purchase is { } refreshed) purchase = refreshed;
-                Log($"点购买 第{attempt}次未出现完成弹窗：购买弹窗仍在（未扣款），重试点击购买");
+                Log($"点购买 第{attempt}次未生效：购买弹窗仍在（未扣款），下一轮重新识别「购买」按钮后再点");
                 continue;
             }
-            Log($"点购买 第{attempt}次未出现完成弹窗：画面={obs.Screen} 过渡态={(IsTransitional(obs) ? "是" : "否")} 诊断=[{obs.Diagnostic}]；"
-                + "若实际为余额不足等用户暂未提供的界面，待用户补图后补充处理");
+            Log($"点购买 第{attempt}次后无法确认结果：画面={obs.Screen}，不重试盲点，结束阶段");
+            break;
         }
-        if (complete?.Complete is not { } completeDialog)
-            throw new ShinyTreasureException($"点击购买后未等到完成弹窗（重试 {MaxActionAttempts} 次）；若实际为余额不足等用户暂未提供的界面，待用户补图后补充处理");
-        return completeDialog;
+        throw new ShinyTreasureException("点击购买后未确认到购买结果（完成弹窗/余额下降/卡片变化均未出现），不盲点重试；"
+            + "若实际为余额不足等用户暂未提供的界面，待用户补图后补充处理");
     }
 
-    /// <summary>点完成弹窗空白处关闭：首次等 0.5s，未回到商店每 300ms 轮询到最多 2s。</summary>
-    private async Task ConfirmClosedAsync(ShinyCompleteDialog completeDialog, CancellationToken token)
+    /// <summary>购买生效的旁证：商店画面里余额下降、或该卡消失/补齐前移/售罄/余量减少/名称变化。</summary>
+    private async Task<bool> ConfirmPurchaseEffectAsync(ShinyTreasureCard card, ShinyTreasureBalance? balanceBefore, CancellationToken token)
     {
-        var closePoint = completeDialog.ClosePoint;
-        var closed = false;
+        var obs = await host.ObserveAsync(token);
+        if (obs.Screen == ShinyTreasureScreen.CompleteDialog) return true;
+        if (obs.Screen != ShinyTreasureScreen.Shop || obs.Snapshot is not { } shop)
+        {
+            Log($"购买结果旁证：当前画面={obs.Screen}，无法核对余额/卡片变化");
+            return false;
+        }
+        if (balanceBefore is { Known: true, Amount: long before } && shop.Balance.Known && shop.Balance.Amount < before)
+        {
+            Log($"购买结果旁证=余额下降：{before} → {shop.Balance.Amount}（原文=[{shop.Balance.Text}]）");
+            return true;
+        }
+        var now = shop.Cards.FirstOrDefault(candidate => candidate.Column == card.Column && Math.Abs(candidate.Top - card.Top) <= 30);
+        if (now is null)
+        {
+            Log("购买结果旁证=该卡消失/后续商品补齐前移");
+            return true;
+        }
+        if (now.SoldOut && !card.SoldOut)
+        {
+            Log($"购买结果旁证=该卡变为已售罄（原文=[{now.SoldOutText}]）");
+            return true;
+        }
+        if (card.LimitCount is int beforeCount && now.LimitCount is int afterCount && afterCount < beforeCount)
+        {
+            Log($"购买结果旁证=该卡限购余量减少：{beforeCount} → {afterCount}");
+            return true;
+        }
+        if (!string.Equals(now.Name, card.Name, StringComparison.Ordinal) && now.Name.Length > 0)
+        {
+            Log($"购买结果旁证=该格商品已变化：[{card.Name}] → [{now.Name}]");
+            return true;
+        }
+        Log("购买结果旁证：余额未下降、卡片状态未变化，购买结果无法确认");
+        return false;
+    }
+
+    /// <summary>
+    /// 关闭完成弹窗（S-1 修复）：只在本帧识别到完成弹窗且读到「点击下方空白处关闭」锚点时才点；
+    /// 点击点由锚点推导到弹窗矩形内、且距所有卡片中心 ≥ MinCloseToCardCenterDistance 的位置（不点 (960,812) 固定点）；
+    /// 点后必须确认弹窗消失（回到商店）。
+    /// </summary>
+    private async Task ConfirmClosedAsync(CancellationToken token)
+    {
         for (var attempt = 1; attempt <= MaxActionAttempts; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            Log($"关闭完成弹窗 第{attempt}/{MaxActionAttempts}次：坐标=({closePoint.X},{closePoint.Y}) 预期信号=回到闪亮奇珍商店 "
-                + "首次等待=0.5s，未出现则每300ms轮询至最多2s");
-            var clicked = await host.ClickAsync(closePoint, token);
+            var frame = await PollAsync($"关闭完成弹窗 第{attempt}次前复核", ClosePollMilliseconds, ClosePollMilliseconds,
+                CloseTimeoutMilliseconds, o => o.Screen == ShinyTreasureScreen.Shop || o.Complete?.ClosePoint is not null, token);
+            if (frame.Screen == ShinyTreasureScreen.Shop)
+            {
+                Log("完成弹窗已消失（当帧为商店），无需点击关闭");
+                return;
+            }
+            if (frame.Screen != ShinyTreasureScreen.CompleteDialog || frame.Complete?.ClosePoint is not { } anchor)
+            {
+                Log($"WARN 关闭前未识别到完成弹窗关闭锚点：画面={frame.Screen}，不点击（不盲点固定坐标）");
+                throw new ShinyTreasureException("关闭完成弹窗时未识别到「点击下方空白处关闭」锚点，不点击固定坐标");
+            }
+            if (!TryResolveClosePoint(anchor, CardHotSpots(), out var point, out var diagnostic))
+                throw new ShinyTreasureException("未找到安全的完成弹窗关闭点：" + diagnostic);
+            Log($"关闭完成弹窗 第{attempt}/{MaxActionAttempts}次：{diagnostic}；锚点文本中心=({anchor.X},{anchor.Y}) "
+                + $"点击=({point.X},{point.Y}) 预期信号=回到闪亮奇珍商店 首次等待=0.5s，未出现则每300ms轮询至最多2s");
+            var clicked = await host.ClickAsync(point, token);
             if (!clicked)
             {
                 Log("WARN 关闭弹窗点击未能发出（输入不可用），重试");
@@ -799,13 +884,87 @@ internal sealed class ShinyTreasureWorkflow(TaskContext context, IShinyTreasureH
             }
             var obs = await PollAsync("关闭完成弹窗", CloseFirstWaitMilliseconds, ClosePollMilliseconds,
                 CloseTimeoutMilliseconds, IsShop, token);
-            if (obs.Screen == ShinyTreasureScreen.Shop) { closed = true; break; }
-            if (obs.Screen == ShinyTreasureScreen.CompleteDialog && obs.Complete is { } refreshedComplete)
-                closePoint = refreshedComplete.ClosePoint;
-            Log($"关闭完成弹窗 第{attempt}次未回到商店：画面={obs.Screen} 过渡态={(IsTransitional(obs) ? "是" : "否")} 诊断=[{obs.Diagnostic}]");
+            if (obs.Screen == ShinyTreasureScreen.Shop)
+            {
+                Log("完成弹窗已关闭：确认回到闪亮奇珍商店");
+                return;
+            }
+            Log($"关闭完成弹窗 第{attempt}次未回到商店：画面={obs.Screen} 过渡态={(IsTransitional(obs) ? "是" : "否")} "
+                + $"诊断=[{obs.Diagnostic}]；下一轮会重新识别完成弹窗后再点");
         }
-        if (!closed)
-            throw new ShinyTreasureException($"关闭完成弹窗后未回到闪亮奇珍商店（重试 {MaxActionAttempts} 次）");
+        throw new ShinyTreasureException($"关闭完成弹窗后未确认弹窗消失（重试 {MaxActionAttempts} 次，未盲点）");
+    }
+
+    /// <summary>
+    /// 由完成弹窗文本锚点推导安全关闭点：必须落在弹窗矩形内，且距任意卡片中心 ≥ MinCloseToCardCenterDistance，
+    /// 取离锚点最近的候选点。找不到则不返回（调用方不点击）。
+    /// </summary>
+    internal static bool TryResolveClosePoint(ClientPoint anchor, IReadOnlyList<ClientPoint> cardCenters,
+        out ClientPoint point, out string diagnostic)
+    {
+        var region = ShinyTreasureReader.DialogRegion;
+        point = default;
+        if (anchor.X < region.X || anchor.X > region.X + region.Width || anchor.Y < region.Y || anchor.Y > region.Y + region.Height)
+        {
+            diagnostic = $"锚点({anchor.X},{anchor.Y}) 不在弹窗矩形({region.X},{region.Y},{region.Width},{region.Height})内，拒绝点击";
+            return false;
+        }
+        if (MinDistance(anchor, cardCenters) >= MinCloseToCardCenterDistance)
+        {
+            point = anchor;
+            diagnostic = $"关闭点=({anchor.X},{anchor.Y})=识别锚点原样 距最近卡中心={MinDistance(anchor, cardCenters):F0}px"
+                + $"(≥{MinCloseToCardCenterDistance}) 在弹窗矩形内=是 卡片中心数={cardCenters.Count}";
+            return true;
+        }
+        var bestScore = double.MaxValue;
+        for (var y = region.Y + ClosePointGridStep; y <= region.Y + region.Height - ClosePointGridStep; y += ClosePointGridStep)
+        for (var x = region.X + ClosePointGridStep; x <= region.X + region.Width - ClosePointGridStep; x += ClosePointGridStep)
+        {
+            var candidate = new ClientPoint(x, y);
+            if (MinDistance(candidate, cardCenters) < MinCloseToCardCenterDistance) continue;
+            var score = Distance(candidate, anchor);
+            if (score >= bestScore) continue;
+            bestScore = score;
+            point = candidate;
+        }
+        if (bestScore == double.MaxValue)
+        {
+            diagnostic = $"未找到满足「弹窗矩形内且距所有卡中心≥{MinCloseToCardCenterDistance}px」的关闭点：锚点=({anchor.X},{anchor.Y}) 卡片中心数={cardCenters.Count}";
+            return false;
+        }
+        diagnostic = $"关闭点=({point.X},{point.Y}) 由锚点({anchor.X},{anchor.Y})推导 位移={bestScore:F0}px "
+            + $"距最近卡中心={MinDistance(point, cardCenters):F0}px(≥{MinCloseToCardCenterDistance}) 在弹窗矩形内=是 卡片中心数={cardCenters.Count}";
+        return true;
+    }
+
+    /// <summary>当前商店快照里的卡片点击热点（列中心 + top+150）；没有快照时用两行网格兜底。</summary>
+    private IReadOnlyList<ClientPoint> CardHotSpots()
+    {
+        if (_snapshot is { Cards.Count: > 0 } snapshot)
+            return snapshot.Cards.Select(card => new ClientPoint(card.Center.X, card.Top + ShinyTreasureReader.CardCenterOffsetY)).ToArray();
+        return ShinyTreasureReader.ColumnCenters
+            .SelectMany(x => new[] { ShinyTreasureReader.RowMinTop + 123, ShinyTreasureReader.RowMinTop + ShinyTreasureReader.RowPitch + 123 }
+                .Select(y => new ClientPoint(x, y)))
+            .ToArray();
+    }
+
+    private static double Distance(ClientPoint left, ClientPoint right)
+    {
+        var dx = left.X - right.X;
+        var dy = left.Y - right.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    private static double MinDistance(ClientPoint point, IReadOnlyList<ClientPoint> others)
+    {
+        if (others.Count == 0) return double.MaxValue;
+        var min = double.MaxValue;
+        foreach (var other in others)
+        {
+            var distance = Distance(point, other);
+            if (distance < min) min = distance;
+        }
+        return min;
     }
 
     /// <summary>

@@ -103,9 +103,11 @@ public sealed record ShinyPurchaseDialog(ClientPoint MaxPoint, ClientPoint BuyPo
     public string Describe() => $"MAX=({MaxPoint.X},{MaxPoint.Y}) 置信度={MaxConfidence:F2}；购买=({BuyPoint.X},{BuyPoint.Y}) 置信度={BuyConfidence:F2}";
 }
 
-public sealed record ShinyCompleteDialog(ClientPoint ClosePoint, string Diagnostic, double Confidence = 0)
+public sealed record ShinyCompleteDialog(ClientPoint? ClosePoint, string Diagnostic, double Confidence = 0)
 {
-    public string Describe() => $"关闭提示点击=({ClosePoint.X},{ClosePoint.Y}) 置信度={Confidence:F2}";
+    public string Describe() => ClosePoint is { } point
+        ? $"关闭提示点击=({point.X},{point.Y}) 置信度={Confidence:F2}"
+        : $"关闭提示未识别（不点击固定坐标） 置信度={Confidence:F2}";
 }
 
 public sealed record ShinyDialogRead(
@@ -330,14 +332,10 @@ public sealed class ShinyTreasureReader(PpOcrReader ocr)
 
             var soldOutRegions = full.Where(region => Math.Abs(CenterX(region) - colCenter) <= 118
                     && CenterY(region) >= top + 118 && CenterY(region) <= top + 176
-                    && Clean(region.Text).Contains("售", StringComparison.Ordinal))
+                    && IsSoldOutFragment(Clean(region.Text)))
                 .OrderBy(region => region.X).ToArray();
             var soldOutText = JoinText(soldOutRegions.OrderBy(region => region.X).ToArray());
-            var soldOut = soldOutText.Contains("售罄", StringComparison.Ordinal)
-                || soldOutText.Contains("售馨", StringComparison.Ordinal)
-                || soldOutText.Contains("售磬", StringComparison.Ordinal)
-                || soldOutText.Contains("已售", StringComparison.Ordinal)
-                || count == 0;
+            var soldOut = IsSoldOutText(soldOutText) || count == 0;
 
             var hasAnything = nameRaw.Length > 0 || limitText.Length > 0 || discountRaw.Length > 0 || soldOutText.Length > 0;
             if (!hasAnything) continue;
@@ -409,9 +407,12 @@ public sealed class ShinyTreasureReader(PpOcrReader ocr)
             .OrderByDescending(region => region.Confidence).FirstOrDefault();
         if (close is not null || gain is not null)
         {
-            var closePoint = close is not null ? Center(close) : new ClientPoint(960, 812);
+            // 关闭点必须来自本次识别到的「点击下方空白处关闭」文本；读不到就不给点（调用方等待/报错），
+            // 不再回退到固定坐标 (960,812)——该坐标与下排卡片点击区重叠，会误开别的商品弹窗。
+            var closePoint = close is not null ? Center(close) : (ClientPoint?)null;
+            var closeText = closePoint is { } point ? $"({point.X},{point.Y})" : "未识别（不点击固定坐标）";
             var diagnostic = $"完成弹窗 区域({DialogRegion.X},{DialogRegion.Y},{DialogRegion.Width},{DialogRegion.Height}) 1x/Original "
-                + $"关闭提示原文=[{close?.Text ?? "未读到"}] 置信度={close?.Confidence ?? 0:F2} 点击=({closePoint.X},{closePoint.Y})；"
+                + $"关闭提示原文=[{close?.Text ?? "未读到"}] 置信度={close?.Confidence ?? 0:F2} 点击={closeText}；"
                 + $"获得原文=[{gain?.Text ?? "无"}] 置信度={gain?.Confidence ?? 0:F2}";
             return new(ShinyTreasureScreen.CompleteDialog, null,
                 new ShinyCompleteDialog(closePoint, diagnostic, close?.Confidence ?? 0), null, diagnostic);
@@ -482,6 +483,7 @@ public sealed class ShinyTreasureReader(PpOcrReader ocr)
             else if (compact.Contains("期", StringComparison.Ordinal)) cycle = ShinyTreasureCycle.Period;
         }
         if (cycle == ShinyTreasureCycle.Unknown) return false;
+        // 计数只取「限购」之后的文本：标签前的数字（价格、倒计时等）一律不计入，避免把无关数字当成余量。
         var tail = index >= 0 ? compact[(index + 2)..] : "";
         var match = Regex.Match(tail, @"([0-9]+)(?:/([0-9]+))?");
         if (match.Success)
@@ -500,6 +502,15 @@ public sealed class ShinyTreasureReader(PpOcrReader ocr)
         ShinyTreasureCycle.Period => ShinyTreasurePreferences.CyclePeriod,
         _ => "未知",
     };
+
+    /// <summary>售罄文字判定：售罄/售馨/售磬/已售/告罄（购买后遮罩文案是「已告罄」，不含「售」）。</summary>
+    public static bool IsSoldOutText(string text) =>
+        text.Contains("售", StringComparison.Ordinal)
+        || text.Contains("罄", StringComparison.Ordinal)
+        || text.Contains("磬", StringComparison.Ordinal);
+
+    private static bool IsSoldOutFragment(string text) =>
+        text.Contains("售", StringComparison.Ordinal) || text.Contains("罄", StringComparison.Ordinal);
 
     private static bool IsLimitFragment(string text) =>
         text.Contains("限购", StringComparison.Ordinal)
