@@ -598,7 +598,7 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
             {
                 // F1 is a key action. Evidence-source changes must not reset otherwise stable battle observations.
                 targets.Clear();
-                return Result(CommissionPage.Battle) with { AutoRunning = false };
+                return Result(CommissionPage.Battle) with { AutoRunning = false, AutoShortcutConfirmed = shortcut };
             }
         }
         targets.Clear();

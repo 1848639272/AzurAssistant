@@ -4,7 +4,7 @@ using OpenCvSharp;
 
 namespace AzurAssistant.Vision;
 
-public enum TemplateChannel { Gray, RedMinusBlue }
+public enum TemplateChannel { Gray, RedMinusBlue, GreenMinusRed }
 public sealed record ImageTemplate(int Width, int Height, byte[] ChannelPixels, TemplateChannel Channel = TemplateChannel.Gray);
 public sealed record TemplateMatch(double Score, ClientPoint Center);
 
@@ -54,6 +54,15 @@ public static class OpenCvTemplateMatcher
     private static void ConvertChannel(Mat source, Mat target, TemplateChannel channel)
     {
         if (channel == TemplateChannel.Gray) { Cv2.CvtColor(source, target, ColorConversionCodes.BGRA2GRAY); return; }
+        if (channel == TemplateChannel.GreenMinusRed)
+        {
+            using var green = new Mat();
+            using var redChannel = new Mat();
+            Cv2.ExtractChannel(source, green, 1);
+            Cv2.ExtractChannel(source, redChannel, 2);
+            Cv2.AddWeighted(green, 1, redChannel, -1, 128, target);
+            return;
+        }
         if (channel != TemplateChannel.RedMinusBlue) throw new ArgumentOutOfRangeException(nameof(channel));
         // Opponent color suppresses neutral lighting while retaining warm/cool shape contrast.
         using var red = new Mat();

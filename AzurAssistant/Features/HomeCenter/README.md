@@ -2,8 +2,6 @@
 
 ## 自动磨坊
 
-- `../../UI/MainViewModel.Mill.cs` 管理工具页的磨坊设置、启停和运行状态。
-
 - `Mill/BackgroundMillOptions.cs` 保存本次任务的配方与检查间隔。
 - `Mill/BackgroundMillTask.cs` 处理进入磨坊、接管队列、领取、等待以及断线后核实未确认的操作。
 - `Mill/MillSession.cs` 在同一输入会话内依次确认配方、品级、数量及生产结果，操作前复核新帧。
@@ -21,3 +19,12 @@
 - `assets/navigation/home-features.bin` 和 `home-terrain-detail.bin` 是家园 `701001` 的定位索引，来源为蓝色星原：旅谣公测资源 `3217420`，坐标单位为 8192 底图像素。文件校验及「家园」传送边界见 `assets/navigation/maps.json`。
 - `assets/home-seeds/recognition.json` 登记小铺、家园提示和局部小地图模板及校验值。 `quantity-1.png` 用于选购数量栏的单字识别补充。
 - `UI/MainViewModel.HomeSeeds.cs` 编辑当前任务组的买种总开关和种子列表。
+
+## 订单看板与闪亮奇珍
+
+[订单看板 #55](https://github.com/1848639272/AzurAssistant/pull/55) 和 [闪亮奇珍 #56](https://github.com/1848639272/AzurAssistant/pull/56) 由 CCND214 贡献。两项需要分别启用。
+
+- OrderBoardGoods.cs 列出订单商品。OrderBoardReader.cs 识别订单卡和次数。OrderBoardWorkflow.cs 负责筛选、刷新和提交。
+- ShinyTreasureReader.cs 识别货架、余额和购买弹窗。ShinyTreasureWorkflow.cs 根据周期、折扣和购买前余额决定是否执行 MAX 购买。余额阈值无法保证购买后仍保留该金额。
+- HomeActionCheck.cs 在输入前复核视口和目标区域。提交和购买后若结果不明则停止相应阶段。
+- assets/daily/recognition.json 索引家园入口、订单卡、商店标题与按钮模板。

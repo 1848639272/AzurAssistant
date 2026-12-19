@@ -10,7 +10,7 @@ public static class AssistantInstaller
         FileVersionInfo.GetVersionInfo(installer).FileDescription?.TrimEnd() == "蔚蓝助手完整安装包（支持应用内更新）";
 
     public static bool TryStart(string installer, string installDirectory, Action<string> log,
-        Func<ProcessStartInfo, bool>? startProcess = null)
+        Func<ProcessStartInfo, bool>? startProcess = null, bool loginRepair = false)
     {
         try
         {
@@ -19,7 +19,9 @@ public static class AssistantInstaller
             var request = new ProcessStartInfo(installer) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(installer)! };
             request.ArgumentList.Add("/DIR=" + Path.GetFullPath(installDirectory));
             request.ArgumentList.Add("/WAITPID=" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
-            request.ArgumentList.Add("/FROMUPDATE=1");
+            if (loginRepair && !SupportsAutomaticInstall(installer))
+                throw new IOException("安装包不支持自启动修复。");
+            request.ArgumentList.Add(loginRepair ? "/LOGINREPAIR=1" : "/FROMUPDATE=1");
             if (SupportsAutomaticInstall(installer))
             {
                 request.ArgumentList.Add("/SP-");

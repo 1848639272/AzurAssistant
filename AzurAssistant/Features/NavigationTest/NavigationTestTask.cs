@@ -38,9 +38,15 @@ public sealed class NavigationTestTask(INavigationRecognizer recognizer, Navigat
                     if (MountHud.CanRead(start.Frame))
                     {
                         var mountHud = new MountHud();
-                        if (mountHud.IsWheelOpen(start.Frame)) return new(false, "请先关闭骑乘轮盘，再前往指定坐标。");
-                        if (mountHud.IsFlying(start.Frame) ||
-                            mountHud.HasDismountHint(start.Frame) && !mountHud.IsGroundMount(start.Frame))
+                        var state = mountHud.Read(start.Frame);
+                        if (state is MountHud.State.Wheel or MountHud.State.Riding or MountHud.State.Conflict)
+                        {
+                            start = await session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is { } fix
+                                && fix.SameMap(target) && mountHud.Read(o.Frame) is MountHud.State.Flying or MountHud.State.Ground or MountHud.State.OnFoot,
+                                "等待轮盘关闭并确认坐骑类型或步行状态", token, 3, 0, minimapOnly: true, requestFreshFrame: true);
+                            state = mountHud.Read(start.Frame);
+                        }
+                        if (state == MountHud.State.Flying)
                         {
                             start = await session.WaitAsync(o => o.Page == NavigationPage.World &&
                                 o.Position is { } position && position.SameMap(target) && mountHud.IsFlying(o.Frame),

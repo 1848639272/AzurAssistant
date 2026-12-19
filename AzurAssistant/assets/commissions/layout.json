@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 1,
-  "Version": "2026.12.10",
+  "Version": "2026.12.19.2",
   "Source": "蓝色星原：旅谣 · 委托界面",
   "Regions": {
     "daily-name": {
@@ -152,6 +152,60 @@
       "Y": 94,
       "Width": 42,
       "Height": 34
+    },
+    "ancestral-event-list": {
+      "X": 36,
+      "Y": 135,
+      "Width": 329,
+      "Height": 794
+    },
+    "ancestral-stage-chapter": {
+      "X": 1350,
+      "Y": 166,
+      "Width": 391,
+      "Height": 63
+    },
+    "ancestral-stage-power": {
+      "X": 1454,
+      "Y": 24,
+      "Width": 119,
+      "Height": 42
+    },
+    "ancestral-stage-cost-digits": {
+      "X": 1727,
+      "Y": 654,
+      "Width": 37,
+      "Height": 38
+    },
+    "ancestral-team-chapter": {
+      "X": 275,
+      "Y": 356,
+      "Width": 525,
+      "Height": 90
+    },
+    "ancestral-chest-power": {
+      "X": 1538,
+      "Y": 20,
+      "Width": 126,
+      "Height": 47
+    },
+    "ancestral-chest-cost-digits": {
+      "X": 985,
+      "Y": 392,
+      "Width": 30,
+      "Height": 34
+    },
+    "ancestral-chest-multiplier": {
+      "X": 1153,
+      "Y": 390,
+      "Width": 175,
+      "Height": 36
+    },
+    "ancestral-chest-menu": {
+      "X": 1147,
+      "Y": 427,
+      "Width": 208,
+      "Height": 143
     }
   },
   "Points": {
@@ -306,6 +360,38 @@
     "team-down-to": {
       "X": 600,
       "Y": 490
+    },
+    "ancestral-up-from": {
+      "X": 169,
+      "Y": 764
+    },
+    "ancestral-up-to": {
+      "X": 169,
+      "Y": 332
+    },
+    "ancestral-down-from": {
+      "X": 169,
+      "Y": 332
+    },
+    "ancestral-down-to": {
+      "X": 169,
+      "Y": 764
+    },
+    "ancestral-left-from": {
+      "X": 870,
+      "Y": 650
+    },
+    "ancestral-left-to": {
+      "X": 385,
+      "Y": 650
+    },
+    "ancestral-right-from": {
+      "X": 385,
+      "Y": 650
+    },
+    "ancestral-right-to": {
+      "X": 870,
+      "Y": 650
     }
   },
   "PointSources": {
@@ -385,6 +471,38 @@
       "Version": "1.4.2",
       "RequiredPage": "Mvp with mvp anchor",
       "Description": "Dismiss the MVP panel at the lower-center position (966,903)."
+    },
+    "ancestral-up-from": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-up-to": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-down-from": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-down-to": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-left-from": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-left-to": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-right-from": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-right-to": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
     }
   },
   "RegionSources": {
@@ -405,6 +523,51 @@
       "Version": "1.4.5",
       "RequiredPage": "No higher-priority dialog or result; inactive auto-icon matched, and neither enabled marker matched",
       "Description": "Three-times OCR of the full F1 shortcut, confidence at least 0.85 and an unclipped box; F1 itself is present in both enabled and disabled states."
+    },
+    "ancestral-event-list": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19",
+      "Description": "列表滚动与活动高亮"
+    },
+    "ancestral-stage-chapter": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19",
+      "Description": "逐章读取并与队伍核对"
+    },
+    "ancestral-stage-power": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19",
+      "Description": "区分体力、额外次数"
+    },
+    "ancestral-stage-cost-digits": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19",
+      "Description": "单次消耗文字及纯数字"
+    },
+    "ancestral-team-chapter": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19",
+      "Description": "章节一致及列表关闭后可开始"
+    },
+    "ancestral-chest-power": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19",
+      "Description": "当前体力、额外奖励次数单独读取"
+    },
+    "ancestral-chest-cost-digits": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19",
+      "Description": "开箱时实扣数与所选倍率"
+    },
+    "ancestral-chest-multiplier": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19",
+      "Description": "开箱时实扣数与所选倍率"
+    },
+    "ancestral-chest-menu": {
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19",
+      "Description": "展开的三个选项与当前选择"
     }
   },
   "AlternateChapterCenters": [

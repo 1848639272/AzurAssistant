@@ -112,10 +112,12 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             finally { _clickGate.Release(); }
         }
         public Task DragAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, CancellationToken token)
+            => DragAsync(frame, from, to, DragPace.Standard, token);
+        public Task DragAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, DragPace pace, CancellationToken token)
             => frame.DeferIfObscured(from.X, from.Y, 1, 1) ? Task.FromException(new ObservationInvalidatedException())
             : ActAsync(frame, async () =>
             {
-                try { await backend.DragAsync(frame, from, to, token); }
+                try { await backend.DragAsync(frame, from, to, pace, token); }
                 catch (InterruptedDragException error) when (_focus is not null)
                 {
                     // The mouse was already down. Let the caller observe the resulting list without replaying the gesture.
@@ -181,6 +183,13 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 return owner.ActAsync(frame, () => backendHold.JumpAsync(frame, token, doubleJump), token, holdGeneration: generation);
+            }
+            /// <summary>按住 W 期间补按一下 Shift（飞行加速）——必须转发到后端，否则会落到接口默认的「不支持」。</summary>
+            public Task TapAsync(FrameSnapshot frame, GameKey key, CancellationToken token, TimeSpan? hold = null)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                return owner.ActAsync(frame, () => backendHold.TapAsync(frame, key, token, hold), token,
+                    newInteraction: false, holdGeneration: generation);
             }
             public Task RefreshAsync(FrameSnapshot frame, CancellationToken token)
             {

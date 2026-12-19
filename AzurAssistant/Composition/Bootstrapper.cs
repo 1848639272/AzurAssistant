@@ -22,9 +22,9 @@ public static class Bootstrapper
     {
         var dataDirectory = settingsPath is null ? DataRoot() : Path.GetDirectoryName(Path.GetFullPath(settingsPath))!;
         var log = startupLog ?? new DailyLogStore(Path.Combine(dataDirectory, "logs"));
-        log.Write("蔚蓝助手 v1.0.7 已就绪");
+        log.Write("蔚蓝助手 v1.0.8 已就绪");
         var settings = new SettingsStore(settingsPath ?? Path.Combine(dataDirectory, "settings.json"),
-            preferences => PickupAllowlistCatalog.Default.Normalize(preferences));
+            preferences => PickupAllowlistCatalog.Default.Normalize(preferences), message => log.Write(message));
         // The game mode is fixed at start-up; the local client path is unchanged.
         var cloud = settings.Current.IsCloudMode ? new CloudGameHost(dataDirectory, log.Write) : null;
         if (cloud is not null) log.Write("运行模式：云游戏（官方网页）");
@@ -131,6 +131,9 @@ public static class Bootstrapper
             createRouteRecording: cloudDaily is null ? features.CreateRouteRecording : report => cloudDaily.CreateRouteRecording(() => features.CreateRouteRecording(report)),
             createKiboFarm: (snapshot, onBatchDone, onAtlasScanned) => features.CreateKiboFarm(snapshot, onBatchDone, kiboAtlasStore, kiboFarmHistoryStore, onAtlasScanned),
             superviseKiboFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
+            createBossFarm: snapshot => features.CreateBossFarm(snapshot),
+            createBossRecorder: label => features.CreateBossRecorder(label),
+            superviseBossFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
             createKiboAtlasScan: (onCompleted, reportProgress) => features.CreateKiboAtlasScan(kiboAtlasStore, onCompleted, reportProgress),
             kiboAtlasStore: kiboAtlasStore,
             createBackgroundMill: snapshot =>

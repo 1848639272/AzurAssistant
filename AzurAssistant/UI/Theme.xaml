@@ -220,7 +220,15 @@
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToolTip">
    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
     BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
-    <ContentPresenter />
+    <!-- 字符串提示也遵循宽度限制，避免长文本被截断。 -->
+    <ContentPresenter>
+     <ContentPresenter.Resources>
+      <Style TargetType="TextBlock">
+       <Setter Property="TextWrapping" Value="Wrap" />
+       <Setter Property="MaxWidth" Value="420" />
+      </Style>
+     </ContentPresenter.Resources>
+    </ContentPresenter>
    </Border>
   </ControlTemplate></Setter.Value></Setter>
  </Style>

@@ -170,6 +170,19 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
         var summaryConfirm = _assets.Find(frame, "dialogue-summary-confirm");
         if (summary is not null)
         {
+            if (_assets.HasSummaryReminder)
+            {
+                // The original title search starts at y=320 with a 36px template. The higher title
+                // belongs to the layout with a required reminder, even while its row is fading.
+                var label = _assets.Find(frame, "dialogue-summary-reminder-label");
+                if (summary.Center.Y < 338 || label is not null)
+                {
+                    summaryConfirm ??= _assets.Find(frame, "dialogue-summary-confirm-hover");
+                    if (label is null || summaryConfirm is null) return new(RealtimePage.Unknown);
+                    var skipButton = summaryConfirm.Center with { X = summaryConfirm.Center.X + 90 };
+                    return ReadReminder(frame, "剧情梗概", skipButton, DialogueAction.ConfirmSummary);
+                }
+            }
             var point = summaryConfirm is not null ? summaryConfirm.Center with { X = summaryConfirm.Center.X + 90 } :
                 ButtonFromEdge(frame, "dialogue-summary-continue", "dialogue-summary-skip-edge", 878, -9, -112);
             if (point is not null) return new(RealtimePage.Dialogue, point, "剧情梗概", Action: DialogueAction.ConfirmSummary);
@@ -229,16 +242,22 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
         var labelRegion = new PixelRegion(question.X - 190, question.Y + 20, 132, 31);
         var label = _assets.Find(frame, "dialogue-login-reminder-label", labelRegion);
         if (label is not null)
-        {
-            var empty = _assets.FindReminderState(frame, "dialogue-login-reminder-unselected", boxRegion);
-            var tick = _assets.FindReminderState(frame, "dialogue-login-reminder-selected", boxRegion);
-            if (empty is not null && tick is null)
-                return new(RealtimePage.Dialogue, empty.Center, prompt, Action: DialogueAction.CheckLoginReminder);
-            if (tick is not null && empty is null)
-                return new(RealtimePage.Dialogue, confirm, prompt, Action: DialogueAction.ConfirmPrompt, LoginReminderChecked: true);
-        }
-        else if (IsBlankReminderRow(frame, question))
+            return ReadReminder(frame, prompt, confirm, DialogueAction.ConfirmPrompt, boxRegion);
+        if (IsBlankReminderRow(frame, question))
             return new(RealtimePage.Dialogue, confirm, prompt, Action: DialogueAction.ConfirmPrompt);
+        return new(RealtimePage.Unknown);
+    }
+
+    private RealtimeObservation ReadReminder(FrameSnapshot frame, string prompt, ClientPoint confirm,
+        DialogueAction action, PixelRegion? boxRegion = null)
+    {
+        var summary = action == DialogueAction.ConfirmSummary;
+        var empty = _assets.FindReminderState(frame, summary ? "dialogue-summary-reminder-unselected" : "dialogue-login-reminder-unselected", boxRegion);
+        var tick = _assets.FindReminderState(frame, summary ? "dialogue-summary-reminder-selected" : "dialogue-login-reminder-selected", boxRegion);
+        if (empty is not null && tick is null)
+            return new(RealtimePage.Dialogue, empty.Center, prompt, Action: DialogueAction.CheckLoginReminder);
+        if (tick is not null && empty is null)
+            return new(RealtimePage.Dialogue, confirm, prompt, Action: action, LoginReminderChecked: true);
         return new(RealtimePage.Unknown);
     }
 

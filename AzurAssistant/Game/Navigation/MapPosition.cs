@@ -57,7 +57,11 @@ public sealed record NavigationObservation(FrameSnapshot Frame, NavigationPage P
     MapImageMatch? Registration = null, ClientPoint? TeleportIcon = null, ClientPoint? TeleportButton = null,
     ClientPoint? OverlapChoice = null, string? SelectedName = null, double? FacingDegrees = null, string Diagnostic = "",
     string? DisplayedMapId = null, ClientPoint? WorldMapButton = null, ClientPoint? WorldRegion = null, bool HasPendingPosition = false, bool IsAnchorRelative = false,
-    ClientPoint? FilterButton = null, MapFilterSelection FilterSelection = MapFilterSelection.Unknown, bool IsInHome = false);
+    ClientPoint? FilterButton = null, MapFilterSelection FilterSelection = MapFilterSelection.Unknown, bool IsInHome = false)
+{
+    internal CoveredTeleport? CoveredNode { get; init; }
+}
+internal sealed record CoveredTeleport(string MapId, string TeleportId, ClientPoint Marker, ClientPoint? ExposedTip = null);
 public interface INavigationRecognizer
 {
     NavigationLayout Layout { get; }
@@ -72,7 +76,11 @@ public interface INavigationRecognizer
     Task<NavigationObservation> ObserveMapAnchorAsync(FrameSnapshot frame, CancellationToken token) =>
         Task.FromResult(new NavigationObservation(frame, NavigationPage.Unknown, Diagnostic: "缺少地区地图角色定位读取器"));
     Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
+    internal Task<NavigationObservation> ObserveCoveredTeleportAsync(FrameSnapshot frame, CancellationToken token) =>
+        ObserveTeleportAsync(frame, token);
     Task<NavigationObservation> ObserveWorldPageAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
+    internal Task<NavigationObservation> ObserveMarkerPageAsync(FrameSnapshot frame, CancellationToken token) =>
+        ObserveWorldPageAsync(frame, token);
     Task<NavigationObservation> ObserveFlightHudAsync(FrameSnapshot frame, CancellationToken token) => ObserveWorldPageAsync(frame, token);
     Task<NavigationObservation> ObserveMinimapAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
     internal Task<NavigationObservation> ObserveMovingAsync(FrameSnapshot frame, TerrainComparison terrain,

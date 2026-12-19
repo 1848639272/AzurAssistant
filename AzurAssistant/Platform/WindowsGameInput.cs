@@ -517,7 +517,10 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             Math.Clamp(Scale(point.Y, frame.Height, frame.ContentHeight), 0, frame.ContentHeight - 1));
     }
 
-    public async Task DragAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, CancellationToken token)
+    public Task DragAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, CancellationToken token)
+        => DragAsync(frame, from, to, DragPace.Standard, token);
+
+    public async Task DragAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, DragPace pace, CancellationToken token)
     {
         RequireNoContinuousHold();
         token.ThrowIfCancellationRequested();
@@ -549,10 +552,11 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             dragging.Restart();
             _leftHeld = SendInput(2, [first, MouseEvent(0x0002)], Marshal.SizeOf<Input>()) == 2;
             if (!_leftHeld) throw new InvalidOperationException("Windows 拒绝拖动输入。");
-            for (var i = 1; i <= 8; i++)
+            var steps = DragMotion.Steps(pace);
+            for (var i = 1; i <= steps; i++)
             {
-                await Task.Delay(40, token);
-                var progress = i / 8d;
+                await Task.Delay(DragMotion.StepMilliseconds, token);
+                var progress = i / (double)steps;
                 var eased = 1 - Math.Pow(1 - progress, 3);
                 var point = new ClientPoint(from.X + (int)Math.Round((to.X - from.X) * eased),
                     from.Y + (int)Math.Round((to.Y - from.Y) * eased));
@@ -909,6 +913,40 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             await TapJumpAsync(scan, observation, cancellation);
         }
 
+        /// <summary>按住 W 期间补按一下其它键（飞行坐骑的 Shift 加速、组合方向键都是这么按的）。</summary>
+        public async Task TapAsync(FrameSnapshot observation, GameKey key, CancellationToken cancellation, TimeSpan? hold = null)
+        {
+            var scan = checked((ushort)MapVirtualKey((uint)key, 0));
+            if (scan == 0) throw new InvalidOperationException($"无法映射按键 {key}。");
+            lock (owner._holdGate)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                if (_stopped || owner._continuous != this || !_frame.SameViewport(observation))
+                    throw new ObservationInvalidatedException();
+                owner.ValidateHoldFrame(observation);
+                if (owner._heldScans.Contains(scan) || SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
+                    throw new InvalidOperationException($"Windows 拒绝按键 {key}。");
+                owner._heldScans.Add(scan);
+            }
+            try { await Task.Delay((int)(hold ?? TimeSpan.FromMilliseconds(120)).TotalMilliseconds, cancellation).ConfigureAwait(false); }
+            finally
+            {
+                lock (owner._holdGate)
+                {
+                    if (owner._continuous == this && owner._heldScans.Contains(scan))
+                    {
+                        if (SendInput(1, [KeyboardEvent(scan, true)], Marshal.SizeOf<Input>()) != 1)
+                        {
+                            owner.ReleaseAll();
+                            throw new InvalidOperationException("加速按键释放失败。");
+                        }
+                        owner._heldScans.Remove(scan);
+                    }
+                }
+            }
+        }
+
         private async Task<long> TapJumpAsync(ushort scan, FrameSnapshot observation, CancellationToken cancellation)
         {
             long pressedAt;
@@ -1102,7 +1140,8 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         var releases = new List<Input>();
         if (_leftHeld) releases.Add(MouseEvent(0x0004));
         if (_middleHeld) releases.Add(MouseEvent(0x0040));
-        releases.AddRange(_heldScans.Select(scan => KeyboardEvent(scan, true)));
+        // 反过来释放：先松 Shift 再松 W（游戏里是"按住 W 再按 Shift 才跑"，反过来松更稳）。
+        releases.AddRange(_heldScans.AsEnumerable().Reverse().Select(scan => KeyboardEvent(scan, true)));
         if (releases.Count == 0) return;
         if (SendInput((uint)releases.Count, releases.ToArray(), Marshal.SizeOf<Input>()) != releases.Count)
             throw new InvalidOperationException("键鼠释放失败，请手动松开按键并停止功能。");

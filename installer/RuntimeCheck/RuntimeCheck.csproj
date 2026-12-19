@@ -6,6 +6,16 @@
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../AzurAssistant/Platform/LoginProgramDirectory.cs" Link="LoginProgramDirectory.cs" />
+    <Compile Include="../../AzurAssistant/Platform/LoginStartup.cs" Link="LoginStartup.cs" />
+    <Compile Include="../../AzurAssistant/Platform/WindowsLoginTasks.cs" Link="WindowsLoginTasks.cs" />
+    <Compile Include="../../AzurAssistant/Platform/ProcessPrivileges.cs" Link="ProcessPrivileges.cs" />
+  </ItemGroup>
   <Target Name="PublishCompatibilityHost" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="_GetAppHostPaths">
     <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)" AppHostDestinationPath="$(IntermediateOutputPath)RuntimeCheck-compat.exe"
                    AppBinaryName="RuntimeCheck.dll" IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"

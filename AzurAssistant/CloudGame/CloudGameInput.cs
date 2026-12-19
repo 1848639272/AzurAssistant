@@ -245,7 +245,10 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
     /// the last moves can arrive bunched, so the cloud holds longer than the local backend's 120 ms.</summary>
     private static readonly TimeSpan DragEndHold = TimeSpan.FromMilliseconds(400);
 
-    public async Task DragAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, CancellationToken token)
+    public Task DragAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, CancellationToken token)
+        => DragAsync(frame, from, to, DragPace.Standard, token);
+
+    public async Task DragAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, DragPace pace, CancellationToken token)
     {
         RequireNoHeldInput();
         token.ThrowIfCancellationRequested();
@@ -264,10 +267,11 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         {
             await host.MouseAsync("mousePressed", start.X, start.Y, "left", 1, 1);
             host.NoteInput();
-            for (var i = 1; i <= 8; i++)
+            var steps = DragMotion.Steps(pace);
+            for (var i = 1; i <= steps; i++)
             {
-                await Task.Delay(40, token);
-                var eased = 1 - Math.Pow(1 - i / 8d, 3);
+                await Task.Delay(DragMotion.StepMilliseconds, token);
+                var eased = 1 - Math.Pow(1 - i / (double)steps, 3);
                 var point = new ClientPoint(from.X + (int)Math.Round((to.X - from.X) * eased), from.Y + (int)Math.Round((to.Y - from.Y) * eased));
                 var at = Map(frame, point, TimeSpan.FromSeconds(3));
                 lock (_gate) _leftAt = at;

@@ -16,7 +16,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
 
     internal async Task<NavigationObservation> EnsureOnFootAsync(NavigationObservation start, CancellationToken token)
     {
-        RequireClosedWheel(start.Frame);
+        start = await ResolveHudAsync(start, token, start.Position);
         if (!Riding(start.Frame)) return start;
         context.Log("路线开始时角色已骑乘，先下坐骑再定位");
         await DismountAsync(start, token);
@@ -42,14 +42,14 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             return;
         }
         if (action.Kind == "mount") await context.Execution.DelayAsync(TransitionDelay, ct);
-        var frame = (await session.WorldForInputAsync(world.Frame, ct)).Frame;
-        RequireClosedWheel(frame);
+        var fresh = await session.WorldForInputAsync(world.Frame, ct);
+        var frame = (await ResolveHudAsync(fresh, ct)).Frame;
         if (action.Kind == "mount")
         {
             var flying = action.MountType == "flying";
-            bool IsExpectedMount(FrameSnapshot sample) => (flying ? _hud.IsFlying(sample) : _hud.IsGroundMount(sample))
-                && !_hud.IsWheelOpen(sample);
-            if (mountSelected && IsExpectedMount(frame))
+            bool IsExpectedMount(FrameSnapshot sample) => _hud.Read(sample) ==
+                (flying ? MountHud.State.Flying : MountHud.State.Ground);
+            if ((mountSelected || recovering) && IsExpectedMount(frame))
             {
                 _wheelRecovery = WheelRecovery.None;
                 session.SetMount(true, flying);
@@ -84,6 +84,8 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
                     var left = stop - context.Execution.Elapsed;
                     if (left <= TimeSpan.FromMilliseconds(120)) { await context.Execution.DelayAsync(left, ct); break; }
                     frame = await RenewAsync(hold, frame, ct);
+                    if (_hud.Read(frame) is MountHud.State.Conflict or MountHud.State.Wheel or MountHud.State.Ground or MountHud.State.OnFoot)
+                        throw new NavigationException("升降期间骑乘状态发生变化，已松键。");
                 }
             }
             finally { liftProgress?.Invoke(context.Execution.Elapsed - start); }
@@ -119,9 +121,23 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             NavigationStability.Page, requestFreshFrame: true, observe: session.WorldPageReader);
     }
 
-    private void RequireClosedWheel(FrameSnapshot frame)
+    private async Task<NavigationObservation> ResolveHudAsync(NavigationObservation initial, CancellationToken token,
+        MapPosition? routeStart = null)
     {
-        if (_hud.IsWheelOpen(frame)) throw new NavigationException("骑乘轮盘仍处于打开状态，未发送骑乘操作。");
+        var state = _hud.Read(initial.Frame);
+        if (state is not (MountHud.State.Wheel or MountHud.State.Conflict or MountHud.State.Riding)) return initial;
+        var reason = state switch
+        {
+            MountHud.State.Wheel => "骑乘轮盘仍处于打开状态",
+            MountHud.State.Conflict => "坐骑类型标识冲突",
+            _ => "未确认坐骑类型"
+        };
+        // A world-page check alone does not carry the coordinates needed by the route start.
+        return await session.WaitAsync(o => o.Page == NavigationPage.World &&
+            (routeStart is null || o.Position is { } fix && fix.SameMap(routeStart)) &&
+            _hud.Read(o.Frame) is MountHud.State.OnFoot or MountHud.State.Flying or MountHud.State.Ground,
+            reason + "，等待新画面", token, 3, 180, NavigationStability.Page,
+            requestFreshFrame: true, observe: routeStart is null ? session.WorldPageReader : session.MinimapReader);
     }
 
     private async Task<(FrameSnapshot Frame, ClientPoint Point)> WaitForSlotAsync(
@@ -167,8 +183,8 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
     internal async Task DismountAsync(NavigationObservation world, CancellationToken token)
     {
         await context.Execution.DelayAsync(TransitionDelay, token);
-        var frame = (await session.WorldForInputAsync(world.Frame, token)).Frame;
-        RequireClosedWheel(frame);
+        var fresh = await session.WorldForInputAsync(world.Frame, token);
+        var frame = (await ResolveHudAsync(fresh, token)).Frame;
         if (!Riding(frame))
         {
             if (!OnFoot(frame)) throw new NavigationException("未确认当前骑乘状态，已停步。");

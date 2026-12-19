@@ -4,6 +4,9 @@ using AzurAssistant.Vision;
 
 namespace AzurAssistant.Game.Navigation;
 
+// An uncertain response to a projected click must not restart the step or the route.
+internal sealed class CoveredTeleportException(string message) : NavigationException(message);
+
 /// <summary>Selects a map, moves its viewport, verifies the named detail and validates the destination.</summary>
 public sealed class MapTeleporter(TaskContext context, INavigationRecognizer recognizer, NavigationSession session)
 {
@@ -29,8 +32,6 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         }
         var destination = recognizer.Maps.Single(m => m.Id == target.ArrivalMapId);
         recognizer.SelectTeleport(mapId, teleportId);
-        string? Displayed(NavigationObservation o) => o.DisplayedMapId ?? o.Position?.MapId
-            ?? (recognizer.Maps.Count == 1 && o.Page != NavigationPage.WorldMap ? recognizer.Layout.MapId : null);
         var current = await WaitAsync(o => o.Page != NavigationPage.Unknown, "确认传送起点", token,
             recognizer.StartConfirmTimeout?.TotalSeconds ?? 12, stability: NavigationStability.Target);
         if (previouslyIssued && !(current.Page == NavigationPage.TeleportDetail &&
@@ -93,6 +94,32 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
                 "返回指定地图", token, stability: NavigationStability.Target);
         }
         current = await FindTargetAsync(current, target, o => Displayed(o) == mapId, token);
+        if (current.Page == NavigationPage.LocalMap && current.TeleportIcon is null)
+            current = await ConfirmCoveredAsync(current, map, target, token);
+        if (current.Page == NavigationPage.LocalMap && current.TeleportIcon is null && current.CoveredNode is not null)
+        {
+            var node = current.Registration!.Unproject(target.X, target.Y);
+            var point = current.CoveredNode.ExposedTip ?? new ClientPoint((int)Math.Round(node.X), (int)Math.Round(node.Y));
+            try
+            {
+                await session.ActAsync(current, o => ReferenceEquals(o, current) && !o.Frame.DeferIfObscured(point.X - 40, point.Y - 48, 80, 96),
+                    (o, ct) =>
+                    {
+                        context.Log($"已连续确认玩家箭头遮挡{target.Name}，按节点投影 ({node.X:F2},{node.Y:F2}) 在 ({point.X},{point.Y}) 尝试打开一次详情");
+                        return context.Input.ClickAsync(o.Frame, point, ct);
+                    }, "选择被遮挡的节点", token,
+                    observeForInput: (_, _) => throw new NavigationException("遮挡节点复核帧已失效。"));
+                current = await WaitAsync(o => o.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices,
+                    "等待遮挡节点详情或重叠列表", token);
+                await CompleteAsync(current, map, destination, target, token, issued);
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested &&
+                ex is NavigationException or InputUnavailableException or OperationCanceledException)
+            {
+                throw new CoveredTeleportException($"遮挡节点未确认传送完成，停止重试。{ex.Message}");
+            }
+            return;
+        }
         if (current.Page == NavigationPage.LocalMap)
         {
             await ActAsync(current, o => o.Page == NavigationPage.LocalMap && Displayed(o) == mapId && o.TeleportIcon is not null,
@@ -100,11 +127,21 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
             current = await WaitAsync(o => o.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices,
                 "等待目标详情或重叠列表", token, stability: NavigationStability.Target);
         }
+        await CompleteAsync(current, map, destination, target, token, issued);
+    }
+
+    private string? Displayed(NavigationObservation o) => o.DisplayedMapId ?? o.Position?.MapId
+        ?? (recognizer.Maps.Count == 1 && o.Page != NavigationPage.WorldMap ? recognizer.Layout.MapId : null);
+
+    private async Task CompleteAsync(NavigationObservation current, NavigationMap map, NavigationMap destination,
+        NavigationTeleport target, CancellationToken token, Action? issued)
+    {
+        var mapId = map.Id;
         if (current.Page == NavigationPage.OverlapChoices)
         {
-            if (current.SelectedName != target.Name || current.OverlapChoice is null)
+            if (Displayed(current) != mapId || current.SelectedName != target.Name || current.OverlapChoice is null)
                 throw new NavigationException("重叠列表中未确认指定传送点名称。");
-            await ActAsync(current, o => o.Page == NavigationPage.OverlapChoices && o.SelectedName == target.Name && o.OverlapChoice is not null,
+            await ActAsync(current, o => o.Page == NavigationPage.OverlapChoices && Displayed(o) == mapId && o.SelectedName == target.Name && o.OverlapChoice is not null,
                 (o, ct) => context.Input.ClickAsync(o.Frame, o.OverlapChoice!.Value, ct), "选择重叠目标", token);
             current = await WaitAsync(o => o.Page == NavigationPage.TeleportDetail, "确认传送详情", token,
                 stability: NavigationStability.Target);
@@ -117,6 +154,48 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         issued?.Invoke();
         await context.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
         await ConfirmLandingAsync(target, destination, map, token);
+    }
+
+    private async Task<NavigationObservation> ConfirmCoveredAsync(NavigationObservation initial, NavigationMap map,
+        NavigationTeleport target, CancellationToken token)
+    {
+        static bool Reliable(NavigationMap map, MapImageMatch match) =>
+            map.AcceptsLocalMapScale(match.Scale) && match.Inliers >= 40 && match.Inliers <= match.Matches &&
+            match.Inliers >= .6 * match.Matches && match.Coverage >= .35 && match.MedianError is >= 0 and <= 1.5;
+        if (initial.DisplayedMapId != map.Id || target.IconTemplate != "map-node-icon" ||
+            initial.Registration is not { } baseline || !Reliable(map, baseline))
+            throw new NavigationException("目标区域已居中，但未识别到目标传送图标，无法确认遮挡。" + initial.Diagnostic);
+
+        var generation = context.Execution.Generation;
+        var previous = initial;
+        NavigationObservation? first = null;
+        // Two independent observations, followed by a fresh input check. Never reuse a
+        // frozen stream, or a candidate from before a pause or a viewport change.
+        for (var i = 0; i < 3; i++)
+        {
+            var next = await session.WaitAsync(_ => true, "复核箭头遮挡与节点投影", token, 3, 0,
+                requestFreshFrame: true, observe: recognizer.ObserveCoveredTeleportAsync);
+            if (generation != context.Execution.Generation || next.Page != NavigationPage.LocalMap ||
+                next.DisplayedMapId != map.Id || !next.Frame.SameViewport(previous.Frame))
+                throw new NavigationException("复核遮挡时地图、视口或运行状态改变，未点击节点。");
+            if (next.TeleportIcon is not null)
+                return await WaitAsync(o => o.Page == NavigationPage.LocalMap && o.DisplayedMapId == map.Id &&
+                    o.TeleportIcon is not null, "重新确认可见节点", token);
+            if (next.CoveredNode is not { } candidate || candidate.MapId != map.Id || candidate.TeleportId != target.Id ||
+                next.Registration is not { } match || !Reliable(map, match) || MapDragPlanner.Plan(match, target.X, target.Y) is not null ||
+                !(MapDragPlanner.Displacement(baseline, match) <= 2) || !(MapDragPlanner.Displacement(previous.Registration!, match) <= 2))
+                throw new NavigationException("目标区域已居中，但未确认箭头覆盖目标或地形投影不稳定，未点击节点。" + next.Diagnostic);
+            if (next.Frame.Pixels.Span.SequenceEqual(previous.Frame.Pixels.Span) ||
+                first is not null && (next.Frame.SystemTimestamp - previous.Frame.SystemTimestamp > TimeSpan.FromSeconds(1.5) ||
+                    !(MapDragPlanner.Displacement(first.Registration!, match) <= 2) ||
+                    Math.Abs(first.CoveredNode!.Marker.X - candidate.Marker.X) > 3 ||
+                    Math.Abs(first.CoveredNode.Marker.Y - candidate.Marker.Y) > 3 ||
+                    next.Frame.Pixels.Span.SequenceEqual(first.Frame.Pixels.Span)))
+                throw new NavigationException("遮挡候选画面重复、不连续或箭头移动，未点击节点。");
+            first ??= next;
+            previous = next;
+        }
+        return previous;
     }
 
     private async Task EnterHomeAsync(CancellationToken token, bool previouslyIssued, Action? issued)
@@ -201,7 +280,7 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         {
             if (current.Registration is not { } transform) throw new NavigationException("缺少当前地图坐标变换，不能拖动。");
             var gesture = MapDragPlanner.Plan(transform, target.X, target.Y, origin);
-            if (gesture is null) throw new NavigationException("目标区域已居中，但未识别到目标传送图标；未按推算坐标盲点。" + current.Diagnostic);
+            if (gesture is null) break;
             MapImageMatch? beforeDrag = null;
             var generation = context.Execution.Generation;
             await ActAsync(current, o => o.Page == NavigationPage.LocalMap && correctMap(o) && o.Registration is not null,

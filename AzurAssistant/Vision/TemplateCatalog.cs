@@ -47,6 +47,7 @@ public sealed class TemplateCatalog
             {
                 null or "Gray" => TemplateChannel.Gray,
                 "RedMinusBlue" => TemplateChannel.RedMinusBlue,
+                "GreenMinusRed" => TemplateChannel.GreenMinusRed,
                 _ => throw new InvalidDataException($"模板颜色通道不受支持：{id}/{definition.Channel}")
             };
             var image = OpenCvTemplateMatcher.Create(bitmap.PixelWidth, bitmap.PixelHeight, pixels, channel);

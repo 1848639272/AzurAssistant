@@ -22,7 +22,8 @@ internal sealed class InteractionAssets
     public bool HasDialogueEdges => Version == "1.3" || HasHomeHud;
     public bool HasHomeHud => Version == "1.4" || HasAdditionalHud;
     public bool HasAdditionalHud => Version is "1.5" or "1.6" or "1.7" || HasLoginReminder;
-    public bool HasToolActivity => Version == "1.9";
+    public bool HasSummaryReminder => Version == "1.10";
+    public bool HasToolActivity => Version == "1.9" || HasSummaryReminder;
     public bool HasLoginReminder => Version == "1.8" || HasToolActivity;
     public int Width { get; set; }
     public int Height { get; set; }
@@ -48,7 +49,7 @@ internal sealed class InteractionAssets
         if (assets.Version is "1.2" or "1.3" or "1.4" or "1.5" or "1.6")
             assets.Templates = assets.Templates.Where(template => !template.Id.StartsWith("blocked-", StringComparison.Ordinal)).ToArray();
         var templateCount = assets.Version switch { "1.1" => 11, "1.2" => 14, "1.3" => 18, "1.4" => 19,
-            "1.5" or "1.6" or "1.7" => 26, "1.8" => 31, "1.9" => 36, _ => -1 };
+            "1.5" or "1.6" or "1.7" => 26, "1.8" => 31, "1.9" => 36, "1.10" => 40, _ => -1 };
         if (assets.SchemaVersion != 2 || assets.Width != 1920 || assets.Height != 1080
             || assets.Templates.Count(template => !IsJapaneseDialogueVariant(template.Id)) != templateCount
             || assets.RowHeight < 32 || assets.RowHeight > 50
@@ -74,10 +75,13 @@ internal sealed class InteractionAssets
             image.CopyPixels(pixels, image.PixelWidth * 4, 0);
             var template = OpenCvTemplateMatcher.Create(image.PixelWidth, image.PixelHeight, pixels);
             assets._templates.Add(item.Id, (item, template));
-            if (item.Id is "dialogue-login-reminder-selected" or "dialogue-login-reminder-unselected")
+            if (item.Id is "dialogue-login-reminder-selected" or "dialogue-login-reminder-unselected"
+                or "dialogue-summary-reminder-selected" or "dialogue-summary-reminder-unselected")
             {
                 // The circle expands on hover. Use the same verified empty and checked artwork across the hover animation.
-                assets._reminderSizes[item.Id] = new[] { 1.09, 1.18, 1.27 }.Select(scale =>
+                double[] scales = item.Id.StartsWith("dialogue-summary-", StringComparison.Ordinal)
+                    ? [32d / 30, 34d / 30] : [1.09, 1.18, 1.27];
+                assets._reminderSizes[item.Id] = scales.Select(scale =>
                 {
                     var scaled = new TransformedBitmap(image, new ScaleTransform(scale, scale));
                     var data = new byte[scaled.PixelWidth * scaled.PixelHeight * 4];
@@ -118,19 +122,24 @@ internal sealed class InteractionAssets
         if (assets.HasToolActivity)
             foreach (var id in new[] { "logging-active-tool", "mining-active-tool", "tool-efficiency-label", "narration-play-controls", "narration-skip" })
                 if (!assets._templates.ContainsKey(id)) throw new InvalidDataException($"缺少交互素材：{id}");
+        if (assets.HasSummaryReminder)
+            foreach (var id in new[] { "dialogue-summary-reminder-label", "dialogue-summary-reminder-unselected",
+                         "dialogue-summary-reminder-selected", "dialogue-summary-confirm-hover" })
+                if (!assets._templates.ContainsKey(id)) throw new InvalidDataException($"缺少剧情梗概控件模板：{id}");
         return assets;
     }
 
     private readonly Dictionary<string, ImageTemplate[]> _reminderSizes = [];
 
-    public TemplateMatch? FindReminderState(FrameSnapshot frame, string id, PixelRegion region)
+    public TemplateMatch? FindReminderState(FrameSnapshot frame, string id, PixelRegion? region = null)
     {
         var (asset, normal) = _templates[id];
-        var match = OpenCvTemplateMatcher.Match(frame, normal, region);
+        var search = region ?? asset.Search;
+        var match = OpenCvTemplateMatcher.Match(frame, normal, search);
         if (match.Score >= asset.Threshold) return match;
         foreach (var size in _reminderSizes[id])
         {
-            var hover = OpenCvTemplateMatcher.Match(frame, size, region);
+            var hover = OpenCvTemplateMatcher.Match(frame, size, search);
             if (hover.Score >= asset.Threshold) return hover;
         }
         return null;

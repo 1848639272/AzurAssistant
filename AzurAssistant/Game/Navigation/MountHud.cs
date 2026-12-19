@@ -16,10 +16,27 @@ internal sealed class MountHud
     internal static bool CanRead(FrameSnapshot frame) => frame.Width == FrameNormalizer.ReferenceWidth
         && frame.Height == FrameNormalizer.ReferenceHeight && frame.Pixels.Length == frame.Stride * frame.Height;
 
-    internal bool HasDismountHint(FrameSnapshot frame) => _icons.Match(frame, "leave-mount") is not null;
-    internal bool IsFlying(FrameSnapshot frame) => _icons.Match(frame, "flying") is not null
-        || _icons.Match(frame, "flying", FlyingWithExtraSkill) is not null;
-    internal bool IsGroundMount(FrameSnapshot frame) => _icons.Match(frame, "ground") is not null;
+    internal enum State { Unknown, Wheel, OnFoot, Riding, Ground, Flying, Conflict }
+
+    internal State Read(FrameSnapshot frame)
+    {
+        if (IsWheelOpen(frame)) return State.Wheel;
+        // 宠物状态条提供类型。技能栏可补足缺失的类型，也可否决相反的读数。
+        var flight = _icons.Match(frame, "mount-wing") is not null;
+        var ground = _icons.Match(frame, "mount-ground-arc") is not null;
+        flight = flight || _icons.Match(frame, "flying") is not null
+            || _icons.Match(frame, "flying", FlyingWithExtraSkill) is not null;
+        ground = ground || _icons.Match(frame, "ground") is not null;
+        if (flight && ground) return State.Conflict;
+        if (flight) return State.Flying;
+        if (ground) return State.Ground;
+        if (_icons.Match(frame, "leave-mount") is not null || _icons.Match(frame, "mount-utensils") is not null)
+            return State.Riding;
+        return HasFootHint(frame) ? State.OnFoot : State.Unknown;
+    }
+
+    internal bool IsFlying(FrameSnapshot frame) => Read(frame) == State.Flying;
+    internal bool IsGroundMount(FrameSnapshot frame) => Read(frame) == State.Ground;
     internal enum WheelTab { Unknown, Mount, Vehicle }
 
     internal readonly record struct Wheel(ClientPoint? Center, WheelTab Tab, double Score)
@@ -78,9 +95,10 @@ internal sealed class MountHud
     }
 
     internal bool IsWheelOpen(FrameSnapshot frame) => ReadWheel(frame).Open;
-    internal bool IsRiding(FrameSnapshot frame) => HasDismountHint(frame) || IsFlying(frame) || IsGroundMount(frame);
+    internal bool IsRiding(FrameSnapshot frame) => Read(frame) is State.Flying or State.Ground or State.Riding or State.Conflict;
+    internal bool IsOnFoot(FrameSnapshot frame) => Read(frame) == State.OnFoot;
 
-    internal bool IsOnFoot(FrameSnapshot frame)
+    private bool HasFootHint(FrameSnapshot frame)
     {
         if (_icons.Match(frame, "on-foot") is null)
         {
@@ -89,6 +107,6 @@ internal sealed class MountHud
             _icons.Match(frame, "leave-mount", out var leave, LowerLeaveHint);
             if (ride - leave < 0.10) return false;
         }
-        return !IsRiding(frame) && !IsWheelOpen(frame);
+        return true;
     }
 }

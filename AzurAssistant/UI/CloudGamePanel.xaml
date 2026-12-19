@@ -27,7 +27,7 @@
   </Style>
  </UserControl.Resources>
  <Grid x:Name="Root" Background="{DynamicResource SidebarBackground}">
-  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition x:Name="BannerSpace" Height="0" /></Grid.RowDefinitions>
   <StackPanel x:Name="Toolbar" Margin="12,8,12,6">
    <DockPanel LastChildFill="True">
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
@@ -74,23 +74,25 @@
     </WrapPanel>
    </StackPanel>
   </Border>
-  <Border x:Name="Banner" Grid.Row="2" Visibility="Collapsed" Padding="12,8" Margin="12,0,12,8" CornerRadius="6" Background="#C62828">
-   <DockPanel>
-    <Button x:Name="BannerClose" DockPanel.Dock="Right" Content="知道了" Click="OnDismissBanner" Padding="10,3" Margin="10,0,0,0" VerticalAlignment="Top" />
-    <TextBlock x:Name="BannerText" Foreground="White" TextWrapping="Wrap" VerticalAlignment="Center" />
-   </DockPanel>
-  </Border>
-  <Border x:Name="ViewFrame" Grid.Row="3" Background="Black" Margin="12,0,12,0">
+  <Border x:Name="ViewFrame" Grid.Row="2" Background="Black" Margin="12,0,12,0">
    <ui:AspectRatioBox>
     <wv2:WebView2 x:Name="View" />
    </ui:AspectRatioBox>
   </Border>
-  <StackPanel x:Name="StatusArea" Grid.Row="4" Margin="12,8,12,10">
+  <StackPanel x:Name="StatusArea" Grid.Row="3" MinHeight="14" Margin="12,8,12,10">
    <TextBlock x:Name="NetworkText" FontSize="11" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,2" />
    <!-- Shown while the network simulation is on (never saved). -->
    <TextBlock x:Name="SimulationText" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,2"
               Foreground="#E65100" />
    <TextBlock x:Name="StatusText" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Text="云游戏面板正在启动…" />
   </StackPanel>
+  <Border x:Name="Banner" Grid.Row="4" Visibility="Collapsed" Padding="12,6" Margin="12,0,12,8" CornerRadius="8" Background="#C62828">
+   <DockPanel>
+    <Button x:Name="BannerClose" DockPanel.Dock="Right" Content="知道了" Click="OnDismissBanner" Padding="10,3" Margin="10,0,0,0" VerticalAlignment="Center" />
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" MaxHeight="104" VerticalAlignment="Center">
+     <TextBlock x:Name="BannerText" Foreground="White" TextWrapping="Wrap" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+    </ScrollViewer>
+   </DockPanel>
+  </Border>
  </Grid>
 </UserControl>

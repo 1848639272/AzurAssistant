@@ -310,6 +310,9 @@ internal sealed class CloudNavigationDiagnostics(CloudGameHost host, Func<bool> 
             return owner.WithCloudFacing(o, Center, "world", watch.Elapsed.TotalMilliseconds);
         }
 
+        Task<NavigationObservation> INavigationRecognizer.ObserveMarkerPageAsync(FrameSnapshot frame, CancellationToken token) =>
+            inner.ObserveMarkerPageAsync(frame, token);
+
         public async Task<NavigationObservation> ObserveMapAnchorAsync(FrameSnapshot frame, CancellationToken token)
         {
             var o = await inner.ObserveMapAnchorAsync(frame, token);
@@ -322,6 +325,9 @@ internal sealed class CloudNavigationDiagnostics(CloudGameHost host, Func<bool> 
 
         public Task<NavigationObservation> ObserveHomePortalAsync(FrameSnapshot frame, CancellationToken token) =>
             inner.ObserveHomePortalAsync(frame, token);
+
+        Task<NavigationObservation> INavigationRecognizer.ObserveCoveredTeleportAsync(FrameSnapshot frame, CancellationToken token) =>
+            inner.ObserveCoveredTeleportAsync(frame, token);
 
         public async Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token)
         {

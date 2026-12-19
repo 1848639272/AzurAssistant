@@ -1,5 +1,6 @@
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Ui;
+using static AzurAssistant.Features.Commissions.CommissionListSearch;
 
 namespace AzurAssistant.Features.Commissions;
 
@@ -72,7 +73,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         await s.ClickAsync(preparation.Ready, "start", "开始委托", token);
         int? lastRemainingStamina = null;
         int? lastWeeklyRemaining = null;
-        for (var run = 0; run < 40; run++)
+        for (var run = 0; run < CommissionResourcePlan.MaxRuns; run++)
         {
             var reward = await FightAsync(s, token);
             if (reward.Ui.Page == CommissionPage.Reward)
@@ -85,7 +86,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             if (isWeekly && lastWeeklyRemaining is { } expectedWeekly && reward.Ui.WeeklyRemaining != expectedWeekly)
                 throw new CommissionStepException("本周剩余次数与上次结算不一致，未重复领取；请重新进入核对");
             if (isWeekly) weekly.ObserveRemaining(reward.Ui.WeeklyRemaining!.Value);
-            var multiplier = LimitMultiplier(CommissionResourcePlan.Multiplier(reward.Ui.Stamina!.Value, cost, isWeekly), SoloClaimLimit, claims);
+            var multiplier = CommissionResourcePlan.PlannedMultiplier(reward.Ui.Stamina!.Value, cost, SoloClaimLimit, claims, isWeekly);
             if (isWeekly && reward.Ui.WeeklyRemaining == 0) multiplier = 0;
             if (multiplier == 0)
             {
@@ -240,7 +241,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             var typeClaims = PriorClaims(typeName, context);
             claims += typeClaims;
             int? expectedRemaining = null;
-            for (var run = 0; run < 40; run++)
+            for (var run = 0; run < CommissionResourcePlan.MaxRuns; run++)
             {
                 if (limit is { } maximum && typeClaims >= maximum) break;
                 var stock = await OpenCrisisCatalogAsync(s, token);
@@ -263,7 +264,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                 available = resource == RewardResource.BlueKey ? reward.Ui.BlueKeys!.Value : reward.Ui.YellowKeys!.Value;
                 var unitCost = reward.Ui.Cost!.Value / reward.Ui.Multiplier!.Value;
                 if (unitCost != 1) throw new CommissionStepException("晶钥石单次消耗不是已确认的 1 个，未领取");
-                var multiplier = LimitMultiplier(CommissionResourcePlan.Multiplier(available, unitCost), limit, typeClaims);
+                var multiplier = CommissionResourcePlan.PlannedMultiplier(available, unitCost, limit, typeClaims);
                 if (multiplier == 0) throw new CommissionStepException("进入后晶钥石不足，未领取；请手动退出副本");
                 reward = await SelectMultiplierAsync(s, reward, multiplier, unitCost, resource, false, token);
                 available = resource == RewardResource.BlueKey ? reward.Ui.BlueKeys!.Value : reward.Ui.YellowKeys!.Value;
@@ -277,7 +278,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                 await s.ClickAsync(result, "return", "返回并重新核对资源", token);
                 await FinishAtBoundaryAsync(s, token);
                 if (limit is { } completedLimit && typeClaims >= completedLimit) break;
-                if (run == 39) throw new CommissionStepException("达到单类 40 场上限");
+                if (run == CommissionResourcePlan.MaxRuns - 1) throw new CommissionStepException("达到单类 40 场上限");
             }
             endpoint = await FinishAtBoundaryAsync(s, token);
         }
@@ -420,25 +421,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                     throw new CommissionStepException("当前目标仍为「前往调查 0/1」，未出现 F1 自动战斗入口。请确认所选难度已解锁自动战斗，或手动继续。", allowPageRecovery: false);
             }
         }
-        if (EndOfBattle(battle.Ui)) return battle;
-        if (battle.Ui.AutoRunning)
-            s.Log("已确认游戏内自动战斗正在运行，继续等待结算");
-        else
-        {
-            battle = await s.DelayAndObserveAsync("等待自动战斗按钮可操作", ActionTiming.AutoBattleDelay,
-                u => u.Page == CommissionPage.Battle || EndOfBattle(u), token);
-            if (EndOfBattle(battle.Ui)) return battle;
-            if (!battle.Ui.AutoRunning)
-            {
-                await s.KeyAsync(battle, GameKey.AutoBattle, "按 F1 启用游戏内自动战斗", token);
-                battle = await s.WaitAsync("确认自动战斗已启用（需该难度三星通关）", u => EndOfBattle(u)
-                    || u.Page == CommissionPage.Battle && u.AutoRunning, token);
-                if (EndOfBattle(battle.Ui)) return battle;
-            }
-            else s.Log("已确认游戏内自动战斗正在运行，继续等待结算");
-        }
-        return await s.WaitAsync("等待游戏自动战斗结束", EndOfBattle, token,
-            timeout: battleTimeout ?? TimeSpan.FromMinutes(10), autoBattlePollInterval: ActionTiming.AutoBattlePollInterval);
+        return await s.RunAutoBattleAsync(battle, EndOfBattle, ActionTiming, battleTimeout ?? TimeSpan.FromMinutes(10), token);
     }
 
     private Task<CommissionFrame> RewardAsync(CommissionSession s, RewardResource resource, bool weekly, CancellationToken token)
@@ -525,9 +508,6 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
     private static int? Available(CommissionObservation ui, RewardResource resource) => resource switch
     { RewardResource.Stamina => ui.Stamina, RewardResource.BlueKey => ui.BlueKeys, RewardResource.YellowKey => ui.YellowKeys, _ => null };
 
-    private static int LimitMultiplier(int affordable, int? limit, int claimed)
-        => limit is { } maximum ? Math.Min(affordable, Math.Max(0, maximum - claimed)) : affordable;
-
     private async Task<(CommissionFrame Ready, bool Selected)> SelectTeamAsync(CommissionSession s, TaskContext context,
         CommissionFrame prepared, CancellationToken token)
     {
@@ -599,47 +579,6 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         await s.ClickAsync(target, NameKey(name), "选择副本「" + name + "」", token);
         return await s.WaitAsync("核对副本名称", u => u.Page == page && Equal(u.Name, name), token);
     }
-    private static async Task<CommissionFrame?> FindNameAsync(CommissionSession s, CommissionPage page, string name, CancellationToken token)
-    {
-        var directions = page switch
-        {
-            CommissionPage.Daily => new[] { "list-left", "list-right" },
-            CommissionPage.Story => new[] { "story-left", "story-right" },
-            CommissionPage.Crisis => new[] { "crisis-up", "crisis-down" },
-            CommissionPage.Teams => new[] { "team-up", "team-down" },
-            _ => Array.Empty<string>()
-        };
-        var current = await s.WaitAsync("读取可见列表", u => u.Page == page, token, CommissionRead.Choices);
-        if (current.Ui.Has(NameKey(name))) return current;
-        var visible = VisibleNames(current.Ui);
-        s.Log($"查找「{name}」：可见名称 [{string.Join("、", visible.Keys)}]");
-        if (visible.Count == 0) throw new CommissionStepException("列表名称未识别，无法确认滚动覆盖，停止查找「" + name + "」");
-        foreach (var direction in directions)
-        for (var scroll = 0; scroll < 8; scroll++)
-        {
-            var before = visible;
-            await s.DragAsync(current, direction, "滚动查找「" + name + "」", token);
-            current = await s.WaitAsync("重新识别滚动后的列表", u => u.Page == page, token, CommissionRead.Choices);
-            visible = VisibleNames(current.Ui);
-            var common = before.Keys.Intersect(visible.Keys, StringComparer.Ordinal).ToArray();
-            s.Log($"查找「{name}」{direction} 第 {scroll + 1} 段：滚动前 [{string.Join("、", before.Keys)}]；"
-                + $"滚动后 [{string.Join("、", visible.Keys)}]；共同名称 [{string.Join("、", common)}]");
-            if (visible.Count == 0) throw new CommissionStepException("列表名称未识别，无法确认滚动覆盖，停止查找「" + name + "」");
-            if (common.Length == 0) throw new CommissionStepException("列表未确认重叠，可能跳过中间项，停止查找「" + name + "」");
-            if (current.Ui.Has(NameKey(name))) return current;
-            if (ListKey(visible) == ListKey(before)) break;
-        }
-        return null;
-    }
-    private static Dictionary<string, ClientPoint> VisibleNames(CommissionObservation ui) => ui.Targets
-        .Where(t => t.Key.StartsWith("name:", StringComparison.Ordinal)
-            && (ui.Page != CommissionPage.Daily || CommissionOptions.DailyChoices.Any(d => NameKey(d.Name) == t.Key))
-            && (ui.Page != CommissionPage.Story || ui.Chapter is { } chapter
-                && CommissionOptions.GetStoryChoices(chapter).Any(name => NameKey(name) == t.Key)))
-        .ToDictionary(t => t.Key[5..], t => t.Value, StringComparer.Ordinal);
-    private static string ListKey(IReadOnlyDictionary<string, ClientPoint> names) => string.Join("|", names
-        .OrderBy(t => t.Key).Select(t => $"{t.Key}:{t.Value.X / 10}:{t.Value.Y / 10}"));
-
     private async Task<string> FinishAtBoundaryAsync(CommissionSession s, CancellationToken token, bool afterWeeklyResult = false)
     {
         bool CanFinish(CommissionObservation ui) => ui.Page switch
@@ -666,5 +605,4 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         throw new CommissionStepException("未能在已知路径中确认任务收尾页面");
     }
     private static bool Equal(string a, string b) => CommissionRecognizer.Normalize(a) == CommissionRecognizer.Normalize(b);
-    private static string NameKey(string name) => "name:" + CommissionRecognizer.Normalize(name);
 }

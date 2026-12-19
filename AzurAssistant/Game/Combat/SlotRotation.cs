@@ -9,7 +9,7 @@ internal sealed class SlotRotation
     private static readonly CombatAction[] Priority = [CombatAction.R, CombatAction.E, CombatAction.Q];
     private static readonly CombatAction[] SwitchActions = [CombatAction.Slot1, CombatAction.Slot2, CombatAction.Slot3];
     private static readonly TimeSpan AttackWindow = TimeSpan.FromMilliseconds(450);
-    private static readonly TimeSpan SwitchTimeout = TimeSpan.FromMilliseconds(1350);
+    internal static readonly TimeSpan SwitchTimeout = TimeSpan.FromMilliseconds(1350);
     private static readonly TimeSpan RecentlyLeft = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan StayAfterFailedSwitch = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan RetryFailedSlotAfter = TimeSpan.FromSeconds(8);

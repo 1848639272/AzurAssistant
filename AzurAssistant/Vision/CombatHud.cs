@@ -20,15 +20,22 @@ internal static class CombatHud
     private static readonly (int X, int Y)[] Rim = Enumerable.Range(0, 24).Select(i =>
         ((int)Math.Round(36 * Math.Cos(i * Math.Tau / 24)), (int)Math.Round(36 * Math.Sin(i * Math.Tau / 24)))).ToArray();
 
+    /// <summary>接受参考分辨率附近的画面，按实际尺寸换算战斗栏坐标。</summary>
+    private static bool ReferenceSize(FrameSnapshot frame) =>
+        Math.Abs(frame.Width - 1920) <= 40 && Math.Abs(frame.Height - 1080) <= 40;
+
     public static bool BreakPrompt(FrameSnapshot frame)
     {
-        if (frame.Width != 1920 || frame.Height != 1080) return false;
+        if (!ReferenceSize(frame)) return false;
         // Require gold inside the emblem before matching the two distinct controls.
+        double gx = frame.Width / 1920.0, gy = frame.Height / 1080.0;
         int gold = 0;
         for (int y = 427; y <= 476; y += 5)
         for (int x = 1038; x <= 1088; x += 5)
         {
-            int p = y * frame.Stride + x * 4;
+            int px = Math.Clamp((int)Math.Round(x * gx), 0, frame.Width - 1);
+            int py = Math.Clamp((int)Math.Round(y * gy), 0, frame.Height - 1);
+            int p = py * frame.Stride + px * 4;
             var colors = frame.Pixels.Span;
             if (colors[p + 2] > 145 && colors[p + 2] - colors[p] > 45 && colors[p + 1] - colors[p] > 12) gold++;
         }
@@ -39,7 +46,7 @@ internal static class CombatHud
 
     public static CombatPanel Read(FrameSnapshot frame)
     {
-        if (frame.Width != 1920 || frame.Height != 1080 ||
+        if (!ReferenceSize(frame) ||
             Controls.Value.Match(frame, "skill-key-e") is null || Controls.Value.Match(frame, "skill-key-r") is null) return default;
         int slot = ActiveSlot(frame);
         if (slot == 0) return default;
@@ -49,8 +56,11 @@ internal static class CombatHud
 
     private static int Ink(FrameSnapshot frame, int x, int y)
     {
+        // 坐标按实际画面尺寸缩放（云游戏 canvas 可能是 1918×1080）。
+        int px = Math.Clamp((int)Math.Round(x * (frame.Width / 1920.0)), 0, frame.Width - 1);
+        int py = Math.Clamp((int)Math.Round(y * (frame.Height / 1080.0)), 0, frame.Height - 1);
         var p = frame.Pixels.Span;
-        int i = y * frame.Stride + 4 * x;
+        int i = py * frame.Stride + 4 * px;
         return Math.Min(p[i], Math.Min(p[i + 1], p[i + 2]));
     }
 

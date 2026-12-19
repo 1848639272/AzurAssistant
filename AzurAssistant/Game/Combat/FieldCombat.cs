@@ -9,8 +9,10 @@ namespace AzurAssistant.Game.Combat;
 
 /// <summary>Executes the configured rotation using only the caller's input and fresh fight observations.</summary>
 internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, bool>? worldHud = null,
-    bool resetAfterGap = true, bool followLock = false)
+    bool resetAfterGap = true, bool followLock = false, bool confirmedBoss = false, SwitchMonitor? switches = null)
 {
+    internal bool AttackIssued => LastAttackAt.HasValue;
+    internal DateTimeOffset? LastAttackAt { get; private set; }
     private static readonly Lazy<InteractionAssets> DefaultHud = new(() =>
         InteractionAssets.Load(Path.Combine(AppContext.BaseDirectory, "assets", "realtime")));
     private readonly SlotRotation? _slots = template.Version == 2 ? new() : null;
@@ -63,6 +65,7 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
             _step = 0;
             _nextBreak = TimeSpan.Zero;
             _slots?.Reset();
+            switches?.Reset();
             _next = TimeSpan.Zero;
             _last = frame.SystemTimestamp;
             _lastId = frame.Id;
@@ -72,11 +75,15 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
         _last = frame.SystemTimestamp;
         _lastId = frame.Id;
         if (shield) { await BreakAsync(frame, context, token); return true; }
+        var panel = _slots != null || switches != null ? CombatHud.Read(frame) : default;
+        switches?.Observe(panel.Slot, context.Execution.Elapsed, context.Log);
         if (_slots is not null)
         {
-            var action = _slots.Observe(CombatHud.Read(frame), context.Execution.Elapsed, context.Log);
+            var action = _slots.Observe(panel, context.Execution.Elapsed, context.Log);
             if (action is CombatAction.Attack) await context.Input.HoldCurrentMouseAsync(frame, TimeSpan.FromMilliseconds(30), token);
             else if (action is { } key) await context.Input.PressKeyAsync(frame, Enum.Parse<GameKey>(key.ToString()), token);
+            if (action is { } issued) switches?.Issued(issued, context.Execution.Elapsed);
+            if (action is CombatAction.Attack or CombatAction.R or CombatAction.E or CombatAction.Q) LastAttackAt = DateTimeOffset.Now;
             return true;
         }
         if (context.Execution.Elapsed < _next) return true;
@@ -105,6 +112,7 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
                 if (context.Execution.Elapsed > finalTap) break;
                 var nextTap = context.Execution.Elapsed + TimeSpan.FromMilliseconds(50);
                 await context.Input.HoldCurrentMouseAsync(current, TimeSpan.FromMilliseconds(12), token);
+                LastAttackAt = DateTimeOffset.Now;
                 release = context.Execution.Elapsed;
                 if (nextTap > release) await context.Execution.DelayAsync(nextTap - release, token);
             }
@@ -118,6 +126,8 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
             if (move.Action == CombatAction.HeavyAttack)
                 await context.Input.HoldCurrentMouseAsync(frame, TimeSpan.FromSeconds(1), token);
             else await context.Input.PressKeyAsync(frame, Enum.Parse<GameKey>(move.Action.ToString()), token);
+            switches?.Issued(move.Action, context.Execution.Elapsed);
+            if (move.Action is CombatAction.HeavyAttack or CombatAction.R or CombatAction.E or CombatAction.Q) LastAttackAt = DateTimeOffset.Now;
             _next = context.Execution.Elapsed + TimeSpan.FromMilliseconds(move.DelayMs);
         }
         _step = (_step + 1) % template.Steps.Length;
@@ -141,7 +151,7 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
     private bool HasTarget(FrameSnapshot frame)
     {
         var stamp = frame.SystemTimestamp;
-        if (EnemyHealthBars.Visible(frame))
+        if (confirmedBoss ? EnemyHealthBars.BossGauge(frame) : EnemyHealthBars.Visible(frame))
         {
             // After a gap a single returning bar can be a flash. Wait for another target observation.
             ConfirmingTarget = _lostTarget;

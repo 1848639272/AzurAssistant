@@ -1,8 +1,68 @@
 {
-  "SchemaVersion": 1,
+  "SchemaVersion": 2,
   "ReferenceWidth": 1920,
   "ReferenceHeight": 1080,
   "Templates": {
+    "mount-wing": {
+      "File": "mount-wing.png",
+      "Search": {
+        "X": 1075,
+        "Y": 775,
+        "Width": 46,
+        "Height": 38
+      },
+      "Crop": {
+        "X": 1087,
+        "Y": 783,
+        "Width": 22,
+        "Height": 22
+      },
+      "Sha256": "09673D9C837E4649DE6B2CDBF5A0B5F2C16FC8C3C1569E5DF393EF57C0C4D703",
+      "Threshold": 0.8,
+      "Source": "蓝色星原：旅谣 · 公测游戏界面",
+      "Version": "1",
+      "Channel": "GreenMinusRed"
+    },
+    "mount-ground-arc": {
+      "File": "mount-ground-arc.png",
+      "Search": {
+        "X": 1075,
+        "Y": 775,
+        "Width": 46,
+        "Height": 38
+      },
+      "Crop": {
+        "X": 1087,
+        "Y": 783,
+        "Width": 22,
+        "Height": 22
+      },
+      "Sha256": "AE6F90171BFBDBB0EE8E41FEBAA2F321F248C04983FA00110A4D71DADAC8DF7C",
+      "Threshold": 0.8,
+      "Source": "蓝色星原：旅谣 · 公测游戏界面",
+      "Version": "1",
+      "Channel": "GreenMinusRed"
+    },
+    "mount-utensils": {
+      "File": "mount-utensils.png",
+      "Search": {
+        "X": 1075,
+        "Y": 817,
+        "Width": 46,
+        "Height": 40
+      },
+      "Crop": {
+        "X": 1087,
+        "Y": 826,
+        "Width": 22,
+        "Height": 22
+      },
+      "Sha256": "CDB22846A58CB1D32CD432243A5DC859B58AFB06A025B08FC446513B7BFE87F4",
+      "Threshold": 0.8,
+      "Source": "蓝色星原：旅谣 · 公测游戏界面",
+      "Version": "1",
+      "Channel": "GreenMinusRed"
+    },
     "wheel": {
       "File": "route-wheel.png",
       "Search": {

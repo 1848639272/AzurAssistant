@@ -104,11 +104,14 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
         return new(folder, stems.ToArray());
     }
 
-    public void SaveMap(Pictures pictures, FrameSnapshot map)
+    public void SaveMap(Pictures pictures, FrameSnapshot map, Action<string>? saved = null)
     {
         var image = Encode(map);
         foreach (var stem in pictures.Stems)
+        {
             SaveImage(image, pictures.Folder, stem, map.CapturedAt.ToLocalTime(), isMap: true);
+            saved?.Invoke(stem);
+        }
         new DailyLogStore(_root).Maintain();
     }
 

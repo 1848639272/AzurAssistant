@@ -12,6 +12,7 @@ public static class DailyFeatureOrder
         new("claim-mail", "领取邮件", s => s.ClaimMail, (s, v) => s with { ClaimMail = v }),
         new("shop", "商城", s => s.Shop, (s, v) => s with { Shop = v }),
         new("home-center", "家园中枢", s => s.HomeCenter, (s, v) => s with { HomeCenter = v }),
+        new("ancestral-war-song", "祖灵战歌【限时】", s => s.AncestralWarSong, (s, v) => s with { AncestralWarSong = v }),
         new("claim-activity", "日常周常领取", s => s.ClaimActivity, (s, v) => s with { ClaimActivity = v }),
         new("claim-battle-pass", "通行证领取", s => s.ClaimBattlePass, (s, v) => s with { ClaimBattlePass = v }),
         new("weekly-echoes", "往厄残影", s => s.WeeklyEchoes, (s, v) => s with { WeeklyEchoes = v }),
@@ -29,6 +30,12 @@ public static class DailyFeatureOrder
         if (mail >= 0 && !ids.Contains("shop"))
             ordered.Insert(mail + 1, Choices.Single(c => c.Id == "shop"));
         ordered.AddRange(Choices.Where(c => !ordered.Contains(c)));
+        if (!ids.Contains("ancestral-war-song"))
+        {
+            var song = Choices.Single(c => c.Id == "ancestral-war-song");
+            ordered.Remove(song);
+            ordered.Insert(ordered.FindIndex(c => c.Id == "claim-activity"), song);
+        }
         return ordered;
     }
 }

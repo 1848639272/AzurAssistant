@@ -110,6 +110,23 @@ public sealed partial class NavigationSession
         }
     }
 
+    internal async Task<LocalMapAnchor?> ResumeMarkerMapAsync(MapPosition origin, FrameSnapshot referenceFrame,
+        double maximumDistance, CancellationToken token, Action<FrameSnapshot> onMapShown, TimeSpan settle)
+    {
+        context.Input.ReleaseAll();
+        var generation = context.Execution.Generation;
+        var page = await WaitAsync(o => o.Page is NavigationPage.World or NavigationPage.LocalMap or
+            NavigationPage.TeleportDetail or NavigationPage.MapFilter, "重新确认标记截图页面", token,
+            5, 350, NavigationStability.Page, requestFreshFrame: true, observe: recognizer.ObserveMarkerPageAsync);
+        CheckMapEpoch(page.Frame, generation);
+        if (!referenceFrame.SameViewport(page.Frame))
+            throw new InputUnavailableException("标记补图期间游戏视口已改变。");
+        // The caller will get an independent world fix before resuming the interrupted point.
+        if (page.Page == NavigationPage.World) return null;
+        return await ReadLocalAnchorAsync(origin, page.Frame, maximumDistance, true, token, onMapShown: onMapShown,
+            mapShownSettle: settle, resumedMarkerPage: page);
+    }
+
     internal async Task<LocalMapAnchor> RecoverLocalAnchorAsync(MapPosition origin, FrameSnapshot referenceFrame,
         double maximumDistance, int referenceGeneration, CancellationToken token, bool independentMapFix = false)
     {
@@ -135,7 +152,8 @@ public sealed partial class NavigationSession
 
     private async Task<LocalMapAnchor> ReadLocalAnchorAsync(MapPosition? origin, FrameSnapshot referenceFrame,
         double maximumDistance, bool resumed, CancellationToken token, string? expectedMapId = null,
-        Action<FrameSnapshot>? onMapShown = null, bool requireHeading = false, TimeSpan mapShownSettle = default)
+        Action<FrameSnapshot>? onMapShown = null, bool requireHeading = false, TimeSpan mapShownSettle = default,
+        NavigationObservation? resumedMarkerPage = null)
     {
         using var suspended = SuspendAmbientInput is { } suspend ? await suspend(token) : null;
         LocalizationInterrupted?.Invoke();
@@ -151,6 +169,7 @@ public sealed partial class NavigationSession
 
         context.Input.ReleaseAll();
         _after = Now;
+        var markerMapId = onMapShown is not null ? map.Id : null;
         using var budget = context.Execution.CreateDeadline(token);
         budget.CancelAfter(TimeSpan.FromSeconds(18));
         var ct = budget.Token;
@@ -178,8 +197,7 @@ public sealed partial class NavigationSession
         void CaptureShownMap(NavigationObservation o)
         {
             if (onMapShown is not { } notify) return;
-            CheckMapEpoch(referenceFrame, generation, o.Frame);
-            if (o.Page is not (NavigationPage.LocalMap or NavigationPage.TeleportDetail) || o.DisplayedMapId != map.Id)
+            if (!Registered(o))
             {
                 mapShownAt = null;
                 return;
@@ -206,7 +224,8 @@ public sealed partial class NavigationSession
                 stableHeading = facing;
             return true;
         }
-        bool AnchorReady(NavigationObservation o) => Player(o) && onMapShown is null && (!requireHeading || stableHeading is not null);
+        // Screenshot settling and player stability share the first observation.
+        bool AnchorReady(NavigationObservation o) => Player(o) && (!requireHeading || stableHeading is not null);
         Task Press(NavigationObservation o, GameKey key, CancellationToken actionToken)
         {
             CheckMapEpoch(referenceFrame, generation, o.Frame);
@@ -298,18 +317,20 @@ public sealed partial class NavigationSession
             if (resumed)
             {
                 // Previously dispatched M/Escape may have taken effect. Bind a fresh observation before any further input.
-                var currentPage = await WaitAsync(o => o.Page is NavigationPage.World or NavigationPage.LocalMap or NavigationPage.TeleportDetail or NavigationPage.MapFilter,
+                var currentPage = resumedMarkerPage ?? await WaitAsync(o => o.Page is NavigationPage.World or NavigationPage.LocalMap or NavigationPage.TeleportDetail or NavigationPage.MapFilter,
                     "重新确认大世界或已打开的地区地图", ct, 4, 350, NavigationStability.Page,
                     observationOnly: true, observe: recognizer.ObserveMapAnchorAsync);
                 if (!referenceFrame.SameViewport(currentPage.Frame))
                     throw new InputUnavailableException("重新定位时窗口或视口已变化。");
                 referenceFrame = currentPage.Frame;
+                if (resumedMarkerPage is not null) CheckMapEpoch(referenceFrame, generation);
                 if (currentPage.Page == NavigationPage.MapFilter)
                     await ActAsync(currentPage, o => o.Page == NavigationPage.MapFilter, (o, t) =>
                     {
                         CheckMapEpoch(referenceFrame, generation, o.Frame);
                         return context.Input.ClickAsync(o.Frame, new ClientPoint(550, 480), t);
-                    }, "恢复时收起地图筛选", ct, NavigationStability.Page, observeForInput: recognizer.ObserveMapAnchorAsync);
+                    }, "恢复时收起地图筛选", ct, NavigationStability.Page,
+                        observeForInput: resumedMarkerPage is null ? recognizer.ObserveMapAnchorAsync : recognizer.ObserveMarkerPageAsync);
                 mapAlreadyOpen = currentPage.Page != NavigationPage.World;
             }
             if (!mapAlreadyOpen)
@@ -320,14 +341,15 @@ public sealed partial class NavigationSession
                     NavigationStability.Page, observeForInput: recognizer.ObserveWorldPageAsync);
             }
             context.Log("已松开移动键，等待地区地图地形与角色箭头同时稳定");
-            var anchor = await WaitAsync(AnchorReady, "确认同图地形与唯一角色箭头", ct, 7, requireHeading ? 0 : 450,
+            var stableMs = requireHeading ? 0 : markerMapId is null ? 450 : Math.Max(450, mapShownSettle.TotalMilliseconds);
+            var anchor = await WaitAsync(AnchorReady, "确认同图地形与唯一角色箭头", ct, 7, stableMs,
                 NavigationStability.MapPlayer, observationOnly: true, observe: recognizer.ObserveMapAnchorAsync,
                 acceptImmediately: o =>
                 {
                     CaptureShownMap(o);
                     var recovered = ConfirmedAcrossGap(o) || Obscured(o);
                     return recovered && onMapShown is null;
-                });
+                }, markerMapId: markerMapId);
             if (anchor.Position is null)
             {
                 budget.CancelAfter(TimeSpan.FromSeconds(22));
@@ -338,7 +360,7 @@ public sealed partial class NavigationSession
                 gapAfterArrow = false;
                 anchor = await WaitAsync(AnchorReady, "筛选后确认同图地形与唯一角色箭头", ct, 7, requireHeading ? 0 : 450,
                     NavigationStability.MapPlayer, observationOnly: true, observe: recognizer.ObserveMapAnchorAsync,
-                    acceptImmediately: ConfirmedAcrossGap);
+                    acceptImmediately: ConfirmedAcrossGap, markerMapId: markerMapId);
             }
 
             var current = anchor;
@@ -346,12 +368,25 @@ public sealed partial class NavigationSession
             for (var i = 0; i < 2; i++)
             {
                 var page = current.Page;
-                bool Source(NavigationObservation o) => o.Page == page && Registered(o) && SameViewport(current, o);
-                await ActAsync(current, Source, (o, t) => Press(o, GameKey.Escape, t), "退出已定位的地区地图", ct,
-                    NavigationStability.Registration, observeForInput: recognizer.ObserveTeleportAsync);
+                bool Source(NavigationObservation o) => o.Page == page && Registered(o) && SameViewport(current, o)
+                    && (markerMapId is null || SameViewport(anchor, o));
+                async Task<NavigationObservation> CheckExit(FrameSnapshot f, CancellationToken t)
+                {
+                    CheckMapEpoch(referenceFrame, generation, f);
+                    var freshPage = await recognizer.ObserveMarkerPageAsync(f, t);
+                    if (freshPage.Page != page) throw new NavigationException("退出标记地图前页面已变化，需重新确认。");
+                    var fresh = await recognizer.ObserveTeleportAsync(f, t);
+                    if (!Source(fresh)) throw new NavigationException("退出标记地图前地图或视图已变化，需重新定位。");
+                    return fresh;
+                }
+                var source = markerMapId is null ? current : await WaitAsync(Source, "退出标记地图前复核视图", ct,
+                    stableMilliseconds: 0, stability: NavigationStability.Registration, requestFreshFrame: true, observe: CheckExit);
+                await ActAsync(source, Source, (o, t) => Press(o, GameKey.Escape, t), "退出已定位的地区地图", ct,
+                    NavigationStability.Registration, observeForInput: markerMapId is null ? recognizer.ObserveTeleportAsync : CheckExit);
                 current = await WaitAsync(o => World(o) || page == NavigationPage.TeleportDetail && o.Page == NavigationPage.LocalMap && Registered(o),
                     "确认关闭地图后的页面", ct, 4, 300, NavigationStability.Page, observationOnly: true,
-                    observe: page == NavigationPage.LocalMap ? recognizer.ObserveWorldPageAsync : recognizer.ObserveMapAnchorAsync);
+                    observe: page == NavigationPage.LocalMap ? recognizer.ObserveWorldPageAsync :
+                        markerMapId is null ? recognizer.ObserveMapAnchorAsync : recognizer.ObserveTeleportAsync);
                 if (current.Page == NavigationPage.World)
                 {
                     var hud = await WorldForInputAsync(referenceFrame, ct);

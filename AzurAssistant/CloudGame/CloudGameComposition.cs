@@ -31,6 +31,7 @@ internal sealed class CloudGameComposition
         "kibo-farm",
         "kibo-atlas",
         "background-mill",
+        "boss-farm",
     ];
     /// <summary>The message <c>TaskRunner</c> gives a run the user stopped (F10 or 停止); such a run keeps the game open.</summary>
     private const string UserStoppedMessage = "功能已取消";
@@ -166,6 +167,8 @@ internal sealed class CloudGameComposition
                 return ValidateRealtime();
             case "navigation" or "route" or "recording":
                 return ValidateNavigation(kind);
+            case "boss-farm":
+                return ValidateFixedDisplayTool("每日 Boss 速刷");
             case "background-mill":
                 return ValidateFixedDisplayTool("自动磨坊");
             case "kibo-farm" or "kibo-atlas":
@@ -213,6 +216,7 @@ internal sealed class CloudGameComposition
             "route" => [(true, kind, "运行路线")],
             "recording" => [(true, kind, "路线录制")],
             "kibo-farm" => [(true, kind, "星临图志速刷")],
+            "boss-farm" => [(true, kind, "每日 Boss 速刷")],
             "kibo-atlas" => [(true, kind, "星临图志扫描")],
             "background-mill" => [(true, kind, "自动磨坊")],
             _ => [(settings.LaunchGame, "launch-game", "启动游戏"), (settings.EnterGame, "enter-game", "进入游戏"), (settings.ExitGame, "exit-game", "关闭游戏"),

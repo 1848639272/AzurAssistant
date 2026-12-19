@@ -23,7 +23,7 @@ AppName=蔚蓝助手
 AppVersion={#ProductVersion}
 AppVerName=蔚蓝助手 v{#ProductVersion}
 AppPublisher=AzurAssistant
-VersionInfoVersion=1.0.7.0
+VersionInfoVersion=1.0.8.0
 VersionInfoDescription=蔚蓝助手完整安装包（支持应用内更新）
 DefaultDirName={autopf}\AzurAssistant
 DefaultGroupName=蔚蓝助手
@@ -58,7 +58,9 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 [Files]
 Source: "{#VCRedist}"; DestName: "vc_redist.x64.exe"; Flags: dontcopy noencryption
 #include RuntimeCheckFiles
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Excludes: "\routes\*,\logs\*,\combat-templates\*,\cloudgame-data\*,\update-packages\*,\settings.json,\commissions.json,\weekly-progress.json,\update-state.json"; Flags: ignoreversion overwritereadonly recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Excludes: "\payload-files.txt,\routes\*,\logs\*,\combat-templates\*,\cloudgame-data\*,\update-packages\*,\settings.json,\commissions.json,\weekly-progress.json,\update-state.json"; Flags: ignoreversion overwritereadonly recursesubdirs createallsubdirs
+
+Source: "{#PayloadDir}\payload-files.txt"; DestDir: "{app}"; Flags: ignoreversion overwritereadonly; AfterInstall: CheckInstalledProgram
 
 [InstallDelete]
 Type: files; Name: "{app}\assets\routes\夏露露村测试.json"
@@ -72,8 +74,8 @@ Name: "{group}\蔚蓝助手"; Filename: "{app}\{code:SelectedHost}"; WorkingDir:
 Name: "{autodesktop}\蔚蓝助手"; Filename: "{app}\{code:SelectedHost}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{code:SelectedHost}"; Parameters: "--skip-startup-actions"; Description: "启动蔚蓝助手"; Flags: shellexec nowait postinstall skipifsilent
-Filename: "{app}\{code:SelectedHost}"; Parameters: "--skip-startup-actions"; WorkingDir: "{app}"; Flags: nowait postinstall runascurrentuser skipifnotsilent; Check: IsOnlineUpdate
+Filename: "{app}\{code:SelectedHost}"; Parameters: "--skip-startup-actions"; Description: "启动蔚蓝助手"; Flags: shellexec nowait postinstall skipifsilent; Check: CanStart
+Filename: "{app}\{code:SelectedHost}"; Parameters: "--skip-startup-actions"; WorkingDir: "{app}"; Flags: nowait postinstall runascurrentuser skipifnotsilent; Check: RestartAfterInstall
 
 [UninstallDelete]
 Type: files; Name: "{app}\first-launch-notice.pending"
@@ -117,7 +119,8 @@ function CloseHandle(Handle: THandle): Boolean;
 var
   OldFiles, NewFiles: TArrayOfString;
   WasInstalled, RuntimeFilesReady, UseCompatHost: Boolean;
-  PreviousDir: String;
+  PreviousDir, OriginalTarget, ApprovedTarget: String;
+  Enrolled, SetupCompleted, GuardFailed: Boolean;
 
 function SelectedHost(Param: String): String;
 begin
@@ -204,6 +207,139 @@ begin
   Result := WizardSilent() and (ExpandConstant('{param:FROMUPDATE|0}') = '1');
 end;
 
+function LoginRepair(): Boolean;
+begin
+  Result := WizardSilent() and (ExpandConstant('{param:LOGINREPAIR|0}') = '1');
+end;
+
+function RestartAfterInstall(): Boolean;
+begin
+  Result := not GuardFailed and (IsOnlineUpdate() or LoginRepair());
+end;
+
+procedure ExtractGuard();
+begin
+  if RuntimeFilesReady then exit;
+  ExtractTemporaryFiles('{tmp}\runtime-check\*');
+  RuntimeFilesReady := True;
+end;
+
+function RunGuardAt(Operation, Target: String): Integer;
+var
+  Probe, Args, Dir: String;
+  Code: Integer;
+begin
+  Result := -1;
+  Dir := ExpandConstant('{tmp}\runtime-check');
+  if UseCompatHost then Probe := 'RuntimeCheck-compat.exe' else Probe := 'RuntimeCheck.exe';
+  ExtractGuard();
+  Args := Operation + ' "' + RemoveBackslashUnlessRoot(Target) + '" "' + ExpandConstant('{srcexe}') + '"';
+  if Exec(AddBackslash(Dir) + Probe, Args, Dir, SW_HIDE, ewWaitUntilTerminated, Code) then Result := Code;
+  Log(Format('安装目录检查 %s，结果 %d', [Operation, Result]));
+end;
+
+function RunGuard(Operation: String): Integer;
+begin
+  Result := RunGuardAt(Operation, ExpandConstant('{app}'));
+end;
+
+{ Choose the directory before Setup freezes its destination and builds its file list. }
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Code: Integer;
+  Suggested: String;
+  Suggestions: TArrayOfString;
+begin
+  Result := True;
+  if not IsAdminInstallMode() then exit;
+  if LoginRepair() or ((CurPageID <> wpSelectDir) and (CurPageID <> wpSelectTasks) and
+     (CurPageID <> wpReady)) then exit;
+  if CompareText(ApprovedTarget, WizardDirValue()) = 0 then exit;
+  OriginalTarget := WizardDirValue();
+  if IsOnlineUpdate() and not FileExists(AddBackslash(OriginalTarget) + 'AzurAssistant.exe') then exit;
+  Code := RunGuardAt('inspect', OriginalTarget);
+  Result := False;
+  if Code = 3 then begin
+    if not LoadStringsFromFile(ExpandConstant('{tmp}\runtime-check\suggested.txt'), Suggestions) or
+       (GetArrayLength(Suggestions) <> 1) then begin
+      MsgBox('未能读取建议的安全目录。', mbError, MB_OK);
+      exit;
+    end;
+    Suggested := Suggestions[0];
+    if MsgBox('原目录无法安全存放自动启动的程序。是否改用以下新目录？' + #13#10 +
+        Suggested + #13#10 + '个人数据将保留，原目录权限不会改变。', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then begin
+      Log('用户取消变更目录。');
+      exit;
+    end;
+    WizardForm.DirEdit.Text := Suggested;
+  end;
+  ApprovedTarget := WizardDirValue();
+  Result := True;
+end;
+
+function PrepareProgramDirectory(): String;
+begin
+  Result := '';
+  if not IsAdminInstallMode() then begin
+    if LoginRepair() then Result := '修复开机自启动需要使用当前管理员账户。';
+    exit;
+  end;
+  if LoginRepair() then begin
+    if (CompareText(ExpandConstant('{app}'), ExpandConstant('{param:DIR|}')) <> 0) or
+       (RunGuard('repair') <> 0) then Result := '修复授权、安装包或目标目录已改变，未启用开机自启动。';
+    exit;
+  end;
+  if (ApprovedTarget <> '') and (CompareText(ExpandConstant('{app}'), ApprovedTarget) <> 0) then begin
+    Result := '安装目录已改变，请重新确认。';
+    exit;
+  end;
+  if RunGuard('prepare') <> 0 then Result := '程序目录检查失败，请确认磁盘类型、目录权限、路径与现有安装文件。';
+end;
+
+function PrepareLoginRepair(): String;
+begin
+  Result := '';
+  if not LoginRepair() then exit;
+  try
+    { Finish registration before Setup commits shortcuts and previous-install metadata. }
+    if (ExtractTemporaryFiles('{app}\*') = 0) or
+       (not FileExists(ExpandConstant('{tmp}\{{app}\AzurAssistant.exe'))) then begin
+      Result := '未能解压已校验的修复文件。';
+      exit;
+    end;
+    Enrolled := RunGuard('enroll') = 0;
+    if not Enrolled then Result := '无法确认当前账户的登录任务。请检查任务计划程序及其他副本的开机自启动设置。';
+  except
+    Result := '未能准备开机自启动修复。' + GetExceptionMessage();
+  end;
+end;
+
+procedure CheckInstalledProgram();
+begin
+  if not IsAdminInstallMode() then exit;
+  GuardFailed := RunGuard('verify') <> 0;
+  if GuardFailed then begin
+    RemoveLoginTasks(ExpandConstant('{app}'));
+    MsgBox('安装后的文件或目录权限未通过复检，程序不会自动启动。请检查安装目录。', mbError, MB_OK);
+  end;
+end;
+
+function CanStart(): Boolean;
+begin
+  Result := not GuardFailed;
+end;
+
+function GetCustomSetupExitCode(): Integer;
+begin
+  if GuardFailed then Result := 9 else Result := 0;
+end;
+
+procedure DeinitializeSetup();
+begin
+  if Enrolled and not SetupCompleted then
+    if RunGuard('undo') <> 0 then Log('登录项回滚失败，请检查当前账户的登录任务。');
+end;
+
 function InitializeSetup(): Boolean;
 var
   Pid: Integer;
@@ -212,7 +348,7 @@ var
 begin
   Result := False;
   Pid := StrToIntDef(ExpandConstant('{param:WAITPID|0}'), 0);
-  if IsOnlineUpdate() and ((Pid <= 0) or (ExpandConstant('{param:DIR|}') = '')) then begin
+  if RestartAfterInstall() and ((Pid <= 0) or (ExpandConstant('{param:DIR|}') = '')) then begin
     MsgBox('缺少当前助手的安装目录或进程。请在助手中重新发起更新。', mbError, MB_OK);
     exit;
   end;
@@ -307,10 +443,7 @@ var
 begin
   Result := '';
   Dir := ExpandConstant('{tmp}\runtime-check');
-  if not RuntimeFilesReady then begin
-    ExtractTemporaryFiles('{tmp}\runtime-check\*');
-    RuntimeFilesReady := True;
-  end;
+  ExtractGuard();
   Startup.Size := SizeOf(Startup);
   { CREATE_NO_WINDOW keeps the console probe invisible. }
   if not CreateProbeProcess(Dir + '\' + ExeName, 0, 0, 0, False, $08000000, 0, Dir, Startup, Info) then begin
@@ -370,7 +503,7 @@ begin
   if (Windows.Major < 10) or ((Windows.Major = 10) and (Windows.Build < 19041)) then
     Issue := Issue + #13#10 + '当前 Windows 低于助手支持的 Windows 10 2004。';
   Log('.NET 10 兼容性提示：' + Issue);
-  if IsOnlineUpdate() then begin
+  if RestartAfterInstall() then begin
     Result := '两个启动入口均未通过运行检查。' + #13#10 + Issue;
     exit;
   end;
@@ -388,14 +521,8 @@ var
   Code: Integer;
   Issues: String;
 begin
-  if IsOnlineUpdate() and not FileExists(ExpandConstant('{app}\AzurAssistant.exe')) then begin
+  if IsOnlineUpdate() and not FileExists(AddBackslash(OriginalTarget) + 'AzurAssistant.exe') then begin
     Result := '未在目标目录找到要更新的蔚蓝助手：' + ExpandConstant('{app}');
-    Log(Result);
-    exit;
-  end;
-  Result := DirectoryIssue();
-  if Result <> '' then begin
-    Result := Result + #13#10 + '安装日志：' + ExpandConstant('{log}');
     Log(Result);
     exit;
   end;
@@ -421,6 +548,9 @@ begin
   end;
   if Result = '' then Result := SelectDesktopHost()
   else Result := Result + #13#10 + '检测到：' + Issues;
+  if Result = '' then Result := PrepareProgramDirectory();
+  if Result = '' then Result := DirectoryIssue();
+  if Result = '' then Result := PrepareLoginRepair();
   if Result <> '' then begin
     Result := Result + #13#10 + '安装日志：' + ExpandConstant('{log}');
     Log(Result);
@@ -482,18 +612,26 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var I: Integer;
 begin
+  if CurStep = ssDone then SetupCompleted := not GuardFailed;
   if CurStep = ssInstall then begin
     PreviousDir := GetPreviousData('AssistantDirectory', '');
     WasInstalled := FileExists(ExpandConstant('{app}\AzurAssistant.exe')) or FileExists(ExpandConstant('{app}\payload-files.txt'));
     LoadStringsFromFile(ExpandConstant('{app}\payload-files.txt'), OldFiles);
   end;
   if CurStep = ssPostInstall then begin
+    if GuardFailed then exit;
+    if (OriginalTarget <> '') and (CompareText(OriginalTarget, ExpandConstant('{app}')) <> 0) and
+       (CompareText(OriginalTarget, PreviousDir) = 0) then
+      RemoveLoginTasks(OriginalTarget);
     RemoveLegacyLogin(ExpandConstant('{app}'));
     if (PreviousDir <> '') and (CompareText(PreviousDir, ExpandConstant('{app}')) <> 0) then begin
       RemoveLegacyLogin(PreviousDir);
       if not DirExists(PreviousDir) then RemoveLoginTasks(PreviousDir);
     end;
-    if not WasInstalled then
+    if not WasInstalled and not LoginRepair() and
+       ((CompareText(OriginalTarget, ExpandConstant('{app}')) = 0) or (OriginalTarget = '') or
+        not FileExists(AddBackslash(OriginalTarget) + 'payload-files.txt') or
+        FileExists(AddBackslash(OriginalTarget) + 'first-launch-notice.pending')) then
       if not SaveStringToFile(ExpandConstant('{app}\first-launch-notice.pending'), '1', False) then
         Log('无法保存首次启动使用说明标记');
     if not LoadStringsFromFile(ExpandConstant('{app}\payload-files.txt'), NewFiles) or (GetArrayLength(NewFiles) = 0) then begin

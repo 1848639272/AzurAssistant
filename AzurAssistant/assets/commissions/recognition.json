@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 1,
-  "AssetVersion": "2026.12.15",
+  "AssetVersion": "2026.12.19.2",
   "ReferenceWidth": 1920,
   "ReferenceHeight": 1080,
   "Templates": {
@@ -1689,6 +1689,557 @@
         "Width": 86,
         "Height": 650
       }
+    },
+    "ancestral-activity-entry": {
+      "File": "ancestral-activity-entry.png",
+      "Search": {
+        "X": 1432,
+        "Y": 14,
+        "Width": 86,
+        "Height": 51
+      },
+      "Threshold": 0.85,
+      "Sha256": "D8C01A30587FA86B64485CDA1095599B64A7EAB89E2E30D32783D7A089FDD286",
+      "SourceCrop": {
+        "X": 1462,
+        "Y": 25,
+        "Width": 22,
+        "Height": 36
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.1"
+    },
+    "ancestral-menu-title": {
+      "File": "ancestral-menu-title.png",
+      "Search": {
+        "X": 62,
+        "Y": 12,
+        "Width": 130,
+        "Height": 68
+      },
+      "Threshold": 0.85,
+      "Sha256": "7AF60EBA789A061DE0AAC495A484F7B31AA874DF3EC697DF60BDD1106994DBC7",
+      "SourceCrop": {
+        "X": 89,
+        "Y": 27,
+        "Width": 59,
+        "Height": 38
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-row-unselected": {
+      "File": "ancestral-row-unselected.png",
+      "Search": {
+        "X": 26,
+        "Y": 120,
+        "Width": 370,
+        "Height": 830
+      },
+      "Threshold": 0.85,
+      "Sha256": "FEB63C1B1473227AD83526D5FE064CFD9C1E309D3D3756BAF719E8D6AB3BD529",
+      "SourceCrop": {
+        "X": 96,
+        "Y": 337,
+        "Width": 91,
+        "Height": 30
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-row-selected": {
+      "File": "ancestral-row-selected.png",
+      "Search": {
+        "X": 26,
+        "Y": 120,
+        "Width": 370,
+        "Height": 830
+      },
+      "Threshold": 0.85,
+      "Sha256": "7579241D3938A70B2E31422ABC890B3FE1D5FA7FB163340C4C5579501029BF41",
+      "SourceCrop": {
+        "X": 164,
+        "Y": 411,
+        "Width": 115,
+        "Height": 35
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-banner": {
+      "File": "ancestral-banner.png",
+      "Search": {
+        "X": 1370,
+        "Y": 147,
+        "Width": 491,
+        "Height": 236
+      },
+      "Threshold": 0.85,
+      "Sha256": "E183927740F30178EB6CF27F1F0CEDF5CA43FCF00C2F51CAB7B730A0ED425143",
+      "SourceCrop": {
+        "X": 1449,
+        "Y": 237,
+        "Width": 296,
+        "Height": 89
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-view": {
+      "File": "ancestral-view.png",
+      "Search": {
+        "X": 1375,
+        "Y": 804,
+        "Width": 375,
+        "Height": 100
+      },
+      "Threshold": 0.85,
+      "Sha256": "170EDCDF5BCF76E5B4D2D239F4CC3A55AAB09860425A4DA5EE0DEE4150B170F4",
+      "SourceCrop": {
+        "X": 1528,
+        "Y": 852,
+        "Width": 81,
+        "Height": 31
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-view-variant-1": {
+      "File": "ancestral-view-variant-1.png",
+      "Search": {
+        "X": 1375,
+        "Y": 804,
+        "Width": 375,
+        "Height": 100
+      },
+      "Threshold": 0.85,
+      "Sha256": "2F920F36183FF4275965E0F13645C4290A59D0242E72D25FD7B475945EA3FB5A",
+      "SourceCrop": {
+        "X": 1525,
+        "Y": 851,
+        "Width": 86,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-stage-title": {
+      "File": "ancestral-stage-title.png",
+      "Search": {
+        "X": 62,
+        "Y": 12,
+        "Width": 204,
+        "Height": 71
+      },
+      "Threshold": 0.85,
+      "Sha256": "F3E478BC2DB38C9AE934DA96A1D7260A9E6EBC28EA87A6192A2E2FB14E838EF3",
+      "SourceCrop": {
+        "X": 90,
+        "Y": 30,
+        "Width": 111,
+        "Height": 35
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-stage-challenge": {
+      "File": "ancestral-stage-challenge.png",
+      "Search": {
+        "X": 1320,
+        "Y": 932,
+        "Width": 450,
+        "Height": 118
+      },
+      "Threshold": 0.85,
+      "Sha256": "57B18471E0954D643C135C696DC2B7038F9042AC156EC4C9F625371E360E7166",
+      "SourceCrop": {
+        "X": 1502,
+        "Y": 973,
+        "Width": 65,
+        "Height": 42
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-stage-free": {
+      "File": "ancestral-stage-free.png",
+      "Search": {
+        "X": 1502,
+        "Y": 638,
+        "Width": 302,
+        "Height": 66
+      },
+      "Threshold": 0.85,
+      "Sha256": "2F0FD6E10D8220FB5A3FD0CE2FEDA9A3C8832EEC3DBB3217FD7BD88D2FD1F78A",
+      "SourceCrop": {
+        "X": 1556,
+        "Y": 659,
+        "Width": 206,
+        "Height": 30
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-stage-consumption": {
+      "File": "ancestral-stage-consumption.png",
+      "Search": {
+        "X": 1502,
+        "Y": 638,
+        "Width": 302,
+        "Height": 66
+      },
+      "Threshold": 0.85,
+      "Sha256": "CE684C064E1B6285BAB8B453CD5AB33B976D1EBF78C645DB93BE826D32DDB167",
+      "SourceCrop": {
+        "X": 1571,
+        "Y": 659,
+        "Width": 145,
+        "Height": 30
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-battle-reward-objective": {
+      "File": "ancestral-battle-reward-objective.png",
+      "Search": {
+        "X": 40,
+        "Y": 303,
+        "Width": 362,
+        "Height": 88
+      },
+      "Threshold": 0.85,
+      "Sha256": "ADA8FE667579C05578DC4F7D90312140AC74B79C37FD4DA188872D1200697E51",
+      "SourceCrop": {
+        "X": 64,
+        "Y": 327,
+        "Width": 221,
+        "Height": 31
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-chest-free": {
+      "File": "ancestral-chest-free.png",
+      "Search": {
+        "X": 715,
+        "Y": 371,
+        "Width": 353,
+        "Height": 78
+      },
+      "Threshold": 0.85,
+      "Sha256": "EFE5FE3E3E066FFFFC071B735369F6172BCA8F5C1044AA73D83297B602AC58DC",
+      "SourceCrop": {
+        "X": 769,
+        "Y": 389,
+        "Width": 244,
+        "Height": 34
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-chest-consumption": {
+      "File": "ancestral-chest-consumption.png",
+      "Search": {
+        "X": 706,
+        "Y": 373,
+        "Width": 345,
+        "Height": 77
+      },
+      "Threshold": 0.85,
+      "Sha256": "050F97CD172F573DB23A6CB297FB6142DD0B4CEC4647F67394E4F64354476581",
+      "SourceCrop": {
+        "X": 769,
+        "Y": 389,
+        "Width": 181,
+        "Height": 34
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-multiplier-open": {
+      "File": "ancestral-multiplier-open.png",
+      "Search": {
+        "X": 1306,
+        "Y": 385,
+        "Width": 44,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "7989AC7E5E1AA927EABCE96FB08748E3A825CE8D68FE9B18745AF65572480BCE",
+      "SourceCrop": {
+        "X": 1310,
+        "Y": 389,
+        "Width": 32,
+        "Height": 30
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-multiplier-closed": {
+      "File": "ancestral-multiplier-closed.png",
+      "Search": {
+        "X": 1306,
+        "Y": 385,
+        "Width": 44,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "2AA4FAB4B979307F1F95E0D819F86C38B25C2DC20A70FD59FFE8D0891A4E6C39",
+      "SourceCrop": {
+        "X": 1310,
+        "Y": 393,
+        "Width": 32,
+        "Height": 31
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-chest-claim-hover": {
+      "File": "ancestral-chest-claim-hover.png",
+      "Search": {
+        "X": 1321,
+        "Y": 706,
+        "Width": 188,
+        "Height": 87
+      },
+      "Threshold": 0.85,
+      "Sha256": "619B1077F74F909B8CB3D2283B9F52922A416AF8A50BC199FD0578C163565B0D",
+      "SourceCrop": {
+        "X": 1356,
+        "Y": 731,
+        "Width": 96,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19"
+    },
+    "ancestral-chapter-1": {
+      "File": "ancestral-chapter-1.png",
+      "Search": {
+        "X": 152,
+        "Y": 464,
+        "Width": 963,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "EFF3C0AEA1E34052D134559181E587D8C857A7DDB1FBA9153DA868212CC0AAA7",
+      "SourceCrop": {
+        "X": 202,
+        "Y": 472,
+        "Width": 96,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-chapter-2": {
+      "File": "ancestral-chapter-2.png",
+      "Search": {
+        "X": 152,
+        "Y": 414,
+        "Width": 963,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "C40C096A4C83A3A13B31569E20E3D7300A2E8D148D2ED743B75D8978AF115E8D",
+      "SourceCrop": {
+        "X": 364,
+        "Y": 422,
+        "Width": 96,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-chapter-3": {
+      "File": "ancestral-chapter-3.png",
+      "Search": {
+        "X": 152,
+        "Y": 443,
+        "Width": 963,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "D0B3421AFA3C7D81773F8640247F79056A579E57ACE5B665601A7FD803B1A11B",
+      "SourceCrop": {
+        "X": 526,
+        "Y": 451,
+        "Width": 96,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-chapter-4": {
+      "File": "ancestral-chapter-4.png",
+      "Search": {
+        "X": 152,
+        "Y": 492,
+        "Width": 963,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "B23B7E1241C2DEE889C023931A5468DEC456F59DDA2A837D60775CF9378F38D9",
+      "SourceCrop": {
+        "X": 688,
+        "Y": 500,
+        "Width": 96,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-chapter-5": {
+      "File": "ancestral-chapter-5.png",
+      "Search": {
+        "X": 152,
+        "Y": 431,
+        "Width": 963,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "EC6909252DF98500E82EB888BED9B09696F12D1B95D9D23EF0C4ABDB3AA56BA8",
+      "SourceCrop": {
+        "X": 850,
+        "Y": 439,
+        "Width": 96,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-chapter-6": {
+      "File": "ancestral-chapter-6.png",
+      "Search": {
+        "X": 152,
+        "Y": 464,
+        "Width": 963,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "173894CB460439D575262B7E760CC33820A5454281AB3770BA3CEC424AE431BC",
+      "SourceCrop": {
+        "X": 736,
+        "Y": 472,
+        "Width": 96,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-chapter-7": {
+      "File": "ancestral-chapter-7.png",
+      "Search": {
+        "X": 152,
+        "Y": 414,
+        "Width": 963,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "C3E429C8FD063A417A402B39AE122045EADDA791D251A1BA47B0A3D80766C9E7",
+      "SourceCrop": {
+        "X": 656,
+        "Y": 422,
+        "Width": 96,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-chapter-8": {
+      "File": "ancestral-chapter-8.png",
+      "Search": {
+        "X": 152,
+        "Y": 443,
+        "Width": 963,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "EB588C3B5C1D9584A2CB45279565E8E7CC7A745B74D91836F5F7E846A0C745F0",
+      "SourceCrop": {
+        "X": 818,
+        "Y": 451,
+        "Width": 96,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-chapter-9": {
+      "File": "ancestral-chapter-9.png",
+      "Search": {
+        "X": 152,
+        "Y": 492,
+        "Width": 963,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "FA6113E69A9E0B6C13E2514CD183080C70600D7AA1946240A094C9925A167DE9",
+      "SourceCrop": {
+        "X": 980,
+        "Y": 500,
+        "Width": 96,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-chapter-10": {
+      "File": "ancestral-chapter-10.png",
+      "Search": {
+        "X": 152,
+        "Y": 431,
+        "Width": 963,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "EF3BC132627C98E200B3CE6A114D31A7DA9B9A38D08EBDA195876D4A9FD8F4EB",
+      "SourceCrop": {
+        "X": 646,
+        "Y": 439,
+        "Width": 96,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-chapter-11": {
+      "File": "ancestral-chapter-11.png",
+      "Search": {
+        "X": 152,
+        "Y": 464,
+        "Width": 963,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "DE35F9846E30D950B6BE33C4E99570D64F816019A4D606BC2F1F493737D6ED8F",
+      "SourceCrop": {
+        "X": 808,
+        "Y": 472,
+        "Width": 96,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
+    },
+    "ancestral-chapter-12": {
+      "File": "ancestral-chapter-12.png",
+      "Search": {
+        "X": 152,
+        "Y": 415,
+        "Width": 963,
+        "Height": 48
+      },
+      "Threshold": 0.85,
+      "Sha256": "7544662446DEA9448C7C8228640862FAC6368D6DB25BA522225C3DE0464E9169",
+      "SourceCrop": {
+        "X": 976,
+        "Y": 423,
+        "Width": 96,
+        "Height": 32
+      },
+      "Source": "蓝色星原：旅谣 · 祖灵战歌",
+      "Version": "2026.12.19.2"
     }
   }
 }

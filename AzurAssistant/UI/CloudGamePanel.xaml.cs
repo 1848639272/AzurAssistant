@@ -55,7 +55,7 @@ public partial class CloudGamePanel : UserControl
         host.FatalRaised += reason => Dispatcher.BeginInvoke(() =>
         {
             if (host.IsSelfTestActive) return;
-            ShowBanner($"云游戏已断开：{reason}。正在运行的任务会停止。请在下方页面处理后重新进入游戏。", error: true);
+            ShowBanner($"云游戏已断开：{reason}。正在运行的任务会停止。请在游戏页面处理后重新进入游戏。", error: true);
             AttentionRequested?.Invoke();
         });
         host.NoticeRaised += (message, error) => Dispatcher.BeginInvoke(() =>
@@ -73,8 +73,15 @@ public partial class CloudGamePanel : UserControl
         if (_window is not null) return;
         _window = Window.GetWindow(this);
         if (_window is null) return;
-        _window.StateChanged += (_, _) => UpdateHostVisibility();
-        _window.IsVisibleChanged += (_, _) => UpdateHostVisibility();
+        _window.StateChanged += (_, _) =>
+        {
+            UpdateHostVisibility();
+            Dispatcher.BeginInvoke(LayoutBanner, DispatcherPriority.Loaded);
+        };
+        _window.IsVisibleChanged += (_, _) => { UpdateHostVisibility(); LayoutBanner(); };
+        SizeChanged += (_, e) => { if (e.WidthChanged && _bannerOpen) LayoutBanner(); };
+        _window.DpiChanged += (_, _) => Dispatcher.BeginInvoke(LayoutBanner, DispatcherPriority.Loaded);
+        LayoutBanner();
     }
 
     private void UpdateHostVisibility()
@@ -139,7 +146,7 @@ public partial class CloudGamePanel : UserControl
         Toolbar.Visibility = shown;
         StatusArea.Visibility = shown;
         SimulationBar.Visibility = fullscreen || SimulationButton.IsChecked != true ? Visibility.Collapsed : Visibility.Visible;
-        Banner.Visibility = fullscreen || BannerText.Text.Length == 0 || !_bannerOpen ? Visibility.Collapsed : Visibility.Visible;
+        LayoutBanner();
         ViewFrame.Margin = fullscreen ? new Thickness(0) : new Thickness(12, 0, 12, 0);
         if (fullscreen) Root.Background = Brushes.Black;
         else Root.SetResourceReference(Panel.BackgroundProperty, "SidebarBackground");
@@ -169,14 +176,83 @@ public partial class CloudGamePanel : UserControl
 
     private bool _bannerOpen;
 
+    // Resize only the bottom edge. Track the actual addition so replacing a message
+    // or resizing the window by hand never accumulates extra height.
+    private int _addedPixels;
+    private bool _arrangingBanner;
+
+    private void LayoutBanner()
+    {
+        if (_arrangingBanner || _window is not { IsVisible: true } window ||
+            window.WindowState == WindowState.Minimized || ActualWidth <= 0) return;
+
+        _arrangingBanner = true;
+        try
+        {
+            if (_fullscreen)
+            {
+                Banner.Visibility = Visibility.Collapsed;
+                BannerSpace.Height = new GridLength(0);
+                return;
+            }
+            var visible = _bannerOpen && BannerText.Text.Length > 0;
+            Banner.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            var dpi = VisualTreeHelper.GetDpi(this).DpiScaleY;
+            var added = 0;
+            if (window.WindowState == WindowState.Normal && (visible || _addedPixels > 0))
+            {
+                var handle = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+                if (CloudNative.GetWindowRect(handle, out var bounds))
+                {
+                    var baseHeight = Math.Max((int)Math.Ceiling(window.MinHeight * dpi), bounds.Height - _addedPixels);
+                    var monitor = CloudNative.MonitorFromWindow(handle, CloudNative.MonitorDefaultToNearest);
+                    var info = new CloudNative.MonitorInfo { Size = System.Runtime.InteropServices.Marshal.SizeOf<CloudNative.MonitorInfo>() };
+                    if (visible && CloudNative.GetMonitorInfo(monitor, ref info))
+                    {
+                        Banner.MaxHeight = double.PositiveInfinity;
+                        Banner.Margin = new Thickness(12, 0, 12, 8);
+                        Banner.Padding = new Thickness(12, 6, 12, 6);
+                        Banner.Measure(new Size(ActualWidth, double.PositiveInfinity));
+                        var needed = (int)Math.Ceiling(Banner.DesiredSize.Height * dpi);
+                        if (bounds.Top + baseHeight + needed <= info.Work.Bottom) added = needed;
+                    }
+                    if (bounds.Height != baseHeight + added)
+                    {
+                        CloudNative.SetWindowPos(handle, 0, bounds.Left, bounds.Top, bounds.Width, baseHeight + added,
+                            CloudNative.SwpNoZOrder | CloudNative.SwpNoOwnerZOrder | CloudNative.SwpNoActivate);
+                        if (CloudNative.GetWindowRect(handle, out var actual))
+                            added = Math.Max(0, actual.Height - baseHeight);
+                    }
+                    _addedPixels = added;
+                }
+            }
+
+            // A maximized window or one on the work-area edge has no room to grow.
+            // Keep the status row measured and temporarily show the message in it.
+            var compact = visible && added == 0;
+            BannerSpace.Height = new GridLength(added / dpi);
+            StatusArea.Visibility = compact ? Visibility.Hidden : Visibility.Visible;
+            Grid.SetRow(Banner, compact ? 3 : 4);
+            if (compact)
+            {
+                Banner.Margin = new Thickness(12, 0, 12, 0);
+                Banner.Padding = new Thickness(10, 0, 10, 0);
+                Banner.MaxHeight = Math.Max(32, StatusArea.DesiredSize.Height);
+            }
+        }
+        finally { _arrangingBanner = false; }
+    }
+
+
     internal void ShowBanner(string text, bool error)
     {
         BannerText.Text = text;
         Banner.Background = error ? ErrorBrush : PromptBrush;
         _bannerOpen = true;
-        Banner.Visibility = _fullscreen ? Visibility.Collapsed : Visibility.Visible;
+        var wasError = _errorShown;
         _errorShown = error;
-        if (error) ErrorBannerChanged?.Invoke(text);
+        LayoutBanner();
+        if (error || wasError) ErrorBannerChanged?.Invoke(error ? text : null);
     }
 
     internal void ShowPrompt(string? text)
@@ -187,8 +263,8 @@ public partial class CloudGamePanel : UserControl
 
     private void HideBanner()
     {
-        Banner.Visibility = Visibility.Collapsed;
         _bannerOpen = false;
+        LayoutBanner();
         var wasError = _errorShown;
         _errorShown = false;
         if (wasError) ErrorBannerChanged?.Invoke(null);

@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.KiboFarm;
 
 namespace AzurAssistant.Runtime;
@@ -72,6 +73,16 @@ public record DailyTaskSettings
     public const int MinHomeRecipeLimit = 0;
     public const int MaxHomeRecipeLimit = 99_999;
     public bool HomeCenter { get; init; }
+    public bool AncestralWarSong { get; init; }
+    public bool HomeOrderBoard { get; init; }
+    public int HomeOrderMinAmount { get; init; } = HomeOrderPreferences.DefaultMinAmount;
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> HomeOrderForbiddenGoods { get; init; }
+        = HomeOrderPreferences.Goods(null);
+    /// <summary>家园中枢「闪亮奇珍」商店自动购买：与孵化桩同级的一级开关，下面三项为折扣/刷新周期/余额阈值。</summary>
+    public bool HomeShinyTreasure { get; init; }
+    public int HomeShinyDiscount { get; init; } = ShinyTreasurePreferences.AnyDiscount;
+    public IReadOnlyList<string> HomeShinyCycles { get; init; } = ShinyTreasurePreferences.Cycles(null);
+    public int HomeShinyBalanceThreshold { get; init; } = ShinyTreasurePreferences.DefaultBalanceThreshold;
     public bool ClaimActivity { get; init; }
     public bool ClaimBattlePass { get; init; }
     public bool DailyCommissions { get; init; }
@@ -109,6 +120,14 @@ public record DailyTaskSettings
         HomeDisabledRecipes = HomeDisabledRecipes,
         HomeRecipeLimits = HomeRecipeLimits,
         HomeCenter = HomeCenter,
+        AncestralWarSong = AncestralWarSong,
+        HomeOrderBoard = HomeOrderBoard,
+        HomeOrderMinAmount = HomeOrderMinAmount,
+        HomeOrderForbiddenGoods = HomeOrderForbiddenGoods,
+        HomeShinyTreasure = HomeShinyTreasure,
+        HomeShinyDiscount = HomeShinyDiscount,
+        HomeShinyCycles = [.. HomeShinyCycles ?? []],
+        HomeShinyBalanceThreshold = HomeShinyBalanceThreshold,
         ClaimActivity = ClaimActivity,
         ClaimBattlePass = ClaimBattlePass,
         DailyCommissions = DailyCommissions,
@@ -183,6 +202,22 @@ public sealed record AssistantSettings : DailyTaskSettings
     // 工具页的选择独立于一条龙任务组及其库存上限。
     public IReadOnlyList<string> BackgroundMillRecipes { get; init; } = HomePreferences.Names(null);
     public int BackgroundMillPollSeconds { get; init; } = 30;
+    /// <summary>每日 Boss 速刷：勾选的点位 Id（逗号分隔，空串为全部，短横线为全不选）。</summary>
+    public string BossPointIds { get; init; } = "";
+    /// <summary>每日 Boss 速刷：整轮重复次数。</summary>
+    public int BossCycles { get; init; } = 1;
+    /// <summary>每日 Boss 速刷：使用的战斗模板名（留空=内置默认方案）。</summary>
+    public string? BossCombatTemplate { get; init; }
+    /// <summary>
+    /// 纯跑图模式：只做「面板/追踪 → 走位」，到达后立刻换下一个点位，不开打。
+    /// 用来单独检验走位质量、找出需要补中转点的点位。
+    /// </summary>
+    public bool BossFarmWalkOnly { get; init; } = true;
+    /// <summary>
+    /// 兼容旧版的文字名单。勾选新名单后清除此字段。
+    /// 「指定位置：菜鸡」= 从菜鸡开始往后跑；「指定boss：菜鸡,森境鹿;」= 只跑这几只。排除boss：菜鸡,森境鹿 可反选。
+    /// </summary>
+    public string BossRunSpec { get; init; } = "";
 
     /// <summary>"Local" or "Cloud" (official web cloud game); applied on the next start.</summary>
     public string GameMode { get; init; } = GameModes.Local;

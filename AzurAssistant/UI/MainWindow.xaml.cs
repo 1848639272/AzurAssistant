@@ -420,6 +420,82 @@ public partial class MainWindow : Window
             ViewModel.RunKiboFarm();
     }
     private void OnStopKiboFarm(object sender, RoutedEventArgs e) => ViewModel.StopKiboFarm();
+    private async void OnPauseBoss(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.BossRunning) await ViewModel.TogglePauseAsync();
+    }
+
+    private void OnBossTemplatesLoaded(object sender, EventArgs e)
+    {
+        BossCombatBox.ItemsSource = Runtime.CombatTemplates.Names();
+        BossCombatBox.SelectedItem = ViewModel.BossTemplate;
+    }
+
+    private void OnBossTemplateChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsLoaded && BossCombatBox.SelectedItem is string name) ViewModel.BossTemplate = name;
+    }
+
+    private bool ConfirmBossStart() => ViewModel.BossFarmWalkOnly ||
+        MessageBox.Show(this, "将自动传送并战斗，可能消耗当日挑战次数。确认开始吗？", "每日 Boss 速刷（测试）",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+
+    private void OnRunBossFarm(object sender, RoutedEventArgs e)
+    {
+        if (!ConfirmBossStart()) return;
+        ViewModel.RunBossFarm();
+        if (ViewModel.BossStartRejected is { Length: > 0 } reason)
+            MessageBox.Show(this, reason, "每日 Boss 速刷", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+    private void OnStopBossFarm(object sender, RoutedEventArgs e) => ViewModel.StopBossFarm();
+    private void OnRecordBossSpot(object sender, RoutedEventArgs e) => ViewModel.RecordBossSpot();
+    private void OnTestBossWalk(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.TestBossWalk(id);
+    }
+    private void OnRunBossFrom(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0)
+        {
+            if (!ConfirmBossStart()) return;
+            ViewModel.RunBossFarmFrom(id);
+            if (ViewModel.BossStartRejected is { Length: > 0 } reason)
+                MessageBox.Show(this, reason, "每日 Boss 速刷", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+    private void OnSelectAllBosses(object sender, RoutedEventArgs e) => ViewModel.SelectAllBosses(true);
+    private void OnInvertBosses(object sender, RoutedEventArgs e) => ViewModel.InvertBosses();
+    private void OnClearBosses(object sender, RoutedEventArgs e) => ViewModel.SelectAllBosses(false);
+
+    /// <summary>「起飞 X 秒」输入框：失焦就保存（清空恢复 6 秒，错误输入保留原值）。</summary>
+    private void OnBossTakeOffChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is TextBox { Tag: string id } box && id.Length > 0) ViewModel.SaveBossTakeOff(id, box.Text);
+    }
+    /// <summary>回车立刻生效，免得以为没保存。</summary>
+    private void OnBossTakeOffKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Enter || sender is not TextBox { Tag: string id } box || id.Length == 0) return;
+        e.Handled = true;
+        ViewModel.SaveBossTakeOff(id, box.Text);
+        System.Windows.Input.Keyboard.ClearFocus();
+    }
+    private void OnRecordBossWaypoint(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.RecordBossWaypoints(id);
+    }
+    private void OnClearBossRoute(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0) {
+            if (MessageBox.Show(this, "清空所选点位的全部中转点？", "每日 Boss 速刷", MessageBoxButton.YesNo,
+                MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes) ViewModel.ClearBossRoute(id);
+        }
+    }
+    private void OnTestFirstBossWalk(object sender, RoutedEventArgs e) => ViewModel.TestFirstBossWalk();
+    private void OnRecordOneBoss(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && id.Length > 0) ViewModel.RecordBossPoint(id);
+    }
     private void OnRunKiboAtlasScan(object sender, RoutedEventArgs e) => ViewModel.RunKiboAtlasScan();
     private void OnStopKiboAtlasScan(object sender, RoutedEventArgs e) => ViewModel.StopKiboAtlasScan();
     private void OnOpenKiboAtlasFile(object sender, RoutedEventArgs e)
@@ -542,6 +618,28 @@ public partial class MainWindow : Window
     }
     private void OnOpenLogs(object sender, RoutedEventArgs e) => ViewModel.OpenLogs();
     private void OnRestartElevated(object sender, RoutedEventArgs e) => ViewModel.RestartElevated();
+
+    /// <summary>
+    /// 闪亮奇珍余额阈值：非数字键入不吞字（吞掉「万」会让「100万」静默变成 100 存进去），
+    /// 字符照常进入输入框，由失焦校验整段拒绝，同时立刻给出可见提示。
+    /// </summary>
+    private void OnHomeShinyBalancePreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        if (HomeShinyBalanceInput.IsAllowedTypedText(e.Text)) return;
+        e.Handled = false;
+        ViewModel.ReportHomeShinyBalanceNonDigitInput();
+    }
+
+    /// <summary>闪亮奇珍余额阈值：粘贴内容只要含非数字（含「万」）就整段拒绝，并复用同一句提示。</summary>
+    private void OnHomeShinyBalancePasting(object sender, DataObjectPastingEventArgs e)
+    {
+        var text = e.DataObject.GetDataPresent(DataFormats.UnicodeText)
+            ? e.DataObject.GetData(DataFormats.UnicodeText) as string
+            : null;
+        if (HomeShinyBalanceInput.IsAllowedPasteText(text)) return;
+        e.CancelCommand();
+        ViewModel.ReportHomeShinyBalanceNonDigitInput();
+    }
 
     private void OnDailyDragStart(object sender, MouseButtonEventArgs e)
     {

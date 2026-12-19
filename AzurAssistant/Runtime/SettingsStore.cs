@@ -1,4 +1,5 @@
 using System.IO;
+using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.KiboFarm;
 using System.Text.Json;
 
@@ -9,14 +10,16 @@ public sealed class SettingsStore
     private readonly string _path;
     private readonly object _gate = new();
     private readonly Func<PickupPreferences, PickupPreferences>? _normalizePickup;
+    private readonly Action<string>? _log;
     private volatile AssistantSettings _current = new();
     public AssistantSettings Current => _current;
     public string? Error { get; private set; }
 
-    public SettingsStore(string path, Func<PickupPreferences, PickupPreferences>? normalizePickup = null)
+    public SettingsStore(string path, Func<PickupPreferences, PickupPreferences>? normalizePickup = null, Action<string>? log = null)
     {
         _path = Path.GetFullPath(path);
         _normalizePickup = normalizePickup;
+        _log = log;
         try
         {
             if (!File.Exists(_path))
@@ -109,6 +112,15 @@ public sealed class SettingsStore
     private AssistantSettings Normalize(AssistantSettings value)
     {
         HotkeyBinding.TryParsePair(value.PauseHotkey, value.StopHotkey, out var pause, out var stop, out _);
+        // 持久化层同样校验（手改配置文件可绕过 UI）：越界就回落默认值并记一条日志，含原值与采用值。
+        var balanceThreshold = value.HomeShinyBalanceThreshold;
+        if (balanceThreshold is < ShinyTreasurePreferences.MinBalanceThreshold or > ShinyTreasurePreferences.MaxBalanceThreshold)
+        {
+            _log?.Invoke($"闪亮奇珍余额阈值 {balanceThreshold} 超出允许范围 "
+                + $"{ShinyTreasurePreferences.MinBalanceThreshold}–{ShinyTreasurePreferences.MaxBalanceThreshold}，"
+                + $"已回落默认值 {ShinyTreasurePreferences.DefaultBalanceThreshold}（原值不入库）");
+            balanceThreshold = ShinyTreasurePreferences.DefaultBalanceThreshold;
+        }
         return value with { PauseHotkey = pause.Text, StopHotkey = stop.Text,
             PickupAllowlist = _normalizePickup?.Invoke(value.PickupAllowlist) ?? value.PickupAllowlist,
             RouteTraceFiles = value.RouteTraceFiles is { Count: > 0 } files ? files.WithComparer(StringComparer.OrdinalIgnoreCase) : null,
@@ -117,7 +129,12 @@ public sealed class SettingsStore
                 .Select(name => name.Trim()).ToArray()),
             HomeDisabledRecipes = HomePreferences.Names(value.HomeDisabledRecipes),
             HomeDisabledBuildings = HomePreferences.Names(value.HomeDisabledBuildings),
-            HomeRecipeLimits = HomePreferences.Limits(value.HomeRecipeLimits) };
+            HomeRecipeLimits = HomePreferences.Limits(value.HomeRecipeLimits),
+            HomeOrderMinAmount = HomeOrderPreferences.Threshold(value.HomeOrderMinAmount),
+            HomeOrderForbiddenGoods = HomeOrderPreferences.Goods(value.HomeOrderForbiddenGoods),
+            HomeShinyDiscount = ShinyTreasurePreferences.Discount(value.HomeShinyDiscount),
+            HomeShinyCycles = ShinyTreasurePreferences.Cycles(value.HomeShinyCycles),
+            HomeShinyBalanceThreshold = balanceThreshold };
     }
 
     private static bool InvalidRecipeKey(string? key) =>

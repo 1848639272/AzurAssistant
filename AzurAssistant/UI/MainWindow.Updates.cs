@@ -81,7 +81,10 @@ public partial class MainWindow
 
     internal string InstallNoticePath { get; set; } = Path.Combine(AppContext.BaseDirectory, "first-launch-notice.pending");
 
-    private void OnUsageNotice(object sender, RoutedEventArgs e) => ShowNotice(NoticePage.Usage);
+    private void OnUsageNotice(object sender, RoutedEventArgs e)
+    {
+        if (!ShowFirstInstallNotice()) ShowNotice(NoticePage.Usage);
+    }
     private void OnVersionNotes(object sender, RoutedEventArgs e) => ShowNotice(NoticePage.Release);
     private void ShowNotice(NoticePage page) => new VersionNotesWindow(this, ViewModel.EffectiveDarkMode, page).ShowDialog();
 
@@ -95,6 +98,40 @@ public partial class MainWindow
             ViewModel.SetUpdateStatus(false, $"首次启动状态未保存：{ex.Message}");
         }
         return true;
+    }
+
+    private bool _repairingLogin;
+
+    private void OnCancelLoginRepair(object sender, RoutedEventArgs e)
+    {
+        if (_repairingLogin) _updateCancellation?.Cancel();
+        ViewModel.CancelLoginRepair();
+    }
+
+    private async void OnRepairLogin(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.LoginRepairTarget is not { } target || _installed is null || _closing) return;
+        if (ViewModel.CanStopTask) { ShowUpdateMessage("请先停止当前任务，再修复开机自启动。", true); return; }
+        if (!ViewModel.CanCheckUpdates || _repairingLogin) return;
+        _repairingLogin = true;
+        try { await RunUpdateOperationAsync("正在获取并校验自启动修复安装包…", Repair); }
+        finally { _repairingLogin = false; }
+
+        async Task Repair(CancellationToken token)
+        {
+            var progress = new Progress<UpdateDownloadProgress>(value =>
+            {
+                if (!token.IsCancellationRequested && !_closing && _updateCancellation?.Token == token)
+                    ViewModel.SetDownloadProgress(value);
+            });
+            using var repair = await LoginRepair.PrepareAsync(_installed, target, progress, token);
+            token.ThrowIfCancellationRequested();
+            if (_closing || ViewModel.CanStopTask || ViewModel.LoginRepairTarget != target) return;
+            _updateLaunched = await ViewModel.InstallUpdateAsync(() => !token.IsCancellationRequested &&
+                repair.Launch(message => ViewModel.SetUpdateStatus(true, message)));
+            if (_updateLaunched) _ = Dispatcher.InvokeAsync(Close);
+            else if (!_closing && !token.IsCancellationRequested) ShowUpdateMessage("未启动修复安装，开机自启动未启用。", true);
+        }
     }
 
     private async void OnCheckUpdates(object sender, RoutedEventArgs e)

@@ -107,7 +107,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         NavigationStability stability = NavigationStability.Position, bool minimapOnly = false, bool teleportOnly = false,
         bool observationOnly = false, bool requestFreshFrame = false,
         Func<FrameSnapshot, CancellationToken, Task<NavigationObservation>>? observe = null, TimeSpan? capturedAfter = null,
-        Func<NavigationObservation, bool>? acceptImmediately = null)
+        Func<NavigationObservation, bool>? acceptImmediately = null, string? markerMapId = null)
     {
         if (!_started) { BeginLocalization(); _started = true; }
         if (!minimapOnly || teleportOnly) ResetTerrain();
@@ -142,7 +142,11 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 CheckMovementGeneration();
                 if (generation != context.Execution.Generation || !context.Execution.IsObservationCurrent(frame))
                 { diagnostic = "识别期间任务或视口已变化"; previous = null; continue; }
-                if (!(observationOnly ? Fresh(frame, 2000) : Fresh(frame)))
+                // Only stationary, read-only marker map observations can outlive the normal observation window.
+                if (!(observationOnly ? Fresh(frame, 2000) : Fresh(frame)) &&
+                    !(markerMapId is not null && observationOnly && stability == NavigationStability.MapPlayer &&
+                      (observation.Page is NavigationPage.LocalMap or NavigationPage.TeleportDetail) &&
+                      observation.DisplayedMapId == markerMapId && observation.Registration is not null && Fresh(frame, 3500)))
                 {
                     diagnostic = $"识别后画面过期，帧龄 {Age(frame).TotalMilliseconds:F0}ms；{observation.Diagnostic}；位置{(observation.Position is null ? "未知" : "有效")}";
                     previous = null;

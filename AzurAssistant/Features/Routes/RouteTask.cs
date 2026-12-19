@@ -25,7 +25,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             await context.Execution.WaitAsync(token);
             try { return await RunOnceAsync(context, token); }
             catch (RouteCombatException ex) { return new(false, ex.Message); }
-            catch (NavigationException ex) when (attempt < retryCount)
+            catch (NavigationException ex) when (attempt < retryCount && ex is not CoveredTeleportException)
             {
                 context.Log($"路线“{route.Name}”失败，将重新确认起点后重试（{attempt + 1}/{retryCount}）：{ex.Message}");
             }
@@ -115,6 +115,9 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             var teleportIssued = false;
             var mountSelected = false;
             var singleInputStarted = false;
+            NavigationObservation? markerOrigin = null;
+            RouteMarkers.Pictures? missingMaps = null;
+            var markerSettle = TimeSpan.Zero;
             var checkLastBoundary = watch is not null;
             for (var index = 0; index < route.Points.Count || checkLastBoundary;)
             {
@@ -130,6 +133,8 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                         watch.Watching = point.TeleportId is null && (point.Action is null || point.Action.Kind is "ascend" or "descend");
                     }
                     await RunPointAsync(index);
+                    markerOrigin = null;
+                    missingMaps = null;
                     index++;
                     liftApplied = TimeSpan.Zero;
                     stepRetries = 0;
@@ -167,7 +172,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     { throw new RouteCombatException("路线战斗交接未能确认角色位置或骑乘状态：" + ex.Message); }
                 }
                 catch (Exception ex) when (index < route.Points.Count && !singleInputStarted && !token.IsCancellationRequested
-                    && ex is not HomeTurnRecoveryException
+                    && ex is not HomeTurnRecoveryException and not CoveredTeleportException
                     && ex is NavigationException or InputUnavailableException or InterruptedDragException or OperationCanceledException)
                 {
                     Trace?.Break();
@@ -201,6 +206,62 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 mover = null;
                 finalArrival = null;
                 await markers!.CapturePendingMapAsync(context, session, recognizer, activeMapId, saved, token);
+            }
+
+            void SaveMarkerMap(FrameSnapshot frame)
+            {
+                token.ThrowIfCancellationRequested();
+                if (missingMaps is not { } pending) return;
+                try
+                {
+                    markers!.SaveMap(pending, frame, stem =>
+                    {
+                        var remaining = missingMaps!.Stems.Where(s => s != stem).ToArray();
+                        missingMaps = remaining.Length == 0 ? null : pending with { Stems = remaining };
+                    });
+                    context.Log($"已保存标记截图：{string.Join("、", pending.Stems)}（大世界、地区地图）");
+                }
+                catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
+                { context.Log("特殊标记的地区地图截图保存失败：" + e.Message); }
+            }
+
+            async Task FinishMarkerMapAsync(bool retry, CancellationToken ct)
+            {
+                var origin = markerOrigin!;
+                var position = origin.Position!;
+                LocalMapAnchor? anchor = null;
+                if (retry)
+                {
+                    anchor = await session.ResumeMarkerMapAsync(position, origin.Frame, 60, ct, SaveMarkerMap, markerSettle);
+                    if (anchor is null)
+                    {
+                        var current = await session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is { } fix &&
+                            fix.SameMap(position) && !o.IsAnchorRelative && !o.HasPendingPosition, "补图恢复后重新确认当前坐标",
+                            ct, 5, 350, NavigationStability.Position, minimapOnly: true, requestFreshFrame: true);
+                        if (missingMaps is null)
+                        {
+                            mover = new CoordinateMover(context, session, current, riding.OnFoot, autoPickup);
+                            markerOrigin = null;
+                            return;
+                        }
+                        if (current.Position!.DistanceTo(position) > 60)
+                            throw new NavigationException("补图前已离开标记附近，未使用旧位置开图。");
+                        origin = current;
+                    }
+                }
+                anchor ??= await session.RelocateOnLocalMapAsync(position, origin.Frame, 60, ct, SaveMarkerMap, markerSettle);
+                if (session.Flying && anchor.HasConfirmedHeading)
+                {
+                    mover ??= new CoordinateMover(context, session, anchor.World with { Position = anchor.Position }, riding.OnFoot, autoPickup);
+                    mover.ResumeFromMap(anchor);
+                }
+                else
+                {
+                    try { mover = new CoordinateMover(context, session, await session.LocateNearAnchorAsync(anchor, ct), riding.OnFoot, autoPickup); }
+                    catch (MinimapUnavailableException) { mover = new CoordinateMover(context, session, anchor.World with { Position = anchor.Position }, riding.OnFoot, autoPickup); }
+                }
+                markerOrigin = null;
+                missingMaps = null;
             }
 
             async Task RunPointAsync(int i)
@@ -330,6 +391,12 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     finalArrival = null;
                     return;
                 }
+                if (markerOrigin is not null)
+                {
+                    if (kiboMonitor is not null && pairedKibo) kiboMonitor.NavigationCapturesMap = true;
+                    try { await FinishMarkerMapAsync(true, token); }
+                    finally { if (kiboMonitor is not null) kiboMonitor.NavigationCapturesMap = false; }
+                }
                 if (mover is null)
                 {
                     LocalMapAnchor? departure = null;
@@ -382,28 +449,13 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     {
                         context.Input.ReleaseAll();
                         session.ObserveRouteWorld = null;
-                        RouteMarkers.Pictures? pictures = null;
-                        try { pictures = markers!.SaveWorld(found); }
+                        markerOrigin = found.World;
+                        missingMaps = null;
+                        try { missingMaps = markers!.SaveWorld(found); }
                         catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
                         { context.Log("特殊标记的大世界截图保存失败：" + e.Message); }
-                        var anchor = await session.RelocateOnLocalMapAsync(found.World.Position!, found.World.Frame, 60, deadline.Token,
-                            mapFrame =>
-                            {
-                                if (pictures is null) return;
-                                try
-                                {
-                                    markers!.SaveMap(pictures, mapFrame);
-                                    context.Log($"已保存标记截图：{string.Join("、", pictures.Stems)}（大世界、地区地图）");
-                                }
-                                catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
-                                { context.Log("特殊标记的地区地图截图保存失败：" + e.Message); }
-                            }, mapShownSettle: found.Kibo && pictures is not null ? SpecialKiboMapSettle : TimeSpan.Zero);
-                        if (session.Flying && anchor.HasConfirmedHeading) mover.ResumeFromMap(anchor);
-                        else
-                        {
-                            try { mover = new CoordinateMover(context, session, await session.LocateNearAnchorAsync(anchor, deadline.Token), riding.OnFoot, autoPickup); }
-                            catch (MinimapUnavailableException) { mover = new CoordinateMover(context, session, anchor.World with { Position = anchor.Position }, riding.OnFoot, autoPickup); }
-                        }
+                        markerSettle = found.Kibo && missingMaps is not null ? SpecialKiboMapSettle : TimeSpan.Zero;
+                        await FinishMarkerMapAsync(false, deadline.Token);
                         continue;
                     }
                     finally

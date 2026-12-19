@@ -149,6 +149,54 @@
     <StackPanel Visibility="{Binding HomeDining, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
      <CheckBox Content="只使用波波饼" IsChecked="{Binding HomeCakesOnly}" Style="{StaticResource FeatureOption}" />
     </StackPanel>
+    <CheckBox Content="订单看板" IsChecked="{Binding HomeOrderBoard}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
+    <StackPanel Visibility="{Binding HomeOrderBoard, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
+     <TextBlock Text="高级订单金额刷新门槛" FontWeight="SemiBold" Margin="0,0,0,4" />
+     <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+      <RadioButton Content="50000" GroupName="HomeOrderMinAmount" IsChecked="{Binding HomeOrderAmount50000}" Margin="0,0,14,0" />
+      <RadioButton Content="160000" GroupName="HomeOrderMinAmount" IsChecked="{Binding HomeOrderAmount160000}" Margin="0,0,14,0" />
+      <RadioButton Content="260000" GroupName="HomeOrderMinAmount" IsChecked="{Binding HomeOrderAmount260000}" Margin="0,0,14,0" />
+     </StackPanel>
+     <TextBlock Text="高级订单金额低于所选数值时刷新" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" />
+     <TextBlock Text="高级订单禁用货物" FontWeight="SemiBold" Margin="0,10,0,4" />
+     <ItemsControl ItemsSource="{Binding HomeOrderForbiddenChoices}">
+      <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate><DataTemplate>
+       <CheckBox Content="{Binding Name}" IsChecked="{Binding Selected}" Style="{StaticResource FeatureOption}" MinWidth="122" Margin="0,0,10,8" />
+      </DataTemplate></ItemsControl.ItemTemplate>
+     </ItemsControl>
+     <TextBlock Text="高级订单金额低于所选数值，或包含已勾选的禁用货物时，消耗刷新次数刷新该订单。仅高级订单参与刷新判定：普通、中级订单不参与刷新判定，将直接提交（材料不足时跳过）。禁用货物列表后续可继续追加。"
+                Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" />
+    </StackPanel>
+    <CheckBox Content="闪亮奇珍" IsChecked="{Binding HomeShinyTreasure}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
+    <StackPanel Visibility="{Binding HomeShinyTreasure, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0">
+     <TextBlock Text="商品折扣" FontWeight="SemiBold" Margin="0,0,0,4" />
+     <WrapPanel Margin="0,0,0,2">
+      <RadioButton Content="不限" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscountAny}" Margin="0,0,14,4" />
+      <RadioButton Content="-90%" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscount90}" Margin="0,0,14,4" />
+      <RadioButton Content="-85%" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscount85}" Margin="0,0,14,4" />
+      <RadioButton Content="-70%" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscount70}" Margin="0,0,14,4" />
+      <RadioButton Content="-60%" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscount60}" Margin="0,0,14,4" />
+      <RadioButton Content="-50%" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscount50}" Margin="0,0,14,4" />
+      <RadioButton Content="-40%" GroupName="HomeShinyDiscount" IsChecked="{Binding HomeShinyDiscount40}" Margin="0,0,14,4" />
+     </WrapPanel>
+     <TextBlock Text="读商品卡左上角折扣，按优惠力度绝对值比较：实际折扣不低于所选值才符合（选 -85% 时 -85%、-90% 可买，-70% 及更弱不买；不限=全部）。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" />
+     <TextBlock Text="商品刷新周期" FontWeight="SemiBold" Margin="0,10,0,4" />
+     <WrapPanel Margin="0,0,0,2">
+      <CheckBox Content="每日" IsChecked="{Binding HomeShinyCycleDaily}" Style="{StaticResource FeatureOption}" MinWidth="90" Margin="0,0,10,4" />
+      <CheckBox Content="每周" IsChecked="{Binding HomeShinyCycleWeekly}" Style="{StaticResource FeatureOption}" MinWidth="90" Margin="0,0,10,4" />
+      <CheckBox Content="永久限购" IsChecked="{Binding HomeShinyCyclePermanent}" Style="{StaticResource FeatureOption}" MinWidth="110" Margin="0,0,10,4" />
+      <CheckBox Content="本期限购" IsChecked="{Binding HomeShinyCyclePeriod}" Style="{StaticResource FeatureOption}" MinWidth="110" Margin="0,0,10,4" />
+     </WrapPanel>
+     <TextBlock Text="四种周期默认全部勾选；全不勾选时不购买任何商品，正常按 ESC 返回家园中枢结束（不算报错）。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" />
+     <TextBlock Text="家园币余额阈值" FontWeight="SemiBold" Margin="0,10,0,4" />
+     <StackPanel Orientation="Horizontal">
+      <TextBox x:Name="HomeShinyBalanceBox" Style="{StaticResource CompactTextBox}" Width="120" Text="{Binding HomeShinyBalanceText, UpdateSourceTrigger=LostFocus}" VerticalAlignment="Center" AutomationProperties.Name="闪亮奇珍家园币余额阈值" PreviewTextInput="OnHomeShinyBalancePreviewTextInput" DataObject.Pasting="OnHomeShinyBalancePasting" />
+      <TextBlock Text="单位：家园币，填整数，1万=10000，范围 0–100000000" Foreground="{DynamicResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="10,0,0,0" TextWrapping="Wrap" />
+     </StackPanel>
+     <TextBlock Text="每次点击购买前读右上角余额；余额 ≤ 阈值就不买并停止整轮。默认 1000000。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+     <TextBlock Text="{Binding HomeShinyBalanceError}" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding HasHomeShinyBalanceError, Converter={StaticResource BoolVisibility}}" />
+    </StackPanel>
     <TextBlock Text="配方上限可输入 0 至 99999，默认 1000。持有量达到或超过上限时跳过该配方；上限为 0 时本轮不制作。空值、小数或越界不会保存，失焦后回退为上次已保存的值。关闭上级开关只隐藏下级，已保存的开关和上限仍保留。"
                Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,12,0,0" />
    </StackPanel>
@@ -193,6 +241,23 @@
           <TextBlock Text="{Binding CommissionError}" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,5,0,0" />
           <Button x:Name="DailySaveCommissionButton" Content="保存设置" Click="OnSaveCommissions" HorizontalAlignment="Left" Padding="12,8" Margin="0,8,0,0" />
              </StackPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="AncestralWarSongSettingsTemplate">
+   <StackPanel Margin="0,16,0,2">
+    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,14" />
+    <TextBlock Text="挑战章节" FontSize="11" Margin="0,0,0,5" />
+    <ComboBox x:Name="AncestralChapterBox" ItemsSource="{Binding AncestralChapterChoices}" SelectedItem="{Binding AncestralChapter}"
+              Padding="8,6" Margin="0,0,0,12" AutomationProperties.Name="祖灵战歌挑战章节" />
+    <StackPanel Orientation="Horizontal">
+     <CheckBox x:Name="AncestralClaimLimitOption" Content="限制领取次数" Style="{StaticResource FeatureOption}" IsChecked="{Binding AncestralClaimLimitEnabled}" VerticalAlignment="Center" Margin="0,0,12,0" />
+     <TextBox x:Name="AncestralClaimLimitBox" Style="{StaticResource CompactTextBox}" Width="90" Text="{Binding AncestralClaimLimitText, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding AncestralClaimLimitEnabled}" MaxLength="3" AutomationProperties.Name="祖灵战歌最多领取次数" />
+    </StackPanel>
+    <TextBlock Text="按领取份数计算，首次免费也计 1 份。常规 5 份可分 3 倍 + 2 倍领取。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" />
+    <TextBlock Text="取消限制后将刷到体力不足。请先为所选章节解锁 F1 托管并设好队伍。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+    <TextBlock Text="{Binding CommissionNote}" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0" />
+    <TextBlock Text="{Binding CommissionError}" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,5,0,0" />
+    <Button x:Name="AncestralSaveCommissionButton" Content="保存设置" Click="OnSaveCommissions" HorizontalAlignment="Left" Padding="12,8" Margin="0,8,0,0" />
+   </StackPanel>
   </DataTemplate>
   <DataTemplate x:Key="WeeklyCommissionSettingsTemplate">
 <StackPanel Margin="0,16,0,2">
@@ -346,7 +411,7 @@
     <StackPanel Grid.Row="3" Margin="5,0,0,0">
      <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,0,0,16" />
      <TextBlock Text="AZUR ASSISTANT" Foreground="{DynamicResource Subtle}" FontSize="10" FontWeight="SemiBold" />
-     <TextBlock Text="v1.0.7" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
+     <TextBlock Text="v1.0.8" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
     </StackPanel>
    </Grid>
   </Border>
@@ -429,6 +494,7 @@
                <ContentControl.Style><Style TargetType="ContentControl"><Style.Triggers>
                 <DataTrigger Binding="{Binding Id}" Value="home-center"><Setter Property="ContentTemplate" Value="{StaticResource HomeCenterSettingsTemplate}" /></DataTrigger>
                 <DataTrigger Binding="{Binding Id}" Value="daily-commissions"><Setter Property="ContentTemplate" Value="{StaticResource DailyCommissionSettingsTemplate}" /></DataTrigger>
+                <DataTrigger Binding="{Binding Id}" Value="ancestral-war-song"><Setter Property="ContentTemplate" Value="{StaticResource AncestralWarSongSettingsTemplate}" /></DataTrigger>
                 <DataTrigger Binding="{Binding Id}" Value="weekly-echoes"><Setter Property="ContentTemplate" Value="{StaticResource WeeklyCommissionSettingsTemplate}" /></DataTrigger>
                 <DataTrigger Binding="{Binding Id}" Value="crisis-raids"><Setter Property="ContentTemplate" Value="{StaticResource CrisisCommissionSettingsTemplate}" /></DataTrigger>
                 <DataTrigger Binding="{Binding Id}" Value="story-commissions"><Setter Property="ContentTemplate" Value="{StaticResource StoryCommissionSettingsTemplate}" /></DataTrigger>
@@ -582,6 +648,106 @@
                      Visibility="{Binding HasKiboInputError, Converter={StaticResource BoolVisibility}}" />
          </StackPanel>
         </Border>
+        <Border x:Name="BossFarmCard" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel>
+          <DockPanel>
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="StartBossFarmButton" Content="开始" Click="OnRunBossFarm" IsEnabled="{Binding CanRunBossFarm}" Style="{StaticResource PrimaryAction}" MinWidth="72" AutomationProperties.Name="开始每日Boss速刷" />
+            <Button Content="{Binding BossPauseLabel}" Click="OnPauseBoss" Visibility="{Binding BossRunning, Converter={StaticResource BoolVisibility}}" MinWidth="60" Margin="8,0,0,0"/>
+            <Button Content="停止" IsEnabled="{Binding BossRunning}" Click="OnStopBossFarm" MinWidth="60" Margin="8,0,0,0" />
+            <ToggleButton x:Name="BossFarmSettingsToggle" Style="{StaticResource TaskSettingsToggleStyle}" Margin="8,0,0,0" ToolTip="展开或收起 Boss 速刷参数" AutomationProperties.Name="展开或收起Boss速刷参数" />
+           </StackPanel>
+           <StackPanel>
+            <TextBlock Text="每日 Boss 速刷（测试）" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding BossMessage}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+           </StackPanel>
+          </DockPanel>
+          <StackPanel IsEnabled="{Binding CanConfigure}" Margin="0,10,0,0" Visibility="{Binding IsChecked, ElementName=BossFarmSettingsToggle, Converter={StaticResource BoolVisibility}}">
+           <WrapPanel VerticalAlignment="Center">
+            <TextBlock Text="战斗模板" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
+            <ComboBox x:Name="BossCombatBox" Loaded="OnBossTemplatesLoaded" DropDownOpened="OnBossTemplatesLoaded"
+                      SelectionChanged="OnBossTemplateChanged" Width="184" AutomationProperties.Name="Boss 战斗方案"/>
+            <CheckBox x:Name="BossWalkOnlyOption" Content="纯跑图模式" Margin="20,0,0,0" VerticalAlignment="Center"
+                      Style="{StaticResource FeatureOption}" IsChecked="{Binding BossFarmWalkOnly}"
+                      ToolTip="只传送和走位，识别到 Boss 血条后换点，不主动战斗。"/>
+           </WrapPanel>
+           <Border Background="{DynamicResource InputBackground}" CornerRadius="8" Padding="12,10" Margin="0,12,0,0">
+            <StackPanel>
+             <DockPanel>
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+               <Button Content="全选" Click="OnSelectAllBosses" Padding="10,3" MinWidth="50" FontSize="12"/>
+               <Button Content="反选" Click="OnInvertBosses" Padding="10,3" MinWidth="50" FontSize="12" Margin="6,0,0,0"/>
+               <Button Content="清空" Click="OnClearBosses" Padding="10,3" MinWidth="50" FontSize="12" Margin="6,0,0,0"/>
+              </StackPanel>
+              <WrapPanel VerticalAlignment="Center">
+               <TextBlock Text="Boss 名单" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+               <TextBlock Text="{Binding BossSelectionSummary}" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center"/>
+              </WrapPanel>
+             </DockPanel>
+             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,8,0,0" MaxHeight="268">
+              <ItemsControl x:Name="BossChecklist" ItemsSource="{Binding BossPointRows}">
+               <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="3"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+               <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                 <CheckBox Style="{StaticResource FeatureOption}" IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           Margin="0,5,6,5" ToolTip="{Binding Label}" AutomationProperties.Name="{Binding Name}">
+                  <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                 </CheckBox>
+                </DataTemplate>
+               </ItemsControl.ItemTemplate>
+              </ItemsControl>
+             </ScrollViewer>
+            </StackPanel>
+           </Border>
+           <Expander x:Name="BossAdvanced" IsExpanded="False" Margin="0,10,0,0" HorizontalContentAlignment="Stretch" Foreground="{DynamicResource Ink}">
+            <Expander.Header>
+             <TextBlock Text="高级设置" FontWeight="SemiBold" Margin="4,3,0,3"/>
+            </Expander.Header>
+            <Border Background="{DynamicResource InputBackground}" CornerRadius="8" Padding="12,10" Margin="0,6,0,0">
+             <StackPanel>
+              <DockPanel>
+               <TextBlock DockPanel.Dock="Right" Text="{Binding BossRecordSummary}" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center"/>
+               <TextBlock Text="点位调整" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              </DockPanel>
+              <WrapPanel Margin="0,8,0,0">
+               <ComboBox x:Name="BossEditPoint" ItemsSource="{Binding BossPointRows}" DisplayMemberPath="Label" Width="208" SelectedIndex="0"
+                         IsSynchronizedWithCurrentItem="False" AutomationProperties.Name="选择要调整的 Boss"/>
+               <StackPanel DataContext="{Binding SelectedItem, ElementName=BossEditPoint}" Orientation="Horizontal" Margin="16,0,0,0">
+                <TextBlock Text="起飞" VerticalAlignment="Center"/>
+                <TextBox Text="{Binding TakeOffText, UpdateSourceTrigger=LostFocus}" Tag="{Binding Id}" Margin="8,0" Width="84" Padding="6,3" Height="32" VerticalContentAlignment="Center" TextAlignment="Center"
+                         AutomationProperties.Name="起飞秒数" LostFocus="OnBossTakeOffChanged" KeyDown="OnBossTakeOffKeyDown"
+                         ToolTip="起飞后按空格爬升的时长，范围 0.1 至 32 秒。按回车或移开焦点保存，清空后使用 6 秒。"/>
+                <TextBlock Text="秒" VerticalAlignment="Center"/>
+               </StackPanel>
+              </WrapPanel>
+              <StackPanel DataContext="{Binding SelectedItem, ElementName=BossEditPoint}">
+               <TextBlock Text="{Binding Status}" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,6"/>
+               <WrapPanel>
+                <Button Content="录制坐标" Tag="{Binding Id}" Click="OnRecordOneBoss" Margin="0,0,6,6" Padding="10,4" FontSize="12"
+                        ToolTip="按 M 打开地图，将指针停在该 Boss 图标上 1.2 秒。可以拖动地图，请保持默认缩放。"/>
+                <Button Content="加点" Tag="{Binding Id}" Click="OnRecordBossWaypoint" Margin="0,0,6,6" Padding="10,4" FontSize="12"
+                        ToolTip="在地图上停稳 1.2 秒添加一个中转点，可连续添加，结束时点停止。"/>
+                <Button Content="测走位" Tag="{Binding Id}" Click="OnTestBossWalk" Margin="0,0,6,6" Padding="10,4" FontSize="12"
+                        ToolTip="用默认高度测试直线走位，配置传送点时会先传送，不战斗。"/>
+                <Button Content="清路" Tag="{Binding Id}" Click="OnClearBossRoute" Margin="0,0,6,6" Padding="10,4" FontSize="12"
+                        ToolTip="清空该 Boss 的中转点，改走直线。"/>
+                <Button Content="从这跑" Tag="{Binding Id}" Click="OnRunBossFrom" Margin="0,0,0,6" Padding="10,4" FontSize="12"
+                        ToolTip="将勾选名单改为从这只到最后一只，并立即按当前模式运行。"/>
+               </WrapPanel>
+              </StackPanel>
+              <TextBlock Text="「从这跑」会改选该点及之后的全部 Boss 并立即运行。" TextWrapping="Wrap" FontSize="11" Foreground="{DynamicResource Muted}"/>
+              <WrapPanel Margin="0,10,0,0">
+               <Button Content="记录战位" Click="OnRecordBossSpot" Padding="10,4" FontSize="12" ToolTip="记录当前站立位置，不覆盖地图坐标。"/>
+               <Button Content="测首个战位" Click="OnTestFirstBossWalk" Margin="6,0,0,0" Padding="10,4" FontSize="12"
+                       ToolTip="用首个已有坐标的 Boss 测直线走位，配置传送点时会先传送，不战斗。"/>
+              </WrapPanel>
+              <TextBlock Text="{Binding BossCalibrationSummary}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"/>
+             </StackPanel>
+            </Border>
+           </Expander>
+          </StackPanel>
+         </StackPanel>
+        </Border>
         <Border x:Name="KiboAtlasCard" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
          <StackPanel>
           <DockPanel>
@@ -591,7 +757,7 @@
             <Button Content="打开结果" Click="OnOpenKiboAtlasFile" IsEnabled="{Binding HasKiboAtlasResult}" MinWidth="74" Margin="8,0,0,0" AutomationProperties.Name="打开星临图志扫描结果" />
            </StackPanel>
            <StackPanel>
-            <TextBlock Text="星临图志扫描（测试）" FontWeight="SemiBold" />
+            <TextBlock Text="星临图志扫描" FontWeight="SemiBold" />
             <TextBlock Text="{Binding KiboAtlasMessage}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
            </StackPanel>
           </DockPanel>
@@ -641,6 +807,10 @@
         <CheckBox x:Name="StartAtLoginOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding StartAtLogin}" Margin="0,0,0,18">
          <StackPanel><TextBlock Text="开机自启动" FontWeight="SemiBold" /><TextBlock Text="{Binding LoginStartupHint}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" HorizontalAlignment="Left" TextWrapping="Wrap" /></StackPanel>
         </CheckBox>
+        <StackPanel Orientation="Horizontal" Visibility="{Binding CanRepairLogin, Converter={StaticResource BoolVisibility}}" Margin="32,-6,0,16">
+         <Button Content="修复并启用" Click="OnRepairLogin" IsEnabled="{Binding CanCheckUpdates}" Padding="14,7"/>
+         <Button Content="取消" Click="OnCancelLoginRepair" Margin="8,0,0,0" Padding="14,7"/>
+        </StackPanel>
         <CheckBox x:Name="AutoConnectOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoConnect}" Content="启动助手后自动连接游戏画面" Margin="0,0,0,18" />
         <CheckBox x:Name="AutoRunDailyOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoRunDaily}" Content="启动助手后自动运行一条龙" Margin="0,0,0,18" />
         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,4,0,20" />

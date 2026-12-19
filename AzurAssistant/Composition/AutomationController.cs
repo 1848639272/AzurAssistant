@@ -1,5 +1,6 @@
 using System.IO;
 using AzurAssistant.Contracts;
+using AzurAssistant.Features.BossFarm;
 using AzurAssistant.Platform;
 using AzurAssistant.Runtime;
 using AzurAssistant.Features.Commissions;
@@ -26,6 +27,9 @@ public sealed class AutomationController(
     Func<Action<NavigationStatus>, IRouteRecordingTask>? createRouteRecording = null,
     Func<AssistantSettings, Action<int, int>?, Action<KiboAtlasSnapshot>?, IGameTask>? createKiboFarm = null,
     Func<IGameTask, Func<IGameTask>, IGameTask>? superviseKiboFarm = null,
+    Func<AssistantSettings, IGameTask>? createBossFarm = null,
+    Func<IGameTask, Func<IGameTask>, IGameTask>? superviseBossFarm = null,
+    Func<string?, IGameTask>? createBossRecorder = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
     Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null,
     Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, IGameTask>? createTrackedRoute = null,
@@ -114,6 +118,8 @@ public sealed class AutomationController(
         return await completion;
     }
 
+    /// <summary>最近一次启动被拒绝的原因（给界面直接显示，不用去翻日志）。</summary>
+    public string? LastStartError => _startError;
     private bool RejectStart(string message)
     {
         _startError = message;
@@ -151,7 +157,7 @@ public sealed class AutomationController(
             || !string.Equals(Path.GetExtension(snapshot.GameExecutablePath), ".exe", StringComparison.OrdinalIgnoreCase)))
         return RejectStart("请先在设置中选择有效的游戏启动器（.exe）。");
         var response = ResponseTiming.FromLowPerformanceMode(snapshot.LowPerformanceMode);
-        var timeout = response.Scale(TimeSpan.FromMinutes(snapshot.DailyCommissions || snapshot.WeeklyEchoes || snapshot.CrisisRaids || snapshot.StoryCommissions ? 180 : 10))
+        var timeout = response.Scale(TimeSpan.FromMinutes(snapshot.DailyCommissions || snapshot.WeeklyEchoes || snapshot.CrisisRaids || snapshot.StoryCommissions || snapshot.AncestralWarSong ? 180 : 10))
             + TimeSpan.FromSeconds(snapshot.ExitGame ? snapshot.ExitGameDelaySeconds : 0);
         if (snapshot.CustomRoutes) timeout += TimeSpan.FromMinutes(180d * snapshot.DailyRoutes.Count);
         if (snapshot.EnterGame) timeout += StartJourneyTask.UpdateTimeout + StartJourneyTask.RestartTimeout;
@@ -269,7 +275,7 @@ public sealed class AutomationController(
         return Math.Min(KiboFarmBudgetCeilingMinutes, 5 + groups * (2 + settings.KiboRounds * 0.2));
     }
 
-    public string? LastStartError => _startError;
+
 
     public bool StartKiboFarm(Action<KiboAtlasSnapshot>? onAtlasScanned = null)
     {
@@ -360,6 +366,49 @@ public sealed class AutomationController(
     public Task StopBackgroundMillAsync()
     {
         lock (_completionGate) return IsBackgroundMillRunning ? runner.StopAsync() : Task.CompletedTask;
+    }
+
+    /// <summary>整轮含所有补跑和云端恢复，暂停时间沿用任务框架的处理。</summary>
+    public static TimeSpan BossFarmBudget => TimeSpan.FromHours(12);
+
+    private Task<TaskResult>? _bossRun;
+    public bool IsBossRunning => _bossRun is { IsCompleted: false } && _bossRun == runner.Completion;
+    public bool StartBossFarm()
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createBossFarm is null) return RejectStart("每日 Boss 速刷未装配。");
+            if (ModeError("boss-farm") is { } modeError) return RejectStart(modeError);
+            var snapshot = Settings;
+            IGameTask first;
+            try { first = createBossFarm(snapshot); }
+            catch (Exception ex) when (ex is System.IO.InvalidDataException or System.IO.IOException or ArgumentException or UnauthorizedAccessException) { return RejectStart(ex.Message); }
+            var farm = first as BossFarmTask;
+            IGameTask Resume() => farm?.Restart() ?? createBossFarm(snapshot);
+            var task = superviseBossFarm is null ? first : superviseBossFarm(first, Resume);
+            if (farm != null) task = farm.WithReport(task, snapshot.IsCloudMode);
+            var started = Start(() => task,
+                new TaskRunOptions(BossFarmBudget,
+                    RecoverForeground: true,
+                    ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
+            if (started) _bossRun = runner.Completion;
+            return started;
+        }
+    }
+    /// <summary>记录当前战位坐标（不跳转、不战斗）。</summary>
+    public bool StartBossRecorder(string? label)
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createBossRecorder is null) return RejectStart("记录战位工具未装配。");
+            var task = createBossRecorder(label);
+            var started = Start(() => task, new TaskRunOptions(null, RecoverForeground: true,
+                ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
+            if (started) _bossRun = runner.Completion;
+            return started;
+        }
     }
 
     public bool StartRouteQueue(IReadOnlyList<RouteDefinition> routes, int rounds, bool saveTrace = false, IReadOnlySet<int>? traceRoutes = null)

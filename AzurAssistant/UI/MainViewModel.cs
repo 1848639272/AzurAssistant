@@ -243,11 +243,19 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     };
     public bool DailyClaimLimitEnabled { get => CommissionOptions.DailyClaimLimitEnabled; set => SetCommissionDraft(CommissionOptions with { DailyClaimLimitEnabled = value }); }
     public bool WeeklyClaimLimitEnabled { get => CommissionOptions.WeeklyClaimLimitEnabled; set => SetCommissionDraft(CommissionOptions with { WeeklyClaimLimitEnabled = value }); }
+    public IReadOnlyList<string> AncestralChapterChoices => Features.Commissions.CommissionOptions.AncestralChapters;
+    public string AncestralChapter
+    {
+        get => CommissionOptions.AncestralChapter;
+        set { if (AncestralChapterChoices.Contains(value)) SetCommissionDraft(CommissionOptions with { AncestralChapter = value }); }
+    }
+    public bool AncestralClaimLimitEnabled { get => CommissionOptions.AncestralClaimLimitEnabled; set => SetCommissionDraft(CommissionOptions with { AncestralClaimLimitEnabled = value }); }
     public bool StoryClaimLimitEnabled { get => CommissionOptions.StoryClaimLimitEnabled; set => SetCommissionDraft(CommissionOptions with { StoryClaimLimitEnabled = value }); }
     public bool CrisisSpecialClaimLimitEnabled { get => CommissionOptions.CrisisSpecialClaimLimitEnabled; set => SetCommissionDraft(CommissionOptions with { CrisisSpecialClaimLimitEnabled = value }); }
     public bool CrisisNormalClaimLimitEnabled { get => CommissionOptions.CrisisNormalClaimLimitEnabled; set => SetCommissionDraft(CommissionOptions with { CrisisNormalClaimLimitEnabled = value }); }
     public string DailyClaimLimitText { get => ClaimLimitText(nameof(DailyClaimLimitText), CommissionOptions.DailyClaimLimit); set => SetClaimLimitText(nameof(DailyClaimLimitText), value); }
     public string WeeklyClaimLimitText { get => ClaimLimitText(nameof(WeeklyClaimLimitText), CommissionOptions.WeeklyClaimLimit); set => SetClaimLimitText(nameof(WeeklyClaimLimitText), value); }
+    public string AncestralClaimLimitText { get => ClaimLimitText(nameof(AncestralClaimLimitText), CommissionOptions.AncestralClaimLimit); set => SetClaimLimitText(nameof(AncestralClaimLimitText), value); }
     public string StoryClaimLimitText { get => ClaimLimitText(nameof(StoryClaimLimitText), CommissionOptions.StoryClaimLimit); set => SetClaimLimitText(nameof(StoryClaimLimitText), value); }
     public string CrisisSpecialClaimLimitText { get => ClaimLimitText(nameof(CrisisSpecialClaimLimitText), CommissionOptions.CrisisSpecialClaimLimit); set => SetClaimLimitText(nameof(CrisisSpecialClaimLimitText), value); }
     public string CrisisNormalClaimLimitText { get => ClaimLimitText(nameof(CrisisNormalClaimLimitText), CommissionOptions.CrisisNormalClaimLimit); set => SetClaimLimitText(nameof(CrisisNormalClaimLimitText), value); }
@@ -388,6 +396,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             {
                 CrisisSpecial = (CrisisSpecial ?? "").Trim(),
                 WeeklyClaimLimit = ParseClaimLimit(WeeklyClaimLimitEnabled, WeeklyClaimLimitText, CommissionOptions.WeeklyClaimLimit, "往厄残影"),
+                AncestralClaimLimit = ParseClaimLimit(AncestralClaimLimitEnabled, AncestralClaimLimitText, CommissionOptions.AncestralClaimLimit, "祖灵战歌"),
                 StoryClaimLimit = ParseClaimLimit(StoryClaimLimitEnabled, StoryClaimLimitText, CommissionOptions.StoryClaimLimit, "主线委托"),
                 CrisisSpecialClaimLimit = ParseClaimLimit(CrisisSpecialEnabled && CrisisSpecialClaimLimitEnabled, CrisisSpecialClaimLimitText, CommissionOptions.CrisisSpecialClaimLimit, "危机惊喜副本"),
                 CrisisNormalClaimLimit = ParseClaimLimit(CrisisNormalEnabled && CrisisNormalClaimLimitEnabled, CrisisNormalClaimLimitText, CommissionOptions.CrisisNormalClaimLimit, "危机普通副本")
@@ -460,12 +469,28 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         Notify(nameof(StartAtLogin));
         Notify(nameof(LoginStartupHint));
     }
+    public string? LoginRepairTarget { get; private set; }
+    public bool CanRepairLogin => LoginRepairTarget is not null;
+    private void SetLoginRepair(string? target)
+    {
+        LoginRepairTarget = target;
+        Notify(nameof(LoginRepairTarget));
+        Notify(nameof(CanRepairLogin));
+    }
+    public void CancelLoginRepair()
+    {
+        SetLoginRepair(null);
+        LoginStartupHint = LoginHint;
+        Notify(nameof(LoginStartupHint));
+    }
+
     public bool StartAtLogin
     {
         get => _startAtLogin;
         set
         {
             if (value == _startAtLogin) return;
+            SetLoginRepair(null);
             try
             {
                 if (_loginStartup is null) throw new InvalidOperationException("当前测试环境未连接 Windows 登录项。");
@@ -479,6 +504,18 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
                 catch (Exception) { /* Keep the last confirmed state when the scheduler cannot be queried. */ }
                 LoginStartupHint = "登录项设置失败：" + error.Message;
                 log?.Write(LoginStartupHint, LogLevel.Warning);
+                if (value && !_startAtLogin)
+                {
+                    try
+                    {
+                        if (_loginStartup?.RepairFor(error) is { } target)
+                        {
+                            SetLoginRepair(target);
+                            LoginStartupHint = $"当前安装目录权限不足。将从 GitHub 校验并安装同版本到 {target}，保留个人数据，完成后重启并启用自启动。";
+                        }
+                    }
+                    catch (Exception ex) { LoginStartupHint = "无法准备自启动修复：" + ex.Message; }
+                }
             }
             Notify();
             Notify(nameof(LoginStartupHint));
@@ -707,6 +744,8 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             return "请选择已经保存的自定义战斗模板。";
         if (UsesTemplate(CombatTemplateName))
             return "实时辅助正在选用这个模板。请先切换到其他方案，再删除。";
+        if (UsesTemplate(BossTemplate))
+            return "每日 Boss 速刷正在选用这个模板，请先切换到其他方案。";
         if (IsRouteDraftOpen && UsesTemplate(DraftCombatTemplateName))
             return "当前路线草稿正在选用这个模板。请先切换到其他方案，再删除。";
 
@@ -913,6 +952,10 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         Notify(nameof(CanStartDaily)); Notify(nameof(CanClickDaily)); Notify(nameof(DailyStartOpacity));
         Notify(nameof(CanStartRealtime));
         Notify(nameof(CanStartNavigation));
+        Notify(nameof(BossRunning));
+        Notify(nameof(BossMessage));
+        Notify(nameof(CanRunBossFarm));
+        Notify(nameof(BossPauseLabel));
         Notify(nameof(CanMoveToCoordinate));
         Notify(nameof(NavigationCoordinateText));
         Notify(nameof(NavigationMapText));

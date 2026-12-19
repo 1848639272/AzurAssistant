@@ -20,6 +20,7 @@ using AzurAssistant.Features.LinkGame;
 using AzurAssistant.Features.Lockpick;
 using AzurAssistant.Features.Rhythm;
 using AzurAssistant.Features.Routes;
+using AzurAssistant.Features.BossFarm;
 using AzurAssistant.Features.KiboFarm;
 using AzurAssistant.Features.KiboAtlas;
 using AzurAssistant.Game.Kibo;
@@ -49,6 +50,8 @@ public sealed class FeatureCatalog : IDisposable
     private readonly Lazy<TemplateCatalog> _homeCraftTemplates;
     private readonly Lazy<ActivityRecognizer> _activity;
     private readonly Lazy<BattlePassRecognizer> _battlePass;
+    private readonly Lazy<TemplateCatalog> _commissionTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "commissions")));
     private readonly Lazy<CommissionRecognizer> _commissions;
     private readonly Lazy<NavigationRecognizer> _navigation;
     private readonly Lazy<TemplateCatalog> _rhythmTemplates = new(() => new(Path.Combine(AppContext.BaseDirectory, "assets", "rhythm")));
@@ -95,7 +98,7 @@ public sealed class FeatureCatalog : IDisposable
         _activity = new(() => new ActivityRecognizer(_daily.Value, _ocr));
         _battlePass = new(() => BattlePassRecognizer.Load(_daily.Value, _cloud));
         _commissions = new(() => new CommissionRecognizer(_daily.Value, _ocr,
-            new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "commissions")), _commissionLayout.Value, _cloud));
+            _commissionTemplates.Value, _commissionLayout.Value, _cloud));
     }
 
     public bool IsSpecialDungeonNoticeVisible(FrameSnapshot frame) => _specialDungeonNotice.Value.IsVisible(frame);
@@ -142,7 +145,7 @@ public sealed class FeatureCatalog : IDisposable
         var tasks = new List<IGameTask>();
         var combat = new Lazy<CombatMenuRecovery>(() => CombatMenuRecovery.ForVillage(
             new CombatRestrictionReader(_ocr), _daily.Value, timing, () => Navigation));
-        var needsCommission = settings.DailyCommissions || settings.WeeklyEchoes || settings.CrisisRaids || settings.StoryCommissions;
+        var needsCommission = settings.DailyCommissions || settings.WeeklyEchoes || settings.CrisisRaids || settings.StoryCommissions || settings.AncestralWarSong;
         if (needsCommission && settings.GroupCommission is null && _commissionSettings.Error is { } error)
             throw new InvalidOperationException(error);
         var commissionOptions = needsCommission
@@ -156,6 +159,11 @@ public sealed class FeatureCatalog : IDisposable
                 ? commissionOptions.DailyEntries.Select((entry, index) => (Id: c.Id, Entry: (DailyCommissionEntry?)entry, Index: index))
                     .Where(slot => slot.Entry!.Enabled)
                 : [(Id: c.Id, Entry: (DailyCommissionEntry?)null, Index: 0)]).ToArray();
+        var loadingTimeout = response.Scale(TimeSpan.FromSeconds(90));
+        var battleTimeout = response.Scale(TimeSpan.FromMinutes(10));
+        var actionTiming = new CommissionActionTiming(response.Scale(CommissionActionTiming.Default.AutoBattleDelay),
+            response.Scale(CommissionActionTiming.Default.ResultDelay), response.Scale(CommissionActionTiming.Default.MvpDelay))
+            { AutoBattlePollInterval = response.Scale(CommissionActionTiming.Default.AutoBattlePollInterval) };
         var scheduled = new IGameTask[menuTasks.Length];
         var keepMenuOpen = false;
         // Plan backwards so a skipped commission does not request a menu handoff. Execute in the selected order.
@@ -166,6 +174,11 @@ public sealed class FeatureCatalog : IDisposable
                 "claim-mail" => new ClaimMailTask(_daily.Value, timing, keepMenuOpen, combat.Value, _ocr),
                 "shop" => new ShopTask(_shop.Value, timing, keepMenuOpen, combat.Value),
                 "home-center" => CreateHomeCenter(settings, timing, keepMenuOpen, combat.Value),
+                "ancestral-war-song" => new AncestralWarSongTask(
+                    new AncestralWarSongRecognizer(_commissions.Value, _commissionTemplates.Value, _ocr, _commissionLayout.Value),
+                    _commissionLayout.Value, timing, actionTiming, loadingTimeout, battleTimeout, keepMenuOpen, combat.Value,
+                    commissionOptions.AncestralClaimLimitEnabled ? commissionOptions.AncestralClaimLimit : null,
+                    commissionOptions.AncestralChapter),
                 "claim-activity" => new ActivityClaimsTask(_activity.Value, timing, keepMenuOpen, combat.Value),
                 "claim-battle-pass" => new BattlePassTask(_battlePass.Value, timing, keepMenuOpen, combat.Value),
                 "daily-commissions" => CreateCommission(CommissionKind.Daily, keepMenuOpen, menuTasks[i].Entry, menuTasks[i].Index),
@@ -210,11 +223,7 @@ public sealed class FeatureCatalog : IDisposable
 
         CommissionTask CreateCommission(CommissionKind kind, bool keepMenuOpen, DailyCommissionEntry? dailyEntry = null,
             int dailyIndex = 0) => new(kind, commissionOptions, _commissions.Value,
-            _commissionLayout.Value, _weekly, timing, battleTimeout: response.Scale(TimeSpan.FromMinutes(10)),
-            loadingTimeout: response.Scale(TimeSpan.FromSeconds(90)),
-            actionTiming: new(response.Scale(CommissionActionTiming.Default.AutoBattleDelay),
-                response.Scale(CommissionActionTiming.Default.ResultDelay), response.Scale(CommissionActionTiming.Default.MvpDelay))
-                { AutoBattlePollInterval = response.Scale(CommissionActionTiming.Default.AutoBattlePollInterval) }, keepMenuOpen: keepMenuOpen,
+            _commissionLayout.Value, _weekly, timing, battleTimeout, loadingTimeout, actionTiming, keepMenuOpen: keepMenuOpen,
             combat: combat.Value, cloud: _cloud, dailyEntry: dailyEntry, dailyIndex: dailyIndex);
     }
 
@@ -254,14 +263,20 @@ public sealed class FeatureCatalog : IDisposable
             (settings.HomeDisabledBuildings ?? []).ToFrozenSet(StringComparer.Ordinal),
             settings.HomeRecipeLimits);
         var needBuildings = settings.HomeHatchery && (settings.HomeCollectHatched || settings.HomeStartHatching) || production.AnyCraft;
-        IDailyUiRecognizer recognizer = needBuildings ? _hatchery.Value : _daily.Value;
+        // 仅在家园任务启用相关选项时附加标题 OCR，避免增加普通导航和战斗每帧的开销。
+        var readExtras = settings.HomeOrderBoard || settings.HomeShinyTreasure;
+        var homeDaily = readExtras ? new DailyUiRecognizer(_dailyTemplates.Value, new WorldHudReader(_ocr), _ocr) : _daily.Value;
+        IDailyUiRecognizer recognizer = !needBuildings ? homeDaily : !readExtras ? _hatchery.Value
+            : new HatcheryRecognizer(homeDaily, _hatcheryTemplates.Value, _ocr, _cloud, _buildingReader.Value);
         if (needBuildings || production.Any) recognizer = new HomeCraftRecognizer(recognizer, _dailyTemplates.Value, _homeCraftTemplates.Value);
         var seeds = settings.HomeBuySeeds
             ? HomeSeed.Choices.Where(seed => (settings.HomeSeedsToBuy ?? []).Contains(seed.Id, StringComparer.Ordinal)).ToArray()
             : [];
         return new HomeCenterTask(recognizer, _dining.Value, timing, keepMenuOpen, settings.HomeCakesOnly,
             settings.HomeCollectHatched, settings.HomeStartHatching, combat, production, _ocr,
-            settings.HomeDining, settings.HomeHatchery, _logDirectory, needBuildings ? _buildingReader.Value : null)
+            settings.HomeDining, settings.HomeHatchery, _logDirectory, needBuildings ? _buildingReader.Value : null,
+            new OrderBoardReader(_dailyTemplates.Value, _ocr), OrderBoardSettings.From(settings),
+            new ShinyTreasureReader(_ocr), ShinyTreasureSettings.From(settings))
         {
             SeedsToBuy = seeds,
             CreateSeedShop = settings.HomeBuySeeds
@@ -362,4 +377,74 @@ public sealed class FeatureCatalog : IDisposable
             onCompleted,
             reportProgress);
     }
+
+    /// <summary>「记录战位」：定位一次并输出当前坐标，供把点位填进 points.json。</summary>
+    /// <summary>
+    /// 记录与标定工具：
+    /// <c>calibrate</c> = 走位标定；<c>walk:&lt;点位Id&gt;</c> = 只测走位；
+    /// <c>spot</c>/空 = 记战位；其余当作点位 Id 逐只录地图坐标。
+    /// </summary>
+    public IGameTask CreateBossRecorder(string? label)
+    {
+        if (label is not null && label.StartsWith("walk:", StringComparison.Ordinal))
+            return new BossWalkTestTask(Navigation, label[5..]);
+        if (label is not null && label.StartsWith("route:", StringComparison.Ordinal))
+            return new BossMapPointRecorderTask(Navigation, label[6..], waypoints: true);
+        if (label is not null && label.StartsWith("clearrow:", StringComparison.Ordinal))
+            return new BossRouteClearTask(label[9..]);
+        return string.IsNullOrWhiteSpace(label) || label == "spot"
+            ? new BossPointRecorderTask(Navigation, null)
+            : new BossMapPointRecorderTask(Navigation, label);
+    }
+
+    /// <summary>
+    /// 每日 Boss 速刷：按设置里勾选的点位，逐个「开地图传送 → 走到战位 → 打到今天刷满」。
+    /// 点位数据来自 <c>assets/boss/points.json</c>，与导航共用同一套地图与像素坐标系。
+    /// </summary>
+    public IGameTask CreateBossFarm(AssistantSettings settings)
+    {
+        var points = BossFarmPoints.Select(BossFarmPoints.Load(), Navigation.Maps, settings.BossPointIds);
+        var combat = string.IsNullOrWhiteSpace(settings.BossCombatTemplate)
+            ? CombatTemplates.Default
+            : CombatTemplates.Load(settings.BossCombatTemplate!);
+        points = ApplyRunSpec(points, settings.BossRunSpec);
+        return new BossFarmTask(Navigation, points, combat, null, _ocr, settings.BossFarmWalkOnly);
+    }
+
+    // 保留原有的指定位置、指定名单和裸名称写法。排除名单逐项校验，避免拼错后误跑全部。
+    internal static IReadOnlyList<BossFarmPoint> ApplyRunSpec(IReadOnlyList<BossFarmPoint> points, string? spec)
+    {
+        if (string.IsNullOrWhiteSpace(spec)) return points;
+        var text = spec.Replace("　", " ").Trim().TrimEnd('；', ';', '。', '，', ',', '：', ':');
+        var list = points.ToList();
+        BossFarmPoint Lookup(string name)
+        {
+            var hits = list.Where(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase) ||
+                p.Id.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (hits.Count == 0 && name.Length >= 2)
+                hits = list.Where(p => p.Name.Contains(name, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (hits.Count != 1) throw new InvalidDataException($"「{name}」没有唯一匹配的 Boss，请核对名称。");
+            return hits[0];
+        }
+        if (text.StartsWith("指定位置", StringComparison.Ordinal))
+        {
+            var first = Lookup(TrimSpecValue(text["指定位置".Length..]));
+            return list.Skip(list.IndexOf(first)).ToArray();
+        }
+        var command = text.Replace(" ", "");
+        bool exclude = command.StartsWith("排除boss", StringComparison.OrdinalIgnoreCase);
+        bool include = command.StartsWith("指定boss", StringComparison.OrdinalIgnoreCase);
+        var names = TrimSpecValue(exclude || include ? command[6..] : text)
+            .Split([',','，','、',';','；'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (names.Length == 0) throw new InvalidDataException("请填写 Boss 名称。");
+        var ids = names.Select(name => Lookup(name).Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var selected = list.Where(p => ids.Contains(p.Id) != exclude).ToArray();
+        if (selected.Length == 0) throw new InvalidDataException("请至少保留一只 Boss。");
+        return selected;
+    }
+
+    private static string TrimSpecValue(string value) =>
+        value.TrimStart('：', ':', ' ', '　').Trim().TrimEnd('；', ';', '。', '，', ',');
+
+
 }

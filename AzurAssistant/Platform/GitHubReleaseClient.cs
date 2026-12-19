@@ -44,7 +44,7 @@ public sealed class GitHubReleaseClient(UpdateSource source)
     private HttpRequestMessage Request(Uri uri)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.UserAgent.ParseAdd("AzurAssistant/1.0.7");
+        request.Headers.UserAgent.ParseAdd("AzurAssistant/1.0.8");
         if (uri.Host == "api.github.com")
         {
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
@@ -53,21 +53,26 @@ public sealed class GitHubReleaseClient(UpdateSource source)
         return request;
     }
 
-    public async Task<AvailableUpdate?> CheckAsync(CancellationToken token)
+    public Task<AvailableUpdate?> CheckAsync(CancellationToken token) => CheckAsync(null, token);
+
+    internal async Task<AvailableUpdate?> CheckAsync(string? requiredTag, CancellationToken token)
     {
         source.Validate();
         if (!source.IsConfigured) return null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         token = timeout.Token;
-        using var request = Request(new Uri($"https://api.github.com/repos/{source.GitHubRepository}/releases?per_page=100"));
+        var query = requiredTag is null ? "?per_page=100" : "/tags/" + Uri.EscapeDataString(requiredTag);
+        using var request = Request(new Uri($"https://api.github.com/repos/{source.GitHubRepository}/releases{query}"));
         using var ownedClient = _sharedClient is null ? await OpenNetworkAsync(request.RequestUri!, token) : null;
         var http = _sharedClient ?? ownedClient!;
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         response.EnsureSuccessStatusCode();
         using var document = JsonDocument.Parse(await InstallerDownload.ReadLimitedAsync(response, 4_000_000, token));
         AvailableUpdate? latest = null;
-        var published = document.RootElement.EnumerateArray().Where(r => !r.GetProperty("draft").GetBoolean())
+        IEnumerable<JsonElement> results = requiredTag is null ? document.RootElement.EnumerateArray() : [document.RootElement];
+        var published = results.Where(r => !r.GetProperty("draft").GetBoolean()
+            && (requiredTag is null || requiredTag == r.GetProperty("tag_name").GetString()))
             .Select(r => (Release: r, Ranked: AssistantRelease.FromReleaseTag(r.GetProperty("tag_name").GetString()!)))
             .OrderByDescending(r => r.Ranked);
         foreach (var (release, ranked) in published)

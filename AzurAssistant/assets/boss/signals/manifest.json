@@ -1,0 +1,52 @@
+{
+  "SchemaVersion": 1,
+  "Source": "https://github.com/1848639272/AzurAssistant/pull/48",
+  "Revision": "93ce7377b6a418c04ad70646c2bb605771635bc3",
+  "Templates": [
+    {
+      "Id": "blue",
+      "File": "blue.png",
+      "Sha256": "4ccf38c8998c2f2b18eed372df85624a6a4033df73cd3200ccf8132b89331621"
+    },
+    {
+      "Id": "daily",
+      "File": "daily.png",
+      "Sha256": "894c9ccf6a65770ab2a5d84731240a5de956f64f8877e132e3db5e07e24dd57c"
+    },
+    {
+      "Id": "failed",
+      "File": "failed.png",
+      "Sha256": "bf1ac554262555be778bc83f9de0691d9b321a16646b150bcd73b25d7001327e"
+    },
+    {
+      "Id": "modal-cancel",
+      "File": "modal-cancel.png",
+      "Sha256": "17c4980a1e3813219b5c03d06268134f7ba02380c7c278c8e00d63cfb8895b79"
+    },
+    {
+      "Id": "modal-check",
+      "File": "modal-check.png",
+      "Sha256": "0177dabbd32b793d14050b3d7493cf2fd790c40483b59ba81687688cbed3f226"
+    },
+    {
+      "Id": "modal-close",
+      "File": "modal-close.png",
+      "Sha256": "c98be3b594cdfdb6a4e6fd8b5b8ac1e03ea21a771e1182bcd7c0ac5631c492e1"
+    },
+    {
+      "Id": "revive",
+      "File": "revive.png",
+      "Sha256": "6215b713946472f365d48ee6f352025b8aef2d412126aa11aae17158c225143f"
+    },
+    {
+      "Id": "teleport",
+      "File": "teleport.png",
+      "Sha256": "4b1d7a7c51a49b025b930b092e7a06dea8aea4e48d41d1ec95fd5fd2fcdf8f1d"
+    },
+    {
+      "Id": "track",
+      "File": "track.png",
+      "Sha256": "63f12855bf2b3fdf71d7bed430c70b1d5f820c0d8e5620bc10dcad70e7297e4b"
+    }
+  ]
+}

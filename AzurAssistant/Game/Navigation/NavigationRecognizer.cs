@@ -105,9 +105,11 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     internal static TemplateMatch? FindTeleportButton(TemplateCatalog templates, FrameSnapshot frame)
         => templates.Match(frame, "teleport-button");
 
-    private enum MapPlayerRead { None, Marker, GroundAnchor }
+    private enum MapPlayerRead { None, Marker, GroundAnchor, CoveredNode }
     public Task<NavigationObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.Marker);
     public Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.None);
+    Task<NavigationObservation> INavigationRecognizer.ObserveCoveredTeleportAsync(FrameSnapshot frame, CancellationToken token) =>
+        ObserveAsync(frame, token, MapPlayerRead.CoveredNode);
     public Task<NavigationObservation> ObserveMapAnchorAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.GroundAnchor);
 
     public async Task<NavigationObservation> ObserveHomePortalAsync(FrameSnapshot frame, CancellationToken token)
@@ -175,6 +177,22 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             FacingDegrees: world ? ReadFacing(frame) : null));
     }
 
+    // A marker retry only needs to know whether M has already taken effect. This
+    // observation never authorizes closing a map or supplies a player position.
+    Task<NavigationObservation> INavigationRecognizer.ObserveMarkerPageAsync(FrameSnapshot frame, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        _templates.ValidateFrame(frame);
+        if (_templates.Match(frame, "map-filter-heading") is not null)
+            return Task.FromResult(new NavigationObservation(frame, NavigationPage.MapFilter));
+        if (_templates.Match(frame, "world-map-title") is not null || _templates.Match(frame, "world-map-title-compact") is not null)
+            return Task.FromResult(new NavigationObservation(frame, NavigationPage.Unknown));
+        if (!HasAdventureTitle(_templates, frame, _nodeTitles))
+            return Task.FromResult(new NavigationObservation(frame, HasTravelHud(frame) ? NavigationPage.World : NavigationPage.Unknown));
+        var page = FindTeleportButton(_templates, frame) is not null ? NavigationPage.TeleportDetail : NavigationPage.LocalMap;
+        return Task.FromResult(new NavigationObservation(frame, page));
+    }
+
     public async Task<NavigationObservation> ObserveWorldPageAsync(FrameSnapshot frame, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -197,7 +215,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     {
         token.ThrowIfCancellationRequested();
         _templates.ValidateFrame(frame);
-        if (playerRead == MapPlayerRead.GroundAnchor && _templates.Match(frame, "map-filter-heading") is not null)
+        if ((playerRead is MapPlayerRead.GroundAnchor or MapPlayerRead.CoveredNode) && _templates.Match(frame, "map-filter-heading") is not null)
         {
             var selected = _templates.Match(frame, "map-filter-all-selected", out var checkedScore);
             var cleared = _templates.Match(frame, "map-filter-all-unselected", out var emptyScore);
@@ -230,7 +248,12 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             _candidate = null;
             // Keep the right-hand details panel and all fixed edge UI out of reference matching.
             // Teleport selection needs the map transform and named target, not a scan for the player's outline.
-            var marker = playerRead == MapPlayerRead.None ? null : FindPlayerMarker(frame);
+            var marker = playerRead switch
+            {
+                MapPlayerRead.None => null,
+                MapPlayerRead.CoveredNode => ScanPlayerMarker(frame, coveredNode: true),
+                _ => FindPlayerMarker(frame)
+            };
             var registration = Register(frame, false, marker?.Point, token);
             var world = _templates.Match(frame, "world-map-button")?.Center;
             if (registration is null)
@@ -244,7 +267,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             double? facing = marker?.ImageAngle is { } angle
                 ? ArrowOrientation.NorthClockwise((angle + Math.Atan2(match.B, match.A) * 180 / Math.PI) % 360) : null;
             MapPosition? position = null;
-            if (marker is { } player)
+            if (playerRead != MapPlayerRead.CoveredNode && marker is { } player)
             {
                 var center = match.Project(player.Point.X, player.Point.Y);
                 position = playerRead == MapPlayerRead.GroundAnchor ? GroundAnchor(map, center, match.Scale, facing) : PositionOrNull(map, center);
@@ -260,8 +283,12 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             if (choice.Point is not null)
                 return new(frame, NavigationPage.OverlapChoices, position, match, OverlapChoice: choice.Point,
                     SelectedName: choice.Name, FacingDegrees: facing, Diagnostic: Describe(match), DisplayedMapId: map.Id);
+            if (playerRead == MapPlayerRead.CoveredNode && (_templates.Match(frame, "overlap-teleport-icon") is not null ||
+                _templates.Match(frame, "overlap-row-divider") is not null))
+                return new(frame, NavigationPage.Unknown, Diagnostic: "重叠列表未确认目标，未选择节点");
             var expected = map.Teleports.SingleOrDefault(t => !t.UsesHomePortal && map.Id == _targetMap && t.Id == _targetTeleport);
             ClientPoint? icon = null;
+            CoveredTeleport? covered = null;
             var iconDiagnostic = "";
             if (expected is not null)
             {
@@ -279,13 +306,17 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                         iconDiagnostic += $"，简易节点 {simpleScore:F3}";
                     }
                     if (found is { } p && Math.Abs(p.X - projected.X) < 30 && Math.Abs(p.Y - projected.Y) < 35) icon = p;
+                    if (found is null && playerRead == MapPlayerRead.CoveredNode && marker is { } arrow &&
+                        expected.IconTemplate == "map-node-icon" && MapDragPlanner.Plan(match, expected.X, expected.Y) is null &&
+                        ArrowCoversNode(frame, arrow.Point, new((int)Math.Round(projected.X), (int)Math.Round(projected.Y)), out var tip))
+                        covered = new(map.Id, expected.Id, arrow.Point, tip);
                     iconDiagnostic += icon is not null ? "，已确认" : found is null ? "，未通过图标匹配" : "，偏离预期位置";
                 }
                 else iconDiagnostic = "；目标尚未进入可点击范围";
             }
             return new(frame, NavigationPage.LocalMap, position, match, TeleportIcon: icon, FacingDegrees: facing, Diagnostic: Describe(match) + iconDiagnostic,
                 DisplayedMapId: map.Id, WorldMapButton: world, FilterButton: playerRead == MapPlayerRead.GroundAnchor && position is null
-                    ? _templates.Match(frame, "map-filter-button")?.Center : null);
+                    ? _templates.Match(frame, "map-filter-button")?.Center : null) { CoveredNode = covered };
         }
         var daily = playerRead == MapPlayerRead.GroundAnchor
             ? await _daily.ObserveWithCompactWorldEscAsync(frame, token)
@@ -844,7 +875,10 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         return other;
     }
 
-    private (ClientPoint Point, double? ImageAngle)? FindPlayerMarker(FrameSnapshot frame)
+    private (ClientPoint Point, double? ImageAngle)? FindPlayerMarker(FrameSnapshot frame) =>
+        ScanPlayerMarker(frame, coveredNode: false);
+
+    private (ClientPoint Point, double? ImageAngle)? ScanPlayerMarker(FrameSnapshot frame, bool coveredNode)
     {
         using var color = MapImageMatcher.ReadRegion(frame, new(30, 95, 1750, 855));
         using var binary = ArrowMask(color);
@@ -892,22 +926,93 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             // A subpixel shift can weaken the thin outline. Require the gold interior to match
             // at exactly the same center and rotation before accepting a weaker outline.
             var matched = best >= .80;
-            if (!matched && best >= .74)
+            var headingReliable = best >= .74;
+            // Stream compression can break the thin brown border while preserving the gold core.
+            // Only the covered-node check can use this evidence. It also verifies the exposed
+            // node glyph and repeated terrain projections. Never derive a heading from it.
+            if (!matched && best >= (coveredNode ? .62 : .74))
             {
                 using var patch = new Mat(color, new Rect(center.X - 30 - 24, center.Y - 95 - 24, 49, 49));
                 using var contiguous = patch.Clone();
                 using var fill = ArrowMask(contiguous, gold: true);
                 using var score = new Mat();
-                Cv2.MatchTemplate(fill, _arrowFills[bestAngle], score, TemplateMatchModes.CCorrNormed, _arrowMasks[bestAngle]);
-                matched = score.At<float>(0, 0) is >= .90f and <= 1.0001f;
+                bool CoreMatches(int angle)
+                {
+                    Cv2.MatchTemplate(fill, _arrowFills[angle], score, TemplateMatchModes.CCorrNormed, _arrowMasks[angle]);
+                    return score.At<float>(0, 0) is >= .90f and <= 1.0001f;
+                }
+                matched = CoreMatches(bestAngle);
+                // The strongest outline can be one rotation step away from the gold core.
+                // Both scores must pass for the same angle and center, and only for node selection.
+                if (coveredNode && !matched)
+                {
+                    using var edge = new Mat(binary, new Rect(center.X - 30 - 24, center.Y - 95 - 24, 49, 49));
+                    for (int step = -1; step <= 1; step += 2)
+                    {
+                        int angle = (bestAngle + step + _arrows.Count) % _arrows.Count;
+                        if (!CoreMatches(angle)) continue;
+                        Cv2.MatchTemplate(edge, _arrows[angle], score, TemplateMatchModes.CCorrNormed, _arrowMasks[angle]);
+                        if (score.At<float>(0, 0) is not (>= .62f and <= 1.0001f)) continue;
+                        matched = true;
+                        headingReliable = false;
+                        break;
+                    }
+                }
             }
             if (matched && !candidates.Any(c => Math.Abs(c.Point.X - center.X) <= 3 && Math.Abs(c.Point.Y - center.Y) <= 3))
-                candidates.Add((center, _mapArrowAngle - 5 * bestAngle));
+                candidates.Add((center, headingReliable ? _mapArrowAngle - 5 * bestAngle : null));
         }
         if (candidates.Count != 1) return null;
         return candidates[0];
     }
     // The brown outline stays opaque while the surrounding orange pulse expands and merges with terrain.
+    // The blue node glyph is about 28 x 44 px. Require both the player's gold core inside
+    // that footprint and exposed blue pixels at the intended click, below the arrow.
+    private static bool ArrowCoversNode(FrameSnapshot frame, ClientPoint arrow, ClientPoint node, out ClientPoint? tip)
+    {
+        tip = null;
+        var dx = node.X - arrow.X;
+        var dy = node.Y - arrow.Y;
+        if (Math.Abs(dx) > 14 || dy is < 4 or > 21 || dx * dx + dy * dy > 21 * 21) return false;
+        var pixels = frame.Pixels.Span;
+        int gold = 0, blue = 0, center = 0, sides = 0;
+        Span<int> widths = stackalloc int[13];
+        widths.Clear();
+        int exposed = 0, below = 0;
+        for (var y = -21; y <= 17; y++)
+        for (var x = -13; x <= 13; x++)
+        {
+            var index = (node.Y + y) * frame.Stride + (node.X + x) * 4;
+            var b = pixels[index]; var g = pixels[index + 1]; var r = pixels[index + 2];
+            if (y <= 12 && IsArrowGold(r, g, b)) gold++;
+            if (y < -2 || b - r <= 55 || b <= 145 || g <= 120) continue;
+            if (y > 12)
+            {
+                if (y >= 15 && Math.Abs(x) <= 7) below++;
+                continue;
+            }
+            if (Math.Abs(x) > 7) { sides++; continue; }
+            blue++;
+            if (Math.Abs(x) <= 2 && y <= 2) center++;
+            if (y >= 5) widths[y]++;
+            if (x == 0 && y is >= 7 and <= 9) exposed++;
+        }
+        if (gold < 45 || blue < 40 || sides >= blue / 2) return false;
+        if (center >= 8) return true;
+
+        // When the arrow hides the center, only click a visible part of the narrow
+        // blue stem. Reject water, vertical bands, and a gap at the click itself.
+        if (exposed != 3 || below > 6) return false;
+        int narrow = 0;
+        for (var y = 5; y <= 12; y++)
+            if (widths[y] is >= 3 and <= 9) narrow++;
+        if (narrow < 6 || widths[12] > 7 || widths[6] + widths[7] + widths[8] < widths[10] + widths[11] + widths[12] + 2) return false;
+        tip = new(node.X, node.Y + 8);
+        return true;
+    }
+
+    private static bool IsArrowGold(byte r, byte g, byte b) => r >= 220 && g >= 145 && r - g >= 5 && g - b >= 55;
+
     private static Mat ArrowMask(Mat color, bool gold = false)
     {
         var output = new Mat(color.Rows, color.Cols, MatType.CV_8UC1);
@@ -917,7 +1022,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         for (var i = 0; i < mask.Length; i++)
         {
             var b = inputBytes[i * channels]; var g = inputBytes[i * channels + 1]; var r = inputBytes[i * channels + 2];
-            var matches = gold ? r >= 220 && g >= 145 && r - g >= 5 && g - b >= 55
+            var matches = gold ? IsArrowGold(r, g, b)
                 : r is >= 100 and <= 220 && g is >= 65 and <= 180 && b <= 145
                     && r - g is >= 20 and <= 90 && g - b is >= 15 and <= 80;
             if (matches) mask[i] = 255;

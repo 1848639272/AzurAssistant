@@ -1,4 +1,16 @@
-# 实时辅助小游戏
+# 实时辅助
+
+## 剧情跳过
+
+`RealtimeRecognizer.cs` 区分普通确认框、无选项的剧情梗概和带「本次登录不再提示」的剧情梗概。`RealtimeTask.cs` 负责单击空圈、在新画面确认勾选状态和复核跳过按钮。
+
+`assets/realtime/manifest.json` 登记剧情控件的搜索区域、来源和校验值。带选项的梗概复用原有标题与跳过按钮，另使用以下模板。
+
+- `dialogue-summary-reminder-label.png` 定位提醒文字。
+- `dialogue-summary-reminder-unselected.png` 和 `dialogue-summary-reminder-selected.png` 区分空圈与对勾，包括鼠标悬停放大的状态。
+- `dialogue-summary-confirm-hover.png` 识别鼠标悬停时的「跳过剧情」按钮。
+
+## 小游戏
 
 小游戏通过 `RealtimeMiniGame.cs` 接入实时辅助的取帧、调度和输入租约。窗口或任务代次变化后重新确认页面。本地游戏模式下可分别启用四项。
 

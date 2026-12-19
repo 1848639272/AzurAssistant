@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 2,
-  "Version": "1.9",
+  "Version": "1.10",
   "Width": 1920,
   "Height": 1080,
   "Algorithm": "OpenCV CCoeffNormed grayscale",
@@ -162,9 +162,9 @@
       "Threshold": 0.85,
       "Search": {
         "X": 870,
-        "Y": 320,
+        "Y": 280,
         "Width": 180,
-        "Height": 70
+        "Height": 110
       },
       "Source": "蓝色星原：旅谣 · 游戏界面",
       "Crop": {
@@ -831,6 +831,86 @@
         "Y": 767,
         "Width": 150,
         "Height": 57
+      }
+    },
+    {
+      "File": "dialogue-summary-reminder-label.png",
+      "Threshold": 0.85,
+      "Id": "dialogue-summary-reminder-label",
+      "Source": "蓝色星原：旅谣 · 剧情梗概",
+      "Version": "2026.12.19",
+      "Sha256": "FD92BE95DE40AFAFF5B2A27873461BDDA2127D0913120E2F669B3E8ED2B0F43E",
+      "Crop": {
+        "X": 1199,
+        "Y": 708,
+        "Width": 155,
+        "Height": 24
+      },
+      "Search": {
+        "X": 1188,
+        "Y": 700,
+        "Width": 182,
+        "Height": 40
+      }
+    },
+    {
+      "File": "dialogue-summary-reminder-unselected.png",
+      "Threshold": 0.85,
+      "Id": "dialogue-summary-reminder-unselected",
+      "Source": "蓝色星原：旅谣 · 剧情梗概",
+      "Version": "2026.12.19",
+      "Sha256": "81B92CF81D425C3EAC5A1F2618567C8C6D4CFF1B53994F57A1C35CFC8ADCE1A9",
+      "Crop": {
+        "X": 1164,
+        "Y": 705,
+        "Width": 30,
+        "Height": 30
+      },
+      "Search": {
+        "X": 1158,
+        "Y": 699,
+        "Width": 42,
+        "Height": 42
+      }
+    },
+    {
+      "File": "dialogue-summary-reminder-selected.png",
+      "Threshold": 0.85,
+      "Id": "dialogue-summary-reminder-selected",
+      "Source": "蓝色星原：旅谣 · 剧情梗概",
+      "Version": "2026.12.19",
+      "Sha256": "62952F580358D669ACD9DF2CABB521219AA10105254406C41357A5DEDB89D036",
+      "Crop": {
+        "X": 1164,
+        "Y": 705,
+        "Width": 30,
+        "Height": 30
+      },
+      "Search": {
+        "X": 1158,
+        "Y": 699,
+        "Width": 42,
+        "Height": 42
+      }
+    },
+    {
+      "File": "dialogue-summary-confirm-hover.png",
+      "Threshold": 0.85,
+      "Id": "dialogue-summary-confirm-hover",
+      "Source": "蓝色星原：旅谣 · 剧情梗概",
+      "Version": "2026.12.19",
+      "Sha256": "9D2E4474C1BAD2AF9B98186D2791CBB610ED972B1971BD161D7B57EAF14D0A0E",
+      "Crop": {
+        "X": 1225,
+        "Y": 779,
+        "Width": 108,
+        "Height": 30
+      },
+      "Search": {
+        "X": 1215,
+        "Y": 765,
+        "Width": 150,
+        "Height": 65
       }
     }
   ]

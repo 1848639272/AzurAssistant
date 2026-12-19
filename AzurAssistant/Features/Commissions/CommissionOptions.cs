@@ -53,6 +53,15 @@ public sealed record CommissionOptions
     public int CrisisSpecialClaimLimit { get; init; } = 5;
     public bool CrisisNormalClaimLimitEnabled { get; init; }
     public int CrisisNormalClaimLimit { get; init; } = 5;
+    public const string DefaultAncestralChapter = "告灵之章";
+    public static IReadOnlyList<string> AncestralChapters { get; } = Array.AsReadOnly<string>([
+        "灵奏之章", "誓鼓之章", "行狩之章", "进奏之章", "谐乐之章", "追猎之章",
+        "强奏之章", "怒鬃之章", "昂扬之章", "激奏之章", "归胜之章", DefaultAncestralChapter
+    ]);
+    public string AncestralChapter { get; init; } = DefaultAncestralChapter;
+    // Older activity settings always claimed one portion. Absence of a limit field must keep that budget.
+    public bool AncestralClaimLimitEnabled { get; init; } = true;
+    public int AncestralClaimLimit { get; init; } = 1;
     public bool StoryClaimLimitEnabled { get; init; }
     public int StoryClaimLimit { get; init; } = 5;
     public int CrisisDifficulty { get; init; } = 6;
@@ -174,6 +183,9 @@ public sealed record CommissionOptions
         ValidateClaimLimit(WeeklyClaimLimitEnabled, WeeklyClaimLimit, "往厄残影");
         ValidateClaimLimit(CrisisSpecialEnabled && CrisisSpecialClaimLimitEnabled, CrisisSpecialClaimLimit, "危机惊喜副本");
         ValidateClaimLimit(CrisisNormalEnabled && CrisisNormalClaimLimitEnabled, CrisisNormalClaimLimit, "危机普通副本");
+        if (!AncestralChapters.Contains(AncestralChapter))
+            throw new InvalidDataException("祖灵战歌章节无效，请重新选择章节。");
+        ValidateClaimLimit(AncestralClaimLimitEnabled, AncestralClaimLimit, "祖灵战歌");
         ValidateClaimLimit(StoryClaimLimitEnabled, StoryClaimLimit, "主线委托");
     }
 

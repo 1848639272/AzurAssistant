@@ -6,7 +6,8 @@ namespace AzurAssistant.Platform;
 
 // Only an explicit settings change may enroll a user. Neither settings import nor the old Run value grants consent.
 internal sealed class LoginStartup(string directory, bool compatibility, Func<LoginTask?> read, Action<LoginTask?, bool> write,
-    Func<bool> interactiveAdmin, Action<string> validate, Func<bool>? retireLegacy = null, bool refreshHost = false)
+    Func<bool> interactiveAdmin, Action<string> validate, Func<bool>? retireLegacy = null, bool refreshHost = false,
+    string? noticePath = null, Func<string>? repairTarget = null)
 {
     private const string Standard = "AzurAssistant.exe", Compat = "AzurAssistant-compat.exe";
     private static bool Equal(string? left, string? right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
@@ -17,9 +18,25 @@ internal sealed class LoginStartup(string directory, bool compatibility, Func<Lo
         using var identity = WindowsIdentity.GetCurrent();
         var tasks = new WindowsLoginTasks(identity.User ?? throw new InvalidOperationException("无法确认当前账户。"));
         var folder = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
-        return new(folder, Equal(Path.GetFileName(Environment.ProcessPath), Compat), tasks.Read, tasks.Write,
+        return ForInstallation(folder, Equal(Path.GetFileName(Environment.ProcessPath), Compat), tasks, refreshHost);
+    }
+
+    internal static LoginStartup ForInstallation(string folder, bool compat, WindowsLoginTasks tasks, bool refreshHost) =>
+        new(folder, compat, tasks.Read, tasks.Write,
             () => ProcessPrivileges.IsElevated(Environment.ProcessId) && ProcessPrivileges.IsShellUser(),
-            LoginProgramDirectory.Validate, () => RetireLegacy(folder), refreshHost);
+            LoginProgramDirectory.Validate, () => RetireLegacy(folder), refreshHost,
+            Path.Combine(folder, "first-launch-notice.pending"),
+            File.Exists(Path.Combine(folder, "payload-files.txt")) ? () => LoginProgramDirectory.RepairTarget(folder) : null);
+
+    internal string? RepairFor(Exception error) =>
+        LoginProgramDirectory.MayRepair(error, repairTarget is not null) ? repairTarget!() : null;
+
+    private void RequireAcknowledged()
+    {
+        if (noticePath is null) return;
+        try { _ = File.GetAttributes(noticePath); }
+        catch (FileNotFoundException) { return; }
+        throw new InvalidOperationException("请先在设置中打开并确认使用须知，再启用开机自启动。");
     }
 
     private static bool RetireLegacy(string folder)
@@ -45,30 +62,46 @@ internal sealed class LoginStartup(string directory, bool compatibility, Func<Lo
 
     internal (bool Enabled, string? Notice) Initialize()
     {
+        if (noticePath is not null && File.Exists(Path.Combine(directory, LoginProgramDirectory.RepairReceipt)))
+        {
+            try { LoginProgramDirectory.CleanupRepair(directory); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Retry on next launch. */ }
+        }
         var retired = retireLegacy?.Invoke() == true;
         var current = read();
         if (current is not { Enabled: true } || !Owns(current))
             return (false, retired ? "旧登录项已停用。如需免确认启动，请重新勾选。" : null);
 
         // Recheck the updated files even when setup selected the same host.
-        if (refreshHost && interactiveAdmin())
+        if (interactiveAdmin())
         {
-            try { validate(Target); }
+            try { validate(refreshHost ? Target : current.Executable); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 SetEnabled(false);
                 return (false, "升级后程序目录未通过检查，已关闭开机自启动。" + ex.Message);
             }
-            if (!Equal(current.Executable, Target)) Save(previousExists: true);
+            if (refreshHost && !Equal(current.Executable, Target)) Save(current);
         }
         return (true, null);
     }
 
-    private void Save(bool previousExists)
+    private void Save(LoginTask? previous)
     {
-        write(new LoginTask(Target), previousExists);
-        if (read() is not { Enabled: true } saved || !Equal(saved.Executable, Target))
-            throw new IOException("未能确认 Windows 登录任务，请检查任务计划程序。");
+        var intended = new LoginTask(Target);
+        try
+        {
+            write(intended, previous is not null);
+            if (read() is not { Enabled: true } saved || !Equal(saved.Executable, Target))
+                throw new IOException("未能确认 Windows 登录任务，请检查任务计划程序。");
+        }
+        catch
+        {
+            // Do not remove a different installation if ownership changed during readback.
+            if (read() is { } actual && Equal(actual.Executable, Target))
+                write(previous is not null && Owns(previous) ? previous : null, true);
+            throw;
+        }
     }
 
     internal void SetEnabled(bool enable)
@@ -83,9 +116,10 @@ internal sealed class LoginStartup(string directory, bool compatibility, Func<Lo
         }
         if (enable)
         {
+            RequireAcknowledged();
             validate(Target);
             if (previous is { Enabled: true } && Equal(previous.Executable, Target)) return;
-            Save(previous is not null);
+            Save(previous);
         }
         else if (previous is not null)
         {

@@ -202,6 +202,13 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             if (fix is null) return _mapArrival!.Position;
             current = fix;
         }
+        if (session.Flying && MountHud.CanRead(current.Frame) &&
+            (_mountHud ??= new MountHud()).Read(current.Frame) is not (MountHud.State.Flying or MountHud.State.Unknown))
+        {
+            current = await session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is { } position &&
+                position.SameMap(target) && ConfirmedFlight(o.Frame), "前进前重新确认飞行坐骑", token, 3, 180,
+                NavigationStability.Position, minimapOnly: true, requestFreshFrame: true);
+        }
         if (!current.Position!.SameMap(target) || current.Position.DistanceTo(target) > maximumDistance)
             throw new NavigationException("本轮只支持起点250参考像素内的短距离移动；远距离及绕障尚未接入。");
         int? measuredGeneration = null;
@@ -711,7 +718,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
 
     private MountHud? _mountHud;
     private bool ConfirmedFlight(FrameSnapshot frame) => MountHud.CanRead(frame) && session.HasTravelHud(frame)
-        && (_mountHud ??= new MountHud()).IsFlying(frame);
+        && (_mountHud ??= new MountHud()).Read(frame) == MountHud.State.Flying;
 
     private async Task<NavigationObservation> LocateAfterResumeAsync(MapPosition target, CancellationToken token)
     {

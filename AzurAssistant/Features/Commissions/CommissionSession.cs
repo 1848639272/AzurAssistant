@@ -108,6 +108,30 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
         return recovery is null ? Enter() : recovery.EnterAsync(context, Enter, token);
     }
 
+    internal async Task<CommissionFrame> RunAutoBattleAsync(CommissionFrame battle, Func<CommissionObservation, bool> endOfBattle,
+        CommissionActionTiming actionTiming, TimeSpan battleTimeout, CancellationToken token)
+    {
+        if (endOfBattle(battle.Ui)) return battle;
+        if (battle.Ui.AutoRunning)
+            Log("已确认游戏内自动战斗正在运行，继续等待结算");
+        else
+        {
+            battle = await DelayAndObserveAsync("等待自动战斗按钮可操作", actionTiming.AutoBattleDelay,
+                u => u.Page == CommissionPage.Battle || endOfBattle(u), token);
+            if (endOfBattle(battle.Ui)) return battle;
+            if (!battle.Ui.AutoRunning)
+            {
+                await KeyAsync(battle, GameKey.AutoBattle, "按 F1 启用游戏内自动战斗", token);
+                battle = await WaitAsync("确认自动战斗已启用（需该难度三星通关）", u => endOfBattle(u)
+                    || u.Page == CommissionPage.Battle && u.AutoRunning, token);
+                if (endOfBattle(battle.Ui)) return battle;
+            }
+            else Log("已确认游戏内自动战斗正在运行，继续等待结算");
+        }
+        return await WaitAsync("等待游戏自动战斗结束", endOfBattle, token,
+            timeout: battleTimeout, autoBattlePollInterval: actionTiming.AutoBattlePollInterval);
+    }
+
     public async Task<CommissionFrame> DelayAndObserveAsync(string step, TimeSpan delay,
         Func<CommissionObservation, bool> accept, CancellationToken token)
     {
@@ -116,11 +140,11 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
         return await WaitAsync(step, accept, token);
     }
 
-    private async Task<CommissionFrame> OpenEntryAsync(CommissionFrame source, string? target, string step, string confirm,
+    internal async Task<CommissionFrame> OpenEntryAsync(CommissionFrame source, string? target, string step, string confirm,
         CommissionPage destination, CombatMenuRecovery? recovery, CancellationToken token)
     {
         if (source.Ui.Page == CommissionPage.Menu && target is not null)
-            source = await WaitAsync("核对主菜单委托入口", ui => ui.Page == CommissionPage.Menu && ui.Targets.ContainsKey(target), token);
+            source = await WaitAsync("核对主菜单入口", ui => ui.Page == CommissionPage.Menu && ui.Targets.ContainsKey(target), token);
         var sent = await PerformAsync(source, step, token, current => target is null
             ? context.Input.PressKeyAsync(current.Frame, GameKey.Escape, token)
             : ClickTargetAsync(current, target, step, token));
@@ -154,26 +178,59 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
         await PerformAsync(source, step, token, current => context.Input.PressKeyAsync(current.Frame, key, token));
         await SettleAsync(token);
     }
-    public async Task DragAsync(CommissionFrame source, string path, string step, CancellationToken token)
+    public async Task<(CommissionFrame Source, bool Dragged)> DragAsync(CommissionFrame source, string path,
+        string step, CancellationToken token, string? targetChapter = null)
     {
         var page = source.Ui.Page;
         var supported = page switch
         {
             CommissionPage.Daily => path is "list-left" or "list-right",
             CommissionPage.Story => path is "story-left" or "story-right",
+            CommissionPage.AncestralList => path is "ancestral-up" or "ancestral-down",
+            CommissionPage.AncestralStage => targetChapter is not null && path is ("ancestral-left" or "ancestral-right"),
             CommissionPage.Teams => path is "team-up" or "team-down",
             CommissionPage.Crisis => path is "crisis-up" or "crisis-down" or "tier-up" or "tier-down",
             _ => false
         };
         if (!supported) throw new CommissionStepException(step + "：页面不支持该拖动路径");
-        // Fixed navigation paths need fresh page anchors, not the previous OCR list's coordinates.
+        // Reconfirm the page before choosing the starting point for this gesture.
         // Reserve the observation's lifetime for the whole gesture; the caller reads the new list afterwards.
         var dragFrameAge = TimeSpan.FromMilliseconds(500);
-        source = await WaitAsync(step + "：拖动前重新确认页面", ui => ui.Page == page, token,
+        bool Ready(CommissionObservation ui) => ui.Page == page && page switch
+        {
+            CommissionPage.AncestralList => Same(source.Ui, ui),
+            CommissionPage.AncestralStage => CommissionListSearch.CanReadChapters(ui, targetChapter!),
+            _ => true
+        };
+        var fresh = await WaitAsync(step + "：拖动前重新确认页面", Ready, token,
             CommissionRead.Navigation, maxFrameAge: dragFrameAge);
-        await PerformAsync(source, step, token,
-            current => context.Input.DragAsync(current.Frame, layout.Points[path + "-from"], layout.Points[path + "-to"], token), dragFrameAge);
+        if (page == CommissionPage.AncestralStage)
+        {
+            if (fresh.Ui.Name == targetChapter || fresh.Ui.Has(targetChapter!)) return (fresh, false);
+            if (CommissionListSearch.ChapterDirection(fresh.Ui, targetChapter!) != path)
+                throw new CommissionStepException(step + "：目标方向已改变，停止拖动");
+        }
+        Task Drag(CommissionFrame current)
+        {
+            var start = layout.Points[path + "-from"];
+            var to = layout.Points[path + "-to"];
+            if (page == CommissionPage.AncestralStage)
+            {
+                // The gaps do not accept drags. Align the entire stroke with a recognized card on the input frame.
+                var card = current.Ui.Targets.Where(t => CommissionOptions.AncestralChapters.Contains(t.Key))
+                    .OrderBy(t => Math.Abs(t.Value.X - start.X)).FirstOrDefault();
+                var offset = card.Value.X - start.X;
+                if (card.Key is null || Math.Abs(offset) > AncestralWarSongRecognizer.CardPitch)
+                    throw new CommissionStepException(step + "：拖动区域内未确认章节卡片");
+                start = start with { X = card.Value.X };
+                to = to with { X = to.X + offset };
+                Log($"从「{card.Key}」卡片拖动：({start.X}, {start.Y}) → ({to.X}, {to.Y})");
+            }
+            return context.Input.DragAsync(current.Frame, start, to, token);
+        }
+        var sent = await PerformAsync(fresh, step, token, Drag, dragFrameAge);
         await SettleAsync(token);
+        return (sent.Source, true);
     }
     private async Task<(CommissionFrame Source, long Generation)> PerformAsync(CommissionFrame source, string step, CancellationToken token, Func<CommissionFrame, Task> action,
         TimeSpan? maximumAge = null)

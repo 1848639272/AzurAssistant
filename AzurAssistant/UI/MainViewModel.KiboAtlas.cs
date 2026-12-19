@@ -3,7 +3,7 @@ using AzurAssistant.Features.KiboAtlas;
 
 namespace AzurAssistant.UI;
 
-/// <summary>星临图志扫描（测试）的界面入口：启动扫描、停止与查看最近扫描结果摘要。</summary>
+/// <summary>星临图志扫描的界面入口：启动扫描、停止与查看最近扫描结果摘要。</summary>
 public sealed partial class MainViewModel
 {
     private bool _kiboAtlasLoaded;

@@ -4,7 +4,7 @@
 
 # 蔚蓝助手
 
-蓝色星原：旅谣自动化辅助 · v1.0.7
+蓝色星原：旅谣自动化辅助 · v1.0.8
 
 [项目官网](https://azurassistant.com/) · [使用说明](https://azurassistant.com/manual/)
 
@@ -33,10 +33,12 @@
 - **小游戏辅助**可在实时辅助中分别开启祖赞卡之梯、花灵演奏、连连看和宝箱开锁，适用于本地游戏。
 - **路线管理**内置夏露露村采集测试、新芽山谷特殊奇波扫图测试、弗利斯城邦特殊奇波扫图测试和弗利斯城邦采蛋测试。单独运行前会显示路线说明，运行队列和一条龙按顺序直接执行。内置路线可以编辑并另存为新路线。录制或编辑时勾选「开启自动采集」，保存后路线名称右侧会显示手形标记。手动运行和一条龙都按路线设置在坐标点停稳后采集。手动调试可以勾选点位，一条龙执行完整路线。支持定位坐标、前往传送点、导出路线，以及多选 JSON 或整文件夹导入。步行起步，编辑时可以插入骑乘、飞行升降、普攻、重击和切换队伍角色步骤，也可按路线开启定时切换角色、选择战斗模板并插入「索敌清怪」。在「添加角色操作」中选择「重击」会添加一次原地长按左键 1 秒的操作，需先下坐骑，无需开启自动战斗。保存时可填写路线说明，鼠标悬停即可查看。普通路线同名时可选「保存并覆盖」，换用新名称可选「保存新路线」。
 - **奇波标记与轨迹** 可分别设置发现特殊奇波时截图和全局停止。路线运行可保存轨迹报告，队列也可统一开启。
-- **开机自启动**默认关闭。管理员账户勾选后，登录 Windows 时自动以管理员权限启动，无需再次确认。手动双击仍按系统设置请求授权。若提示目录权限不足，建议安装到默认的 Program Files 目录。原来用过旧登录项的用户需重新勾选一次。是否自动运行已选任务组由「启动助手后自动运行一条龙」单独控制。
+- **开机自启动**默认关闭。管理员账户勾选后，登录 Windows 时自动以管理员权限启动，无需再次确认。手动双击仍按系统设置请求授权。安装版若提示目录权限不足，可核对建议的新位置后选择「修复并启用」。助手会从 GitHub 获取并校验相同构建的安装包，保留个人数据。原来用过旧登录项的用户需重新勾选一次。是否自动运行已选任务组由「启动助手后自动运行一条龙」单独控制。
 - **设置**可调整快捷键、性能模式、悬浮日志、状态边框和托盘行为。运行时显示蓝色，暂停时显示红色，故障时短暂显示黄色。 开启自动更新后，每日首次启动发现新版时会显示提醒；可稍后处理，一条龙继续执行。
 
 在「设置」检查更新后可查看下载进度，选择立即或稍后安装。设置页底部可查看「使用须知」和随安装包附带的「版本更新说明」。全新安装首次启动时会显示使用须知。
+
+一条龙的「祖灵战歌【限时】」默认关闭，可独立勾选和拖动排序。支持本地简体中文客户端 1920 × 1080 画面。请先预设队伍并为目标章解锁 F1 托管。展开后可选择 12 章中的一章，默认「告灵之章」。助手会横向查找并确认选中的章节。可设置领取份数，默认限 1 份，首次免费也计 1 份。常规按剩余份数和体力选择 1–3 倍。取消限制后按剩余体力刷取，不购买体力。领取结果不明确时请在游戏内核对体力与结算。
 
 展开一条龙中的「日常委托」可为当前任务组添加多项，分别指定副本、难度、队伍及领取上限。保存后按列表顺序运行。
 
@@ -77,10 +79,10 @@ dotnet build AzurAssistant.sln -c Release
 完整发布使用 PowerShell 7：
 
 ```powershell
-pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.7
+pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.8
 ```
 
-Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.7`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
+Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.8`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
 
 ### 更新源
 
@@ -138,6 +140,8 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 | `AzurAssistant/Features/HomeCenter/BuildingNumberReader.cs` | 读取建筑卡片的编号，并将画面中可核实的孵化桩状态关联到对应编号 |
 | `AzurAssistant/Platform/UpdatePackageStore.cs`、`UpdateCacheDirectory.cs` | 管理助手下载的安装包、完整性校验、缓存目录权限和升级清理 |
 | `AzurAssistant/assets/hatchery/` | 孵化桩、槽位状态、蛋卡片、道具消耗确认、默认星结卡用尽提示及取消按钮、奇波展示的识别模板与清单 |
+| [祖灵战歌模块](AzurAssistant/Features/Commissions/README.md) | `AncestralWarSongTask.cs` 控制选章、同章挑战、领取上限和体力核对，`AncestralWarSongRecognizer.cs` 识别活动、开箱和结算页面 |
+| `AzurAssistant/assets/commissions/ancestral-*.png` | 活动入口与选中状态、章节、托管目标、免费与付费正文、下拉箭头和领取悬停模板 |
 | `AzurAssistant/assets/commissions/weekly-title-public.png`、`catalog-back-story.png`、`crisis-solo.png` | 往厄残影标题、主线目录返回箭头、危机讨伐单人挑战按钮 |
 | `AzurAssistant/assets/commissions/crisis-tier-*-public.png`、`crisis-glyph-*-public.png`、`crisis-level-tag.png` | 危机难度选中状态、可选罗马数字和所选难度下方的等级标签 |
 | `AzurAssistant/assets/commissions/crisis-selected-five-public.png`、`crisis-selected-six-public.png` | 结合等级标签确认危机讨伐选中的 V 或 VI |
@@ -159,7 +163,8 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 | `AzurAssistant/Runtime/AssistantPaths.cs` | 解析安装版和源码版目录，按用户迁移旧数据 |
 | `AzurAssistant/Platform/LoginStartup.cs` | 登录开关、旧启动项清理和普通或兼容入口选择 |
 | `AzurAssistant/Platform/WindowsLoginTasks.cs` | 当前账户交互登录任务的创建、读取、验证与撤销 |
-| `AzurAssistant/Platform/LoginProgramDirectory.cs` | 校验高权限登录任务所用目录、程序文件和依赖的权限 |
+| `AzurAssistant/Platform/LoginProgramDirectory.cs` | 校验高权限登录任务所用目录、程序文件和依赖的权限，创建受保护的安装目录 |
+| `AzurAssistant/Platform/LoginRepair.cs` | 获取同版本官方安装包并核验修复请求，取消时清理下载 |
 | `AzurAssistant/Features/Routes/BuiltInRoutes.cs` | 内置路线标识、安装和旧文件名兼容 |
 | `AzurAssistant/UI/RouteRunWindow.xaml`、`RouteRunWindow.xaml.cs` | 单独运行内置路线时显示路线说明并确认 |
 | `AzurAssistant/assets/realtime/pickup-allowlist.json` | 游戏图鉴五类、特殊采集物及其交互名称 |
@@ -203,6 +208,7 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 - `Features/Routes/RouteMount.cs` 执行骑乘、结束骑乘和飞行升降。
 - `Vision/WorldMarkerReader.cs` 识别并计数大世界中的特殊奇波和蛋标记。
 - `Features/Routes/RouteMarkers.cs` 在标记数量增加时请求记录地区地图。`assets/route-actions/` 提供骑乘界面与标记识别模板。
+- `Game/Navigation/MountHud.cs` 使用 `assets/route-actions/mount-wing.png` 和 `mount-ground-arc.png` 区分飞行和地面坐骑，`mount-utensils.png` 辅助确认骑乘。
 
 ### 导航、战斗与家园源码索引
 
@@ -221,7 +227,9 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 
 - 在「实用工具」中展开「自动磨坊」，勾选配方并设置检查间隔（5 至 600 秒）。助手会自动领取成品，按星级从低到高选择原料，并使用 MAX 设置每批生产数量。请在启动前确认所选配方的原料可以消耗。
 - 在「实用工具」展开星临图志速刷卡片，可设置起止奇波小屋、栏位和轮数。启动前请核对塑流圜影Ⅰ的队伍并确认提示。云游戏重新进入后从尚未完成的一组继续。
-- 在本地客户端运行「星临图志扫描（测试）」并保存结果后，速刷时可勾选「图鉴过滤模式」。助手会结合扫描结果和后续速刷记录跳过已完成的奇波，并按剩余进度缩减轮数。云游戏可使用同一账号的本地扫描结果，切换账号后请重新扫描。
+- 在本地客户端或云游戏运行「星临图志扫描」并保存结果后，速刷时可勾选「图鉴过滤模式」。助手会跳过已完成的奇波，并按剩余进度缩减轮数。切换账号后请重新扫描。
+- 「每日 Boss 速刷（测试）」可勾选目标，默认只跑图。建议先确认飞行坐骑和地图点位。关闭纯走位并确认后会自动战斗，可能消耗挑战次数。
+- 「订单看板」和「闪亮奇珍」可以分别开启。前者可刷新并提交符合条件的订单，后者按限购周期、折扣和购买前余额筛选，按最大数量购买。余额阈值不保证购买后仍保留该金额。
 - 编辑既有路线时可勾选点位并试跑当前草稿。路线编辑支持 Q、E、R 技能和原地等待步骤。路线运行页可查看特殊奇波标记，点击缩略图会用系统默认应用打开原图。
 
 <details>
@@ -237,6 +245,8 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 - `Game/Navigation/TerrainShadow.cs` 提供可选的定位对照诊断，启用时只记录地形跟踪结果，移动仍由原定位控制。
 - `UI/MainViewModel.Kibo.cs` 负责速刷参数，`UI/KiboFarmStartWindow.xaml` 及同名后台文件提供开始前的确认。
 - `Features/HomeCenter/HomeBuildingSession.cs` 管理家园建筑识别结果与详情页进出。
+- [每日 Boss](AzurAssistant/Features/BossFarm/README.md) 包含点位、飞行、识别与战斗流程。UI/MainViewModel.BossFarm.cs 处理操作选项，Game/Combat/SwitchMonitor.cs 观察切人结果。
+- [家园中枢](AzurAssistant/Features/HomeCenter/README.md) 包含订单看板及闪亮奇珍。Runtime/HomeOrderPreferences.cs 规范配置，UI/MainViewModel.HomeOrders.cs 和 UI/MainViewModel.ShinyTreasure.cs 分别提供两项设置，UI/HomeShinyBalanceInput.cs 校验余额阈值输入。
 - `Runtime/SpecialKiboArchive.cs` 读取特殊奇波记录，`UI/MainWindow.KiboArchive.cs` 显示记录和缩略图。
 
 - `Features/Routes/RouteEnemySweep.cs` 按角色朝向扫描四个方向，在清怪后继续索敌。`Vision/TargetLockMarker.cs` 识别锁定标记。
@@ -253,12 +263,12 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 - **o柴v柴o** 负责蔚蓝助手的开发与维护。[GitHub 主页](https://github.com/1848639272)
 - **jinitaimei-114514** 贡献了游戏画面缩放与坐标映射，使助手能以统一尺寸识别画面，再将点击位置映射回游戏窗口。[原始贡献](https://github.com/1848639272/AzurAssistant/commit/a03e3fba6ab6165f0bb8767b2dbe6d9ffc8b145e)
 - **kiloveice** 修复了家园饱食度、委托体力消耗和孵化桩选蛋等识别与流程问题，并贡献了多日常委托和小游戏辅助。[#9](https://github.com/1848639272/AzurAssistant/pull/9) · [#21](https://github.com/1848639272/AzurAssistant/pull/21) · [#29](https://github.com/1848639272/AzurAssistant/pull/29) · [#25](https://github.com/1848639272/AzurAssistant/pull/25) · [#27](https://github.com/1848639272/AzurAssistant/pull/27)
-- **CCND214** 为家园中枢增加了制作和补种功能，并改进了建筑识别。[#24](https://github.com/1848639272/AzurAssistant/pull/24)
+- **CCND214** 为家园中枢增加了制作和补种功能，并改进了建筑识别。[#24](https://github.com/1848639272/AzurAssistant/pull/24) 同时贡献订单看板和闪亮奇珍。[#55](https://github.com/1848639272/AzurAssistant/pull/55) [#56](https://github.com/1848639272/AzurAssistant/pull/56)
 - **Rnbyil** 贡献了云游戏模式的初始实现，并修复了模型文件检出时的校验问题。[云游戏系列 PR](https://github.com/1848639272/AzurAssistant/pull/12) · [#11](https://github.com/1848639272/AzurAssistant/pull/11)
 - **pufeng-yi** 修复了日服简中界面的剧情跳过与梗概识别。[#33](https://github.com/1848639272/AzurAssistant/pull/33)
 - **MooRKeyun** 贡献了路线定时切换角色功能。[#39](https://github.com/1848639272/AzurAssistant/pull/39)
 - **NagiManaka** 补充星临图志速刷的繁体入口与开场横幅识别。[#40](https://github.com/1848639272/AzurAssistant/pull/40)
-- **Nero12-hs** 改进星临图志固定栏位、空栏顺延和云游戏恢复。[#41](https://github.com/1848639272/AzurAssistant/pull/41)
+- **Nero12-hs** 改进星临图志固定栏位、空栏顺延和云游戏恢复。[#41](https://github.com/1848639272/AzurAssistant/pull/41) 同时贡献每日 Boss 速刷的走位、识别与战斗流程。[#48](https://github.com/1848639272/AzurAssistant/pull/48)
 - **kiloveice** 改进未购买豪华游记时的任务页识别。[#42](https://github.com/1848639272/AzurAssistant/pull/42)
 - **kiloveice** 贡献星临图志扫描、图鉴过滤及速刷进度记录。[#47](https://github.com/1848639272/AzurAssistant/pull/47)
 - **kiloveice** 贡献自动磨坊的定时领取和多品级原料选择功能。[#51](https://github.com/1848639272/AzurAssistant/pull/51)
