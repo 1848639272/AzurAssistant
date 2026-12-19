@@ -117,7 +117,7 @@ public sealed partial class MainViewModel
             {
                 HomeShinyBalanceError = $"家园币余额阈值只接受 {ShinyTreasurePreferences.MinBalanceThreshold}–"
                     + $"{ShinyTreasurePreferences.MaxBalanceThreshold} 的整数；当前输入「{draft}」未保存，仍用上次值 "
-                    + $"{Settings.HomeShinyBalanceThreshold}。";
+                    + $"{Settings.HomeShinyBalanceThreshold}。" + HomeShinyBalanceInput.Hint;
                 log?.Write($"闪亮奇珍余额阈值输入被拦截：原值「{draft}」，采用值={Settings.HomeShinyBalanceThreshold}（保持上次已保存值）",
                     LogLevel.Warning);
             }
@@ -126,6 +126,9 @@ public sealed partial class MainViewModel
             Notify(nameof(HasHomeShinyBalanceError));
         }
     }
+
+    /// <summary>当前实际生效（已保存）的阈值：测试与日志用，输入框显示的是草稿。</summary>
+    public int HomeShinyBalanceThreshold => Settings.HomeShinyBalanceThreshold;
 
     public string? HomeShinyBalanceError
     {
@@ -141,12 +144,16 @@ public sealed partial class MainViewModel
 
     public bool HasHomeShinyBalanceError => _homeShinyBalanceError is not null;
 
-    /// <summary>输入框直接拦下的内容（非数字、空格等）也给一条可见提示，避免“按了没反应”。</summary>
-    public void ReportHomeShinyBalanceBlockedInput(string detail)
+    /// <summary>
+    /// 键入/粘贴里出现非数字（含「万」、小数点、负号、空格等）时的即时提示。
+    /// 键入不再吞字（吞掉「万」会把「100万」静默变成 100 存进去），
+    /// 粘贴仍整段拒绝；两条路径共用 <see cref="HomeShinyBalanceInput.Hint"/> 一句话。
+    /// </summary>
+    public void ReportHomeShinyBalanceNonDigitInput()
     {
-        HomeShinyBalanceError = $"家园币余额阈值{detail}；只允许 {ShinyTreasurePreferences.MinBalanceThreshold}–"
-            + $"{ShinyTreasurePreferences.MaxBalanceThreshold} 的整数，当前仍用上次值 {Settings.HomeShinyBalanceThreshold}。";
-        log?.Write($"闪亮奇珍余额阈值输入被拦截：{detail}，采用值={Settings.HomeShinyBalanceThreshold}（保持上次已保存值）",
-            LogLevel.Warning);
+        HomeShinyBalanceError = HomeShinyBalanceInput.Hint
+            + $"（未保存，仍用上次值 {Settings.HomeShinyBalanceThreshold}）";
+        log?.Write("闪亮奇珍余额阈值输入含非数字：已给出提示且不写入；"
+            + $"采用值={Settings.HomeShinyBalanceThreshold}（保持上次已保存值）", LogLevel.Warning);
     }
 }
