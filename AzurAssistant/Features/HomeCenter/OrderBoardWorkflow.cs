@@ -59,6 +59,7 @@ internal interface IOrderBoardHost
     Task<bool> ClickAsync(ClientPoint point, CancellationToken token);
     Task DragAsync(ClientPoint from, ClientPoint to, CancellationToken token);
     Task ScrollAsync(int notches, CancellationToken token);
+    Task ParkPointerAsync(CancellationToken token) => Task.CompletedTask;
     Task WaitAsync(TimeSpan delay, CancellationToken token);
     Task CloseAsync(CancellationToken token);
     TimeSpan Elapsed { get; }
@@ -68,7 +69,10 @@ internal interface IOrderBoardHost
 internal sealed class OrderBoardHost(
     TaskContext context, UiNavigator navigator, OrderBoardReader reader, OrderBoardSettings settings) : IOrderBoardHost
 {
+    private const int ParkSettleMilliseconds = 200;
+    private static readonly ClientPoint ParkPoint = new(628, 880);
     private FrameSnapshot? _decisionFrame;
+    private bool _parkLogged;
     public TimeSpan Elapsed => context.Execution.Elapsed;
 
     public async Task<OrderBoardSnapshot> ObserveAsync(CancellationToken token)
@@ -108,6 +112,29 @@ internal sealed class OrderBoardHost(
         }
         context.Log("[订单看板] WARN 点击重试 3 次仍未发出");
         return false;
+    }
+
+    public async Task ParkPointerAsync(CancellationToken token)
+    {
+        try
+        {
+            var observed = await navigator.ObserveFreshAsync("移开订单看板光标前确认页面", token);
+            if (observed.Ui.Page != DailyPage.OrderBoard) return;
+            await context.Input.MovePointerToAsync(observed.Frame, ParkPoint, token);
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(ParkSettleMilliseconds), token);
+            if (!_parkLogged)
+            {
+                _parkLogged = true;
+                context.Log($"[订单看板] 光标已停到安全空白点({ParkPoint.X},{ParkPoint.Y})，避开按钮悬停遮挡");
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception error) when (error is UiStepException or ObservationInvalidatedException
+            or OrderBoardLostException or NotSupportedException or InvalidOperationException)
+        {
+            // 停车只用于消除悬停遮挡，失败不能改变「不盲点」主流程；后续仍由重取帧/跳过保护。
+            context.Log($"[订单看板] WARN 光标移开失败：{error.Message}");
+        }
     }
 
     public async Task DragAsync(ClientPoint from, ClientPoint to, CancellationToken token)
@@ -743,6 +770,7 @@ internal sealed class OrderBoardWorkflow(
         var snapshot = await ObserveAsync(token);
         var card = FindCard(snapshot, rowTop, column);
         var attempts = 0;
+        var pointerRetryUsed = false;
         while (true)
         {
             token.ThrowIfCancellationRequested();
@@ -789,9 +817,28 @@ internal sealed class OrderBoardWorkflow(
             }
             if (!card.RefreshAvailable)
             {
-                _skippedUnknown++;
-                context.Log($"[订单看板] WARN 行顶{rowTop} 列{column + 1} 刷新按钮未识别，不盲点，跳过该卡：{card.Describe()}");
-                return false;
+                if (pointerRetryUsed)
+                {
+                    _skippedUnknown++;
+                    context.Log($"[订单看板] WARN 行顶{rowTop} 列{column + 1} 移开光标并重取帧后刷新按钮仍未识别，"
+                        + $"不盲点，跳过该卡：{card.Describe()}");
+                    return false;
+                }
+                pointerRetryUsed = true;
+                context.Log($"[订单看板] WARN 行顶{rowTop} 列{column + 1} 刷新按钮未识别，先移开光标、等待250ms并重取一帧再判一次："
+                    + $"{card.Describe()}");
+                await host.ParkPointerAsync(token);
+                await host.WaitAsync(TimeSpan.FromMilliseconds(250), token);
+                snapshot = await ObserveAsync(token);
+                card = FindCard(snapshot, rowTop, column);
+                if (card is null)
+                {
+                    _unresolved.Remove(slot);
+                    context.Log($"[订单看板] WARN 行顶{rowTop} 列{column + 1}：移开光标重取帧后同位置未识别到订单，停止刷此卡");
+                    return false;
+                }
+                context.Log($"[订单看板] 移开光标重取帧完成：{card.Describe()} 刷新可用={card.RefreshAvailable}");
+                continue;
             }
             if (attempts >= MaxRefreshPerCard)
             {
@@ -810,6 +857,8 @@ internal sealed class OrderBoardWorkflow(
             }
             attempts++;
             _refreshClicks++;
+            pointerRetryUsed = false;
+            await host.ParkPointerAsync(token);
             await host.WaitAsync(TimeSpan.FromSeconds(1), token);
             snapshot = await ObserveAsync(token);
             card = FindCard(snapshot, rowTop, column);
@@ -860,6 +909,7 @@ internal sealed class OrderBoardWorkflow(
             context.Log("[订单看板] WARN 提交点击未能发出，停止提交阶段");
             return true;
         }
+        await host.ParkPointerAsync(token);
         await host.WaitAsync(TimeSpan.FromSeconds(2), token);
         var absent = 0;
         for (var check = 0; check < 3; check++)

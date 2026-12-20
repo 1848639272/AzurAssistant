@@ -144,6 +144,9 @@ public interface IGameInput
         => throw new NotSupportedException("当前输入后端不支持指定窗口的置前确认。");
     Task PrepareForObservationAsync(CancellationToken token) => ActivateAsync(token);
     Task ClickAsync(FrameSnapshot observation, ClientPoint point, CancellationToken token);
+    /// <summary>Moves the pointer to a client-area point without pressing any mouse button.</summary>
+    Task MovePointerToAsync(FrameSnapshot observation, ClientPoint point, CancellationToken token)
+        => throw new NotSupportedException("当前输入后端不支持绝对移动鼠标。");
     /// <summary>Reads the live desktop pointer coordinates and physical mouse/escape button state for user contention checks.</summary>
     bool TryReadPointerState(out DesktopPointerState state) { state = default; return false; }
     /// <summary>Moves smoothly along a human-like curve to the target point and clicks, aborting immediately on user contention.</summary>

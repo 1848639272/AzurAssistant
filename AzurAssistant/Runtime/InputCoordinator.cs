@@ -70,6 +70,8 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             => frame.DeferIfObscured(point.X, point.Y, 1, 1)
                 ? Task.FromException(new ObservationInvalidatedException())
                 : ClickWhenReadyAsync(frame, () => backend.ClickAsync(frame, point, token), token);
+        public Task MovePointerToAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+            => ActAsync(frame, () => backend.MovePointerToAsync(frame, point, token), token);
         public Task HoldCurrentMouseAsync(FrameSnapshot frame, TimeSpan duration, CancellationToken token)
             => ActAsync(frame, () => backend.HoldCurrentMouseAsync(frame, duration, token), token);
         public Task ClickMiddleAsync(FrameSnapshot frame, CancellationToken token)
