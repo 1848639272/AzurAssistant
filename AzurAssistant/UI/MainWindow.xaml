@@ -167,19 +167,19 @@
     <ItemsControl ItemsSource="{Binding HomeMaterialBuildings}" ItemTemplate="{StaticResource HomeBuildingRecipesTemplate}"
                   Visibility="{Binding HomeCraftMaterials, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0" />
     <StackPanel Visibility="{Binding HomeCraftMaterials, Converter={StaticResource BoolVisibility}}" Margin="22,2,0,10">
-     <TextBlock Text="磨坊生产顺序（拖动 ☰ 调整先后，一行一个；只决定先造哪个，不改勾选/上限/耗尽逻辑）" FontSize="11" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,4" />
+     <TextBlock Text="磨坊生产顺序（按住任意一行拖动即可调整先后，一行一个；只决定先造哪个，不改勾选/上限/耗尽逻辑）" FontSize="11" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,4" />
      <ItemsControl x:Name="HomeMillRecipeOrderList" ItemsSource="{Binding HomeMillRecipeOrderItems}">
       <ItemsControl.ItemTemplate>
        <DataTemplate>
-        <Border x:Name="MillRecipeDropZone" Margin="0,2" Background="Transparent" AllowDrop="True"
+        <Border x:Name="MillRecipeDropZone" Margin="0,2" Background="Transparent" AllowDrop="True" Cursor="SizeAll"
+                ToolTip="按住任意一行拖动调整磨坊生产顺序"
+                PreviewMouseLeftButtonDown="OnMillRecipeDragStart" PreviewMouseMove="OnMillRecipeDragMove"
+                PreviewMouseLeftButtonUp="OnMillRecipeDragEnd" LostMouseCapture="OnMillRecipeLostMouseCapture"
                 DragEnter="OnMillRecipeDragOver" DragOver="OnMillRecipeDragOver" DragLeave="OnMillRecipeDragLeave" Drop="OnMillRecipeDrop">
          <Grid>
           <Border x:Name="MillRecipeTile" Background="{DynamicResource TileBackground}" CornerRadius="6" Padding="8,4">
            <StackPanel Orientation="Horizontal">
-            <Border Background="Transparent" Padding="10,0" Cursor="SizeAll" ToolTip="拖动调整磨坊生产顺序"
-                    PreviewMouseLeftButtonDown="OnMillRecipeDragStart" PreviewMouseMove="OnMillRecipeDragMove">
-             <TextBlock Text="☰" Foreground="{DynamicResource HandleInk}" FontSize="14" VerticalAlignment="Center" />
-            </Border>
+            <TextBlock Text="☰" Foreground="{DynamicResource HandleInk}" FontSize="14" VerticalAlignment="Center" Margin="10,0" />
             <TextBlock Text="{Binding}" VerticalAlignment="Center" Margin="8,0,0,0" AutomationProperties.Name="{Binding}" />
            </StackPanel>
           </Border>
