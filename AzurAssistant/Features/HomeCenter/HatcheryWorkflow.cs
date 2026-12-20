@@ -11,16 +11,19 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
     public int Piles { get; private set; }
     public int Collected { get; private set; }
     public int Started { get; private set; }
-    /// <summary>W982 词条筛选统计：扫描/通过/孵化/详情失败/跳过分布/结束原因。</summary>
+    /// <summary>W982 词条筛选统计：扫描/通过/孵化/详情失败/跳过分布/结束原因（跨桩累计）。</summary>
     public int SiftScanned { get; private set; }
     public int SiftPassed { get; private set; }
+    public int SiftHatched { get; private set; }
     public int SiftDetailFailures { get; private set; }
+    public int SiftPrefixSkipped { get; private set; }
+    public int SiftBusyCards { get; private set; }
     public string SiftSummary { get; private set; } = "";
     private bool _cardDepleted;
     private readonly HashSet<int> _processedPiles = [];
     private readonly HatchEggFilterOptions _eggFilter = eggFilter ?? HatchEggFilterOptions.Default;
     private readonly HatcheryEggDetailReader? _eggReader = eggReader;
-    /// <summary>W988：本次日常运行内的选蛋起始位置记忆（全局已跳过数 + 各桩在孵数）；不落盘，一轮日常一个实例。</summary>
+    /// <summary>W990：本次日常运行内的选蛋起点记忆（S = 不符跳过数 + 已并入脚本孵化数；k；B）；不落盘，一轮日常一个实例。</summary>
     private readonly HatchRunState _hatchRun = new();
     private string _lastDetailName = "";
     private int _lastSelectedIndex = -1;
@@ -646,11 +649,14 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
         await engine.RunAsync(token);
         SiftScanned += engine.Scanned;
         SiftPassed += engine.Passed;
+        SiftHatched += engine.Hatched;
         SiftDetailFailures += engine.DetailFailures;
-        SiftSummary = $"扫描 {engine.Scanned}，通过 {engine.Passed}，孵化 {engine.Hatched}，"
-            + $"详情失败 {engine.DetailFailures}，跳过={engine.DescribeSkips()}，"
-            + $"全局已跳过 S={engine.GlobalSkipped}，本桩 B(末轮)={engine.LastBusy}，已跳过前缀跳过={engine.PrefixSkipped}，"
-            + $"busy 卡={engine.BusySkipped}，结束={engine.EndReason}";
+        SiftPrefixSkipped += engine.PrefixSkipped;
+        SiftBusyCards += engine.BusySkipped;
+        SiftSummary = $"扫描 {SiftScanned}，通过 {SiftPassed}，孵化 {SiftHatched}，详情失败 {SiftDetailFailures}，"
+            + $"不符跳过 {_hatchRun.MismatchSkipped}，脚本孵化 {_hatchRun.ScriptHatched}，S 终值 {_hatchRun.GlobalSkipped}，"
+            + $"busy 卡 {SiftBusyCards}，已跳过前缀跳过 {SiftPrefixSkipped}，"
+            + $"跳过={engine.DescribeSkips()}，结束（末桩）={engine.EndReason}";
         navigator.Log("孵化词条筛选汇总：" + SiftSummary);
         return current;
     }
