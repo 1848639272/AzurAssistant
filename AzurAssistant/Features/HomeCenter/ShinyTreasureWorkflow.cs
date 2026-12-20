@@ -770,6 +770,7 @@ internal sealed class ShinyTreasureWorkflow(
     {
         var beforeBalance = _snapshot?.Balance;
         Log($"购买开始：行顶{card.Top} 列{card.Column + 1} 名称=[{card.Name}] 购买前余额=[{beforeBalance?.Describe() ?? "无"}]");
+        _balanceFailureFrameSaved = false;
         if (beforeBalance?.Amount is not long expectedAmount)
             throw new ShinyTreasureException($"购买前店铺余额缺失，停止本轮购买：行顶{card.Top} 列{card.Column + 1} 名称=[{card.Name}]");
 
