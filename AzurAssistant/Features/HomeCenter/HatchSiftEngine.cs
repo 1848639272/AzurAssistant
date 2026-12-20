@@ -12,6 +12,13 @@ internal sealed record HatchEggCard(int Index, ClientPoint Point);
 /// <summary>点选一张蛋卡的结果：读到详情，或给出可跳过原因（busy/详情未刷新/点选异常）。</summary>
 internal sealed record HatchEggPick(HatchEggDetail? Detail, string SkipReason);
 
+/// <summary>
+/// W989：点选一张蛋卡后的状态探测（只点选、不读详情，用于区分 busy 与已跳过前缀）：
+/// Busy=true 表示选中后按钮为「取消孵化」（该蛋已在孵化中）；Busy=false 表示按钮为「开始孵化」（非 busy），
+/// 需要读详情时调用 ReadDetail；Busy=null 表示点选后未能确认按钮状态或点选失败（SkipReason 说明）。
+/// </summary>
+internal sealed record HatchEggProbe(bool? Busy, string SkipReason, Func<CancellationToken, Task<HatchEggPick>>? ReadDetail);
+
 internal sealed record HatchPileView(int IdleSlots, int OccupiedSlots, IReadOnlyList<HatchEggCard> Cards, bool CardDepleted,
     bool MayHaveHiddenCards);
 
@@ -39,10 +46,12 @@ internal static class HatchEggTargetPicker
     }
 }
 
-/// <summary>筛选流程依赖的外部动作，便于离线自检用假实现替换真实导航。</summary>
+/// <summary>筛选流程依赖的外部动作，便于离线自检用假实现替换真实导航。
+/// W989 新增 Probe（只点选、判定 busy/非 busy，不读详情）；未提供时退回 SelectAndRead 兼容旧用例。</summary>
 internal sealed record HatchSiftIo(Func<CancellationToken, Task<HatchPileView>> ReadPile,
     Func<HatchEggCard, CancellationToken, Task<HatchEggPick>> SelectAndRead,
-    Func<CancellationToken, Task<HatchStartResult>> StartHatch, Action<string> Log);
+    Func<CancellationToken, Task<HatchStartResult>> StartHatch, Action<string> Log,
+    Func<HatchEggCard, CancellationToken, Task<HatchEggProbe>>? Probe = null);
 
 /// <summary>筛选/开始孵化的纯判定与有界轮询策略（可离线自检）。</summary>
 internal static class HatchSiftDecisions
@@ -109,29 +118,42 @@ internal static class HatchSiftDecisions
 /// <summary>
 /// 单桩筛选：按行优先遍历可见蛋卡 → 点选读详情 → 三档判定 → 通过点开始孵化 / 不通过点下一张。
 /// 四桩共用同一份条件；单桩没有合格蛋属正常结束（返回而不抛错）。星结卡不足由 ReadPile/StartHatch 报回并整体停止。
-/// W988：每轮按「起始位置 = 当前桩在孵数 + 全局已跳过数 + 其他脚本孵过的桩在孵数之和」，
-/// 从网格索引 ≥ 起始位置的第一张候选卡开始扫；不跨轮缓存裸索引，不按名字记忆。
+/// W989：起点 = k + S + B。每轮从当帧 k 起按显示索引升序逐张顺延（k 与当帧最小候选索引核对，不一致以最小候选索引为准并告警）：
+/// 选中后按钮为「取消孵化」→ busy：B+1，跳过继续（不读详情、不点取消孵化、不进 S）；
+/// 选中后按钮为「开始孵化」→ 非 busy：本轮前 S 张非 busy 卡认定为已跳过的蛋，直接跳过（不读详情、S 不变）；
+/// 第 S+1 张非 busy 卡起是新蛋：读详情，词条/特殊蛋不符 → S+1 继续下一张；符合 → 点开始孵化 → k+1，本轮结束重读桩；
+/// 详情/开始孵化失败 → k/S/B 不变，下一轮原地重试；同一张连续失败按现有规矩跳过该蛋、不计数。
+/// 只在本轮日常内存内记忆（HatchRunState 挂在 HatcheryWorkflow 实例上），不落盘、不跨重启。
 /// </summary>
 internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo io, string pileLabel,
     HatchRunState? runState = null, int? pileNumber = null)
 {
+    public const int MaxRounds = 8;
+    public const int ConsecutiveFailureLimit = 2;
     private readonly HatchRunState _run = runState ?? new HatchRunState();
     private readonly Dictionary<string, int> _skips = new(StringComparer.Ordinal);
+    private int? _lastFailureIndex;
+    private int _consecutiveFailures;
     public int Scanned { get; private set; }
     public int Passed { get; private set; }
     public int Hatched { get; private set; }
     public int DetailFailures { get; private set; }
+    public int ProbeFailures { get; private set; }
+    public int PrefixSkipped { get; private set; }
+    public int BusySkipped { get; private set; }
     public bool CardDepleted { get; private set; }
     public string EndReason { get; private set; } = "";
     public IReadOnlyDictionary<string, int> Skips => _skips;
     public HatchRunState RunState => _run;
+    public int GlobalSkipped => _run.GlobalSkipped;
+    public int LastBusy => _run.CurrentPileBusy;
 
     public async Task RunAsync(CancellationToken token)
     {
         var begun = false;
         try
         {
-            for (var round = 0; round < 8; round++)
+            for (var round = 0; round < MaxRounds; round++)
             {
                 token.ThrowIfCancellationRequested();
                 var pile = await io.ReadPile(token);
@@ -140,6 +162,7 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                     _run.BeginPile(pileNumber, pile.OccupiedSlots);
                     begun = true;
                 }
+                _run.UpdateIncubating(pile.OccupiedSlots);
                 if (pile.CardDepleted)
                 {
                     CardDepleted = true;
@@ -150,10 +173,11 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                 if (pile.IdleSlots <= 0)
                 {
                     EndReason = "没有空闲孵化位，正常结束";
-                    io.Log($"{pileLabel} {EndReason}（本轮扫描 {Scanned} 张，通过 {Passed}，孵化 {Hatched}）");
+                    LogSummary(EndReason);
                     return;
                 }
-                if (pile.Cards.Count == 0)
+                var ordered = pile.Cards.OrderBy(candidate => candidate.Index).ToArray();
+                if (ordered.Length == 0)
                 {
                     EndReason = "无符合条件蛋，正常结束";
                     io.Log($"{pileLabel} 无符合条件蛋，正常结束（当前屏没有可点选的蛋卡，扫描 {Scanned} 张，通过 {Passed}）");
@@ -162,47 +186,110 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                 if (pile.MayHaveHiddenCards)
                     io.Log($"{pileLabel} 存在不可见蛋卡未遍历（本轮不滚动，只判可见卡）");
 
-                var ordered = pile.Cards.OrderBy(candidate => candidate.Index).ToArray();
-                var offset = _run.StartOffset;
-                var candidates = string.Join("、", ordered.Select(candidate => candidate.Index));
-                var first = ordered.FirstOrDefault(candidate => candidate.Index >= offset);
-                io.Log($"{pileLabel} 本轮起始偏移：当前桩在孵={_run.CurrentPileIncubating}；全局已跳过={_run.GlobalSkipped}；"
-                    + $"其他脚本桩在孵={_run.DescribeOtherPiles()}；结果=起始位置 {offset}；"
-                    + $"当帧实际起始卡位={(first is null ? "无（起始位置之后没有候选卡）" : $"索引 {first.Index}")}；"
-                    + $"当帧候选卡=[{candidates}]");
+                // k（当前桩在孵数）每轮按当帧重读，并与当帧最小候选索引核对；不一致以最小候选索引为准并告警。
+                var k = Math.Max(0, pile.OccupiedSlots);
+                var minCandidate = ordered[0].Index;
+                var kConsistent = k == minCandidate;
+                var scanStart = minCandidate;
+                if (!kConsistent)
+                    io.Log($"{pileLabel} 槽位核对告警：k（当帧 slot-occupied）={k} 与当帧最小候选索引={minCandidate} 不一致，"
+                        + $"以最小候选索引 {minCandidate} 为准开始扫描");
+                _run.ResetRoundBusy();
+                var candidates = string.Join("、", ordered.Select(c => c.Index));
+                io.Log($"{pileLabel} 第 {round + 1}/{MaxRounds} 轮：k={_run.CurrentPileIncubating}"
+                    + $"（当帧槽位占用={pile.OccupiedSlots}，空闲={pile.IdleSlots}；与最小候选索引 {minCandidate} 核对="
+                    + $"{(kConsistent ? "一致" : "不一致，以最小候选索引为准")}）；S={_run.GlobalSkipped}；B=0（每轮重置）；"
+                    + $"当帧候选索引=[{candidates}]；起点公式 k+S+B={_run.StartFormula}；实际开始扫描位置=索引 {scanStart}");
 
                 var hatchedThisRound = false;
                 var retryNeeded = false;
+                var nonBusySeen = 0;
                 foreach (var card in ordered)
                 {
+                    if (card.Index < scanStart) continue;
                     token.ThrowIfCancellationRequested();
-                    if (card.Index < offset) continue; // 起始位置之前的候选卡本轮不点选
                     var started = Stopwatch.GetTimestamp();
-                    io.Log($"{pileLabel} 卡位={card.Index} 进入点选 坐标=({card.Point.X},{card.Point.Y})");
-                    HatchEggPick? pick;
+                    io.Log($"{pileLabel} 卡位={card.Index} 动作=点选探测 busy/非busy 坐标=({card.Point.X},{card.Point.Y})");
+                    HatchEggProbe? probe;
                     try
                     {
-                        pick = await io.SelectAndRead(card, token);
+                        probe = await RunProbe(card, token);
                     }
                     catch (UiStepException error)
                     {
-                        pick = new HatchEggPick(null, "点选异常");
-                        io.Log($"{pileLabel} 卡位={card.Index} 点选/读取详情异常：{error.Message}");
+                        io.Log($"{pileLabel} 卡位={card.Index} 点选/判定按钮状态异常：{error.Message}");
+                        probe = new HatchEggProbe(null, "点选异常", null);
                     }
-                    Scanned++;
-                    var detail = pick?.Detail;
-                    if (detail is null)
+                    if (probe is null) probe = new HatchEggProbe(null, "点选未返回结果", null);
+
+                    if (probe.Busy == true)
                     {
-                        var reason = pick is { SkipReason.Length: > 0 } ? pick.SkipReason : "详情读取失败";
+                        // 选中后按钮为「取消孵化」→ 别桩在孵蛋（busy）：B+1，跳过继续；不读详情、不点取消孵化、不进 S。
+                        _run.RecordBusy();
+                        BusySkipped++;
+                        _skips["该蛋已在孵化中（busy）"] = _skips.GetValueOrDefault("该蛋已在孵化中（busy）") + 1;
+                        io.Log($"{pileLabel} 卡位={card.Index} 动作=busy（选中后按钮为「取消孵化」）→ B+1={_run.CurrentPileBusy}"
+                            + $"（k+S+B={_run.CurrentPileIncubating}+{_run.GlobalSkipped}+{_run.CurrentPileBusy}={_run.StartFormula}）；"
+                            + "跳过继续（不读详情、不点取消孵化、不进 S）");
+                        continue;
+                    }
+                    if (probe.Busy is null)
+                    {
+                        ProbeFailures++;
+                        var reason = probe.SkipReason.Length > 0 ? probe.SkipReason : "点选后按钮状态未确认";
                         _skips[reason] = _skips.GetValueOrDefault(reason) + 1;
-                        if (HatchSiftDecisions.IsBusySkipReason(reason))
+                        if (HandleConsecutiveFailure(card.Index))
                         {
-                            // busy 蛋卡（点选后为取消孵化）：不计入全局已跳过数，不点 cancel-egg，继续下一张。
-                            io.Log($"{pileLabel} 卡位={card.Index} busy 蛋卡（{reason}）：不计入全局已跳过数，继续下一张");
+                            retryNeeded = true;
+                            io.Log($"{pileLabel} 卡位={card.Index} 点选失败（{reason}）：连续 {ConsecutiveFailureLimit} 轮失败，"
+                                + "按现有规矩跳过该蛋、不计数，继续下一张");
                             continue;
                         }
+                        io.Log($"{pileLabel} 卡位={card.Index} 点选失败（{reason}）：k/S/B 不变，下轮原地重试（计数不变、原地重试）");
+                        retryNeeded = true;
+                        break;
+                    }
+
+                    // 非 busy 卡：本轮第 1..S 张非 busy 卡认定为已跳过的蛋，直接跳过（不读详情、S 不变）。
+                    nonBusySeen++;
+                    if (nonBusySeen <= _run.GlobalSkipped)
+                    {
+                        PrefixSkipped++;
+                        io.Log($"{pileLabel} 卡位={card.Index} 动作=非busy，已跳过前缀（本轮第 {nonBusySeen}/{_run.GlobalSkipped} 张非 busy 卡）"
+                            + $"→ 直接跳过、不读详情、S 不变（{_run.GlobalSkipped}）");
+                        continue;
+                    }
+
+                    // 第 S+1 张非 busy 卡起是新蛋。
+                    io.Log($"{pileLabel} 卡位={card.Index} 动作=新蛋（本轮第 {nonBusySeen} 张非 busy 卡，S={_run.GlobalSkipped}）"
+                        + $"；实际开始位置=索引 {card.Index}（k+S+B={_run.CurrentPileIncubating}+{_run.GlobalSkipped}+{_run.CurrentPileBusy}={_run.StartFormula}）");
+                    HatchEggPick pick;
+                    try
+                    {
+                        pick = probe.ReadDetail is null
+                            ? new HatchEggPick(null, probe.SkipReason.Length > 0 ? probe.SkipReason : "详情读取失败")
+                            : await probe.ReadDetail(token);
+                    }
+                    catch (UiStepException error)
+                    {
+                        io.Log($"{pileLabel} 卡位={card.Index} 读取详情异常：{error.Message}");
+                        pick = new HatchEggPick(null, "读取详情异常");
+                    }
+                    Scanned++;
+                    var detail = pick.Detail;
+                    if (detail is null)
+                    {
+                        var reason = pick.SkipReason.Length > 0 ? pick.SkipReason : "详情读取失败";
                         DetailFailures++;
-                        io.Log($"{pileLabel} 卡位={card.Index} 跳过（原因={reason}；不盲判、不点开始孵化）：计数不变、下轮原地重试");
+                        _skips[reason] = _skips.GetValueOrDefault(reason) + 1;
+                        if (HandleConsecutiveFailure(card.Index))
+                        {
+                            retryNeeded = true;
+                            io.Log($"{pileLabel} 卡位={card.Index} 详情读取失败（{reason}）：连续 {ConsecutiveFailureLimit} 轮失败，"
+                                + "按现有规矩跳过该蛋、不计数，继续下一张");
+                            continue;
+                        }
+                        io.Log($"{pileLabel} 卡位={card.Index} 详情读取失败（{reason}）：k/S/B 不变，下轮原地重试（计数不变、原地重试）");
                         retryNeeded = true;
                         break;
                     }
@@ -216,7 +303,8 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                     var hatchClicked = false;
                     var startReason = "";
                     var stageEnded = false;
-                    var stopRoundAfterCard = false;
+                    var startFailed = false;
+                    var startBusy = false;
                     if (decision.Pass)
                     {
                         Passed++;
@@ -231,24 +319,28 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                                 Hatched++;
                                 _run.RecordHatch();
                                 hatchedThisRound = true;
+                                _lastFailureIndex = null;
+                                _consecutiveFailures = 0;
+                            }
+                            else if (!stageEnded && HatchSiftDecisions.IsBusySkipReason(startReason))
+                            {
+                                startBusy = true;
+                                _run.RecordBusy();
+                                BusySkipped++;
+                                _skips[startReason] = _skips.GetValueOrDefault(startReason) + 1;
                             }
                             else if (!stageEnded)
                             {
+                                startFailed = true;
                                 var key = startReason.Length > 0 ? startReason : "开始孵化失败";
                                 _skips[key] = _skips.GetValueOrDefault(key) + 1;
-                                if (!HatchSiftDecisions.IsBusySkipReason(key))
-                                {
-                                    retryNeeded = true;
-                                    stopRoundAfterCard = true;
-                                }
                             }
                         }
                         catch (UiStepException error)
                         {
                             startReason = "开始孵化异常（" + error.Message + "）";
                             _skips["开始孵化异常"] = _skips.GetValueOrDefault("开始孵化异常") + 1;
-                            retryNeeded = true;
-                            stopRoundAfterCard = true;
+                            startFailed = true;
                         }
                     }
                     else
@@ -268,23 +360,15 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                     if (!decision.Pass)
                     {
                         io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 词条/特殊蛋不符合（{decision.Reason}）："
-                            + $"全局已跳过数 +1 → {_run.GlobalSkipped}（所有桩共用）");
+                            + $"S+1 → {_run.GlobalSkipped}（全局已跳过，所有桩共用）");
+                        continue;
                     }
-                    else if (hatchClicked)
+                    if (hatchClicked)
                     {
                         io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 开始孵化成功："
-                            + $"当前桩在孵数 +1 → {_run.CurrentPileIncubating}（全局已跳过={_run.GlobalSkipped}）");
+                            + $"k 随当帧槽位 +1 → {_run.CurrentPileIncubating}；本轮结束，重读桩进入下一轮（S={_run.GlobalSkipped}，B 下轮重置）");
+                        break;
                     }
-                    else if (!stageEnded)
-                    {
-                        if (HatchSiftDecisions.IsBusySkipReason(startReason))
-                            io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 开始孵化按钮为「取消孵化」（busy）："
-                                + "不计入全局已跳过数，继续下一张（不点取消孵化）");
-                        else
-                            io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 开始孵化失败（{startReason}）："
-                                + "计数不变、下轮原地重试");
-                    }
-
                     if (stageEnded)
                     {
                         CardDepleted = true;
@@ -292,28 +376,77 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                         io.Log($"{pileLabel} {EndReason}");
                         return;
                     }
-                    if (hatchClicked || stopRoundAfterCard) break;
+                    if (startBusy)
+                    {
+                        io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 开始孵化时按钮为「取消孵化」（busy）→ "
+                            + $"B+1={_run.CurrentPileBusy}；不计入 S、不点取消孵化，继续下一张");
+                        continue;
+                    }
+                    if (startFailed)
+                    {
+                        if (HandleConsecutiveFailure(card.Index))
+                        {
+                            retryNeeded = true;
+                            io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 开始孵化失败（{startReason}）："
+                                + $"连续 {ConsecutiveFailureLimit} 轮失败，按现有规矩跳过该蛋、不计数，继续下一张");
+                            continue;
+                        }
+                        io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 开始孵化失败（{startReason}）："
+                            + "k/S/B 不变，下轮原地重试（计数不变、原地重试）");
+                        retryNeeded = true;
+                        break;
+                    }
                 }
 
                 if (hatchedThisRound) continue;
                 if (retryNeeded)
                 {
-                    io.Log($"{pileLabel} 本轮有详情/开始孵化失败：计数不变，下一轮从同一位置重试（已到第 {round + 2}/8 轮）");
+                    io.Log($"{pileLabel} 本轮有失败：k/S/B 不变，下一轮从同一位置重试（计数不变、原地重试；已到第 {round + 2}/{MaxRounds} 轮）");
                     continue;
                 }
                 EndReason = "无符合条件蛋，正常结束";
-                io.Log($"{pileLabel} {EndReason}（扫描 {Scanned} 张，通过 {Passed}，详情失败 {DetailFailures}，"
-                    + $"跳过分布={DescribeSkips()}，全局已跳过={_run.GlobalSkipped}）");
+                LogSummary(EndReason);
                 return;
             }
             EndReason = "单桩重扫达到上限，正常结束";
-            io.Log($"{pileLabel} {EndReason}（扫描 {Scanned} 张，通过 {Passed}，孵化 {Hatched}，全局已跳过={_run.GlobalSkipped}）");
+            LogSummary(EndReason);
         }
         finally
         {
             if (begun) _run.EndPile();
         }
     }
+
+    private async Task<HatchEggProbe> RunProbe(HatchEggCard card, CancellationToken token)
+    {
+        if (io.Probe is not null) return await io.Probe(card, token);
+        // 兼容旧用例：未提供 Probe 时用 SelectAndRead 的返回值推断 busy / 非 busy。
+        var pick = await io.SelectAndRead(card, token);
+        if (pick.Detail is not null) return new HatchEggProbe(false, "", _ => Task.FromResult(pick));
+        if (HatchSiftDecisions.IsBusySkipReason(pick.SkipReason))
+            return new HatchEggProbe(true, pick.SkipReason, null);
+        return new HatchEggProbe(false, "", _ => Task.FromResult(pick));
+    }
+
+    /// <summary>记录同一卡位连续失败次数；达到上限返回 true（调用方跳过该蛋、不计数，并清零计数）。</summary>
+    private bool HandleConsecutiveFailure(int index)
+    {
+        if (_lastFailureIndex == index) _consecutiveFailures++;
+        else
+        {
+            _lastFailureIndex = index;
+            _consecutiveFailures = 1;
+        }
+        if (_consecutiveFailures < ConsecutiveFailureLimit) return false;
+        _lastFailureIndex = null;
+        _consecutiveFailures = 0;
+        return true;
+    }
+
+    private void LogSummary(string endReason) =>
+        io.Log($"{pileLabel} 本桩汇总：k={_run.CurrentPileIncubating}；跨桩 S={_run.GlobalSkipped}；本桩 B(末轮)={_run.CurrentPileBusy}；"
+            + $"本桩 busy 卡累计={BusySkipped}；已跳过前缀跳过={PrefixSkipped}；新孵={Hatched}；扫描={Scanned}；通过={Passed}；"
+            + $"详情失败={DetailFailures}；点选失败={ProbeFailures}；结束={endReason}；跳过分布={DescribeSkips()}");
 
     public string DescribeSkips() => _skips.Count == 0
         ? "无"
