@@ -261,7 +261,7 @@ public sealed class FeatureCatalog : IDisposable
         var production = new HomeProductionOptions(settings.HomeAddSeeds, settings.HomeCraftMaterials, settings.HomeCraftFood,
             settings.HomeCraftGoods, (settings.HomeDisabledRecipes ?? []).ToFrozenSet(StringComparer.Ordinal),
             (settings.HomeDisabledBuildings ?? []).ToFrozenSet(StringComparer.Ordinal),
-            settings.HomeRecipeLimits);
+            settings.HomeRecipeLimits, MillProductionOrder.Normalize(settings.HomeMillRecipeOrder));
         var needBuildings = settings.HomeHatchery && (settings.HomeCollectHatched || settings.HomeStartHatching) || production.AnyCraft;
         // 仅在家园任务启用相关选项时附加标题 OCR，避免增加普通导航和战斗每帧的开销。
         var readExtras = settings.HomeOrderBoard || settings.HomeShinyTreasure;

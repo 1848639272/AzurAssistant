@@ -114,7 +114,7 @@
         <TextBlock DockPanel.Dock="Left" Text="上限" VerticalAlignment="Center" FontSize="11" Foreground="{DynamicResource Muted}" Margin="0,0,6,0" />
         <TextBox DockPanel.Dock="Left" Text="{Binding LimitText, UpdateSourceTrigger=LostFocus}" Style="{StaticResource CompactTextBox}"
                  Width="76" MaxLength="5" VerticalAlignment="Center"
-                 AutomationProperties.Name="{Binding LimitAutomationName}" ToolTip="可输入 0 至 99999，默认 1000；0 表示本轮不制作该配方。空值、小数或越界在失焦后回退为上次已保存的值" />
+                 AutomationProperties.Name="{Binding LimitAutomationName}" ToolTip="可输入 0 至 99999，默认 1000（磨坊默认 10000）；0 表示本轮不制作该配方。空值、小数或越界在失焦后回退为上次已保存的值" />
        </DockPanel>
       </DataTemplate>
      </ItemsControl.ItemTemplate>
@@ -166,6 +166,32 @@
     <CheckBox Content="制作材料" IsChecked="{Binding HomeCraftMaterials}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
     <ItemsControl ItemsSource="{Binding HomeMaterialBuildings}" ItemTemplate="{StaticResource HomeBuildingRecipesTemplate}"
                   Visibility="{Binding HomeCraftMaterials, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0" />
+    <StackPanel Visibility="{Binding HomeCraftMaterials, Converter={StaticResource BoolVisibility}}" Margin="22,2,0,10">
+     <TextBlock Text="磨坊生产顺序（拖动 ☰ 调整先后，一行一个；只决定先造哪个，不改勾选/上限/耗尽逻辑）" FontSize="11" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,4" />
+     <ItemsControl x:Name="HomeMillRecipeOrderList" ItemsSource="{Binding HomeMillRecipeOrderItems}">
+      <ItemsControl.ItemTemplate>
+       <DataTemplate>
+        <Border x:Name="MillRecipeDropZone" Margin="0,2" Background="Transparent" AllowDrop="True"
+                DragEnter="OnMillRecipeDragOver" DragOver="OnMillRecipeDragOver" DragLeave="OnMillRecipeDragLeave" Drop="OnMillRecipeDrop">
+         <Grid>
+          <Border x:Name="MillRecipeTile" Background="{DynamicResource TileBackground}" CornerRadius="6" Padding="8,4">
+           <StackPanel Orientation="Horizontal">
+            <Border Background="Transparent" Padding="10,0" Cursor="SizeAll" ToolTip="拖动调整磨坊生产顺序"
+                    PreviewMouseLeftButtonDown="OnMillRecipeDragStart" PreviewMouseMove="OnMillRecipeDragMove">
+             <TextBlock Text="☰" Foreground="{DynamicResource HandleInk}" FontSize="14" VerticalAlignment="Center" />
+            </Border>
+            <TextBlock Text="{Binding}" VerticalAlignment="Center" Margin="8,0,0,0" AutomationProperties.Name="{Binding}" />
+           </StackPanel>
+          </Border>
+          <Border x:Name="MillRecipeDropBefore" Height="3" CornerRadius="1.5" Background="{DynamicResource DropIndicatorBrush}" Margin="10,0" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed" />
+          <Border x:Name="MillRecipeDropAfter" Height="3" CornerRadius="1.5" Background="{DynamicResource DropIndicatorBrush}" Margin="10,0" VerticalAlignment="Bottom" IsHitTestVisible="False" Visibility="Collapsed" />
+         </Grid>
+        </Border>
+       </DataTemplate>
+      </ItemsControl.ItemTemplate>
+     </ItemsControl>
+     <Button Content="恢复默认顺序" Click="OnResetMillRecipeOrder" HorizontalAlignment="Left" Margin="0,6,0,0" />
+    </StackPanel>
     <CheckBox Content="制作食物" IsChecked="{Binding HomeCraftFood}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
     <ItemsControl ItemsSource="{Binding HomeFoodBuildings}" ItemTemplate="{StaticResource HomeBuildingRecipesTemplate}"
                   Visibility="{Binding HomeCraftFood, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0" />
@@ -225,7 +251,7 @@
      <TextBlock Text="每次点击购买前读右上角余额；余额 ≤ 阈值就不买并停止整轮。默认 1000000。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
      <TextBlock Text="{Binding HomeShinyBalanceError}" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding HasHomeShinyBalanceError, Converter={StaticResource BoolVisibility}}" />
     </StackPanel>
-    <TextBlock Text="配方上限可输入 0 至 99999，默认 1000。持有量达到或超过上限时跳过该配方；上限为 0 时本轮不制作。空值、小数或越界不会保存，失焦后回退为上次已保存的值。关闭上级开关只隐藏下级，已保存的开关和上限仍保留。"
+    <TextBlock Text="配方上限可输入 0 至 99999，默认 1000（磨坊默认 10000）。持有量达到或超过上限时跳过该配方；上限为 0 时本轮不制作。空值、小数或越界不会保存，失焦后回退为上次已保存的值。关闭上级开关只隐藏下级，已保存的开关和上限仍保留。"
                Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,12,0,0" />
    </StackPanel>
   </DataTemplate>
