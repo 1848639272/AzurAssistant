@@ -215,10 +215,13 @@ public sealed class ShinyTreasureReader(PpOcrReader ocr)
 
     internal static ShinyTreasureBalance VerifyBalance(string first, double a, string second, double b)
     {
-        var diagnostic = $"白字=[{first}]({a:F2}) 数字区=[{second}]({b:F2})";
+        var firstOk = TryParseBalance(first, out var amount);
+        var secondOk = TryParseBalance(second, out var other);
+        var diagnostic = $"白字=[{first}]({a:F2}) 数字区=[{second}]({b:F2}) "
+            + $"白字解析={(firstOk ? amount.ToString(CultureInfo.InvariantCulture) : "失败")} "
+            + $"数字区解析={(secondOk ? other.ToString(CultureInfo.InvariantCulture) : "失败")}";
         var confidence = Math.Min(a, b);
-        if (!(confidence >= MinBalanceConfidence) || !TryParseBalance(first, out var amount)
-            || !TryParseBalance(second, out var other) || amount != other)
+        if (!(confidence >= MinBalanceConfidence) || !firstOk || !secondOk || amount != other)
             return new(null, first, confidence, diagnostic + " 未确认余额");
         return new(amount, first, confidence, diagnostic);
     }

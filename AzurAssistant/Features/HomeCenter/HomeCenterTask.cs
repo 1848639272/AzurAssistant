@@ -418,7 +418,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 Sub("闪亮奇珍");
                 center = await EnsureCenterAsync();
                 var host = new ShinyTreasureHost(context, navigator, shinyReader);
-                var outcome = await new ShinyTreasureWorkflow(context, host, shinySettings).RunAsync(token);
+                var outcome = await new ShinyTreasureWorkflow(context, host, shinySettings, logDirectory).RunAsync(token);
                 shinyOutcome = outcome.Summary;
                 if (!outcome.Completed) incomplete.Add("闪亮奇珍：" + outcome.EndReason);
                 center = await EnsureCenterAsync();
