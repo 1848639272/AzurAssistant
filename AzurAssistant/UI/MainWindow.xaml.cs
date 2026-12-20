@@ -38,8 +38,6 @@ public partial class MainWindow : Window
     private const string DailyDragFormat = "AzurAssistant.DailyTask";
     private Point _millRecipeDragStart;
     private string? _millRecipeDragName;
-    private Border? _millRecipeDragSource;
-    private bool _millRecipeDragging;
     private Border? _millRecipeDropTarget;
     private const string MillRecipeDragFormat = "AzurAssistant.MillRecipe";
     private static readonly (string File, string GrayFile, string Label)[] MascotPoses =
@@ -806,70 +804,26 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    // W993/W995：磨坊配方顺序拖动排序（整行可拖，按下即鼠标捕获，移动超过系统阈值才发起 DragDrop；拖到目标位置前/后插队）。
+    // W993：磨坊配方顺序拖动排序（一行一个，拖到目标位置前/后插队；只改磨坊一条龙制造顺序）。
     private void OnMillRecipeDragStart(object sender, MouseButtonEventArgs e)
     {
-        _millRecipeDragName = null;
-        _millRecipeDragSource = null;
-        _millRecipeDragging = false;
-        if (e.ChangedButton != MouseButton.Left || e.ButtonState != MouseButtonState.Pressed) return;
-        if (sender is not Border { DataContext: string name } row) return;
-        if (!ViewModel.HomeMillRecipeOrderItems.Contains(name)) return;
-        _millRecipeDragName = name;
-        _millRecipeDragSource = row;
+        _millRecipeDragName = (sender as FrameworkElement)?.DataContext as string;
         _millRecipeDragStart = e.GetPosition(this);
-        row.CaptureMouse();
     }
 
     private void OnMillRecipeDragMove(object sender, MouseEventArgs e)
     {
-        if (_millRecipeDragName is null || _millRecipeDragSource is not { } source) return;
-        if (e.LeftButton != MouseButtonState.Pressed)
-        {
-            EndMillRecipeDrag();
-            return;
-        }
-        if (_millRecipeDragging) return;
+        if (e.LeftButton != MouseButtonState.Pressed) { _millRecipeDragName = null; return; }
+        if (_millRecipeDragName is null || sender is not DependencyObject source) return;
         var position = e.GetPosition(this);
         if (Math.Abs(position.X - _millRecipeDragStart.X) < SystemParameters.MinimumHorizontalDragDistance
             && Math.Abs(position.Y - _millRecipeDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-        var name = _millRecipeDragName;
-        _millRecipeDragging = true;
-        if (Mouse.Captured == source) source.ReleaseMouseCapture();
-        try
-        {
-            DragDrop.DoDragDrop(source, new DataObject(MillRecipeDragFormat, name), DragDropEffects.Move);
-        }
+        try { DragDrop.DoDragDrop(source, new DataObject(MillRecipeDragFormat, _millRecipeDragName), DragDropEffects.Move); }
         finally
         {
-            _millRecipeDragging = false;
             _millRecipeDragName = null;
-            _millRecipeDragSource = null;
             ClearMillRecipeDrop();
         }
-    }
-
-    private void OnMillRecipeDragEnd(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ChangedButton != MouseButton.Left) return;
-        if (!_millRecipeDragging) EndMillRecipeDrag();
-    }
-
-    private void OnMillRecipeLostMouseCapture(object sender, MouseEventArgs e)
-    {
-        if (_millRecipeDragging) return;
-        if (!ReferenceEquals(sender, _millRecipeDragSource)) return;
-        _millRecipeDragName = null;
-        _millRecipeDragSource = null;
-    }
-
-    private void EndMillRecipeDrag()
-    {
-        if (_millRecipeDragSource is { IsMouseCaptured: true } source) source.ReleaseMouseCapture();
-        _millRecipeDragName = null;
-        _millRecipeDragSource = null;
-        _millRecipeDragging = false;
-        ClearMillRecipeDrop();
     }
 
     private static Border MillDropIndicator(Border row, string name)
