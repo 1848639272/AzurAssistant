@@ -80,7 +80,7 @@ internal sealed class HatcheryEggDetailReader(PpOcrReader ocr)
         return (empty, true, lastDiagnostic.Length > 0 ? lastDiagnostic : "词条行未识别（fail-closed）");
     }
 
-    private static (HatchTraitReading Reading, bool Failed, string Diagnostic) ParseRows(TextRegion[] blocks)
+    internal static (HatchTraitReading Reading, bool Failed, string Diagnostic) ParseRows(TextRegion[] blocks)
     {
         var rows = new List<(double Y, List<TextRegion> Label, List<TextRegion> Description)>();
         foreach (var block in blocks.OrderBy(block => block.Y).ThenBy(block => block.X))
@@ -98,17 +98,34 @@ internal sealed class HatcheryEggDetailReader(PpOcrReader ocr)
                 row.Description.Add(block);
         }
 
-        var traitRows = rows.Where(row => row.Label.Count > 0 && row.Description.Count > 0).ToArray();
-        var paragraphRows = rows.Where(row => row.Label.Count > 0 && row.Description.Count == 0).ToArray();
-        if (traitRows.Length == 0 && paragraphRows.Length > 0)
+        // W992 P-3：左栏出现「像词条标签」的行（compact 后是 资质/星彩/闪光）却没有右侧说明/说明为空时，
+        // 不能静默丢弃当「无该词条」（否则 None 被 Accepts 放行 → fail-open）；按词条未识别 fail-closed。
+        // 只认 资质/星彩/闪光 三个词（允许 OCR 多读 1 个尾字符），普通左栏段落（如特殊蛋「必定在六次孵化之内…」）不误伤。
+        var traitRows = new List<(int Row, List<TextRegion> Label, List<TextRegion> Description)>();
+        var paragraphRows = new List<(int Row, List<TextRegion> Label)>();
+        for (var index = 0; index < rows.Count; index++)
+        {
+            var row = rows[index];
+            if (row.Label.Count == 0) continue;
+            if (row.Description.Count > 0)
+            {
+                traitRows.Add((index + 1, row.Label, row.Description));
+                continue;
+            }
+            var label = HatchEggClassifier.Compact(string.Concat(row.Label.OrderBy(b => b.X).Select(b => b.Text)));
+            if (IsTraitLabel(label))
+                return (default, true, $"第 {index + 1} 行（y≈{row.Y:F0}）标签={label} 说明缺失，按未识别处理（fail-closed）");
+            paragraphRows.Add((index + 1, row.Label));
+        }
+        if (traitRows.Count == 0 && paragraphRows.Count > 0)
         {
             // 只有左栏段落（例如 0 词条蛋的描述），没有任何词条行。
             var leftText = string.Join(" / ", paragraphRows.SelectMany(row => row.Label).Select(block => block.Text));
             return (new HatchTraitReading(HatchTraitLevel.None, HatchTraitLevel.None, HatchTraitLevel.None, false,
                 "", leftText, 1), false, $"无词条行；左栏文本=[{leftText}]");
         }
-        if (traitRows.Length > 2)
-            return (default, true, $"词条行超过 2 行（{traitRows.Length} 行），布局未知，按未识别处理");
+        if (traitRows.Count > 2)
+            return (default, true, $"词条行超过 2 行（{traitRows.Count} 行），布局未知，按未识别处理");
 
         HatchTraitLevel quality = HatchTraitLevel.None, sunburst = HatchTraitLevel.None, shine = HatchTraitLevel.None;
         var labels = new List<string>();
@@ -119,6 +136,8 @@ internal sealed class HatcheryEggDetailReader(PpOcrReader ocr)
             var labelBlock = row.Label.OrderBy(block => block.X).First();
             var label = HatchEggClassifier.Compact(string.Concat(row.Label.OrderBy(block => block.X).Select(b => b.Text)));
             var description = HatchEggClassifier.Compact(string.Concat(row.Description.OrderBy(b => b.X).Select(b => b.Text)));
+            if (description.Length == 0)
+                return (default, true, $"第 {row.Row} 行 标签={label} 说明缺失，按未识别处理（fail-closed）");
             labels.Add(label);
             descriptions.Add(description);
             minConfidence = Math.Min(minConfidence, labelBlock.Confidence);
@@ -149,12 +168,23 @@ internal sealed class HatcheryEggDetailReader(PpOcrReader ocr)
             }
         }
 
-        var reading = new HatchTraitReading(quality, sunburst, shine, traitRows.Length > 0,
+        var reading = new HatchTraitReading(quality, sunburst, shine, traitRows.Count > 0,
             string.Join("｜", labels), string.Join("｜", descriptions), minConfidence);
         return (reading, false,
-            $"词条行={traitRows.Length} 标签=[{reading.LabelText}] 说明=[{reading.DescriptionText}] "
+            $"词条行={traitRows.Count} 标签=[{reading.LabelText}] 说明=[{reading.DescriptionText}] "
             + $"档位=资质:{HatchEggClassifier.LevelName(quality)}/星彩:{HatchEggClassifier.LevelName(sunburst)}/"
             + $"闪光:{HatchEggClassifier.LevelName(shine)} 置信={minConfidence:F2}");
+    }
+
+    /// <summary>W992 P-3：左栏只有标签没有右侧说明时，判断它是否「像词条标签」（资质/星彩/闪光，允许最多 1 个 OCR 尾字符）。
+    /// 普通左栏段落（如特殊蛋描述「必定在六次孵化之内…」）不命中，避免误伤 0 词条蛋。</summary>
+    private static bool IsTraitLabel(string label)
+    {
+        foreach (var word in new[] { "资质", "星彩", "闪光" })
+        {
+            if (label.StartsWith(word, StringComparison.Ordinal) && label.Length - word.Length <= 1) return true;
+        }
+        return false;
     }
 
     private static HatchTraitType? TypeOf(string label)

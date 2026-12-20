@@ -350,6 +350,7 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                     }
 
                     var decision = HatchEggClassifier.Judge(detail, options);
+                    var traitUnrecognized = detail.TraitsReadFailed; // W992 P-3：词条未识别走未识别失败路径（不通过、不计 S）
                     var traits = detail.Traits;
                     var traitText = traits.AnyLabel
                         ? $"资质:{HatchEggClassifier.LevelName(traits.Quality)}/星彩:{HatchEggClassifier.LevelName(traits.Sunburst)}/"
@@ -400,6 +401,11 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                             startFailed = true;
                         }
                     }
+                    else if (traitUnrecognized)
+                    {
+                        _skips[decision.SkipKey] = _skips.GetValueOrDefault(decision.SkipKey) + 1;
+                        // W992 P-3：未识别不是「不符跳过」，不计 S（与详情读取失败同口径），下一轮原地重试。
+                    }
                     else
                     {
                         _skips[decision.SkipKey] = _skips.GetValueOrDefault(decision.SkipKey) + 1;
@@ -410,12 +416,31 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                     io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 详情OCR标签=[{traits.LabelText}] "
                         + $"说明=[{traits.DescriptionText}] 最低置信={traits.MinConfidence:F2} 词条={traitText} "
                         + $"判定={(decision.Pass ? "通过" : "不通过")}({decision.Reason}) "
+                        + (traitUnrecognized ? $"词条诊断=[{detail.Diagnostic}] " : "")
                         + $"开始孵化={(hatchClicked ? "是" : "否")}"
                         + $"{(startReason.Length > 0 ? "(跳过原因=" + startReason + ")" : "")} "
                         + $"坐标=({card.Point.X},{card.Point.Y}) 耗时={elapsed:0}ms");
 
                     if (!decision.Pass)
                     {
+                        if (traitUnrecognized)
+                        {
+                            if (HandleConsecutiveFailure(card.Index))
+                            {
+                                _failedSkipped.Add(card.Index);
+                                _resumeIndex = null;
+                                retryNeeded = true;
+                                io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 词条未识别（{detail.Diagnostic}）："
+                                    + $"连续 {ConsecutiveFailureLimit} 轮失败，按现有规矩跳过该蛋、不计数"
+                                    + $"（不计 S，S={_run.GlobalSkipped}），继续下一张");
+                                continue;
+                            }
+                            _resumeIndex = card.Index;
+                            retryNeeded = true;
+                            io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 词条未识别（{detail.Diagnostic}）："
+                                + $"不通过、不计 S，k/S/B 不变，下轮原地重试（计数不变、原地重试）；S={_run.GlobalSkipped}");
+                            break;
+                        }
                         io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 词条/特殊蛋不符合（{decision.Reason}）："
                             + $"S+1 → {_run.GlobalSkipped}（不符跳过 {_run.MismatchSkipped} + 已并入脚本孵化 {_run.ScriptHatched}；当场 +1，所有桩共用）");
                         continue;
