@@ -77,9 +77,6 @@ public sealed class SettingsStore
             InvalidRecipeKey(entry.Key) || entry.Value is < AssistantSettings.MinHomeRecipeLimit
             or > AssistantSettings.MaxHomeRecipeLimit)))
             throw new InvalidDataException("家园配方上限设置无效。");
-        if (value.HomeMillRecipeOrder is { } millOrder && (millOrder.Count > 20
-            || millOrder.Any(name => name is null || string.IsNullOrWhiteSpace(name) || name.Length > 40 || name.Any(char.IsControl))))
-            throw new InvalidDataException("家园磨坊配方顺序设置无效。");
         if (value.InactiveTaskGroups is not { Length: <= 9 } groups || string.IsNullOrWhiteSpace(value.ActiveTaskGroup) ||
             groups.Any(g => g?.Tasks is null || string.IsNullOrWhiteSpace(g.Name)) ||
             groups.Select(g => g.Name).Append(value.ActiveTaskGroup).Distinct(StringComparer.OrdinalIgnoreCase).Count() != groups.Length + 1 ||
@@ -144,7 +141,6 @@ public sealed class SettingsStore
             HomeDisabledRecipes = HomePreferences.Names(value.HomeDisabledRecipes),
             HomeDisabledBuildings = HomePreferences.Names(value.HomeDisabledBuildings),
             HomeRecipeLimits = HomePreferences.Limits(value.HomeRecipeLimits),
-            HomeMillRecipeOrder = MillProductionOrder.Normalize(value.HomeMillRecipeOrder),
             HomeOrderMinAmount = HomeOrderPreferences.Threshold(value.HomeOrderMinAmount),
             HomeOrderForbiddenGoods = HomeOrderPreferences.Goods(value.HomeOrderForbiddenGoods),
             HomeShinyDiscount = ShinyTreasurePreferences.Discount(value.HomeShinyDiscount),

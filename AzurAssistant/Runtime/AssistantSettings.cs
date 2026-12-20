@@ -77,8 +77,6 @@ public record DailyTaskSettings
     public IReadOnlyList<string> HomeDisabledBuildings { get; init; } = HomePreferences.Names(null);
     public IReadOnlyList<string> HomeDisabledRecipes { get; init; } = HomePreferences.Names(null);
     public IReadOnlyDictionary<string, int> HomeRecipeLimits { get; init; } = HomePreferences.Limits(null);
-    /// <summary>W993：一条龙磨坊 7 个配方的全局制造顺序（拖动排序、可恢复默认、持久化）；只决定先造哪个。</summary>
-    public IReadOnlyList<string> HomeMillRecipeOrder { get; init; } = MillProductionOrder.Default;
     public const int DefaultHomeRecipeLimit = 1000;
     public const int MinHomeRecipeLimit = 0;
     public const int MaxHomeRecipeLimit = 99_999;
@@ -136,7 +134,6 @@ public record DailyTaskSettings
         HomeDisabledBuildings = HomeDisabledBuildings,
         HomeDisabledRecipes = HomeDisabledRecipes,
         HomeRecipeLimits = HomeRecipeLimits,
-        HomeMillRecipeOrder = MillProductionOrder.Normalize(HomeMillRecipeOrder),
         HomeCenter = HomeCenter,
         AncestralWarSong = AncestralWarSong,
         HomeOrderBoard = HomeOrderBoard,

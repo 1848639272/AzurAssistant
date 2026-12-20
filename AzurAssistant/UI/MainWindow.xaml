@@ -166,32 +166,6 @@
     <CheckBox Content="制作材料" IsChecked="{Binding HomeCraftMaterials}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
     <ItemsControl ItemsSource="{Binding HomeMaterialBuildings}" ItemTemplate="{StaticResource HomeBuildingRecipesTemplate}"
                   Visibility="{Binding HomeCraftMaterials, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0" />
-    <StackPanel Visibility="{Binding HomeCraftMaterials, Converter={StaticResource BoolVisibility}}" Margin="22,2,0,10">
-     <TextBlock Text="磨坊生产顺序（拖动 ☰ 调整先后，一行一个；只决定先造哪个，不改勾选/上限/耗尽逻辑）" FontSize="11" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,4" />
-     <ItemsControl x:Name="HomeMillRecipeOrderList" ItemsSource="{Binding HomeMillRecipeOrderItems}">
-      <ItemsControl.ItemTemplate>
-       <DataTemplate>
-        <Border x:Name="MillRecipeDropZone" Margin="0,2" Background="Transparent" AllowDrop="True"
-                DragEnter="OnMillRecipeDragOver" DragOver="OnMillRecipeDragOver" DragLeave="OnMillRecipeDragLeave" Drop="OnMillRecipeDrop">
-         <Grid>
-          <Border x:Name="MillRecipeTile" Background="{DynamicResource TileBackground}" CornerRadius="6" Padding="8,4">
-           <StackPanel Orientation="Horizontal">
-            <Border Background="Transparent" Padding="10,0" Cursor="SizeAll" ToolTip="拖动调整磨坊生产顺序"
-                    PreviewMouseLeftButtonDown="OnMillRecipeDragStart" PreviewMouseMove="OnMillRecipeDragMove">
-             <TextBlock Text="☰" Foreground="{DynamicResource HandleInk}" FontSize="14" VerticalAlignment="Center" />
-            </Border>
-            <TextBlock Text="{Binding}" VerticalAlignment="Center" Margin="8,0,0,0" AutomationProperties.Name="{Binding}" />
-           </StackPanel>
-          </Border>
-          <Border x:Name="MillRecipeDropBefore" Height="3" CornerRadius="1.5" Background="{DynamicResource DropIndicatorBrush}" Margin="10,0" VerticalAlignment="Top" IsHitTestVisible="False" Visibility="Collapsed" />
-          <Border x:Name="MillRecipeDropAfter" Height="3" CornerRadius="1.5" Background="{DynamicResource DropIndicatorBrush}" Margin="10,0" VerticalAlignment="Bottom" IsHitTestVisible="False" Visibility="Collapsed" />
-         </Grid>
-        </Border>
-       </DataTemplate>
-      </ItemsControl.ItemTemplate>
-     </ItemsControl>
-     <Button Content="恢复默认顺序" Click="OnResetMillRecipeOrder" HorizontalAlignment="Left" Margin="0,6,0,0" />
-    </StackPanel>
     <CheckBox Content="制作食物" IsChecked="{Binding HomeCraftFood}" Margin="0,12,0,0" Style="{StaticResource FeatureOption}" />
     <ItemsControl ItemsSource="{Binding HomeFoodBuildings}" ItemTemplate="{StaticResource HomeBuildingRecipesTemplate}"
                   Visibility="{Binding HomeCraftFood, Converter={StaticResource BoolVisibility}}" Margin="22,8,0,0" />

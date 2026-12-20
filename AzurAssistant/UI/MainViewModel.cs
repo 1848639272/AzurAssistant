@@ -695,31 +695,6 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         else limits[key] = limit;
         SaveSettings(Settings with { HomeRecipeLimits = limits });
     }
-    /// <summary>W993：一条龙磨坊配方顺序（拖动排序即时生效、持久化；只决定先造哪个）。</summary>
-    public ObservableCollection<string> HomeMillRecipeOrderItems { get; } = [];
-    private void RefreshMillRecipeOrder()
-    {
-        var order = MillProductionOrder.Normalize(Settings.HomeMillRecipeOrder);
-        if (HomeMillRecipeOrderItems.SequenceEqual(order, StringComparer.Ordinal)) return;
-        HomeMillRecipeOrderItems.Clear();
-        foreach (var name in order) HomeMillRecipeOrderItems.Add(name);
-    }
-    public bool MoveHomeMillRecipe(string source, string target, bool after)
-    {
-        if (source == target || !HomeMillRecipeOrderItems.Contains(source) || !HomeMillRecipeOrderItems.Contains(target)) return false;
-        var next = MillProductionOrder.Move(Settings.HomeMillRecipeOrder, source, target, after);
-        if (next.SequenceEqual(MillProductionOrder.Normalize(Settings.HomeMillRecipeOrder), StringComparer.Ordinal)) return false;
-        var saved = SaveSettings(Settings with { HomeMillRecipeOrder = next });
-        RefreshMillRecipeOrder();
-        if (saved) Notify(nameof(HomeMillRecipeOrderItems));
-        return saved;
-    }
-    public void ResetHomeMillRecipeOrder()
-    {
-        SaveSettings(Settings with { HomeMillRecipeOrder = MillProductionOrder.Default });
-        RefreshMillRecipeOrder();
-        Notify(nameof(HomeMillRecipeOrderItems));
-    }
     public bool ClaimActivity { get => Settings.ClaimActivity; set => SaveSettings(Settings with { ClaimActivity = value }); }
     public bool ClaimBattlePass { get => Settings.ClaimBattlePass; set => SaveSettings(Settings with { ClaimBattlePass = value }); }
     public bool IsDailySelected(string id) => DailyFeatureOrder.Choices.Single(c => c.Id == id).Selected(Settings);
@@ -879,7 +854,6 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     {
         foreach (var group in AllHomeBuildings())
             group.Refresh();
-        RefreshMillRecipeOrder();
         Refresh(DateTimeOffset.UtcNow);
     }
 

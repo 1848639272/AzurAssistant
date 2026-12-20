@@ -215,7 +215,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
             var isMill = building.Name == MillLayout.MillBuildingName;
             var millResults = new List<(string Recipe, MillRecipeOutcome Outcome)>();
             if (isMill)
-                MillLog(building, $"进入磨坊：领取完成产物 {claimed} 个；本次配方顺序=[{string.Join("、", options.OrderedRecipes(building))}]；"
+                MillLog(building, $"进入磨坊：领取完成产物 {claimed} 个；"
                     + $"每配方上限默认 {HomeProductionOptions.DefaultMillRecipeLimit}（未单独设置时）；规则=判定 X≥Y / X≥U，"
                     + "X≥U 点 MAX→重读 Q/X/Y 确认→点开始生产→回同配方重读；X<U 点(1249,532)切档→等约 0.6s 重读配方名+比例+Q（名变才算成功，连续 2 次名未变=切不过去）");
             try
@@ -228,7 +228,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
                 context.Log($"未确认分类「{building.CategoryTab}」，未查找配方；"
                     + SaveProductionShot(production, building.Name, building.CategoryTab!, "category-unconfirmed"));
             }
-            else foreach (var recipe in options.OrderedRecipes(building))
+            else foreach (var recipe in building.Recipes)
             {
                 if (!options.RecipeEnabled(building, recipe))
                 {

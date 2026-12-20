@@ -6,7 +6,7 @@ namespace AzurAssistant.Features.HomeCenter;
 
 public sealed record HomeProductionOptions(bool AddSeeds, bool CraftMaterials, bool CraftFood, bool CraftGoods,
     IReadOnlySet<string> DisabledRecipes, IReadOnlySet<string>? DisabledBuildings = null,
-    IReadOnlyDictionary<string, int>? RecipeLimits = null, IReadOnlyList<string>? MillRecipeOrder = null)
+    IReadOnlyDictionary<string, int>? RecipeLimits = null)
 {
     public const int DefaultRecipeLimit = 1000;
     /// <summary>W993：只对一条龙磨坊生效的每配方默认上限（用户 2026-12-20 把 1000 改为 10000；其它建筑仍 1000）。</summary>
@@ -22,19 +22,6 @@ public sealed record HomeProductionOptions(bool AddSeeds, bool CraftMaterials, b
     internal int RecipeLimit(HomeBuilding building, string recipe)
         => RecipeLimits is not null && RecipeLimits.TryGetValue(building.RecipeKey(recipe), out var limit)
             ? limit : DefaultLimit(building);
-
-    /// <summary>W993：一条龙磨坊按用户拖动顺序遍历 7 个配方；其它建筑保持原配方顺序，顺序只决定先造哪个。</summary>
-    internal IReadOnlyList<string> OrderedRecipes(HomeBuilding building)
-    {
-        if (building.Name != MillLayout.MillBuildingName || MillRecipeOrder is null) return building.Recipes;
-        var ordered = new List<string>(building.Recipes.Count);
-        foreach (var recipe in MillRecipeOrder)
-            if (building.Recipes.Contains(recipe, StringComparer.Ordinal) && !ordered.Contains(recipe, StringComparer.Ordinal))
-                ordered.Add(recipe);
-        foreach (var recipe in building.Recipes)
-            if (!ordered.Contains(recipe, StringComparer.Ordinal)) ordered.Add(recipe);
-        return ordered;
-    }
 }
 
 
