@@ -102,7 +102,10 @@ public sealed record ShinyTreasureCard(
     }
 }
 
-public sealed record ShinyTreasureBalance(long? Amount, string Text, double Confidence, string Diagnostic)
+public sealed record ShinyTreasureBalance(
+    long? Amount, string Text, double Confidence, string Diagnostic,
+    bool WhiteParsed = false, long? WhiteAmount = null, double WhiteConfidence = 0, string WhiteText = "",
+    bool DigitsParsed = false, long? DigitsAmount = null, double DigitsConfidence = 0, string DigitsText = "")
 {
     public bool Known => Amount is not null;
 
@@ -180,8 +183,10 @@ public sealed class ShinyTreasureReader(PpOcrReader ocr)
     public static readonly string[] CategoryNames = ["角色养成", "星结卡", "奇波养成", "珍品道具", "礼物"];
 
     private static readonly Regex NumberUnitPattern = new(@"^([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+(?:\.[0-9]+)?)(万)?$", RegexOptions.Compiled);
-    private static readonly PixelRegion BalanceDigits = new(1654, 20, 161, 45);
+    // 旧区域（1654,20,161,45）在购买弹窗遮罩下会把「238万」截成空或单个「2」；扩到余额数字全宽全高。
+    private static readonly PixelRegion BalanceDigits = new(1654, 8, 250, 82);
     private const double MinBalanceConfidence = 0.85;
+    private const double DialogWhiteMinConfidence = 0.95;
 
     public void ValidateFrame(FrameSnapshot frame)
     {
@@ -203,8 +208,20 @@ public sealed class ShinyTreasureReader(PpOcrReader ocr)
         {
             var white = await ReadAsync(BalanceRegion, OcrPreprocessing.WhiteText);
             var digits = await ReadAsync(BalanceDigits, OcrPreprocessing.Original);
+            var digitsSource = "Original";
+            // 弹窗遮罩下数字区 Original 容易读空；仅在数字区未解析出金额时补读 WhiteText，
+            // 不改掉已解析出的冲突读数，避免把冲突值静默替换成期望值。
+            if (!TryParseBalance(digits.Text, out _))
+            {
+                var fallback = await ReadAsync(BalanceDigits, OcrPreprocessing.WhiteText);
+                if (TryParseBalance(fallback.Text, out _) || fallback.Confidence > digits.Confidence)
+                {
+                    digits = fallback;
+                    digitsSource = "WhiteText回退";
+                }
+            }
             token.ThrowIfCancellationRequested();
-            return VerifyBalance(white.Text, white.Confidence, digits.Text, digits.Confidence);
+            return VerifyBalance(white.Text, white.Confidence, digits.Text, digits.Confidence, digitsSource);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception error)
@@ -213,18 +230,73 @@ public sealed class ShinyTreasureReader(PpOcrReader ocr)
         }
     }
 
-    internal static ShinyTreasureBalance VerifyBalance(string first, double a, string second, double b)
+    internal static ShinyTreasureBalance VerifyBalance(string first, double a, string second, double b,
+        string digitsSource = "")
     {
         var firstOk = TryParseBalance(first, out var amount);
         var secondOk = TryParseBalance(second, out var other);
-        var diagnostic = $"白字=[{first}]({a:F2}) 数字区=[{second}]({b:F2}) "
+        var source = string.IsNullOrEmpty(digitsSource) ? "" : $" 数字区来源={digitsSource}";
+        var diagnostic = $"白字=[{first}]({a:F2}) 数字区=[{second}]({b:F2}){source} "
             + $"白字解析={(firstOk ? amount.ToString(CultureInfo.InvariantCulture) : "失败")} "
             + $"数字区解析={(secondOk ? other.ToString(CultureInfo.InvariantCulture) : "失败")}";
         var confidence = Math.Min(a, b);
         if (!(confidence >= MinBalanceConfidence) || !firstOk || !secondOk || amount != other)
-            return new(null, first, confidence, diagnostic + " 未确认余额");
-        return new(amount, first, confidence, diagnostic);
+        {
+            return new(null, first, confidence, diagnostic + " 未确认余额",
+                WhiteParsed: firstOk, WhiteAmount: firstOk ? amount : null, WhiteConfidence: a, WhiteText: first,
+                DigitsParsed: secondOk, DigitsAmount: secondOk ? other : null, DigitsConfidence: b, DigitsText: second);
+        }
+        return new(amount, first, confidence, diagnostic,
+            WhiteParsed: firstOk, WhiteAmount: firstOk ? amount : null, WhiteConfidence: a, WhiteText: first,
+            DigitsParsed: secondOk, DigitsAmount: secondOk ? other : null, DigitsConfidence: b, DigitsText: second);
     }
+
+    /// <summary>
+    /// 购买弹窗余额的期望值校验：保留双路一致优先；白字高置信且等于购买前余额时，
+    /// 允许数字区未解析/低置信但无金额冲突；任一通路读出的金额与期望不同仍 fail-closed。
+    /// </summary>
+    internal static ShinyTreasureBalance VerifyDialogBalance(ShinyTreasureBalance reading, long expectedAmount)
+    {
+        if (reading.WhiteParsed && reading.WhiteAmount != expectedAmount)
+            return RejectDialogBalance(reading, $"余额冲突：白字={reading.WhiteAmount} 期望={expectedAmount}");
+        if (reading.DigitsParsed && reading.DigitsAmount != expectedAmount)
+            return RejectDialogBalance(reading, $"余额冲突：数字区={reading.DigitsAmount} 期望={expectedAmount}");
+
+        if (reading.Known && reading.Amount is long confirmed)
+        {
+            if (confirmed != expectedAmount)
+                return RejectDialogBalance(reading, $"余额冲突：已确认={confirmed} 期望={expectedAmount}");
+            return reading with
+            {
+                Diagnostic = reading.Diagnostic + $" 弹窗判定=通过（已确认余额={confirmed} 等于期望={expectedAmount}）"
+            };
+        }
+
+        if (!reading.WhiteParsed)
+        {
+            var reason = reading.DigitsParsed ? "白字解析失败" : "两路均未解析";
+            return RejectDialogBalance(reading, reason);
+        }
+        if (reading.WhiteConfidence < DialogWhiteMinConfidence)
+            return RejectDialogBalance(reading, $"白字置信度={reading.WhiteConfidence:F2}<{DialogWhiteMinConfidence:F2}");
+        if (reading.WhiteAmount != expectedAmount)
+            return RejectDialogBalance(reading, $"余额冲突：白字={reading.WhiteAmount} 期望={expectedAmount}");
+
+        var digitsReason = reading.DigitsParsed
+            ? $"数字区={reading.DigitsAmount} 置信度={reading.DigitsConfidence:F2}"
+                + (reading.DigitsConfidence >= MinBalanceConfidence ? "（与白字一致）" : $"（低于{MinBalanceConfidence:F2}但无金额冲突）")
+            : "数字区未解析（无金额冲突）";
+        return reading with
+        {
+            Amount = expectedAmount,
+            Confidence = reading.WhiteConfidence,
+            Diagnostic = reading.Diagnostic + $" 弹窗判定=通过（白字置信度={reading.WhiteConfidence:F2}≥{DialogWhiteMinConfidence:F2} "
+                + $"且解析={reading.WhiteAmount} 等于期望={expectedAmount}；{digitsReason}）"
+        };
+    }
+
+    private static ShinyTreasureBalance RejectDialogBalance(ShinyTreasureBalance reading, string reason) =>
+        reading with { Amount = null, Diagnostic = reading.Diagnostic + $" 弹窗判定=拒绝（{reason}）" };
 
     public async Task<ShinyTreasureSnapshot> ReadShopAsync(FrameSnapshot frame, CancellationToken token)
     {

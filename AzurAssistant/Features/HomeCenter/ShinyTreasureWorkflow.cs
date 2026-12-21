@@ -852,20 +852,27 @@ internal sealed class ShinyTreasureWorkflow(
             }
 
             var balance = observed.Balance;
-            Log($"{step} 第{attempt}/{DialogBalanceAttempts}次：弹窗余额={balance?.Describe() ?? "未读到"}；"
-                + $"诊断=[{balance?.Diagnostic ?? "无"}]；期望余额={expectedAmount}");
-            if (balance is { Known: true, Amount: long amount })
+            if (balance is null)
+            {
+                Log($"WARN {step} 第{attempt}/{DialogBalanceAttempts}次余额未识别：弹窗未读到任何余额通路；继续重读");
+                continue;
+            }
+            // 双路已确认且不高于阈值仍按原口径停止整轮（即使与购买前余额不一致，也优先安全停止）。
+            if (balance is { Known: true, Amount: long knownAmount } && knownAmount <= settings.BalanceThreshold)
+                throw new ShinyBalanceStopException($"弹窗余额 {knownAmount} 不高于阈值 {settings.BalanceThreshold}");
+
+            var verified = ShinyTreasureReader.VerifyDialogBalance(balance, expectedAmount);
+            Log($"{step} 第{attempt}/{DialogBalanceAttempts}次：弹窗OCR原文=[{balance.Text}] 置信度={balance.Confidence:F2}；"
+                + $"期望余额={expectedAmount}；判定={(verified.Known ? "通过" : "拒绝")}；依据=[{verified.Diagnostic}]");
+            if (verified.Known && verified.Amount is long amount && amount == expectedAmount)
             {
                 if (amount <= settings.BalanceThreshold)
                     throw new ShinyBalanceStopException($"弹窗余额 {amount} 不高于阈值 {settings.BalanceThreshold}");
-                if (amount == expectedAmount) return observed;
-                Log($"WARN {step} 第{attempt}次余额冲突：期望={expectedAmount} 实际={amount}；"
-                    + $"诊断=[{balance.Diagnostic}]；继续重读");
+                return observed with { Balance = verified };
             }
-            else
-            {
-                Log($"WARN {step} 第{attempt}次余额未识别；诊断=[{balance?.Diagnostic ?? "无"}]；继续重读");
-            }
+
+            var reason = verified.Diagnostic.Contains("余额冲突", StringComparison.Ordinal) ? "余额冲突" : "余额未识别";
+            Log($"WARN {step} 第{attempt}次{reason}；依据=[{verified.Diagnostic}]；继续重读");
         }
 
         SaveBalanceFailureFrame(step);
