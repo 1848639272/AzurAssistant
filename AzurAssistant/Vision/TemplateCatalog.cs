@@ -28,30 +28,38 @@ public sealed class TemplateCatalog
             throw new InvalidDataException("模板清单格式不受支持。");
         foreach (var (id, definition) in _manifest.Templates)
         {
-            if (_manifest.SchemaVersion == 1 && definition.Channel is not null)
+            //JP结尾的不进行处理
+            if(id.EndsWith("-JP"))
+            {
+                continue;
+            }
+            //判断是否为日服，并且寻找是否存在日服特殊配置，不进行写死，而是采用原名_JP的命名规划，这样就不需要每次新增都编译。
+            TemplateDefinition getTemplateDefinition = severCountry == GameWindow.SeverCountry.Japan && _manifest.Templates.ContainsKey(id + "-JP") ? _manifest.Templates[id + "-JP"] : definition;
+
+            if (_manifest.SchemaVersion == 1 && getTemplateDefinition.Channel is not null)
                 throw new InvalidDataException($"模板颜色通道要求 Schema 2：{id}");
-            if (Path.GetFileName(definition.File) != definition.File || string.IsNullOrWhiteSpace(definition.File))
+            if (Path.GetFileName(getTemplateDefinition.File) != getTemplateDefinition.File || string.IsNullOrWhiteSpace(getTemplateDefinition.File))
                 throw new InvalidDataException($"模板文件名无效：{id}");
-            definition.Search.Validate(_manifest.ReferenceWidth, _manifest.ReferenceHeight);
-            if (!double.IsFinite(definition.Threshold) || definition.Threshold is <= 0 or > 1)
+            getTemplateDefinition.Search.Validate(_manifest.ReferenceWidth, _manifest.ReferenceHeight);
+            if (!double.IsFinite(getTemplateDefinition.Threshold) || getTemplateDefinition.Threshold is <= 0 or > 1)
                 throw new InvalidDataException($"模板阈值无效：{id}");
-            using var stream = File.OpenRead(Path.Combine(directory, definition.File));
-            if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(definition.Sha256, StringComparison.OrdinalIgnoreCase))
+            using var stream = File.OpenRead(Path.Combine(directory, getTemplateDefinition.File));
+            if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(getTemplateDefinition.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"模板校验失败：{id}");
             stream.Position = 0;
             var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
             var bitmap = new FormatConvertedBitmap(decoder.Frames[0], PixelFormats.Bgra32, null, 0);
             var pixels = new byte[checked(bitmap.PixelWidth * bitmap.PixelHeight * 4)];
             bitmap.CopyPixels(pixels, bitmap.PixelWidth * 4, 0);
-            var channel = definition.Channel switch
+            var channel = getTemplateDefinition.Channel switch
             {
                 null or "Gray" => TemplateChannel.Gray,
                 "RedMinusBlue" => TemplateChannel.RedMinusBlue,
                 "GreenMinusRed" => TemplateChannel.GreenMinusRed,
-                _ => throw new InvalidDataException($"模板颜色通道不受支持：{id}/{definition.Channel}")
+                _ => throw new InvalidDataException($"模板颜色通道不受支持：{id}/{getTemplateDefinition.Channel}")
             };
             var image = OpenCvTemplateMatcher.Create(bitmap.PixelWidth, bitmap.PixelHeight, pixels, channel);
-            if (image.Width > definition.Search.Width || image.Height > definition.Search.Height)
+            if (image.Width > getTemplateDefinition.Search.Width || image.Height > getTemplateDefinition.Search.Height)
                 throw new InvalidDataException($"模板大于搜索区域：{id}");
             _images.Add(id, image);
         }
