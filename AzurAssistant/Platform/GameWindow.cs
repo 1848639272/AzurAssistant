@@ -15,6 +15,27 @@ public sealed class GameWindow(nint handle, int processId, bool isJapaneseClient
         return currentPid == processId && NativeMethods.IsWindow(handle);
     }
 
+    //目前只要不是日服，就认为是国服，韩服、台服目前判断不生效
+    public enum SeverCountry
+    {
+        /// <summary>国服</summary>
+        China,
+        /// <summary>台服</summary>
+        China_Taiwan,
+        /// <summary>日服</summary>
+        Japan,
+        /// <summary>韩服</summary>
+        Korea,
+        /// <summary>未知</summary>
+        Unknow
+    }
+
+    //获取游戏服务器所在国家
+    public static SeverCountry ServerCountry()
+    {
+        return Process.GetProcessesByName("AzurPromiliaJP").Count() > 0 ? SeverCountry.Japan : SeverCountry.China;
+    }
+
     internal static readonly string[] GameNames = ["AzurPromilia", "AzurPromiliaJP"];
     internal static bool IsGameName(string name) => GameNames.Contains(name, StringComparer.OrdinalIgnoreCase);
     public static GameWindow FindGame() => FindIfPresent(GameNames)
