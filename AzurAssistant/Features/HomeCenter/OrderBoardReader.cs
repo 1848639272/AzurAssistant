@@ -45,9 +45,13 @@ public sealed record OrderBoardCard(
 {
     public bool RefreshAvailable => RefreshPoint is not null;
 
+    /// <summary>刷新模板诊断（只读，仅供日志）：搜索区、峰偏移、得分、匹配中心与最终刷新点。</summary>
+    public string RefreshDiagnostic { get; init; } = "";
+
     public string Describe() =>
         $"列{Column + 1} 顶{Top} [{Title}] {TypeText} 金额{AmountText} 按钮{ButtonText} "
-        + $"刷新分={RefreshScore:F3} 禁用物分={ForbiddenScore:F3}";
+        + $"刷新分={RefreshScore:F3} 禁用物分={ForbiddenScore:F3}"
+        + (RefreshDiagnostic.Length > 0 ? $" 刷新诊断={RefreshDiagnostic}" : "");
 }
 
 public sealed record OrderBoardSnapshot(
@@ -284,6 +288,7 @@ public sealed class OrderBoardReader(TemplateCatalog templates, PpOcrReader ocr)
                 double refreshScore = 0;
                 var refreshEvaluated = false;
                 ClientPoint? refreshPoint = null;
+                var refreshDiagnostic = "未评估（卡片不完整可见）";
                 double forbiddenScore = 0;
                 var forbiddenMatched = false;
                 var forbiddenKnown = false;
@@ -291,14 +296,20 @@ public sealed class OrderBoardReader(TemplateCatalog templates, PpOcrReader ocr)
                 {
                     try
                     {
-                        var refresh = templates.Match(frame, "order-refresh", out refreshScore,
-                            new PixelRegion(left + 202, topRounded + 30, 86, 64));
+                        var refreshRegion = new PixelRegion(left + 202, topRounded + 30, 86, 64);
+                        var refresh = templates.MatchWithCandidate(frame, "order-refresh", out var refreshBest, refreshRegion);
+                        refreshScore = refreshBest.Score;
                         refreshEvaluated = true;
                         if (refresh is not null && refreshScore >= 0.85) refreshPoint = refresh.Center;
+                        var finalPoint = refreshPoint is { } point ? $"({point.X},{point.Y})" : "未采用";
+                        refreshDiagnostic = $"搜索区=({refreshRegion.X},{refreshRegion.Y},{refreshRegion.Width},{refreshRegion.Height}) "
+                            + $"峰偏移=({refreshBest.PeakX},{refreshBest.PeakY}) 得分={refreshScore:F3} "
+                            + $"匹配中心=({refreshBest.Center.X},{refreshBest.Center.Y}) 最终刷新点={finalPoint}";
                     }
                     catch (InvalidDataException)
                     {
                         refreshEvaluated = false;
+                        refreshDiagnostic = "模板读取失败（order-refresh）";
                     }
                     (forbiddenScore, forbiddenMatched, forbiddenKnown) = MatchForbidden(
                         frame, left, topRounded, settings, type);
@@ -307,7 +318,10 @@ public sealed class OrderBoardReader(TemplateCatalog templates, PpOcrReader ocr)
                 cards.Add(new OrderBoardCard(group.Key, left, topRounded, fullyVisible, title, type,
                     typeAnchor?.Raw ?? "", amount, amountAnchor?.Raw ?? "", button, buttonText,
                     buttonPoint, refreshScore, refreshEvaluated, refreshPoint,
-                    forbiddenScore, forbiddenMatched, forbiddenKnown));
+                    forbiddenScore, forbiddenMatched, forbiddenKnown)
+                {
+                    RefreshDiagnostic = refreshDiagnostic
+                });
             }
         }
         return cards;

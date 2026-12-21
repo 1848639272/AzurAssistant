@@ -6,7 +6,7 @@ using AzurAssistant.Contracts;
 namespace AzurAssistant.Platform;
 
 /// <summary>Foreground-only Windows keyboard and mouse input, revalidated against the source frame.</summary>
-public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, IGameWindowFocus
+public sealed class WindowsGameInput(Func<GameWindow> findWindow, Action<string>? log = null) : IGameInput, IGameWindowFocus
 {
     private sealed record ActivationTiming(TimeSpan Timeout, TimeSpan RetryInterval, TimeSpan PollInterval);
     private ActivationTiming _activationTiming = new(TimeSpan.FromSeconds(3), TimeSpan.FromMilliseconds(200), TimeSpan.FromMilliseconds(40));
@@ -247,6 +247,8 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             // A single SendInput batch keeps physical mouse movement out of the move/down gap.
             var sent = SendInput(2, [move, MouseEvent(0x0002)], Marshal.SizeOf<Input>());
             _leftHeld = sent == 2;
+            log?.Invoke($"[点击诊断] WindowsGameInput.ClickAsync：客户端=({point.X},{point.Y}) 换算客户端=({native.X},{native.Y}) "
+                + $"桌面=({desktop.X},{desktop.Y}) SendInput={(sent == 2 ? "成功" : "失败")}（{sent}/2）");
             if (!_leftHeld) throw new InvalidOperationException($"Windows 拒绝鼠标输入（错误 {Marshal.GetLastWin32Error()}），请检查助手与游戏的运行权限。");
             // Let the game observe a press on at least one update; cancellation still releases in finally.
             await Task.Delay(60, token);

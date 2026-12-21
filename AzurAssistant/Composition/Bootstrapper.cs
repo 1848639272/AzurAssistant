@@ -36,7 +36,7 @@ public static class Bootstrapper
         if (cloud is not null) input = new InputCoordinator(new CloudGameInput(cloud));
         else
         {
-            var nativeInput = new WindowsGameInput(launcher.InputWindow);
+            var nativeInput = new WindowsGameInput(launcher.InputWindow, message => log.Write(message));
             input = new InputCoordinator(nativeInput, timing => nativeInput.SetActivationTiming(
                 timing.Scale(TimeSpan.FromSeconds(3)), timing.Scale(TimeSpan.FromMilliseconds(200)), timing.Scale(TimeSpan.FromMilliseconds(40))));
         }

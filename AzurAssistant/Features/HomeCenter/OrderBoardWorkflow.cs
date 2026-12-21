@@ -1,5 +1,7 @@
+using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Ui;
+using AzurAssistant.Runtime;
 using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.HomeCenter;
@@ -63,6 +65,7 @@ internal interface IOrderBoardHost
     Task WaitAsync(TimeSpan delay, CancellationToken token);
     Task CloseAsync(CancellationToken token);
     TimeSpan Elapsed { get; }
+    FrameSnapshot? LastFrame => null;
 }
 
 /// <summary>生产环境的订单看板交互：每次读取/点击前都用 UiNavigator 重新确认页面与新鲜帧。</summary>
@@ -74,6 +77,7 @@ internal sealed class OrderBoardHost(
     private FrameSnapshot? _decisionFrame;
     private bool _parkLogged;
     public TimeSpan Elapsed => context.Execution.Elapsed;
+    public FrameSnapshot? LastFrame => _decisionFrame;
 
     public async Task<OrderBoardSnapshot> ObserveAsync(CancellationToken token)
     {
@@ -92,6 +96,7 @@ internal sealed class OrderBoardHost(
             var observed = await navigator.ObserveFreshAsync("点击订单卡前确认页面", token);
             if (observed.Ui.Page != DailyPage.OrderBoard)
                 throw new OrderBoardLostException($"当前页面为 {observed.Ui.Page}");
+            context.Log($"[订单看板] 点击诊断：客户端坐标=({point.X},{point.Y})，第{attempt + 1}/3次");
             try
             {
                 if (_decisionFrame is not { } previous || !context.Execution.IsObservationCurrent(previous) ||
@@ -220,11 +225,15 @@ internal sealed record OrderBoardOutcome(
     int SkippedUnknown,
     int? RemainingRefreshCount,
     TimeSpan Elapsed,
-    string EndReason);
+    string EndReason)
+{
+    /// <summary>生效刷新数：刷新次数确认下降或卡片确认变化（与刷新点击数区分，仅统计口径）。</summary>
+    public int EffectiveRefreshes { get; init; }
+}
 
 /// <summary>订单看板三阶段状态机：违规刷新阶段只对违规高级卡原地重刷同一张，材料不足刷新阶段对合规且材料不足的卡原地重刷，提交阶段只提交合规订单。</summary>
 internal sealed class OrderBoardWorkflow(
-    TaskContext context, IOrderBoardHost host, OrderBoardSettings settings)
+    TaskContext context, IOrderBoardHost host, OrderBoardSettings settings, string? logDirectory = null)
 {
     private const int MaxRefreshPerCard = 8;
     private const int MaxWorldRestarts = 3;
@@ -267,6 +276,9 @@ internal sealed class OrderBoardWorkflow(
     private int _insufficientNoRefreshButton;
     private int _insufficientLimitSkips;
     private int _insufficientRefreshClicks;
+    private int _effectiveRefreshes;
+    private int _insufficientEffectiveRefreshes;
+    private int _insufficientNoEffectSkips;
     // 同一卡位跨违规刷新/材料不足刷新两阶段累计刷新次数；键=行序号:列，盘面重置时清零。
     private readonly Dictionary<string, int> _refreshAttemptsBySlot = new(StringComparer.Ordinal);
     private string? _activeSlotKey;
@@ -300,9 +312,12 @@ internal sealed class OrderBoardWorkflow(
                         var complete = await ScanPhaseAsync(OrderBoardPhase.Refresh, token);
                         var reason = complete ? "刷新阶段扫描完成" : (_stopRefreshReason ?? "刷新阶段提前结束");
                         endReason = reason;
+                        var violationRefreshClicks = _refreshClicks - _insufficientRefreshClicks;
+                        var violationEffectiveRefreshes = _effectiveRefreshes - _insufficientEffectiveRefreshes;
                         if (settings.RefreshInsufficient && complete)
                         {
-                            context.Log($"[订单看板] 违规刷新阶段结束，转材料不足刷新阶段：原因={reason}，已识别未解决违规卡={_unresolved.Count}");
+                            context.Log($"[订单看板] 违规刷新阶段结束，转材料不足刷新阶段：原因={reason}，刷新点击数={violationRefreshClicks}，"
+                                + $"生效刷新数={violationEffectiveRefreshes}，已识别未解决违规卡={_unresolved.Count}");
                             phase = OrderBoardPhase.RefreshInsufficient;
                         }
                         else
@@ -310,7 +325,8 @@ internal sealed class OrderBoardWorkflow(
                             var skipped = settings.RefreshInsufficient
                                 ? $"；材料不足刷新阶段按 fail-closed 跳过（原因={reason}）"
                                 : "；材料不足刷新开关关闭，跳过该阶段";
-                            context.Log($"[订单看板] 停刷转提交：原因={reason}，已识别未解决违规卡={_unresolved.Count}{skipped}"
+                            context.Log($"[订单看板] 停刷转提交：原因={reason}，刷新点击数={violationRefreshClicks}，"
+                                + $"生效刷新数={violationEffectiveRefreshes}，已识别未解决违规卡={_unresolved.Count}{skipped}"
                                 + "（仅计已识别的违规卡，按方案次数归零后不再检查剩余卡）");
                             phase = OrderBoardPhase.Submit;
                         }
@@ -320,7 +336,8 @@ internal sealed class OrderBoardWorkflow(
                         var complete = await ScanPhaseAsync(OrderBoardPhase.RefreshInsufficient, token);
                         var reason = complete ? "材料不足刷新阶段扫描完成" : (_stopInsufficientReason ?? "材料不足刷新阶段提前结束");
                         context.Log($"[订单看板] 材料不足刷新阶段结束：原因={reason}，扫描卡数={_scannedInsufficient}，目标卡数={_insufficientTargets}，"
-                            + $"刷新次数={_insufficientRefreshClicks}，跳过违规={_insufficientSkippedViolation}，"
+                            + $"刷新点击数={_insufficientRefreshClicks}，生效刷新数={_insufficientEffectiveRefreshes}，"
+                            + $"刷新未生效跳过={_insufficientNoEffectSkips}，跳过违规={_insufficientSkippedViolation}，"
                             + $"跳过未识别/卡片消失={_insufficientSkippedUnknown}，跳过已可提交={_insufficientSkippedSubmitReady}，"
                             + $"无刷新按钮={_insufficientNoRefreshButton}，单卡上限跳过={_insufficientLimitSkips}；转提交阶段");
                         phase = OrderBoardPhase.Submit;
@@ -383,16 +400,18 @@ internal sealed class OrderBoardWorkflow(
     {
         var elapsed = host.Elapsed - started;
         var violationRefreshClicks = _refreshClicks - _insufficientRefreshClicks;
+        var violationEffectiveRefreshes = _effectiveRefreshes - _insufficientEffectiveRefreshes;
         var summary = $"[订单看板] 结束汇总：扫描卡数:违规刷新阶段={_scannedRefresh}，材料不足刷新阶段={_scannedInsufficient}，提交阶段={_scannedSubmit}；"
-            + $"刷新次数={_refreshClicks}（违规刷新阶段={violationRefreshClicks}，材料不足刷新阶段={_insufficientRefreshClicks}）；"
-            + $"材料不足刷新阶段：目标卡={_insufficientTargets}，跳过违规={_insufficientSkippedViolation}，"
+            + $"刷新点击数={_refreshClicks}（违规刷新阶段={violationRefreshClicks}，材料不足刷新阶段={_insufficientRefreshClicks}）；"
+            + $"生效刷新数={_effectiveRefreshes}（违规刷新阶段={violationEffectiveRefreshes}，材料不足刷新阶段={_insufficientEffectiveRefreshes}）；"
+            + $"材料不足刷新阶段：目标卡={_insufficientTargets}，刷新未生效跳过={_insufficientNoEffectSkips}，跳过违规={_insufficientSkippedViolation}，"
             + $"跳过未识别/卡片消失={_insufficientSkippedUnknown}，跳过已可提交={_insufficientSkippedSubmitReady}，"
             + $"无刷新按钮={_insufficientNoRefreshButton}，单卡上限跳过={_insufficientLimitSkips}；"
             + $"提交数={_submitted}，跳过违规数={_skippedViolation}，跳过未识别数={_skippedUnknown}，"
             + $"剩余刷新次数={(_lastRefreshCount?.ToString() ?? "未识别")}，耗时={elapsed.TotalSeconds:F1}s，结束原因={endReason}";
         context.Log(summary);
         return new(summary, completed, _restarts, _refreshClicks, _submitted, _skippedViolation, _skippedUnknown,
-            _lastRefreshCount, elapsed, endReason);
+            _lastRefreshCount, elapsed, endReason) { EffectiveRefreshes = _effectiveRefreshes };
     }
 
     private async Task<OrderBoardSnapshot> ObserveAsync(CancellationToken token)
@@ -798,7 +817,8 @@ internal sealed class OrderBoardWorkflow(
 
             context.Log($"[订单看板] {PhaseName(phase)} 行顶{row.Top} 列{column + 1} 刷新次数={snapshot.RefreshCount?.ToString() ?? "未识别"} "
                 + $"卡=[{card.Title}] 类型=[{card.TypeText}] 金额=[{card.AmountText}] 按钮=[{card.ButtonText}] "
-                + $"刷新分={card.RefreshScore:F3} 禁用物分={card.ForbiddenScore:F3} 完整可见={card.FullyVisible}");
+                + $"刷新分={card.RefreshScore:F3} 禁用物分={card.ForbiddenScore:F3} 完整可见={card.FullyVisible}"
+                + $" 刷新诊断={card.RefreshDiagnostic}");
             var verdict = OrderBoardRules.Evaluate(card, settings, out var reason);
             if (verdict == OrderVerdict.Unknown)
             {
@@ -1040,8 +1060,9 @@ internal sealed class OrderBoardWorkflow(
             }
             var beforeCount = snapshot.RefreshCount.Value;
             var previous = card;
-            context.Log($"[订单看板] {phasePrefix}点击刷新：刷新前卡={card.Describe()}，刷新次数前={beforeCount}，累计已刷={attempts}");
-            var clicked = await host.ClickAsync(card.RefreshPoint!.Value, token);
+            var refreshPoint = card.RefreshPoint!.Value;
+            context.Log($"[订单看板] {phasePrefix}点击刷新：刷新前卡={card.Describe()}，刷新次数前={beforeCount}，累计已刷={attempts}，点击=({refreshPoint.X},{refreshPoint.Y})");
+            var clicked = await host.ClickAsync(refreshPoint, token);
             if (!clicked)
             {
                 if (isInsufficientPhase)
@@ -1069,34 +1090,137 @@ internal sealed class OrderBoardWorkflow(
             var afterCount = snapshot.RefreshCount;
             context.Log($"[订单看板] {phasePrefix}刷新后重读：刷新次数 {beforeCount}→{(afterCount?.ToString() ?? "未识别")}，"
                 + $"1秒后同卡={(card is null ? "未识别" : card.Describe())}");
-            if (!(afterCount is int count && count < beforeCount) && (card is null || SameContent(previous, card)))
+            if (isInsufficientPhase)
             {
-                if (isInsufficientPhase)
+                var countDropped = afterCount is int firstCount && firstCount < beforeCount;
+                var cardChanged = card is not null && !SameContent(previous, card);
+                if (!countDropped && !cardChanged)
                 {
-                    _stopInsufficientReason = "刷新结果无法确认";
-                    context.Log("[订单看板] WARN 材料不足刷新阶段：刷新后未确认次数下降或卡片变化，停止材料不足刷新阶段");
+                    if (afterCount is null)
+                    {
+                        _stopInsufficientReason = "底部总刷新次数未识别";
+                        TrySaveRefreshFailureFrame(phase, rowTop, column);
+                        context.Log("[订单看板] WARN 材料不足刷新阶段：刷新后总刷新次数未识别，停止材料不足刷新阶段进入提交阶段");
+                        return true;
+                    }
+                    if (card is null)
+                    {
+                        _stopInsufficientReason = "刷新结果无法确认";
+                        TrySaveRefreshFailureFrame(phase, rowTop, column);
+                        context.Log("[订单看板] WARN 材料不足刷新阶段：刷新后同位置未识别到订单（识别失败），停止材料不足刷新阶段进入提交阶段");
+                        return true;
+                    }
+                    context.Log($"[订单看板] 材料不足刷新阶段：刷新后未确认次数下降或卡片变化（次数 {beforeCount}→{afterCount}，"
+                        + $"同卡={(card is null ? "未识别" : card.Describe())}），不重新点击，额外等待约1秒后重读一次");
+                    await host.WaitAsync(TimeSpan.FromSeconds(1), token);
+                    snapshot = await ObserveAsync(token);
+                    card = FindCard(snapshot, rowTop, column);
+                    afterCount = snapshot.RefreshCount;
+                    if (afterCount is null)
+                    {
+                        if (card is not null && !SameContent(previous, card))
+                        {
+                            _effectiveRefreshes++;
+                            _insufficientEffectiveRefreshes++;
+                            context.Log("[订单看板] 材料不足刷新阶段：额外等待约1秒重读后刷新次数未识别但同卡内容已确认变化，"
+                                + "计生效刷新数1；因次数未识别停止本阶段");
+                        }
+                        _stopInsufficientReason = "底部总刷新次数未识别";
+                        TrySaveRefreshFailureFrame(phase, rowTop, column);
+                        context.Log("[订单看板] WARN 材料不足刷新阶段：额外等待约1秒重读后总刷新次数未识别，停止材料不足刷新阶段进入提交阶段");
+                        return true;
+                    }
+                    countDropped = afterCount.Value < beforeCount;
+                    cardChanged = card is not null && !SameContent(previous, card);
+                    var confirmed = countDropped || cardChanged;
+                    context.Log($"[订单看板] 材料不足刷新阶段：额外等待约1秒重读结果：刷新次数 {beforeCount}→{afterCount}，"
+                        + $"同卡={(card is null ? "未识别" : card.Describe())}，生效={(confirmed ? "是" : "否")}");
+                    if (!confirmed)
+                    {
+                        if (card is null)
+                        {
+                            _stopInsufficientReason = "刷新结果无法确认";
+                            TrySaveRefreshFailureFrame(phase, rowTop, column);
+                            context.Log("[订单看板] WARN 材料不足刷新阶段：额外等待约1秒重读后同位置未识别到订单（识别失败），停止材料不足刷新阶段进入提交阶段");
+                            return true;
+                        }
+                        _insufficientNoEffectSkips++;
+                        TrySaveRefreshFailureFrame(phase, rowTop, column);
+                        context.Log("[订单看板] WARN 该卡刷新未生效（不重试点击），跳过该卡，继续后续材料不足订单");
+                        return false;
+                    }
                 }
-                else
+                else if (afterCount is null)
                 {
-                    _stopRefreshReason = "刷新结果无法确认";
-                    context.Log("[订单看板] 刷新后未确认次数下降或卡片变化，停止刷新");
+                    _effectiveRefreshes++;
+                    _insufficientEffectiveRefreshes++;
+                    _stopInsufficientReason = "底部总刷新次数未识别";
+                    TrySaveRefreshFailureFrame(phase, rowTop, column);
+                    context.Log("[订单看板] 材料不足刷新阶段：刷新次数未识别但同卡内容已确认变化，计生效刷新数1；"
+                        + "因刷新次数未识别停止材料不足刷新阶段进入提交阶段");
+                    return true;
                 }
-                return true;
-            }
-            if (afterCount == 0)
-            {
-                if (isInsufficientPhase)
+                _effectiveRefreshes++;
+                _insufficientEffectiveRefreshes++;
+                if (afterCount == 0)
                 {
                     _stopInsufficientReason = "刷新次数归零";
                     context.Log("[订单看板] 刷新后刷新次数归零，停止材料不足刷新阶段并直接进入提交阶段");
+                    return true;
                 }
-                else
+            }
+            else
+            {
+                var confirmed = IsRefreshConfirmed(beforeCount, afterCount, previous, card);
+                if (!confirmed)
+                {
+                    _stopRefreshReason = "刷新结果无法确认";
+                    TrySaveRefreshFailureFrame(phase, rowTop, column);
+                    context.Log("[订单看板] 刷新后未确认次数下降或卡片变化，停止刷新");
+                    return true;
+                }
+                _effectiveRefreshes++;
+                if (afterCount == 0)
                 {
                     _stopRefreshReason = "刷新次数归零";
                     context.Log("[订单看板] 刷新后刷新次数归零，停止刷新阶段并直接进入提交阶段");
+                    return true;
                 }
-                return true;
             }
+        }
+    }
+
+    /// <summary>W1039：刷新生效判定＝刷新次数确认下降或卡片确认变化（沿用原有确认条件，仅用于计数/停止，不改变判定）。</summary>
+    private static bool IsRefreshConfirmed(int beforeCount, int? afterCount, OrderBoardCard previous, OrderBoardCard? card) =>
+        (afterCount is int count && count < beforeCount) || (card is not null && !SameContent(previous, card));
+
+    /// <summary>W1039：保存订单看板面板裁剪图（586,140,1300,820）到本地 logs；只读诊断，任何失败都不得影响流程。</summary>
+    private void TrySaveRefreshFailureFrame(OrderBoardPhase phase, int rowTop, int column)
+    {
+        if (logDirectory is null || host.LastFrame is not { } frame) return;
+        try
+        {
+            var region = new PixelRegion(OrderBoardReader.PanelLeft, OrderBoardReader.PanelTop,
+                OrderBoardReader.PanelRight - OrderBoardReader.PanelLeft, OrderBoardReader.PanelBottom - OrderBoardReader.PanelTop);
+            if (frame.Width < region.X + region.Width || frame.Height < region.Y + region.Height
+                || frame.Pixels.Length < checked(frame.Width * frame.Height * 4)) return;
+            var pixels = new byte[checked(region.Width * region.Height * 4)];
+            for (var y = 0; y < region.Height; y++)
+            {
+                var sourceOffset = ((region.Y + y) * frame.Width + region.X) * 4;
+                frame.Pixels.Span.Slice(sourceOffset, region.Width * 4).CopyTo(pixels.AsSpan(y * region.Width * 4));
+            }
+            var cropped = frame with { Width = region.Width, Height = region.Height, Pixels = pixels };
+            var phaseName = phase == OrderBoardPhase.RefreshInsufficient ? "材料不足刷新阶段" : "违规刷新阶段";
+            var path = DiagnosticScreenshotStore.TrySave(logDirectory, cropped, "订单看板", "刷新未生效", phaseName, out var error);
+            if (path is not null)
+                context.Log($"[订单看板] 刷新未生效诊断截图已保存：{path}（裁剪区域 {region.X},{region.Y},{region.Width},{region.Height}，行顶{rowTop} 列{column + 1}）");
+            else
+                context.Log($"[订单看板] WARN 刷新未生效诊断截图保存失败：{error}");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or OverflowException or ArgumentException)
+        {
+            context.Log($"[订单看板] WARN 刷新未生效诊断截图生成失败：{error.Message}");
         }
     }
 
