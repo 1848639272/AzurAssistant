@@ -141,6 +141,9 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
     private int _consecutiveFailures;
     private int _pileStartS;
     private int _pileStartMismatch;
+    private int _observationLogs;
+    private const string UnknownEggName = "未读取（现有候选/快照无蛋名，按约束未额外读详情）";
+    private string PileTag => pileNumber is int number ? $"NO.{number}" : "未知";
     private int _pileStartScript;
     public int Scanned { get; private set; }
     public int Passed { get; private set; }
@@ -274,7 +277,9 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                         _run.RecordBusy();
                         BusySkipped++;
                         _skips["该蛋已在孵化中（busy）"] = _skips.GetValueOrDefault("该蛋已在孵化中（busy）") + 1;
-                        io.Log($"{pileLabel} 卡位={card.Index} 动作=busy（选中后按钮为「取消孵化」）→ 不同 busy 蛋数={_run.BusyProbed}，"
+                        LogObservation($"{pileLabel} 桩号={PileTag} 卡位={card.Index} 蛋名={UnknownEggName} "
+                            + "动作=busy（选中后按钮为「取消孵化」）→ "
+                            + $"不同 busy 蛋数={_run.BusyProbed}，"
                             + $"B=max(0,{_run.BusyProbed}−{_run.ScriptHatched})={_run.CurrentPileBusy}"
                             + $"（k+S+B={kEff}+{_run.GlobalSkipped}+{_run.CurrentPileBusy}={formulaStart + _run.CurrentPileBusy}）；"
                             + "跳过继续（不读详情、不点取消孵化、不进 S）");
@@ -306,7 +311,8 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                     {
                         _prefixRemaining--;
                         PrefixSkipped++;
-                        io.Log($"{pileLabel} 卡位={card.Index} 动作=非busy，已跳过前缀（剩余前缀 {_prefixRemaining} 张）"
+                        LogObservation($"{pileLabel} 桩号={PileTag} 卡位={card.Index} 蛋名={UnknownEggName} "
+                            + $"动作=非busy，已跳过前缀（剩余前缀 {_prefixRemaining} 张）"
                             + $"→ 直接跳过、不读详情、S 不变（{_run.GlobalSkipped}）");
                         continue;
                     }
@@ -461,7 +467,7 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                     }
                     if (startBusy)
                     {
-                        io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 开始孵化时按钮为「取消孵化」（busy）→ "
+                        LogObservation($"{pileLabel} 桩号={PileTag} 卡位={card.Index} 蛋名=[{detail.Name}] 开始孵化时按钮为「取消孵化」（busy）→ "
                             + $"不同 busy 蛋数={_run.BusyProbed}，B={_run.CurrentPileBusy}；不计入 S、不点取消孵化，继续下一张");
                         continue;
                     }
@@ -534,7 +540,14 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
     /// <summary>本桩成功孵化后显示索引位移：位于被孵蛋之前的候选卡索引 +1，之后的保持不变。</summary>
     private void ShiftFailedSkipped(int hatchIndex)
     {
-        if (_failedSkipped.Count == 0) return;
+        var before = FormatFailedSkipped();
+        LogObservation($"{pileLabel} 桩号={PileTag} 位移入口：被孵蛋卡位={hatchIndex}；失败跳过索引集合=[{before}]；"
+            + "规则=位于被孵蛋之前的候选卡索引+1、之后的保持不变、被孵蛋自身移除");
+        if (_failedSkipped.Count == 0)
+        {
+            LogObservation($"{pileLabel} 桩号={PileTag} 位移出口：被孵蛋卡位={hatchIndex}；失败跳过索引集合=[空]（入口为空，无变化）");
+            return;
+        }
         var shifted = new HashSet<int>();
         foreach (var index in _failedSkipped)
         {
@@ -543,6 +556,18 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
         }
         _failedSkipped.Clear();
         foreach (var index in shifted) _failedSkipped.Add(index);
+        LogObservation($"{pileLabel} 桩号={PileTag} 位移出口：被孵蛋卡位={hatchIndex}；"
+            + $"失败跳过索引集合=[{FormatFailedSkipped()}]（入口=[{before}]）");
+    }
+
+    private string FormatFailedSkipped() => _failedSkipped.Count == 0
+        ? "空"
+        : string.Join("、", _failedSkipped.OrderBy(index => index));
+
+    private void LogObservation(string message)
+    {
+        _observationLogs++;
+        io.Log(message);
     }
 
     private void LogSummary(string endReason)
@@ -553,6 +578,7 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
             + $"→ S 后={afterS}（不符跳过={_run.MismatchSkipped}，已并入脚本孵化={afterScript}，含本桩 {_run.CurrentPileHatched}）；"
             + $"不同 busy 蛋数={_run.BusyProbed}；B={_run.CurrentPileBusy}；已跳过前缀跳过={PrefixSkipped}；"
             + $"扫描={Scanned}；通过={Passed}；详情失败={DetailFailures}；点选失败={ProbeFailures}；"
+            + $"本桩异动记录={_observationLogs}；"
             + $"结束={endReason}；跳过分布={DescribeSkips()}");
     }
 
