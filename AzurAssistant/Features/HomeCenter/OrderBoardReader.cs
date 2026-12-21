@@ -9,12 +9,14 @@ namespace AzurAssistant.Features.HomeCenter;
 public sealed record OrderBoardSettings(
     bool Enabled,
     int MinAmount,
-    IReadOnlyDictionary<string, IReadOnlyList<string>> ForbiddenGoods)
+    IReadOnlyDictionary<string, IReadOnlyList<string>> ForbiddenGoods,
+    bool RefreshInsufficient = true)
 {
     public static OrderBoardSettings From(AssistantSettings settings) => new(
         settings.HomeOrderBoard,
         HomeOrderPreferences.Threshold(settings.HomeOrderMinAmount),
-        HomeOrderPreferences.Goods(settings.HomeOrderForbiddenGoods));
+        HomeOrderPreferences.Goods(settings.HomeOrderForbiddenGoods),
+        settings.HomeOrderRefreshInsufficient);
 }
 
 public enum OrderCardType { Unknown, Advanced, Intermediate, Normal }

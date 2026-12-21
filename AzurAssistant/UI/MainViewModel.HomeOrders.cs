@@ -13,6 +13,12 @@ public sealed partial class MainViewModel
         set => SaveSettings(Settings with { HomeOrderBoard = value });
     }
 
+    public bool HomeOrderRefreshInsufficient
+    {
+        get => Settings.HomeOrderRefreshInsufficient;
+        set => SaveSettings(Settings with { HomeOrderRefreshInsufficient = value });
+    }
+
     public bool HomeOrderAmount50000
     {
         get => Settings.HomeOrderMinAmount == 50000;

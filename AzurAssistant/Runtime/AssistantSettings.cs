@@ -83,6 +83,8 @@ public record DailyTaskSettings
     public bool HomeCenter { get; init; }
     public bool AncestralWarSong { get; init; }
     public bool HomeOrderBoard { get; init; }
+    /// <summary>订单看板「刷新材料不足的订单」子开关：默认开启；旧配置缺该字段时保持 true。</summary>
+    public bool HomeOrderRefreshInsufficient { get; init; } = true;
     public int HomeOrderMinAmount { get; init; } = HomeOrderPreferences.DefaultMinAmount;
     public IReadOnlyDictionary<string, IReadOnlyList<string>> HomeOrderForbiddenGoods { get; init; }
         = HomeOrderPreferences.Goods(null);
@@ -137,6 +139,7 @@ public record DailyTaskSettings
         HomeCenter = HomeCenter,
         AncestralWarSong = AncestralWarSong,
         HomeOrderBoard = HomeOrderBoard,
+        HomeOrderRefreshInsufficient = HomeOrderRefreshInsufficient,
         HomeOrderMinAmount = HomeOrderMinAmount,
         HomeOrderForbiddenGoods = HomeOrderForbiddenGoods,
         HomeShinyTreasure = HomeShinyTreasure,
