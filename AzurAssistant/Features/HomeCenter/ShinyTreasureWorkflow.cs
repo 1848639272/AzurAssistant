@@ -872,6 +872,9 @@ internal sealed class ShinyTreasureWorkflow(
             }
 
             var reason = verified.Diagnostic.Contains("余额冲突", StringComparison.Ordinal) ? "余额冲突" : "余额未识别";
+            if (ShinyTreasureReader.IsLikelyTruncatedDigits(balance, expectedAmount))
+                Log($"WARN {step} 第{attempt}次数字区疑似截断误读：数字区原文=[{balance.DigitsText}] 解析={balance.DigitsAmount} "
+                    + $"期望={expectedAmount}；仍 fail-closed，不点 MAX/不购买");
             Log($"WARN {step} 第{attempt}次{reason}；依据=[{verified.Diagnostic}]；继续重读");
         }
 
