@@ -82,6 +82,28 @@ internal static class HomeCraftCatalog
     // Tightened to the queue label band (制作完成 / 空闲中). Do not use this alone to classify the page:
     // the hatchery left rail sits in a similar place.
     public static PixelRegion QueueSlot(int index) => new(280, 560 + index * 100, 130, 55);
+    // First queue row's current/total display (for example 1/100) used as a start confirmation signal.
+    public static PixelRegion QueueDisplayRegion => QueueSlot(0);
+
+    public readonly record struct QueueDisplay(int Current, int Capacity);
+
+    // Fail closed on empty, malformed, or contradictory OCR: only one unambiguous current/total pair is accepted.
+    public static QueueDisplay? ParseQueueDisplay(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var compact = Compact(text);
+        if (compact.Count(ch => ch == '/') != 1) return null;
+        var matches = Regex.Matches(compact, @"(?<!\d)(\d{1,4})/(\d{1,4})(?!\d)");
+        if (matches.Count != 1) return null;
+        var match = matches[0];
+        if (!int.TryParse(match.Groups[1].Value, out var current)
+            || !int.TryParse(match.Groups[2].Value, out var capacity)
+            || capacity <= 0 || current < 0 || current > capacity) return null;
+        return new QueueDisplay(current, capacity);
+    }
+
+    public static bool QueueDisplayIncreasedByOne(QueueDisplay? before, QueueDisplay? after)
+        => before is { } b && after is { } a && a.Capacity == b.Capacity && a.Current == b.Current + 1;
     public static PixelRegion ListRegion(HomeBuilding building)
         => building.Kind switch
         {

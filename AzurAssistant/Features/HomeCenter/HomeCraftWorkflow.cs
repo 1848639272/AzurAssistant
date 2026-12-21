@@ -10,8 +10,23 @@ namespace AzurAssistant.Features.HomeCenter;
 internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSession session, PpOcrReader ocr, HomeProductionOptions options, TaskContext context,
     string? diagnosticDirectory = null)
 {
+    private readonly Func<FrameSnapshot, CancellationToken, PixelRegion?, int, OcrPreprocessing, Task<IReadOnlyList<TextRegion>>>? _ocrReadOverride;
+
+    internal HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSession session, PpOcrReader ocr, HomeProductionOptions options, TaskContext context,
+        string? diagnosticDirectory, Func<FrameSnapshot, CancellationToken, PixelRegion?, int, OcrPreprocessing, Task<IReadOnlyList<TextRegion>>> ocrRead)
+        : this(navigator, session, ocr, options, context, diagnosticDirectory)
+    {
+        _ocrReadOverride = ocrRead;
+    }
+
     private readonly List<string> _outcomes = [];
     public string Summary => _outcomes.Count == 0 ? "未制作" : string.Join("；", _outcomes);
+
+    private Task<IReadOnlyList<TextRegion>> OcrReadAsync(FrameSnapshot frame, CancellationToken token,
+        PixelRegion? region = null, int scale = 1, OcrPreprocessing preprocessing = OcrPreprocessing.Original)
+        => _ocrReadOverride is { } read
+            ? read(frame, token, region, scale, preprocessing)
+            : ocr.ReadAsync(frame, token, region, scale, preprocessing);
 
     public async Task<ObservedUi> RunAsync(ObservedUi buildings, CancellationToken token)
     {
@@ -672,14 +687,23 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
         // observation of those already-recognized buttons, not the OCR frame.
         production = await navigator.WaitAsync("持有数量识别后取新鲜制作页再设数量", token, "close", DailyPage.HomeProduction);
         if (production.Ui.Has("max"))
+        {
+            var maxPoint = production.Ui.Targets["max"];
+            context.Log($"「{recipe}」点击 MAX：坐标=({maxPoint.X},{maxPoint.Y})，目标点位来源=模板目标 max（页面={production.Ui.Page}）");
             production = await navigator.TransitionAsync(production, "max", "将数量设为 MAX", token, pages: [DailyPage.HomeProduction]);
+            var sentMax = navigator.LastSendPoint ?? maxPoint;
+            context.Log($"「{recipe}」MAX 点击已发出：坐标=({sentMax.X},{sentMax.Y})，目标点位来源=模板目标 {navigator.LastSendTarget ?? "max"}；{navigator.DescribeLastSend()}");
+        }
+        else
+            context.Log($"「{recipe}」页面无 MAX 目标，未点击数量设为 MAX");
 
-        var quantity = await ReadCraftQuantityAsync(production, token);
+        var quantityRead = await ReadCraftQuantityDetailedAsync(production, token);
+        var quantity = quantityRead.Value;
         if (quantity is null)
-            context.Log($"未能识别「{recipe}」点击 MAX 后的可制作数量，本轮不按该数字做上限判断；"
+            context.Log($"未能识别「{recipe}」点击 MAX 后的可制作数量（quantity-unreadable），本轮不按该数字做上限判断；数量框诊断={DescribeQuantity(quantityRead)}；"
                 + SaveProductionShot(production, building.Name, recipe, "quantity-unreadable"));
         else
-            context.Log($"「{recipe}」点击 MAX 后可制作数量 {quantity}");
+            context.Log($"「{recipe}」点击 MAX 后可制作数量 {quantity}；数量框诊断={DescribeQuantity(quantityRead)}");
 
         if (owned is int have && quantity is int make)
         {
@@ -688,6 +712,11 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
             else
                 context.Log($"「{recipe}」持有 {have} + 本次可制作 {make}，上限 {limit}，本轮只点一次开始生产");
         }
+
+        // Record the queue display before the start click on the post-MAX/post-quantity frame;
+        // WaitAsync below still takes a fresh frame for the click itself.
+        var queueBefore = await ReadQueueDisplayAsync(production, token);
+        context.Log($"「{recipe}」开始生产点击前队列显示值：{queueBefore.Describe()}");
 
         production = await navigator.WaitAsync("可制作数量识别后取新鲜制作页再开始生产", token, "close", DailyPage.HomeProduction);
         if (!production.Ui.Has("start"))
@@ -699,21 +728,62 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
         // start record so a later recipe can still click 「开始生产」; other failures stay.
         navigator.ForgetFailedAction(DailyPage.HomeProduction, "start");
         var idle = Count(production, "idle-");
+        var startIdleItems = DescribeIdleTargets(production);
+        var startPoint = production.Ui.Targets["start"];
+        var startSource = production;
+        context.Log($"「{recipe}」点击开始生产：坐标=({startPoint.X},{startPoint.Y})，目标点位来源=模板目标 start（页面={production.Ui.Page}）；点击前idle={idle}，空闲识别项=[{startIdleItems}]");
+        var afterIdle = idle;
+        QueueRead? lastQueueAfter = null;
+        var confirmSignal = "";
         try
         {
             production = await navigator.TransitionAsync(production, "start", "开始生产「" + recipe + "」", token, allowRetry: false,
-                accept: (current, _) => Task.FromResult(current.Ui.Page == DailyPage.HomeProduction && Count(current, "idle-") == idle - 1),
+                accept: async (current, ct) =>
+                {
+                    if (current.Ui.Page != DailyPage.HomeProduction) return false;
+                    var currentIdle = Count(current, "idle-");
+                    afterIdle = currentIdle;
+                    if (currentIdle == idle - 1)
+                    {
+                        confirmSignal = $"空闲槽计数减少（idle {idle}→{currentIdle}）";
+                        return true;
+                    }
+                    if (queueBefore.Value is not null)
+                    {
+                        var currentQueue = await ReadQueueDisplayAsync(current, ct);
+                        lastQueueAfter = currentQueue;
+                        if (HomeCraftCatalog.QueueDisplayIncreasedByOne(queueBefore.Value, currentQueue.Value))
+                        {
+                            confirmSignal = $"队列显示值增加（{queueBefore.Describe()} → {currentQueue.Describe()}；idle {idle}→{currentIdle}）";
+                            return true;
+                        }
+                    }
+                    return false;
+                },
                 pages: [DailyPage.HomeProduction]);
+            var sentStart = navigator.LastSendPoint ?? startPoint;
+            context.Log($"开始生产「{recipe}」已确认：信号={confirmSignal}；点击坐标=({sentStart.X},{sentStart.Y})，目标点位来源=模板目标 {navigator.LastSendTarget ?? "start"}；点击已发出={(navigator.LastSendClickIssued ? "是" : "否")}；idle {idle}→{afterIdle}；点击前空闲识别项=[{startIdleItems}]；点击前队列显示值={queueBefore.Describe()}"
+                + (lastQueueAfter is null ? "" : $"；确认时队列显示值={lastQueueAfter.Describe()}"));
             return (production, true);
         }
         catch (UiStepException error)
         {
-            context.Log($"开始生产「{recipe}」未确认：{error.Message}；{navigator.DescribeLastSend()}；"
-                + SaveProductionShot(navigator.LastObservedUi ?? production, building.Name, recipe, "start-unconfirmed"));
+            var failureUi = navigator.LastObservedUi ?? production;
+            var failureIdle = Count(failureUi, "idle-");
+            var failureIdleItems = DescribeIdleTargets(failureUi);
+            QueueRead? failureQueue = lastQueueAfter;
+            if (failureUi.Ui.Page == DailyPage.HomeProduction)
+                failureQueue = await ReadQueueDisplayAsync(failureUi, token);
+            var preFrame = navigator.LastSendFrame ?? startSource.Frame;
+            var beforeShot = SaveProductionFrameShot(preFrame, building.Name, recipe, "start-before");
+            var failureShot = SaveProductionShot(failureUi, building.Name, recipe, "start-unconfirmed");
+            var clickedPoint = navigator.LastSendPoint ?? startPoint;
+            var clickedTarget = navigator.LastSendTarget ?? "start";
+            context.Log($"开始生产「{recipe}」未确认：{error.Message}；点击已发出={(navigator.LastSendClickIssued ? "是" : "否")}，点击坐标=({clickedPoint.X},{clickedPoint.Y})，目标点位来源=模板目标 {clickedTarget}（页面={DailyPage.HomeProduction}）；点击前idle={idle}，空闲识别项=[{startIdleItems}]；超时idle={failureIdle}，空闲识别项=[{failureIdleItems}]；点击前队列显示值={queueBefore.Describe()}，超时队列显示值={DescribeQueue(failureQueue)}；{navigator.DescribeLastSend()}；点击前帧={beforeShot}；超时帧={failureShot}");
             if (navigator.LastSendClickIssued)
             {
-                skipped.Add(recipe + "已点击开始生产，但队列未增加");
-                context.Log($"跳过「{recipe}」：已点击开始生产，但队列未增加");
+                skipped.Add(recipe + "开始生产未确认（15 秒内未观察到确认信号）");
+                context.Log($"跳过「{recipe}」：开始生产未确认（15 秒内未观察到确认信号）；点击已发出=是；idle {idle}→{failureIdle}；队列显示值 {queueBefore.Describe()}→{DescribeQueue(failureQueue)}");
             }
             else
             {
@@ -724,6 +794,25 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
             return (production, false);
         }
     }
+
+    private sealed record QueueRead(HomeCraftCatalog.QueueDisplay? Value, string Raw, PixelRegion Region)
+    {
+        public string Describe()
+            => (Value is { } value ? $"{value.Current}/{value.Capacity}" : "未识别")
+                + $"（OCR原文=[{Raw}]，区域=({Region.X},{Region.Y},{Region.Width}x{Region.Height})）";
+    }
+
+    private static string DescribeQueue(QueueRead? reading) => reading?.Describe() ?? "未读取";
+
+    private static string DescribeIdleTargets(ObservedUi page)
+        => string.Join(",", page.Ui.Targets.Keys
+            .Where(key => key.StartsWith("idle-", StringComparison.Ordinal))
+            .OrderBy(key => key, StringComparer.Ordinal));
+
+    private sealed record QuantityRead(int? Value, PixelRegion Region, string Raw);
+
+    private static string DescribeQuantity(QuantityRead reading)
+        => $"区域=({reading.Region.X},{reading.Region.Y},{reading.Region.Width}x{reading.Region.Height})，OCR原文=[{reading.Raw}]，解析={(reading.Value is int value ? value.ToString() : "未识别")}";
 
     private void MillLog(HomeBuilding building, string message)
         => context.Log($"[磨坊] {DateTimeOffset.Now:HH:mm:ss.fff} 阶段=制作-{building.Name} {message}");
@@ -1096,7 +1185,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
         string? lastRaw = null;
         foreach (var scale in new[] { 2, 3 })
         {
-            var blocks = await ocr.ReadAsync(page.Frame, token, HomeCraftCatalog.OwnedCountRegion, scale);
+            var blocks = await OcrReadAsync(page.Frame, token, HomeCraftCatalog.OwnedCountRegion, scale);
             var raw = HomeCraftCatalog.DescribeOcrBlocks(blocks);
             lastRaw = raw;
             var value = HomeCraftCatalog.ParseOwnedCount(blocks);
@@ -1112,23 +1201,40 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
         return null;
     }
 
-    private async Task<int?> ReadCraftQuantityAsync(ObservedUi page, CancellationToken token)
+    private async Task<QuantityRead> ReadCraftQuantityDetailedAsync(ObservedUi page, CancellationToken token)
     {
         var region = page.Ui.Targets.TryGetValue("max", out var maxPoint)
             ? HomeCraftCatalog.CraftQtyRegionAtMax(maxPoint)
             : HomeCraftCatalog.CraftQtyRegion;
-        return await ReadNumberAsync(page, region, HomeCraftCatalog.ParseCraftQuantity, token);
-    }
-
-    private async Task<int?> ReadNumberAsync(ObservedUi page, PixelRegion region, Func<string, int?> parse, CancellationToken token)
-    {
+        var raws = new List<string>();
         foreach (var scale in new[] { 2, 3 })
         {
-            var blocks = await ocr.ReadAsync(page.Frame, token, region, scale);
+            var blocks = await OcrReadAsync(page.Frame, token, region, scale);
             var text = string.Concat(blocks.OrderBy(b => b.Y).ThenBy(b => b.X).Select(b => b.Text));
-            if (parse(text) is int value) return value;
+            raws.Add($"scale {scale}=[{text}]");
+            if (HomeCraftCatalog.ParseCraftQuantity(text) is int value)
+                return new QuantityRead(value, region, string.Join("；", raws));
         }
-        return null;
+        return new QuantityRead(null, region, string.Join("；", raws));
+    }
+
+    private async Task<QueueRead> ReadQueueDisplayAsync(ObservedUi page, CancellationToken token)
+    {
+        var region = HomeCraftCatalog.QueueDisplayRegion;
+        var raws = new List<string>();
+        HomeCraftCatalog.QueueDisplay? found = null;
+        foreach (var scale in new[] { 2, 3 })
+        {
+            var blocks = await OcrReadAsync(page.Frame, token, region, scale);
+            var text = string.Concat(blocks.OrderBy(b => b.Y).ThenBy(b => b.X).Select(b => b.Text));
+            raws.Add($"scale {scale}=[{text}]");
+            var parsed = HomeCraftCatalog.ParseQueueDisplay(text);
+            if (parsed is null) continue;
+            if (found is { } prior && prior != parsed)
+                return new QueueRead(null, string.Join("；", raws), region);
+            found = parsed;
+        }
+        return new QueueRead(found, string.Join("；", raws), region);
     }
 
     private async Task<bool> DetailTitleMatchesAsync(ObservedUi page, string expected, CancellationToken token)
@@ -1362,10 +1468,13 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
     }
 
     private string SaveProductionShot(ObservedUi page, string building, string recipe, string reason)
+        => SaveProductionFrameShot(page.Frame, building, recipe, reason);
+
+    private string SaveProductionFrameShot(FrameSnapshot frame, string building, string recipe, string reason)
     {
         if (string.IsNullOrWhiteSpace(diagnosticDirectory))
             return "未配置日志目录，未保存制作页截图";
-        var path = DiagnosticScreenshotStore.TrySave(diagnosticDirectory, page.Frame, building, recipe, reason, out var error);
+        var path = DiagnosticScreenshotStore.TrySave(diagnosticDirectory, frame, building, recipe, reason, out var error);
         return path is null ? $"制作页截图保存失败：{error}" : $"制作页截图 {path}";
     }
 }
