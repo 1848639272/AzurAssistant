@@ -75,6 +75,25 @@
       "Source": "关卡详情页标题塑流圆影 I",
       "Version": "1.0.0"
     },
+    "kibo-replace-hint-JP": {
+      "File": "kibo-replace-hint-JP.png",
+      "Search": {
+        "X": 40,
+        "Y": 120,
+        "Width": 400,
+        "Height": 120
+      },
+      "Threshold": 0.85,
+      "Sha256": "6A08B043F748D898781890D6468D5B215914847AFFE01570968EF67D8B21C49E",
+      "SourceCrop": {
+        "X": 95,
+        "Y": 165,
+        "Width": 250,
+        "Height": 40
+      },
+      "Source": "奇波上阵页的长按奇波或角色可拖动提示",
+      "Version": "1.0.0"
+    },
     "kibo-replace-hint": {
       "File": "kibo-replace-hint.png",
       "Search": { "X": 40, "Y": 120, "Width": 400, "Height": 120 },
