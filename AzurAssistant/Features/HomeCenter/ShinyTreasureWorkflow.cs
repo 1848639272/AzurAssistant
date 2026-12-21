@@ -257,6 +257,12 @@ internal sealed class ShinyTreasureWorkflow(
     private const int EscapeWaitMilliseconds = 800;
     private const int InputRetryDelayMilliseconds = 200;
 
+    // W1041：复核同卡身份匹配的行顶漂移容差（行距 RowPitch=360，60px 不会跨行/跨列）；滚动后稳定判定参数。
+    internal const int SameCardMaxTopDrift = 60;
+    internal const int ScrollStableMaxRowTopDelta = 2;
+    internal const int ScrollStableMaxWaitMilliseconds = 1500;
+    internal const int ScrollStablePollMilliseconds = 250;
+
     private sealed record Row(int Top, IReadOnlyList<ShinyTreasureCard> Cards);
     private sealed record PurchaseAttemptResult(ShinyTreasureSnapshot Snapshot, bool Skipped);
 
@@ -501,7 +507,49 @@ internal sealed class ShinyTreasureWorkflow(
         if (!ok) throw new ShinyTreasureException("列表滚动操作重试 3 次仍未成功");
         _scrollDrags++;
         await host.WaitAsync(TimeSpan.FromMilliseconds(DragSettleMilliseconds), token);
-        return await ObserveShopAsync(token);
+        var observed = await ObserveShopAsync(token);
+        return await WaitForStableScrollAsync(observed, token);
+    }
+
+    /// <summary>
+    /// W1041：滚动后等待画面稳定——连续两次观察行顶差≤2px 再继续扫描；最长额外等 1500ms，
+    /// 超时按当前画面继续，不卡死、不误判。
+    /// </summary>
+    private async Task<ShinyTreasureSnapshot> WaitForStableScrollAsync(ShinyTreasureSnapshot first, CancellationToken token)
+    {
+        var previous = first;
+        var waited = 0;
+        while (waited < ScrollStableMaxWaitMilliseconds)
+        {
+            token.ThrowIfCancellationRequested();
+            await host.WaitAsync(TimeSpan.FromMilliseconds(ScrollStablePollMilliseconds), token);
+            waited += ScrollStablePollMilliseconds;
+            var next = await ObserveShopAsync(token);
+            var shift = RowTopShift(previous, next);
+            if (shift is int value && value <= ScrollStableMaxRowTopDelta)
+            {
+                if (waited > ScrollStablePollMilliseconds)
+                    Log($"滚动后画面稳定：连续两次行顶差={value}px≤{ScrollStableMaxRowTopDelta}px，稳定等待={waited}ms，当前[{DescribeLayout(next)}]");
+                return next;
+            }
+            Log($"滚动后画面仍在移动：行顶差={(shift is int delta ? $"{delta}px" : "行数变化")}，已等={waited}ms/{ScrollStableMaxWaitMilliseconds}ms，继续等待稳定");
+            previous = next;
+        }
+        Log($"WARN 滚动后画面稳定等待达到上限 {ScrollStableMaxWaitMilliseconds}ms 仍未达连续两次行顶差≤{ScrollStableMaxRowTopDelta}px，按当前画面继续扫描：[{DescribeLayout(previous)}]");
+        return previous;
+    }
+
+    /// <summary>两次观察的有序行顶最大差；行数不同返回 null（视为不稳定）。</summary>
+    internal static int? RowTopShift(ShinyTreasureSnapshot left, ShinyTreasureSnapshot right)
+    {
+        var a = Rows(left);
+        var b = Rows(right);
+        if (a.Count != b.Count) return null;
+        if (a.Count == 0) return 0;
+        var max = 0;
+        for (var index = 0; index < a.Count; index++)
+            max = Math.Max(max, Math.Abs(a[index].Top - b[index].Top));
+        return max;
     }
 
     // 上沿缺少折扣，不能用折扣值区分新行与上一行。此签名仅用于限制回拖，不作为购买依据。
@@ -652,7 +700,7 @@ internal sealed class ShinyTreasureWorkflow(
                 if (updated is null)
                 {
                     _skippedUnknown++;
-                    Log($"折扣复读时卡片已改变，跳过第{column + 1}列");
+                    Log($"折扣复读时未找到同卡，跳过第{column + 1}列：{DescribeMissingSameCard(newer, card)}");
                     column++;
                     continue;
                 }
@@ -715,11 +763,25 @@ internal sealed class ShinyTreasureWorkflow(
                 RequireMatchingBalance(balance, _snapshot.Balance);
                 candidate = FindSameCard(_snapshot, card);
             }
-            if (candidate is null || candidate.DiscountPercent != card.DiscountPercent ||
-                !ShinyTreasureRules.IsBuyable(candidate, settings, out _, out _))
+            if (candidate is null)
             {
                 _skippedUnknown++;
-                Log($"商品或折扣复核不一致，跳过第{column + 1}列");
+                Log($"复核未找到同卡，跳过第{column + 1}列：{DescribeMissingSameCard(_snapshot!, card)}");
+                column++;
+                continue;
+            }
+            if (candidate.DiscountPercent != card.DiscountPercent)
+            {
+                _skippedUnknown++;
+                var kind = candidate.DiscountUnreadable ? "复核折扣未识别" : "复核折扣变化";
+                Log($"{kind}，跳过第{column + 1}列：{DescribeDiscountChange(card, candidate)}");
+                column++;
+                continue;
+            }
+            if (!ShinyTreasureRules.IsBuyable(candidate, settings, out _, out var reviewReason))
+            {
+                _skippedUnknown++;
+                Log($"复核后不再可买，跳过第{column + 1}列：原因={reviewReason}（{candidate.Describe()}）");
                 column++;
                 continue;
             }
@@ -738,11 +800,49 @@ internal sealed class ShinyTreasureWorkflow(
             Log($"WARN 行顶{row.Top} 处理循环达到安全上限，结束本行");
     }
 
-    private static ShinyTreasureCard? FindSameCard(ShinyTreasureSnapshot shop, ShinyTreasureCard card) =>
-        shop.Cards.FirstOrDefault(other => other.FullyVisible && other.Column == card.Column &&
-            Math.Abs(other.Top - card.Top) <= 10 && other.Name == card.Name && !string.IsNullOrWhiteSpace(card.Name) &&
-            other.Cycle == card.Cycle && other.LimitCount == card.LimitCount &&
-            other.LimitTotal == card.LimitTotal && other.SoldOut == card.SoldOut);
+    /// <summary>
+    /// W1041：按身份匹配同一张卡：同列+同名+同周期+同限购余量/总量+同售罄+双方完整可见，
+    /// 行顶允许漂移≤60px（约 18/19px 惯性漂移安全，远小于行距 360px 不跨行/跨列），多个候选取行顶最接近者。
+    /// </summary>
+    internal static ShinyTreasureCard? FindSameCard(ShinyTreasureSnapshot shop, ShinyTreasureCard card) =>
+        shop.Cards
+            .Where(other => card.FullyVisible && other.FullyVisible && other.Column == card.Column &&
+                other.Name == card.Name && !string.IsNullOrWhiteSpace(card.Name) &&
+                other.Cycle == card.Cycle && other.LimitCount == card.LimitCount &&
+                other.LimitTotal == card.LimitTotal && other.SoldOut == card.SoldOut &&
+                Math.Abs(other.Top - card.Top) <= SameCardMaxTopDrift)
+            .OrderBy(other => Math.Abs(other.Top - card.Top))
+            .ThenBy(other => other.Top)
+            .FirstOrDefault();
+
+    private static string DescribeDiscount(ShinyTreasureCard card) =>
+        card.DiscountUnreadable
+            ? $"读不到(原文=[{card.DiscountText}])"
+            : card.DiscountPercent is int value ? $"-{value}%" : $"无折扣(原文=[{card.DiscountText}])";
+
+    /// <summary>复核未找到同卡时的可分辨诊断：原行顶、新同列最近行顶与漂移量、同列候选差异。</summary>
+    internal static string DescribeMissingSameCard(ShinyTreasureSnapshot shop, ShinyTreasureCard card)
+    {
+        var sameColumn = shop.Cards.Where(other => other.Column == card.Column)
+            .OrderBy(other => Math.Abs(other.Top - card.Top)).ThenBy(other => other.Top).ToList();
+        var nearest = sameColumn.FirstOrDefault(other => string.Equals(other.Name, card.Name, StringComparison.Ordinal))
+            ?? sameColumn.FirstOrDefault();
+        var nearestText = nearest is null
+            ? "新行顶=未识别（同列无卡）"
+            : $"新行顶={nearest.Top} 漂移={nearest.Top - card.Top}px（容差≤{SameCardMaxTopDrift}px）";
+        var candidates = sameColumn.Count == 0
+            ? "无"
+            : string.Join("；", sameColumn.Take(4).Select(other =>
+                $"顶{other.Top}(名称=[{other.Name}] 周期={other.CycleText} 限购={other.LimitCount?.ToString() ?? "?"}/{other.LimitTotal?.ToString() ?? "?"} "
+                + $"售罄={(other.SoldOut ? "是" : "否")} 完整可见={(other.FullyVisible ? "是" : "否")} 折扣={DescribeDiscount(other)})"));
+        return $"原行顶={card.Top} 列{card.Column + 1} 名称=[{card.Name}] 周期={card.CycleText} "
+            + $"限购={card.LimitCount?.ToString() ?? "?"}/{card.LimitTotal?.ToString() ?? "?"} 售罄={(card.SoldOut ? "是" : "否")}；"
+            + $"{nearestText}；同列候选={candidates}";
+    }
+
+    internal static string DescribeDiscountChange(ShinyTreasureCard original, ShinyTreasureCard candidate) =>
+        $"原行顶={original.Top} 新行顶={candidate.Top} 漂移={candidate.Top - original.Top}px 列{original.Column + 1} "
+        + $"名称=[{original.Name}] 原折扣={DescribeDiscount(original)} 新折扣={DescribeDiscount(candidate)}";
 
     private void RequireMatchingBalance(ShinyTreasureBalance? expected, ShinyTreasureBalance? current)
     {
