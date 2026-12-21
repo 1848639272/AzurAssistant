@@ -84,7 +84,7 @@ internal sealed class OrderBoardHost(
         var observed = await navigator.ObserveFreshAsync("读取订单看板", token);
         _decisionFrame = observed.Frame;
         if (observed.Ui.Page != DailyPage.OrderBoard)
-            throw new OrderBoardLostException($"当前页面为 {observed.Ui.Page}");
+            throw PageLost(observed.Ui);
         return await reader.ReadBoardAsync(observed.Frame, settings, token);
     }
 
@@ -95,7 +95,7 @@ internal sealed class OrderBoardHost(
             token.ThrowIfCancellationRequested();
             var observed = await navigator.ObserveFreshAsync("点击订单卡前确认页面", token);
             if (observed.Ui.Page != DailyPage.OrderBoard)
-                throw new OrderBoardLostException($"当前页面为 {observed.Ui.Page}");
+                throw PageLost(observed.Ui);
             context.Log($"[订单看板] 点击诊断：客户端坐标=({point.X},{point.Y})，第{attempt + 1}/3次");
             try
             {
@@ -149,7 +149,7 @@ internal sealed class OrderBoardHost(
             token.ThrowIfCancellationRequested();
             var observed = await navigator.ObserveFreshAsync("滚动订单看板前确认页面", token);
             if (observed.Ui.Page != DailyPage.OrderBoard)
-                throw new OrderBoardLostException($"当前页面为 {observed.Ui.Page}");
+                throw PageLost(observed.Ui);
             try
             {
                 await context.Input.DragAsync(observed.Frame, from, to, token);
@@ -181,7 +181,7 @@ internal sealed class OrderBoardHost(
             token.ThrowIfCancellationRequested();
             var observed = await navigator.ObserveFreshAsync("滚动订单看板前确认页面", token);
             if (observed.Ui.Page != DailyPage.OrderBoard)
-                throw new OrderBoardLostException($"当前页面为 {observed.Ui.Page}");
+                throw PageLost(observed.Ui);
             try
             {
                 await context.Input.ScrollAsync(observed.Frame, Math.Sign(notches), token);
@@ -209,9 +209,19 @@ internal sealed class OrderBoardHost(
         if (observed.Ui.Page != DailyPage.OrderBoard) return;
         await navigator.TransitionAsync(observed, "order-close", "关闭订单看板", token, pages: [DailyPage.HomeCenter]);
     }
+
+    /// <summary>W1040：页面丢失异常携带最近一次画面识别信息，供提交确认阶段区分 Unknown/过渡态与明确其他页面。</summary>
+    private static OrderBoardLostException PageLost(DailyUiObservation ui) =>
+        new($"当前页面为 {ui.Page}", ui.Page, ui.SuspectedTransition, ui.Diagnostic);
 }
 
-internal sealed class OrderBoardLostException(string message) : Exception(message);
+internal sealed class OrderBoardLostException(
+    string message, DailyPage? page = null, bool suspectedTransition = false, string diagnostic = "") : Exception(message)
+{
+    public DailyPage? Page { get; } = page;
+    public bool SuspectedTransition { get; } = suspectedTransition;
+    public string Diagnostic { get; } = diagnostic;
+}
 
 internal sealed class OrderBoardResetException(string message) : Exception(message);
 
@@ -245,6 +255,10 @@ internal sealed class OrderBoardWorkflow(
     private const int ResetConfirmDelayMilliseconds = 500;
     private const int ResetConfirmAttempts = 2;
     private const int GutterX = 628;
+    private const int SubmitPageRecoveryPollMilliseconds = 350;
+    private const int SubmitPageRecoveryMaxMilliseconds = 6000;
+    private static readonly TimeSpan SubmitPageRecoveryPollInterval = TimeSpan.FromMilliseconds(SubmitPageRecoveryPollMilliseconds);
+    private static readonly TimeSpan SubmitPageRecoveryMaxWait = TimeSpan.FromMilliseconds(SubmitPageRecoveryMaxMilliseconds);
 
     private enum OrderBoardPhase { Refresh, RefreshInsufficient, Submit }
 
@@ -1195,7 +1209,7 @@ internal sealed class OrderBoardWorkflow(
         (afterCount is int count && count < beforeCount) || (card is not null && !SameContent(previous, card));
 
     /// <summary>W1039：保存订单看板面板裁剪图（586,140,1300,820）到本地 logs；只读诊断，任何失败都不得影响流程。</summary>
-    private void TrySaveRefreshFailureFrame(OrderBoardPhase phase, int rowTop, int column)
+    private void TrySaveOrderBoardFailureFrame(string recipe, string reason, string detail)
     {
         if (logDirectory is null || host.LastFrame is not { } frame) return;
         try
@@ -1211,18 +1225,26 @@ internal sealed class OrderBoardWorkflow(
                 frame.Pixels.Span.Slice(sourceOffset, region.Width * 4).CopyTo(pixels.AsSpan(y * region.Width * 4));
             }
             var cropped = frame with { Width = region.Width, Height = region.Height, Pixels = pixels };
-            var phaseName = phase == OrderBoardPhase.RefreshInsufficient ? "材料不足刷新阶段" : "违规刷新阶段";
-            var path = DiagnosticScreenshotStore.TrySave(logDirectory, cropped, "订单看板", "刷新未生效", phaseName, out var error);
+            var path = DiagnosticScreenshotStore.TrySave(logDirectory, cropped, "订单看板", recipe, reason, out var error);
             if (path is not null)
-                context.Log($"[订单看板] 刷新未生效诊断截图已保存：{path}（裁剪区域 {region.X},{region.Y},{region.Width},{region.Height}，行顶{rowTop} 列{column + 1}）");
+                context.Log($"[订单看板] {recipe}诊断截图已保存：{path}（裁剪区域 {region.X},{region.Y},{region.Width},{region.Height}{detail}）");
             else
-                context.Log($"[订单看板] WARN 刷新未生效诊断截图保存失败：{error}");
+                context.Log($"[订单看板] WARN {recipe}诊断截图保存失败：{error}");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or OverflowException or ArgumentException)
         {
-            context.Log($"[订单看板] WARN 刷新未生效诊断截图生成失败：{error.Message}");
+            context.Log($"[订单看板] WARN {recipe}诊断截图生成失败：{error.Message}");
         }
     }
+
+    private void TrySaveRefreshFailureFrame(OrderBoardPhase phase, int rowTop, int column) =>
+        TrySaveOrderBoardFailureFrame("刷新未生效",
+            phase == OrderBoardPhase.RefreshInsufficient ? "材料不足刷新阶段" : "违规刷新阶段",
+            $"，行顶{rowTop} 列{column + 1}");
+
+    private void TrySaveSubmitFailureFrame(OrderBoardLostException lost) =>
+        TrySaveOrderBoardFailureFrame("提交后页面未恢复",
+            $"{lost.Page}{(lost.SuspectedTransition ? "-过渡态" : "")}", "");
 
     private async Task<bool> SubmitCardAsync(int rowTop, int column, OrderBoardCard? card, CancellationToken token)
     {
@@ -1259,7 +1281,8 @@ internal sealed class OrderBoardWorkflow(
         for (var check = 0; check < 3; check++)
         {
             if (check > 0) await host.WaitAsync(TimeSpan.FromMilliseconds(450), token);
-            var snapshot = await ObserveAsync(token);
+            var snapshot = await TryObserveSubmitConfirmationAsync(token);
+            if (snapshot is null) return true;
             var missing = FindCard(snapshot, rowTop, column) is null &&
                 snapshot.Cards.Any(item => item.FullyVisible && Math.Abs(item.Top - rowTop) <= 28);
             absent = missing ? absent + 1 : 0;
@@ -1273,6 +1296,45 @@ internal sealed class OrderBoardWorkflow(
         _stopSubmitReason = "提交结果无法确认";
         context.Log("[订单看板] 提交后多次复核仍无法确认，停止提交，不重复点击");
         return true;
+    }
+
+    /// <summary>W1040：提交确认阶段对 Unknown/过渡态做短轮询等待恢复；明确其他页面仍按页面丢失抛出；超时返回 null 由调用方 fail-closed 停提交阶段。</summary>
+    private async Task<OrderBoardSnapshot?> TryObserveSubmitConfirmationAsync(CancellationToken token)
+    {
+        var waited = TimeSpan.Zero;
+        var polls = 0;
+        TimeSpan? firstTransitionAt = null;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var snapshot = await ObserveAsync(token);
+                if (polls > 0)
+                    context.Log($"[订单看板] 提交后页面已恢复：画面=OrderBoard，短轮询={polls}次，等待={waited.TotalMilliseconds:F0}ms，继续原有提交确认检查");
+                return snapshot;
+            }
+            catch (OrderBoardLostException lost) when (lost.Page == DailyPage.Unknown || lost.SuspectedTransition)
+            {
+                firstTransitionAt ??= host.Elapsed;
+                polls++;
+                if (waited >= SubmitPageRecoveryMaxWait || host.Elapsed - firstTransitionAt.Value >= SubmitPageRecoveryMaxWait)
+                {
+                    _stopSubmitReason = $"提交后页面未恢复：画面={lost.Page}，过渡态={lost.SuspectedTransition}";
+                    TrySaveSubmitFailureFrame(lost);
+                    context.Log($"[订单看板] WARN 提交后页面未恢复，停止提交阶段（不重试点击提交）：画面={lost.Page}，过渡态={lost.SuspectedTransition}，"
+                        + $"轮询={polls}次，已等待={waited.TotalMilliseconds:F0}ms，最长={SubmitPageRecoveryMaxWait.TotalMilliseconds:F0}ms，诊断={lost.Diagnostic}");
+                    return null;
+                }
+                var remaining = SubmitPageRecoveryMaxWait - waited;
+                var delay = remaining < SubmitPageRecoveryPollInterval ? remaining : SubmitPageRecoveryPollInterval;
+                if (polls == 1 || polls % 4 == 0)
+                    context.Log($"[订单看板] 提交后画面={lost.Page}（过渡态={lost.SuspectedTransition}），短轮询等待恢复：第{polls}次，"
+                        + $"间隔={delay.TotalMilliseconds:F0}ms，已等待={waited.TotalMilliseconds:F0}ms/{SubmitPageRecoveryMaxWait.TotalMilliseconds:F0}ms，诊断={lost.Diagnostic}");
+                await host.WaitAsync(delay, token);
+                waited += delay;
+            }
+        }
     }
 
     private static OrderBoardCard? FindCard(OrderBoardSnapshot snapshot, int rowTop, int column) =>
