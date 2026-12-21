@@ -82,24 +82,57 @@ internal static class HomeCraftCatalog
     // Tightened to the queue label band (制作完成 / 空闲中). Do not use this alone to classify the page:
     // the hatchery left rail sits in a similar place.
     public static PixelRegion QueueSlot(int index) => new(280, 560 + index * 100, 130, 55);
-    // First queue row's current/total display (for example 1/100) used as a start confirmation signal.
-    public static PixelRegion QueueDisplayRegion => QueueSlot(0);
+    // Column-wide queue region: the in-production pair may be in slot 0 (no completion banner)
+    // or in slot 1 (when slot 0 shows 「制作完成」); reading only slot 0 misses the in-production value.
+    public static PixelRegion QueueDisplayRegion => new(240, 540, 200, 320);
 
     public readonly record struct QueueDisplay(int Current, int Capacity);
 
-    // Fail closed on empty, malformed, or contradictory OCR: only one unambiguous current/total pair is accepted.
+    // Real column OCR glues the in-production pair to the timer, e.g.
+    // 「616制作完成！1/10052分26秒0/100等待中」. The in-production value is the single positive
+    // N/CAP pair (the one followed by a timer, or alone in a single-slot read); waiting slots
+    // are 0/CAP. Fail closed on ambiguity, malformed values, or leftover slash fragments.
     public static QueueDisplay? ParseQueueDisplay(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
         var compact = Compact(text);
-        if (compact.Count(ch => ch == '/') != 1) return null;
-        var matches = Regex.Matches(compact, @"(?<!\d)(\d{1,4})/(\d{1,4})(?!\d)");
-        if (matches.Count != 1) return null;
-        var match = matches[0];
-        if (!int.TryParse(match.Groups[1].Value, out var current)
-            || !int.TryParse(match.Groups[2].Value, out var capacity)
-            || capacity <= 0 || current < 0 || current > capacity) return null;
-        return new QueueDisplay(current, capacity);
+        var positives = new List<QueueDisplay>();
+        var invalid = false;
+        var rest = Regex.Replace(compact,
+            @"(?<!\d)(\d{1,4})/(\d{1,4}?)(?=(?:\d{1,2}时)?\d{1,2}分\d{1,2}秒)(?:\d{1,2}时)?\d{1,2}分\d{1,2}秒",
+            match =>
+            {
+                if (!TryQueuePair(match.Groups[1].Value, match.Groups[2].Value, out var pair) || pair.Current <= 0)
+                {
+                    invalid = true;
+                    return "|";
+                }
+                positives.Add(pair);
+                return "|";
+            });
+        if (invalid) return null;
+        var pairPattern = @"(?<!\d)(\d{1,4})/(\d{1,4})(?!\d)";
+        var pairs = Regex.Matches(rest, pairPattern);
+        var leftover = Regex.Replace(rest, pairPattern, "|");
+        if (leftover.Contains('/')) return null;
+        foreach (Match match in pairs)
+        {
+            if (!TryQueuePair(match.Groups[1].Value, match.Groups[2].Value, out var pair)) return null;
+            if (pair.Current == 0) continue;
+            positives.Add(pair);
+        }
+        if (positives.Count != 1) return null;
+        var only = positives[0];
+        return only.Current > 0 && only.Capacity > 0 ? only : null;
+    }
+
+    private static bool TryQueuePair(string currentText, string capacityText, out QueueDisplay pair)
+    {
+        pair = default;
+        if (!int.TryParse(currentText, out var current) || !int.TryParse(capacityText, out var capacity)) return false;
+        if (capacity <= 0 || current < 0 || current > capacity) return false;
+        pair = new QueueDisplay(current, capacity);
+        return true;
     }
 
     public static bool QueueDisplayIncreasedByOne(QueueDisplay? before, QueueDisplay? after)
