@@ -16,8 +16,10 @@ internal sealed record HatchEggPick(HatchEggDetail? Detail, string SkipReason);
 /// W989：点选一张蛋卡后的状态探测（只点选、不读详情，用于区分 busy 与已跳过前缀）：
 /// Busy=true 表示选中后按钮为「取消孵化」（该蛋已在孵化中）；Busy=false 表示按钮为「开始孵化」（非 busy），
 /// 需要读详情时调用 ReadDetail；Busy=null 表示点选后未能确认按钮状态或点选失败（SkipReason 说明）。
+/// W1034：ReadName 只读当前选中后已显示详情的蛋名（不点选、不额外取帧/等待、不改末次详情状态），仅用于跳过日志。
 /// </summary>
-internal sealed record HatchEggProbe(bool? Busy, string SkipReason, Func<CancellationToken, Task<HatchEggPick>>? ReadDetail);
+internal sealed record HatchEggProbe(bool? Busy, string SkipReason, Func<CancellationToken, Task<HatchEggPick>>? ReadDetail,
+    Func<CancellationToken, Task<string?>>? ReadName = null);
 
 internal sealed record HatchPileView(int IdleSlots, int OccupiedSlots, IReadOnlyList<HatchEggCard> Cards, bool CardDepleted,
     bool MayHaveHiddenCards);
@@ -119,8 +121,8 @@ internal static class HatchSiftDecisions
 /// 单桩筛选：按行优先遍历可见蛋卡 → 点选读详情 → 三档判定 → 通过点开始孵化 / 不通过点下一张。
 /// 四桩共用同一份条件；单桩没有合格蛋属正常结束（返回而不抛错）。星结卡不足由 ReadPile/StartHatch 报回并整体停止。
 /// W990：起点显示索引 = k + S + B。显示索引从 0 开始；本桩在孵蛋排最前（0..k-1 隐藏），候选从 k 起按真实位置顺序。
-/// 第 1 轮从 k 起逐张点选探测：选中后按钮为「取消孵化」→ busy（不读详情、不点取消孵化）；非 busy 前「S − 已并入脚本孵化数」
-/// （不符跳过数）张为已跳过前缀，直接跳过、不读详情、S 不变；之后第一个非 busy 为新蛋。新蛋读详情：不符 → S+1（当场）；
+/// 第 1 轮从 k 起逐张点选探测：选中后按钮为「取消孵化」→ busy（不点取消孵化，W1034 仅读已显示详情蛋名记日志）；非 busy 前「S − 已并入脚本孵化数」
+/// （不符跳过数）张为已跳过前缀，直接跳过、S 不变（W1034 仅读已显示详情蛋名记日志）；之后第一个非 busy 为新蛋。新蛋读详情：不符 → S+1（当场）；
 /// 符合 → 开始孵化 → k+1（本桩脚本孵化数桩末才并入 S）→ 本轮结束重读桩。
 /// 同一桩第 2 轮起：B 已探明一部分，直接用 起点 = k + S + B 定位显示索引开扫，不再从 k 重探前缀与已计过的 busy；
 /// 从该位置起遇到 busy 累加 B，第一个非 busy 即新蛋。
@@ -142,7 +144,6 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
     private int _pileStartS;
     private int _pileStartMismatch;
     private int _observationLogs;
-    private const string UnknownEggName = "未读取（现有候选/快照无蛋名，按约束未额外读详情）";
     private string PileTag => pileNumber is int number ? $"NO.{number}" : "未知";
     private int _pileStartScript;
     public int Scanned { get; private set; }
@@ -272,17 +273,18 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
 
                     if (probe.Busy == true)
                     {
-                        // 选中后按钮为「取消孵化」→ 别桩在孵蛋（busy）：不读详情、不点取消孵化、不进 S。
+                        // 选中后按钮为「取消孵化」→ 别桩在孵蛋（busy）：不点取消孵化、不进 S（W1034 仅读已显示详情蛋名记日志）。
                         // B = max(0, 本桩已探到的不同 busy 蛋数 − 已并入 S 的脚本孵化数)：脚本孵的别桩蛋已在 S，手动/遗留的计入 B。
                         _run.RecordBusy();
                         BusySkipped++;
                         _skips["该蛋已在孵化中（busy）"] = _skips.GetValueOrDefault("该蛋已在孵化中（busy）") + 1;
-                        LogObservation($"{pileLabel} 桩号={PileTag} 卡位={card.Index} 蛋名={UnknownEggName} "
+                        var busyEggName = await ReadEggNameFieldAsync(probe, token);
+                        LogObservation($"{pileLabel} 桩号={PileTag} 卡位={card.Index} {busyEggName} "
                             + "动作=busy（选中后按钮为「取消孵化」）→ "
                             + $"不同 busy 蛋数={_run.BusyProbed}，"
                             + $"B=max(0,{_run.BusyProbed}−{_run.ScriptHatched})={_run.CurrentPileBusy}"
                             + $"（k+S+B={kEff}+{_run.GlobalSkipped}+{_run.CurrentPileBusy}={formulaStart + _run.CurrentPileBusy}）；"
-                            + "跳过继续（不读详情、不点取消孵化、不进 S）");
+                            + "跳过继续（不点取消孵化、不进 S；仅读已显示详情蛋名）");
                         continue;
                     }
                     if (probe.Busy is null)
@@ -311,9 +313,10 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
                     {
                         _prefixRemaining--;
                         PrefixSkipped++;
-                        LogObservation($"{pileLabel} 桩号={PileTag} 卡位={card.Index} 蛋名={UnknownEggName} "
+                        var prefixEggName = await ReadEggNameFieldAsync(probe, token);
+                        LogObservation($"{pileLabel} 桩号={PileTag} 卡位={card.Index} {prefixEggName} "
                             + $"动作=非busy，已跳过前缀（剩余前缀 {_prefixRemaining} 张）"
-                            + $"→ 直接跳过、不读详情、S 不变（{_run.GlobalSkipped}）");
+                            + $"→ 直接跳过、S 不变（{_run.GlobalSkipped}）；仅读已显示详情蛋名");
                         continue;
                     }
 
@@ -563,6 +566,22 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
     private string FormatFailedSkipped() => _failedSkipped.Count == 0
         ? "空"
         : string.Join("、", _failedSkipped.OrderBy(index => index));
+
+    /// <summary>W1034：只读已显示详情的蛋名日志字段；读取失败只记录原因，不影响跳过/判定/计数与流程。</summary>
+    private static async Task<string> ReadEggNameFieldAsync(HatchEggProbe probe, CancellationToken token)
+    {
+        if (probe.ReadName is null) return "蛋名=未读取（无已显示详情可读）";
+        try
+        {
+            var name = await probe.ReadName(token);
+            return string.IsNullOrWhiteSpace(name) ? "蛋名=未读取（已显示详情OCR未识别）" : $"蛋名=[{name}]";
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception error)
+        {
+            return $"蛋名=未读取（已显示详情OCR异常：{error.Message}）";
+        }
+    }
 
     private void LogObservation(string message)
     {

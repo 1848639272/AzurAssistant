@@ -429,8 +429,12 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
             return new HatchPileView(idle, occupied, cards, false, cards.Count + busy.Count >= 25);
         }
 
-        // W989：只点选并判定「取消孵化(busy) / 开始孵化(非 busy)」，不读详情；非 busy 时返回按需读取详情的闭包，
-        // 以便「已跳过前缀」的蛋直接跳过、不做 OCR。
+        // W1034：只读当前选中后已显示详情帧上的蛋名（不点选、不额外取帧/等待、不改末次详情状态），供前缀/busy 跳过日志使用。
+        async Task<string?> ReadSelectedName(FrameSnapshot frame, CancellationToken inner)
+            => _eggReader is null ? null : await _eggReader.ReadNameAsync(frame, inner);
+
+        // W989：只点选并判定「取消孵化(busy) / 开始孵化(非 busy)」，不读词条详情；非 busy 时返回按需读取词条详情的闭包。
+        // W1034：两类探测都附带 ReadName 闭包（仅读选中后已显示详情帧的蛋名，供跳过日志使用），不改变点选/判定流程。
         async Task<HatchEggProbe> Probe(HatchEggCard card, CancellationToken ct)
         {
             var sameAsLast = card.Index == _lastSelectedIndex;
@@ -457,13 +461,17 @@ internal sealed class HatcheryWorkflow(UiNavigator navigator, HomeBuildingSessio
                     if (current.Ui.Has("cancel-egg") || current.Ui.Has($"busy-egg-{card.Index}"))
                     {
                         navigator.Log($"{pileName} 卡位={card.Index} 选中后按钮为「取消孵化」/徽章 busy：该蛋已在孵化中；"
-                            + "不点取消孵化、保留选中态，按 busy 跳过该蛋（不读详情）");
-                        probed = new HatchEggProbe(true, "该蛋已在孵化中（busy）", null);
+                            + "不点取消孵化、保留选中态，按 busy 跳过该蛋（仅读已显示详情蛋名）");
+                        var selectedFrame = current.Frame;
+                        probed = new HatchEggProbe(true, "该蛋已在孵化中（busy）", null,
+                            inner2 => ReadSelectedName(selectedFrame, inner2));
                         return true;
                     }
                     if (current.Ui.Has("start") || current.Ui.Has($"start-egg-{card.Index}"))
                     {
-                        probed = new HatchEggProbe(false, "", inner2 => ReadDetail(card, sameAsLast, previousName, inner2));
+                        var selectedFrame = current.Frame;
+                        probed = new HatchEggProbe(false, "", inner2 => ReadDetail(card, sameAsLast, previousName, inner2),
+                            inner2 => ReadSelectedName(selectedFrame, inner2));
                         return true;
                     }
                     throw new UiStepException("选中后未出现「开始孵化」或「取消孵化」按钮，无法判定该蛋状态");
