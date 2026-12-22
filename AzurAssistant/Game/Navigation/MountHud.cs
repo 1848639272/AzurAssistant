@@ -21,12 +21,16 @@ internal sealed class MountHud
     internal State Read(FrameSnapshot frame)
     {
         if (IsWheelOpen(frame)) return State.Wheel;
-        // 宠物状态条提供类型。技能栏可补足缺失的类型，也可否决相反的读数。
-        var flight = _icons.Match(frame, "mount-wing") is not null;
-        var ground = _icons.Match(frame, "mount-ground-arc") is not null;
-        flight = flight || _icons.Match(frame, "flying") is not null
+        // 宠物状态栏的坐骑类型（翅膀=飞行、弧形=地面）是直接证据：命中其一就直接定类型，技能栏图标不能否决它。
+        // 蝴蝶等飞行坐骑的 Space 键图标在「起飞」和「提升高度」时是同一图案，飞行中也会被 ground 模板命中
+        // （真机 13:25 飞行帧：mount-wing 0.959、ground 0.978），再按旧逻辑叠加就会误判 Conflict。
+        var wing = _icons.Match(frame, "mount-wing") is not null;
+        var groundArc = _icons.Match(frame, "mount-ground-arc") is not null;
+        if (wing != groundArc) return wing ? State.Flying : State.Ground;
+        // 状态栏没给类型（或两者同时命中）时才用技能栏图标补足。
+        var flight = wing || _icons.Match(frame, "flying") is not null
             || _icons.Match(frame, "flying", FlyingWithExtraSkill) is not null;
-        ground = ground || _icons.Match(frame, "ground") is not null;
+        var ground = groundArc || _icons.Match(frame, "ground") is not null;
         if (flight && ground) return State.Conflict;
         if (flight) return State.Flying;
         if (ground) return State.Ground;

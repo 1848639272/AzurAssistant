@@ -15,21 +15,39 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
     internal bool StopOnSpecialKibo { get; init; }
     internal RouteTraceRecording? Trace { get; init; }
     internal int TracePointOffset { get; init; }
+    internal RouteResumeState? Resume { get; init; }
     public string Id => "route-run";
     public string Name => "运行路线 · " + route.Name;
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
+        if (Resume is not null && !Resume.Matches(route, recognizer.Maps)) return new(false, "断点已过期或坐标无效，请重新运行路线。");
+        var store = RouteResumeStore.ForCurrentUser();
+        var progress = new RouteRunProgress();
+        void SaveResume()
+        {
+            if (progress.Index < 0 || progress.Position is not { } fix) return;
+            var state = new RouteResumeState(route.Name, RouteRecoveryIdentity.Fingerprint(route), progress.Index,
+                fix.MapId, fix.Floor, fix.CoordinateVersion, fix.X, fix.Y, DateTimeOffset.Now);
+            if (state.Matches(route, recognizer.Maps) && store.Save(state)) context.Log("已保存路线中断点。");
+        }
         for (var attempt = 0; ; attempt++)
         {
             token.ThrowIfCancellationRequested();
             await context.Execution.WaitAsync(token);
-            try { return await RunOnceAsync(context, token); }
-            catch (RouteCombatException ex) { return new(false, ex.Message); }
-            catch (NavigationException ex) when (attempt < retryCount && ex is not CoveredTeleportException)
+            try
+            {
+                var result = await RunOnceAsync(context, token, progress);
+                if (result.Success) store.ClearMatching(route); else SaveResume();
+                return result;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { SaveResume(); throw; }
+            catch (RouteCombatException ex) { SaveResume(); return new(false, ex.Message); }
+            catch (NavigationException ex) when (attempt < retryCount && ex is not CoveredTeleportException and not WallStuckException)
             {
                 context.Log($"路线“{route.Name}”失败，将重新确认起点后重试（{attempt + 1}/{retryCount}）：{ex.Message}");
             }
-            catch (NavigationException ex) { return new(false, ex.Message); }
+            catch (NavigationException ex) { SaveResume(); return new(false, ex.Message); }
+            catch { SaveResume(); throw; }
         }
     }
 
@@ -42,7 +60,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
         return TimeSpan.FromSeconds(Math.Max(expires.TotalSeconds, Math.Min(300, elapsed.TotalSeconds + 45)));
     }
 
-    private async Task<TaskResult> RunOnceAsync(TaskContext context, CancellationToken token)
+    private async Task<TaskResult> RunOnceAsync(TaskContext context, CancellationToken token, RouteRunProgress progress)
     {
         var firstMap = route.Validate(recognizer.Maps);
         try { route.RequireRunnable(); }
@@ -63,6 +81,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
         };
         void ObserveStatus(NavigationObservation status)
         {
+            if (status is { Page: NavigationPage.World, Position: not null } && !status.IsAnchorRelative && !status.HasPendingPosition) progress.Position = status.Position;
             if (StopOnSpecialKibo && route.MarkKibo == true && status is { Page: NavigationPage.World, Position: not null })
                 Volatile.Write(ref latestWorldFix, status);
             report(new(status.Position, status.Frame.CapturedAt, status.Diagnostic, status.FacingDegrees));
@@ -104,6 +123,13 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 ? new RouteMarkers(route.MarkEggs == true, pairedKibo, logDirectory,
                     found => ReactToMarker(found, context, ScreenshotOnSpecialKibo, false, logDirectory, Trace, token),
                     kiboMonitor?.Counter) : null;
+            var flightHeight = new FlightHeightBudget();
+            var obstacleMemo = new FlightObstacleMemo();
+            var autoFix = RouteAutoFixStore.ForCurrentUser(route);
+            void RecordFlightEscape(MapPosition target, int step)
+            {
+                if ((uint)progress.Index < route.Points.Count) autoFix.Remember(progress.Index, step);
+            }
             var riding = new RouteMount(context, session);
             var activeMapId = firstMap.Id;
             var checkInitialRiding = true;
@@ -119,7 +145,9 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             RouteMarkers.Pictures? missingMaps = null;
             var markerSettle = TimeSpan.Zero;
             var checkLastBoundary = watch is not null;
-            for (var index = 0; index < route.Points.Count || checkLastBoundary;)
+            var startIndex = Resume is null ? 0 : await ResumeFromBreakAsync(Resume);
+            var index = startIndex;
+            for (; index < route.Points.Count || checkLastBoundary;)
             {
                 try
                 {
@@ -132,7 +160,32 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                         // Finish an already-issued teleport or mount transition before handing over.
                         watch.Watching = point.TeleportId is null && (point.Action is null || point.Action.Kind is "ascend" or "descend");
                     }
-                    await RunPointAsync(index);
+                    progress.Index = index;
+                    if (stepRetries == 0 && collector is null && markers is null && session.Flying && IsCruisePoint(index))
+                    {
+                        var end = index;
+                        while (end + 1 < route.Points.Count && IsCruisePoint(end + 1)) end++;
+                        if (end > index)
+                        {
+                            var targets = route.Points.Skip(index).Take(end - index + 1)
+                                .Select(p => recognizer.Maps.Single(m => m.Id == (p.Map?.Id ?? firstMap.Id)).Position(p.X!.Value, p.Y!.Value)).ToArray();
+                            var first = index;
+                            var start = await session.PrepareRouteAsync(token, activeMapId);
+                            mover ??= new CoordinateMover(context, session, start, riding.OnFoot, autoPickup, flightHeight, RecordFlightEscape);
+                            using var cruiseDeadline = context.Execution.CreateDeadline(token);
+                            cruiseDeadline.CancelAfter(TimeSpan.FromMinutes(3));
+                            finalArrival = await mover.CruiseAsync(targets, local =>
+                            {
+                                index = first + local;
+                                progress.Index = index;
+                                session.RouteStep = $"{route.Name} {index + 1}/{route.Points.Count}";
+                                Trace?.BeginPoint(index + 1 + TracePointOffset, false);
+                            }, cruiseDeadline.Token, obstacleMemo);
+                            index = end;
+                        }
+                        else await RunPointAsync(index);
+                    }
+                    else await RunPointAsync(index);
                     markerOrigin = null;
                     missingMaps = null;
                     index++;
@@ -165,14 +218,40 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                             await riding.ExecuteAsync(activeMount, activeMapId, token, location);
                             location = await session.PrepareRouteAsync(token, activeMapId);
                         }
-                        mover = new CoordinateMover(context, session, location, riding.OnFoot, autoPickup);
+                        mover = new CoordinateMover(context, session, location, riding.OnFoot, autoPickup, flightHeight, RecordFlightEscape);
                         context.Log($"已确认脱战并重新定位于 {location.Position}，继续路线");
                     }
                     catch (NavigationException ex)
                     { throw new RouteCombatException("路线战斗交接未能确认角色位置或骑乘状态：" + ex.Message); }
                 }
+                catch (FlightHeightResetRequested reset)
+                {
+                    // 独立流程：卡墙已确认脱离 + 整线累计上升达到阈值 → 下坐骑落地重置高度、重新起飞，继续本点位。
+                    Trace?.Break();
+                    using var suspended = await SuspendSwitchAsync(token);
+                    context.Input.ReleaseAll();
+                    session.ObserveRouteWorld = null;
+                    context.Log($"卡墙已确认脱离（{reset.Message}）：按坐骑状态处理并重置高度后重新起飞");
+                    if (reset.Target is { } escapedTarget && reset.Step >= 0)
+                        RecordFlightEscape(escapedTarget, reset.Step);
+                    if (!await riding.ResetFlightHeightAsync(activeMapId, token))
+                    {
+                        if (++stepRetries >= 3)
+                            throw new NavigationException($"第 {index + 1} 步重置高度 3 次仍未完成，停止路线。");
+                        context.Log($"重置高度失败，重试（{stepRetries}/3）");
+                        mover = null;
+                        finalArrival = null;
+                        await context.Execution.WaitAsync(token);
+                        continue;
+                    }
+                    stepRetries = 0;
+                    flightHeight.Reset();
+                    mover = null;
+                    finalArrival = null;
+                    context.Log("高度已重置并重新起飞，继续本点位");
+                }
                 catch (Exception ex) when (index < route.Points.Count && !singleInputStarted && !token.IsCancellationRequested
-                    && ex is not HomeTurnRecoveryException and not CoveredTeleportException
+                    && ex is not HomeTurnRecoveryException and not CoveredTeleportException and not WallStuckException
                     && ex is NavigationException or InputUnavailableException or InterruptedDragException or OperationCanceledException)
                 {
                     Trace?.Break();
@@ -196,6 +275,65 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 await CompleteScreenshotsAsync();
             }
             return new(true, $"路线“{route.Name}”的 {route.Points.Count} 个点位已完成");
+
+            bool IsCruisePoint(int i)
+            {
+                var p = route.Points[i];
+                return p.Action is null && p.TeleportId is null && p.X is not null && p.Y is not null
+                    && (p.Map?.Id ?? firstMap.Id) == activeMapId && autoFix.PreferredStep(i) < 0;
+            }
+            async Task<int> ResumeFromBreakAsync(RouteResumeState resume)
+            {
+                var pointIndex = resume.PointIndex;
+                activeMapId = resume.MapId;
+                context.Log($"断点继续：从第 {pointIndex + 1}/{route.Points.Count} 个点位继续，先飞往上次失败位置 ({resume.X:F1}, {resume.Y:F1})");
+                NavigationObservation start;
+                try { start = await session.PrepareRouteAsync(token, resume.MapId); }
+                catch (NavigationException)
+                {
+                    // 角色不在断点地图（例如重开过游戏）：先传回路线里断点之前最近的、通往该地图的同图传送点。
+                    var teleport = -1;
+                    for (var j = pointIndex; j >= 0; j--)
+                    {
+                        if (route.Points[j].TeleportId is not null && recognizer.Maps.Single(m => m.Id == (route.Points[j].Map?.Id ?? firstMap.Id)).Teleports.Single(t => t.Id == route.Points[j].TeleportId).ArrivalMapId == resume.MapId)
+                        { teleport = j; break; }
+                    }
+                    if (teleport < 0)
+                        throw new NavigationException("断点继续失败：角色当前不在断点地图，路线在断点之前没有通往该地图的传送点。");
+                    var tp = route.Points[teleport];
+                    var tpMap = recognizer.Maps.Single(m => m.Id == (tp.Map?.Id ?? firstMap.Id));
+                    using (await SuspendSwitchAsync(token))
+                    {
+                        context.Log($"断点继续：先传送到「{tp.Name}」回到断点地图");
+                        await session.TeleportAsync(tpMap.Id, tp.TeleportId!, token, false, () => { });
+                    }
+                    activeMapId = tpMap.Teleports.Single(t => t.Id == tp.TeleportId).ArrivalMapId;
+                    start = await session.PrepareRouteAsync(token, resume.MapId);
+                    mover = null;
+                }
+                start = await riding.EnsureOnFootAsync(start, token);
+                var lastMount = route.Points.Take(pointIndex).LastOrDefault(p => p.Action?.Kind is "mount" or "dismount")?.Action;
+                if (lastMount?.Kind == "mount" && activeMapId != "200000")
+                {
+                    // 路线本来骑飞行坐骑：断点继续时先恢复飞行，再飞往失败位置（否则只能步行过去）。
+                    using var suspended = await SuspendSwitchAsync(token);
+                    start = await riding.EnsureOnFootAsync(start, token);
+                    await riding.ExecuteAsync(lastMount, activeMapId, token, start);
+                    activeMount = lastMount;
+                    flightHeight.Reset();
+                    start = await session.PrepareRouteAsync(token, activeMapId);
+                }
+                checkInitialRiding = false;
+                var resumeMap = recognizer.Maps.FirstOrDefault(m => m.Id == resume.MapId) ?? throw new NavigationException("断点地图已失效。");
+                var resumeTarget = resumeMap.Position(resume.X, resume.Y);
+                mover = new CoordinateMover(context, session, start, riding.OnFoot, autoPickup, flightHeight, RecordFlightEscape);
+                using var resumeDeadline = context.Execution.CreateDeadline(token);
+                resumeDeadline.CancelAfter(TimeSpan.FromMinutes(3));
+                finalArrival = await mover.MoveAsync(resumeTarget, resumeDeadline.Token, maximumDistance: double.PositiveInfinity,
+                    obstacleMemo: obstacleMemo, obstacleKey: $"{resumeTarget.MapId}:{resumeTarget.Floor}:{resumeTarget.X:F1},{resumeTarget.Y:F1}");
+                context.Log($"断点继续：已到达上次失败位置 ({finalArrival.X:F1}, {finalArrival.Y:F1})，开始第 {pointIndex + 1} 个点位");
+                return pointIndex;
+            }
 
             async Task CompleteScreenshotsAsync()
             {
@@ -240,7 +378,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                             ct, 5, 350, NavigationStability.Position, minimapOnly: true, requestFreshFrame: true);
                         if (missingMaps is null)
                         {
-                            mover = new CoordinateMover(context, session, current, riding.OnFoot, autoPickup);
+                            mover = new CoordinateMover(context, session, current, riding.OnFoot, autoPickup, flightHeight, RecordFlightEscape);
                             markerOrigin = null;
                             return;
                         }
@@ -252,13 +390,13 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 anchor ??= await session.RelocateOnLocalMapAsync(position, origin.Frame, 60, ct, SaveMarkerMap, markerSettle);
                 if (session.Flying && anchor.HasConfirmedHeading)
                 {
-                    mover ??= new CoordinateMover(context, session, anchor.World with { Position = anchor.Position }, riding.OnFoot, autoPickup);
+                    mover ??= new CoordinateMover(context, session, anchor.World with { Position = anchor.Position }, riding.OnFoot, autoPickup, flightHeight, RecordFlightEscape);
                     mover.ResumeFromMap(anchor);
                 }
                 else
                 {
-                    try { mover = new CoordinateMover(context, session, await session.LocateNearAnchorAsync(anchor, ct), riding.OnFoot, autoPickup); }
-                    catch (MinimapUnavailableException) { mover = new CoordinateMover(context, session, anchor.World with { Position = anchor.Position }, riding.OnFoot, autoPickup); }
+                    try { mover = new CoordinateMover(context, session, await session.LocateNearAnchorAsync(anchor, ct), riding.OnFoot, autoPickup, flightHeight, RecordFlightEscape); }
+                    catch (MinimapUnavailableException) { mover = new CoordinateMover(context, session, anchor.World with { Position = anchor.Position }, riding.OnFoot, autoPickup, flightHeight, RecordFlightEscape); }
                 }
                 markerOrigin = null;
                 missingMaps = null;
@@ -266,6 +404,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
 
             async Task RunPointAsync(int i)
             {
+                progress.Index = i;
                 var point = route.Points[i];
                 session.RouteStep = $"{route.Name} {i + 1 + TracePointOffset}/{route.Points.Count + TracePointOffset}";
                 Trace?.BeginPoint(i + 1 + TracePointOffset, point.TeleportId is not null);
@@ -348,7 +487,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                         if (remaining > TimeSpan.Zero)
                         {
                             await riding.ExecuteAsync(action with { Seconds = remaining.TotalSeconds }, activeMapId, token, prepared,
-                                elapsed => liftApplied += elapsed);
+                                elapsed => { liftApplied += elapsed; if (action.Kind == "ascend") flightHeight.AddClimb(elapsed); });
                             liftApplied = TimeSpan.FromSeconds(action.Seconds.Value);
                         }
                         else if (stepRetries > 0)
@@ -359,6 +498,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     }
                     else await riding.ExecuteAsync(action, activeMapId, token, prepared,
                         mountSelected: mountSelected, selected: () => mountSelected = true);
+                    if (action.Kind is "mount" or "dismount") flightHeight.Reset();
                     if (action.Kind == "mount") activeMount = action;
                     if (action.Kind == "dismount") activeMount = null;
                     mover = null;
@@ -408,7 +548,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                         start = await riding.EnsureOnFootAsync(start, token);
                         checkInitialRiding = false;
                     }
-                    mover = new CoordinateMover(context, session, start, riding.OnFoot, autoPickup);
+                    mover = new CoordinateMover(context, session, start, riding.OnFoot, autoPickup, flightHeight, RecordFlightEscape);
                     if (departure is not null) mover.ResumeFromMap(departure);
                 }
                 using var deadline = context.Execution.CreateDeadline(token);
@@ -438,12 +578,13 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                             if (mover is null)
                             {
                                 var start = await session.PrepareRouteAsync(deadline.Token, map.Id);
-                                mover = new CoordinateMover(context, session, start, riding.OnFoot, autoPickup);
+                                mover = new CoordinateMover(context, session, start, riding.OnFoot, autoPickup, flightHeight, RecordFlightEscape);
                             }
                         }
                         if (markers is not null) session.ObserveRouteWorld = markers.Observe;
                         finalArrival = await mover.MoveAsync(target, deadline.Token, maximumDistance: double.PositiveInfinity,
-                            verifiedMapDistance: VerifiedMapProgress);
+                            verifiedMapDistance: VerifiedMapProgress, preferredFlightStep: autoFix.PreferredStep(i),
+                            obstacleMemo: obstacleMemo, obstacleKey: i.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     }
                     catch (RouteMarkerFound found)
                     {

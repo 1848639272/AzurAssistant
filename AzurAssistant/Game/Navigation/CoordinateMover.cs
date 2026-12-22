@@ -1,16 +1,38 @@
 using System.Diagnostics;
 using AzurAssistant.Contracts;
+using AzurAssistant.Features.Routes;
 
 namespace AzurAssistant.Game.Navigation;
 
 internal sealed class HomeTurnRecoveryException(string message) : NavigationException(message);
 
+/// <summary>同一处连续 3 次后退+抬升仍在原地，判定卡墙。独立类型：必须直接停+记断点，
+/// 不能被路线任务的通用恢复重试（stepRetries / daily retryCount）吞掉再重跑点位。</summary>
+internal sealed class WallStuckException(string message) : NavigationException(message);
+
+/// <summary>飞行卡墙后已离开受阻点（确认脱离）：把控制权交回上层（路线任务）下坐骑落地重置高度、重新起飞，
+/// 再继续本次点位移动。不继承 NavigationException，避免被当作普通移动失败吞掉重试计数。</summary>
+public sealed class FlightHeightResetRequested(string message, int step = -1, MapPosition? target = null)
+    : Exception(message)
+{
+    /// <summary>本次成功脱离用的是飞行受阻序列的第几步（从 0 起）：上层据此做自动修正，下次到该点直接执行这一步。</summary>
+    public int Step { get; } = step;
+    /// <summary>本次移动的路线点位（自动修正的键）。</summary>
+    public MapPosition? Target { get; } = target;
+}
+
 /// <summary>Point movement inside an already confirmed route. Only the caller owns normal world-page boundaries.</summary>
-public sealed class CoordinateMover(TaskContext context, NavigationSession session, NavigationObservation? prepared = null,
-    Func<FrameSnapshot, bool>? confirmOnFoot = null, bool gatherAtPoint = false)
+public sealed partial class CoordinateMover(TaskContext context, NavigationSession session, NavigationObservation? prepared = null,
+    Func<FrameSnapshot, bool>? confirmOnFoot = null, bool gatherAtPoint = false,
+    FlightHeightBudget? flightHeight = null, Action<MapPosition, int>? onFlightEscape = null)
 {
     // Position and heading belong to this mover. A flight profile holds only the input scale.
     internal const double JumpRadius = 50;
+    /// <summary>飞行受阻后离开受阻点这么远（画布 px）才允许判定脱离。</summary>
+    internal const double EscapeConfirmPixels = 15;
+    /// <summary>判定脱离还要求在目标方向相对受阻时有净前进（px）：后退 1.2 秒就已经离受阻点 60+px，
+    /// 只看「离受阻点距离」会把刚退开当成已绕过（真机 18:23 后退即判脱离，随后又撞回同一堵墙）。</summary>
+    internal const double EscapeProgressPixels = 25;
     internal static bool WithinJumpRadius(MapPosition origin, MapPosition position) =>
         origin.SameMap(position) && position.DistanceTo(origin) <= JumpRadius;
 
@@ -25,6 +47,8 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
     private LocalMapAnchor? _departure;
     private MapPosition? _passedDuringRecovery;
     private bool _checkFlightDrift;
+    /// <summary>当前移动的卡墙进度记忆（由 MoveAsync 传入，TravelAsync 受阻分支读写）。</summary>
+    private FlightObstacleMemo? _obstacleMemo;
 
     internal void ResumeFromMap(LocalMapAnchor anchor) => _departure = anchor;
     private readonly MapAssistedTravel _mapTravel = new(context, session);
@@ -103,7 +127,8 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
     }
 
     public async Task<MapPosition> MoveAsync(MapPosition target, CancellationToken token, double maximumDistance = 250,
-        Action<double>? verifiedMapDistance = null)
+        Action<double>? verifiedMapDistance = null, int bendSide = 0, int preferredFlightStep = -1,
+        FlightObstacleMemo? obstacleMemo = null, string? obstacleKey = null)
     {
         var prior = _gainGeneration < 0 ? _lastVerifiedGeneration : _gainGeneration;
         while (true)
@@ -114,7 +139,8 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             session.MovementTarget = target;
             try
             {
-                var result = await MoveInGenerationAsync(target, token, maximumDistance, verifiedMapDistance, generation, prior != generation);
+                var result = await MoveInGenerationAsync(target, token, maximumDistance, verifiedMapDistance, generation,
+                    prior != generation, bendSide, preferredFlightStep, obstacleMemo, obstacleKey);
                 await context.Execution.WaitAsync(token);
                 session.CheckMovementGeneration();
                 return result;
@@ -129,8 +155,320 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
         }
     }
 
+    /// <summary>守卫版时间差（to − from）：帧时间戳异常时 OverflowException 不再崩掉整条巡航（真机 2026-12-22 15:03 巡航启动 1 秒即崩 ×2），
+    /// 记一次两个时间戳的实际值供下次定位根因，按「无间隔」处理（停滞看门狗不触发、测速样本被跳过、日志节流不满足）。</summary>
+    private TimeSpan GuardedElapsed(TimeSpan from, TimeSpan to, string what)
+    {
+        try
+        {
+            var d = to - from;
+            return d >= TimeSpan.Zero ? d : TimeSpan.Zero;
+        }
+        catch (OverflowException)
+        {
+            context.Log($"飞行巡航时间戳溢出已守卫（{what}）：from={from.TotalSeconds:F3}s to={to.TotalSeconds:F3}s，按无间隔处理");
+            return TimeSpan.Zero;
+        }
+    }
+
+    /// <summary>飞行自动巡航：长按 W 4 秒松开进入游戏自动巡航，随后只用鼠标转向逐个飞过 targets。
+    /// 到达 ArrivalRadius 不刹车、不重新定位、不重按，直接切下一个目标（onPointStarted 回调逐点更新进度、不跳点）；
+    /// 巡航中位移停滞：先重新长按 W 4 秒恢复巡航，仍不动则抛 NavigationException 退出巡航交路线任务走原有受阻/卡墙流程。
+    /// 退出（完成/异常/取消/暂停）时短按 W 取消自动巡航，避免角色继续自动向前飞。
+    /// 暂停恢复/观察代际变化时与 MoveAsync 一样自动重试（从最近一个已开始的点位继续，不回头）；遇敌（RouteEncounter）照常上抛。</summary>
+    public async Task<MapPosition> CruiseAsync(IReadOnlyList<MapPosition> targets, Action<int> onPointStarted,
+        CancellationToken token, FlightObstacleMemo? obstacleMemo = null, Func<int, string>? obstacleKey = null)
+    {
+        if (targets.Count == 0) throw new ArgumentOutOfRangeException(nameof(targets));
+        // started：最近一次已开始巡航的点位下标（回调时更新）；代际变化恢复后从当前点继续，不回头飞已过的点。
+        var started = 0;
+        var prior = _gainGeneration < 0 ? _lastVerifiedGeneration : _gainGeneration;
+        while (true)
+        {
+            await context.Execution.WaitAsync(token);
+            var generation = context.Execution.Generation;
+            session.MovementGeneration = generation;
+            session.MovementTarget = targets[Math.Clamp(started, 0, targets.Count - 1)];
+            try
+            {
+                var result = await CruiseInGenerationAsync(targets, started, i => started = i, onPointStarted,
+                    token, generation, resumed: prior != generation, obstacleMemo, obstacleKey);
+                await context.Execution.WaitAsync(token);
+                session.CheckMovementGeneration();
+                return result;
+            }
+            catch (Exception error) when (generation != context.Execution.Generation &&
+                error is NavigationSession.MovementInterruptedException or ObservationInvalidatedException)
+            {
+                context.Input.ReleaseAll();
+                prior = generation;
+            }
+            catch (OverflowException error)
+            {
+                // 时间戳运算溢出的兜底降级：巡航启动即崩 ×2（真机 2026-12-22）不能再见——转恢复流程，点位重试/卡墙停接管。
+                context.Input.ReleaseAll();
+                throw new NavigationException("飞行巡航时间戳运算溢出，退出巡航交恢复流程：" + error.Message);
+            }
+            finally { session.MovementTarget = null; session.MovementGeneration = null; }
+        }
+    }
+
+    private async Task<MapPosition> CruiseInGenerationAsync(IReadOnlyList<MapPosition> targets, int startIndex,
+        Action<int> onStarted, Action<int> onPointStarted, CancellationToken token, int generation, bool resumed,
+        FlightObstacleMemo? obstacleMemo, Func<int, string>? obstacleKey)
+    {
+        if (resumed)
+        {
+            // 暂停恢复/观察代际变化后重新开始：清掉上一代的轨迹与定位锚点，重新取新鲜帧定位（保持当前点位继续巡航）。
+            _lastVerified = null;
+            session.RestartMovementTracking();
+        }
+        // 巡航不用 MoveInGenerationAsync 的 _departure/_mapArrival 锚点；残留旧锚点会让结束时的 ConfirmArrivalAsync 用过期大图帧复核。
+        _departure = null;
+        _mapArrival = null;
+        _passedDuringRecovery = null;
+        if (_gainGeneration != generation || _gainForMount != session.Mounted || _gainForFlight != session.Flying)
+        {
+            _turnGain = session.Flying ? session.FlightCalibration?.Gain : null;
+            _measuredFlightSpeed = null;
+        }
+        _gainForMount = session.Mounted;
+        _gainForFlight = session.Flying;
+        _gainGeneration = generation;
+        _obstacleMemo = obstacleMemo;
+        var calibration = session.FlightCalibration;
+        var cruiseInputStarted = false;
+        IContinuousKeyHold? hold = null;
+        NavigationObservation? last = null;
+        try
+        {
+            var index = startIndex;
+            var target = targets[startIndex];
+            void StartPoint(int next, bool announce)
+            {
+                index = next;
+                target = targets[next];
+                session.MovementTarget = target;
+                obstacleMemo?.Clear();
+                obstacleMemo?.Bind(obstacleKey?.Invoke(next) ?? $"{target.MapId}:{target.Floor}:{target.X:F1},{target.Y:F1}", target);
+                if (!announce) return;
+                onStarted(next);
+                onPointStarted(next);
+            }
+            // 代际变化重试时当前点位的进度/日志/轨迹已写过一次，不重复写（只重设 MovementTarget）。
+            StartPoint(startIndex, announce: !resumed);
+            // 起始/重按定位要拿新鲜帧（≤600 ms），BeginKeyHoldAsync 会校验帧龄；observationOnly 允许 2000 ms 旧帧，不能直接用。
+            async Task<NavigationObservation> LocateFreshAsync(string step, CancellationToken ct) =>
+                await session.LocateMinimapAsync(step, ct, 0, observationOnly: false, requestFreshFrame: true);
+            var current = await LocateFreshAsync("飞行巡航开始定位", token);
+            last = current;
+            if (current.Position is not { } start || current.Page != NavigationPage.World || !start.SameMap(target))
+                throw new NavigationException("飞行巡航开始定位失败：未确认飞行位置。");
+            var prevFix = start;
+            var prevFixAt = current.Frame.SystemTimestamp;
+            double? trackHeading = null;
+            double? arrowHeading = null;
+            var stallAnchor = start;
+            var stallAt = current.Frame.SystemTimestamp;
+            var rechargeUsed = false;
+            // 用可空而不是 TimeSpan.MinValue：stamp（秒表时间）− MinValue 会抛 OverflowException。
+            TimeSpan? loggedAt = null;
+            TimeSpan? steerLoggedAt = null;
+            var steering = 0;
+            // 延迟补偿：已发出、尚未反映进朝向读数的累计转角（度）。转向包立即生效，但识别帧滞后约一帧，
+            // 纯比例控制会拿旧偏差重复累计 → 来回过冲 S 形震荡（17:05 真机实锤）；发包后 ≥350ms 的新帧视为已生效，清零。
+            var pendingTurn = 0.0;
+            TimeSpan? pendingAt = null;
+            // 开始蓄力：按住 W 4 秒（期间照常转向/过点），松开后游戏保持自动巡航。
+            hold = await context.Input.BeginKeyHoldAsync(current.Frame, GameKey.Forward, token);
+            hold.BeginFlightCruise();
+            cruiseInputStarted = true;
+            var holdStarted = Stopwatch.GetElapsedTime(0);
+            context.Log($"飞行巡航：长按 W {FlightCruiseHoldSeconds:0.#} 秒后松开进入自动巡航");
+            async Task<NavigationObservation> ReadCruiseAsync(NavigationObservation previous, CancellationToken ct)
+            {
+                var held = hold;
+                if (held is null)
+                    return await session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is not null,
+                        "飞行巡航定位", ct, 2.0, 0, minimapOnly: true);
+                async Task<NavigationObservation> RenewAndRead(FrameSnapshot sample, CancellationToken inner)
+                {
+                    // 输入层契约：看门狗按「上次续期帧」计时（飞行巡航 1000 ms），长按期间必须在识别之前用刚抓到的同视口新帧续期，
+                    // 否则识别稍慢就超时松 W。RefreshAsync 失败的真实异常（视口变化/失焦/看门狗）直接抛出交上层恢复。
+                    if (sample.SameViewport(previous.Frame) && NavigationSession.Fresh(sample))
+                        await held.RefreshAsync(sample, inner);
+                    return await session.MinimapReader(sample, inner);
+                }
+                return await session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is not null,
+                    "飞行巡航定位", ct, 2.0, 0, minimapOnly: true, observe: RenewAndRead);
+            }
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                await context.Execution.WaitAsync(token);
+                if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
+                if (current.Position is not { } fix || current.Page != NavigationPage.World || !fix.SameMap(target))
+                    throw new NavigationException("飞行巡航期间位置或地图无效，已退出巡航。");
+                if (hold is not null)
+                {
+                    // 续期在取帧回调里用刚抓到的同视口新帧完成（见 ReadCruiseAsync），这里不再拿手里的旧帧 RefreshAsync。
+                    if (Stopwatch.GetElapsedTime(0) - holdStarted >= TimeSpan.FromSeconds(FlightCruiseHoldSeconds))
+                    {
+                        hold.Dispose();
+                        hold = null;
+                        stallAnchor = fix;
+                        stallAt = current.Frame.SystemTimestamp;
+                        context.Log($"飞行巡航：已长按 W {FlightCruiseHoldSeconds:0.#} 秒并松开，进入自动巡航");
+                    }
+                }
+                // 到点：不刹车、不重定位、不重新按 W，直接切下一个目标；最后一个点结束巡航。
+                if (FlightCruiseReached(fix.DistanceTo(target), FlightCruiseArrivalRadius))
+                {
+                    _lastVerified = current;
+                    _lastVerifiedGeneration = generation;
+                    if (index == targets.Count - 1)
+                    {
+                        // 末点不刹车，松开巡航后会滑行一小段：按「飞行经过点位范围」确认（WorldForInputAsync 复核世界画面），
+                        // 不再要求原地停稳 650ms（否则 ConfirmArrivalAsync 容易超时/滑出半径）。
+                        _passedDuringRecovery = target;
+                        last = current;
+                        break;
+                    }
+                    StartPoint(index + 1, announce: true);
+                }
+                var stamp = current.Frame.SystemTimestamp;
+                if (!fix.SameMap(stallAnchor) || fix.DistanceTo(stallAnchor) >= FlightCruiseStallPixels)
+                {
+                    stallAnchor = fix;
+                    stallAt = stamp;
+                    rechargeUsed = false;
+                }
+                // 位移停滞看门狗（仅在巡航阶段：W 已松开）。
+                if (hold is null && FlightCruiseStalled(GuardedElapsed(stallAt, stamp, "位移停滞"), fix.DistanceTo(stallAnchor)))
+                {
+                    if (rechargeUsed)
+                        throw new NavigationException(
+                            $"飞行巡航受阻：({fix.X:F1}, {fix.Y:F1}) 在 {FlightCruiseStallSeconds:0.#} 秒内位移不足 {FlightCruiseStallPixels:0.#}，重新长按 W {FlightCruiseHoldSeconds:0.#} 秒后仍未恢复，退出巡航交原有受阻流程");
+                    context.Log($"飞行巡航：{FlightCruiseStallSeconds:0.#} 秒内坐标几乎没动，重新长按 W {FlightCruiseHoldSeconds:0.#} 秒恢复巡航");
+                    if (!current.Frame.IsFreshForNavigation(Stopwatch.GetElapsedTime(0)))
+                        current = await LocateFreshAsync("巡航重按 W 前定位", token);
+                    hold = await context.Input.BeginKeyHoldAsync(current.Frame, GameKey.Forward, token);
+                    hold.BeginFlightCruise();
+                    holdStarted = Stopwatch.GetElapsedTime(0);
+                    rechargeUsed = true;
+                    stallAnchor = fix;
+                    stallAt = stamp;
+                }
+                // heading：优先朝向箭头（FacingDegrees-90），无箭头时用最近位移方向兜底。
+                // 箭头读数缺失时清掉旧值，避免拿上一次的朝向一直当当前朝向用（转过去之后还按旧箭头纠偏）。
+                if (!current.IsAnchorRelative && current.FacingDegrees is { } facing && double.IsFinite(facing))
+                    arrowHeading = CameraSteering.Difference(facing - 90, 0);
+                else if (current.FacingDegrees is null)
+                    arrowHeading = null;
+                if (stamp > prevFixAt && fix.SameMap(prevFix))
+                {
+                    var moved = fix.DistanceTo(prevFix);
+                    var seconds = GuardedElapsed(prevFixAt, stamp, "位移测速").TotalSeconds;
+                    if (moved >= 2.0 && seconds is > 0 and <= 2)
+                        trackHeading = CameraSteering.Bearing(prevFix, fix);
+                    prevFix = fix;
+                    prevFixAt = stamp;
+                }
+                var distance = fix.DistanceTo(target);
+                var bearing = CameraSteering.Bearing(fix, target);
+                var heading = arrowHeading ?? trackHeading ?? bearing;
+                // 延迟补偿：发包 ≥350ms 后的新帧已反映效果，清掉未确认量再算偏差。
+                if (pendingAt is { } pat && GuardedElapsed(pat, stamp, "转向延迟补偿") >= TimeSpan.FromMilliseconds(350))
+                { pendingTurn = 0; pendingAt = null; }
+                var rawError = CameraSteering.Difference(bearing, heading);
+                var error = rawError - pendingTurn;
+                if (NeedsCourseCorrection(error, distance, FlightCruiseSteerDeadband, FlightCruiseArrivalRadius))
+                {
+                    if (calibration?.Gain is { } learned) _turnGain = learned;
+                    var dx = calibration is not null ? calibration.Plan(error, _turnGain, false)
+                        : _turnGain is { } gain ? CameraSteering.MouseDelta(error, gain)
+                        : 160 * Math.Sign(error);
+                    var packet = FlightCruisePacket(dx);
+                    // 转向包发送要经输入协调器的交互延迟（最长约 100 ms）再用后端 600 ms 帧龄校验，这里留 200 ms 余量。
+                    var frameAge = NavigationSession.Age(current.Frame);
+                    if (packet != 0 && frameAge >= TimeSpan.Zero && frameAge <= TimeSpan.FromMilliseconds(400))
+                    {
+                        await context.Input.MovePointerRelativeAsync(current.Frame, packet, 0, token);
+                        if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
+                        steering++;
+                        // 记入未确认量（packet 单位是鼠标 px，×增益=度）：下一帧读数到来前不再重复累计同一偏差。
+                        pendingTurn = Math.Clamp(pendingTurn + packet * (_turnGain ?? 0.125), -180, 180);
+                        pendingAt = stamp;
+                        var now = Stopwatch.GetElapsedTime(0);
+                        if (steerLoggedAt is null || now - steerLoggedAt.Value >= TimeSpan.FromMilliseconds(350))
+                        {
+                            context.Log($"飞行巡航转向（第 {steering} 次）：目标偏差 {error:F1}°，鼠标 dx={packet}（计划 {dx}），距目标 {distance:F1}");
+                            steerLoggedAt = now;
+                        }
+                        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(40), token);
+                    }
+                }
+                if (loggedAt is null || GuardedElapsed(loggedAt.Value, stamp, "定位日志节流") >= TimeSpan.FromSeconds(1))
+                {
+                    var phase = hold is not null ? "蓄力按住 W" : "自动巡航";
+                    context.Log($"飞行巡航（{phase}）：({fix.X:F1}, {fix.Y:F1}) 距目标 {distance:F1}");
+                    loggedAt = stamp;
+                }
+                // 取下一帧定位（经 session.WaitAsync：自带地形追踪、轨迹记录与现场标记识别；蓄力期间顺带给 W 续期）。
+                try
+                {
+                    current = await ReadCruiseAsync(current, token);
+                }
+                catch (NavigationWaitTimeoutException ex)
+                {
+                    throw new NavigationException("飞行巡航定位超时，退出巡航：" + ex.Message);
+                }
+                if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
+                last = current;
+            }
+            return target;
+        }
+        catch (NavigationSession.MovementInterruptedException)
+        {
+            throw new ObservationInvalidatedException();
+        }
+        finally
+        {
+            if (hold is not null) { try { hold.Dispose(); } catch { } hold = null; }
+            if (cruiseInputStarted) await CancelFlightCruiseAsync(last, token);
+            _obstacleMemo = null;
+        }
+    }
+
+    /// <summary>退出巡航时短按 W 取消游戏的自动巡航（按住 4 秒后的自动前进不是按键状态，松键/ReleaseAll 停不下来）。
+    /// 用最近一帧或在 900ms 内取同视口新帧；任务已取消/暂停时仍用独立超时尽量发出一次短按，失败只忽略。</summary>
+    private async Task<bool> CancelFlightCruiseAsync(NavigationObservation? anchor, CancellationToken token)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(
+                token.IsCancellationRequested ? CancellationToken.None : token);
+            cts.CancelAfter(TimeSpan.FromMilliseconds(900));
+            var frame = anchor?.Frame;
+            // 留 250 ms 余量：HoldKeyAsync 走输入协调器，交互延迟最长约 100 ms 后后端还会再校验 600 ms 帧龄。
+            if (frame is null || !NavigationSession.Fresh(frame, 250) || !context.Execution.IsObservationCurrent(frame))
+            {
+                try { frame = await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0), cts.Token); }
+                catch (RouteEncounter) { throw; }
+                catch { frame = anchor?.Frame; }
+            }
+            if (frame is null || !NavigationSession.Fresh(frame, 250) || !context.Execution.IsObservationCurrent(frame))
+                return false;
+            await context.Input.HoldKeyAsync(frame, GameKey.Forward, TimeSpan.FromMilliseconds(50), cts.Token);
+            return true;
+        }
+        catch (RouteEncounter) when (!token.IsCancellationRequested) { throw; }
+        catch { return false; }
+    }
+
     private async Task<MapPosition> MoveInGenerationAsync(MapPosition target, CancellationToken token, double maximumDistance,
-        Action<double>? verifiedMapDistance, int generation, bool resumed)
+        Action<double>? verifiedMapDistance, int generation, bool resumed, int bendSide, int preferredFlightStep,
+        FlightObstacleMemo? obstacleMemo = null, string? obstacleKey = null)
     {
         if (resumed)
         {
@@ -147,7 +485,16 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
         _gainForFlight = session.Flying;
         _gainGeneration = generation;
         NavigationObservation current;
-        var obstacle = new ObstacleAttempts();
+        _obstacleMemo = obstacleMemo;
+        obstacleMemo?.Bind(obstacleKey ?? $"{target.MapId}:{target.Floor}:{target.X:F1},{target.Y:F1}", target);
+        // 卡墙进度跨重建恢复：同一点位上次已推进到第几步（含跨 RunPointAsync 重入）继续沿用，不回第 1 步抬升。
+        // 卡墙判定已改由 TravelAsync 内的连续抬升计数（_liftAttempts）独立完成，这里只钳制后退时长步号的合法范围，
+        // 不再按 startStep 判死/回退（避免干扰每次卡墙都有 3 次机会的语义）。
+        var startStep = preferredFlightStep;
+        if (obstacleMemo is { Step: >= 0 } memo) startStep = Math.Max(startStep, memo.Step);
+        if (startStep < 0) startStep = 0;
+        var obstacle = new ObstacleAttempts(bendSide, preferredFlightStep, startStep, obstacleMemo);
+        if (obstacleMemo is not null) obstacle.Restore(obstacleMemo);
         _passedDuringRecovery = null;
         var previousAnchor = _mapArrival;
         _mapArrival = null;
@@ -320,6 +667,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                     {
                         _lastVerified = current;
                         _lastVerifiedGeneration = context.Execution.Generation;
+                        obstacleMemo?.Clear();
                         return target;
                     }
                 }
@@ -620,10 +968,26 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             if (confirmedCalibrationStall && anchor.DistanceTo(approach.Position!) >= 1.2) return approach;
             await forward.RefreshAsync(approach.Frame, token);
             var takeoff = approach.Position!;
-            var doubleJump = obstacle.NextIsDouble(takeoff, target);
-            await session.JumpAsync(forward, approach.Frame, token, doubleJump);
-            obstacle.Record(takeoff);
-            context.Log($"近点受阻，在 ({takeoff.X:F1}, {takeoff.Y:F1}) 保持 W 进行{(doubleJump ? "二段跳" : "一段跳")}");
+            var flying = session.Flying;
+            var doubleJump = obstacle.NextIsDouble(takeoff, target, flying);
+            if (flying)
+            {
+                // 飞行坐骑的 Space 是「提升高度」：短按 25 ms 几乎不起作用，必须长按抬升一段时间。
+                var lift = obstacle.NextLift();
+                await forward.LongPressAsync(approach.Frame, GameKey.Jump, lift,
+                    (previous, ct) => NextFrameAsync(previous, ct), token);
+                flightHeight?.AddClimb(lift);
+                obstacle.Record(takeoff);
+                _obstacleMemo?.RecordBlocked(takeoff, obstacle.NextStep);
+                context.Log($"近点受阻，在 ({takeoff.X:F1}, {takeoff.Y:F1}) 保持 W 长按跳跃抬升 {lift.TotalSeconds:0.#} 秒");
+            }
+            else
+            {
+                await session.JumpAsync(forward, approach.Frame, token, doubleJump);
+                obstacle.Record(takeoff);
+                _obstacleMemo?.RecordBlocked(takeoff, obstacle.NextStep);
+                context.Log($"近点受阻，在 ({takeoff.X:F1}, {takeoff.Y:F1}) 保持 W 进行{(doubleJump ? "二段跳" : "一段跳")}");
+            }
             var jumpGeneration = context.Execution.Generation;
             if (jumpGeneration != startingGeneration) throw new ObservationInvalidatedException();
             var until = context.Execution.Elapsed + TimeSpan.FromMilliseconds(850);
@@ -665,31 +1029,65 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
             next.DistanceTo(last) <= Math.Clamp(5 + elapsed * 110, 8, JumpRadius);
     }
 
-    internal sealed class ObstacleAttempts
+    /// <summary>长按补键（如飞行抬升）期间取一帧新的同视口画面，给输入层续期。</summary>
+    private async Task<FrameSnapshot> NextFrameAsync(FrameSnapshot previous, CancellationToken token)
     {
-        private MapPosition? _takeoff;
-        private int _count;
-
-        public bool NextIsDouble(MapPosition position, MapPosition target)
-        {
-            // Progress or a distinct location starts a new obstacle. Require actual positions
-            // before escalating, even when navigation switches from the minimap to the region map.
-            if (_takeoff is null || !_takeoff.SameMap(position) || _takeoff.DistanceTo(position) >= 6 ||
-                _takeoff.DistanceTo(target) - position.DistanceTo(target) >= 3)
-                _count = 0;
-            if (_count >= 2) throw new NavigationException("同一障碍连续两次越障后仍未接近目标，建议在通行处补录点位。");
-            return _count == 1;
-        }
-
-        public void Record(MapPosition takeoff)
-        {
-            _takeoff = takeoff;
-            _count++;
-        }
+        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(60), token);
+        var next = await context.Frames.ReadForInputCheckAsync(previous.SystemTimestamp, token);
+        if (next is null || next.Id <= previous.Id || !previous.SameViewport(next)) throw new ObservationInvalidatedException();
+        return next;
     }
 
     private Task<NavigationObservation> LocateAsync(string step, CancellationToken token, double stable = 0) =>
         session.LocateMinimapAsync(step, token, stable, observationOnly: true);
+
+    /// <summary>保持 W 长按期间的定位：后台每 60ms 用同视口新帧给 hold 续期。
+    /// 输入看门狗（本地非巡航 800ms / 飞行巡航 1000ms；云游戏 1100ms）收不到续期会松开 W 并把 hold 置为失效，
+    /// 随后的抬升/侧偏入口抛 ObservationInvalidatedException，受阻动作被打断、整段走恢复（「前进输入帧已失效」）。
+    /// 只用于受阻步内 W 仍按住的 4 处重新定位。</summary>
+    private async Task<NavigationObservation> LocateHeldAsync(IContinuousKeyHold hold, FrameSnapshot anchor,
+        string step, CancellationToken token, double stable = 0)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        Exception? renewFault = null;
+        var renewer = Task.Run(async () =>
+        {
+            var previous = anchor;
+            while (!cts.IsCancellationRequested)
+            {
+                try
+                {
+                    await Task.Delay(60, cts.Token).ConfigureAwait(false);
+                    var next = await context.Frames.ReadForInputCheckAsync(previous.SystemTimestamp, cts.Token).ConfigureAwait(false);
+                    if (next is null || next.Id <= previous.Id || !previous.SameViewport(next)) throw new ObservationInvalidatedException();
+                    await hold.RefreshAsync(next, cts.Token).ConfigureAwait(false);
+                    previous = next;
+                }
+                catch (OperationCanceledException) { return; }
+                catch (Exception error)
+                {
+                    renewFault = error;
+                    cts.Cancel();
+                    return;
+                }
+            }
+        });
+        try
+        {
+            return await session.LocateMinimapAsync(step, cts.Token, stable, observationOnly: true);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && renewFault is not null)
+        {
+            // 续期本身失败了（画面过期/视口变化/看门狗）：按续期的真实异常抛出，交上层走原有恢复路径。
+            if (renewFault is NavigationException or InputUnavailableException or OperationCanceledException) throw renewFault;
+            throw new InputUnavailableException(renewFault.Message);
+        }
+        finally
+        {
+            cts.Cancel();
+            try { await renewer; } catch { }
+        }
+    }
 
     private async Task<NavigationObservation> FreshAsync(NavigationObservation current, CancellationToken token)
     {
@@ -1349,7 +1747,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                     continue;
                 }
                 var wasWatching = progress.WatchingSlowFlight;
-                var blocked = session.Flying ? progress.ObserveFlight(now, distance) : progress.Observe(now, distance);
+                var blocked = session.Flying ? progress.ObserveFlight(now, distance, current.Position) : progress.Observe(now, distance);
                 if (blocked || progress.WatchingSlowFlight)
                 {
                     if (NeedsCourseCorrection(headingError, distance, 25, session.ArrivalRadius))
@@ -1374,21 +1772,75 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                     }
                     if (distance <= 8) throw new BlockedAhead(current);
                     if (!NavigationSession.Fresh(current.Frame)) throw new TravelFixLost(current, speed, "越障定位帧已过期");
-                    var doubleJump = obstacle.NextIsDouble(current.Position, target);
+                    var flying = session.Flying;
+                    var blockedAt = current.Position;
+                    if (flying)
+                    {
+                        // 流程 A（卡墙判定与避障）：受阻 → 松开 W 按 S 后退 → 保持 W 长按跳跃抬升 5 秒 → 重新定位继续飞。
+                        // 用户口径：同一处后退+抬升重试 3 次（FlightLiftAttempts）后仍在原地才判卡墙 → 抛异常停下记断点；
+                        // 不做侧向偏离（确认卡墙后用来救的偏移已去掉）。落地重置高度是另一条独立流程（见下方脱离确认）。
+                        var stuck = progress.FlightStuckInPlace
+                            ? $"小地图坐标 {ForwardProgress.WallStuckSeconds:0} 秒内几乎没动"
+                            : "接近速度偏低";
+                        // 计数：换目标才重置、同一目标下只增不减；到 3 次仍未脱离 → 抛 NavigationException 停+记断点。
+                        obstacle.NextIsDouble(blockedAt, target, flying: true);
+                        var move = obstacle.NextFlightManeuver();
+                        await RenewAsync(current.Frame, moveToken);
+                        try
+                        {
+                            // 后退：松开 W、单独按 S（输入层结束后自动恢复 W）。
+                            await hold.BackpedalAsync(current.Frame, move.Backpedal,
+                                (previous, ct) => NextFrameAsync(previous, ct), moveToken);
+                            // 后退后用新帧快速定位（stable=0，不进看门狗超时）。
+                            current = await LocateHeldAsync(hold, current.Frame, "受阻后退后重新定位", moveToken);
+                            if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
+                            await RenewAsync(current.Frame, moveToken);
+                            // 抬升：保持 W 长按跳跃 5 秒（长按时由 renew 续期），整线累计上升时长。
+                            await hold.LongPressAsync(current.Frame, GameKey.Jump, move.Lift,
+                                (previous, ct) => NextFrameAsync(previous, ct), moveToken);
+                            flightHeight?.AddClimb(move.Lift);
+                            obstacle.Record(blockedAt);
+                            obstacle.NoteLift();
+                            _obstacleMemo?.RecordBlocked(blockedAt, obstacle.NextStep);
+                            if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
+                            context.Log($"朝目标前进受阻（{stuck}）：在 ({blockedAt.X:F1}, {blockedAt.Y:F1}) 松开 W 后退 {move.Backpedal.TotalSeconds:0.#} 秒后保持 W 长按跳跃抬升 {move.Lift.TotalSeconds:0.#} 秒（本次卡墙第 {obstacle.LiftAttempts}/{ObstacleAttempts.FlightLiftAttempts} 次），随后继续朝目标飞");
+                        }
+                        catch (ObservationInvalidatedException) when (generation != context.Execution.Generation)
+                        {
+                            throw new TravelFixLost(current, speed, "后退抬升期间已中断，需要重新定位", releaseRadius: JumpRadius);
+                        }
+                        // 抬升后重新定位再继续，避免拿过期帧下一拍就判「前进定位帧已过期」松 W。
+                        current = await LocateHeldAsync(hold, current.Frame, "受阻抬升后重新定位", moveToken);
+                        if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
+                        // 标记脱离起点：流程 B（落地重置高度）在确认离开受阻点+朝目标净前进后判定。
+                        obstacle.MarkFlightEscape(blockedAt);
+                        _obstacleMemo?.RecordEscape(blockedAt, blockedAt.DistanceTo(target));
+                        inputAt = Stopwatch.GetElapsedTime(0);
+                        progress = new(current.Frame.SystemTimestamp, current.Position!.DistanceTo(target), _measuredFlightSpeed);
+                        checkpoint = previous = current;
+                        pendingTurn = null;
+                        continue;
+                    }
+                    var doubleJump = obstacle.NextIsDouble(current.Position, target, flying: false);
                     await RenewAsync(current.Frame, moveToken);
                     try
                     {
                         await session.JumpAsync(hold, current.Frame, moveToken, doubleJump);
-                        obstacle.Record(current.Position);
+                        obstacle.Record(blockedAt);
                         if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
+                        context.Log($"朝目标前进持续受阻，在 ({blockedAt.X:F1}, {blockedAt.Y:F1}) 保持 W 进行{(doubleJump ? "二段跳" : "一段跳")}");
                     }
                     catch (ObservationInvalidatedException) when (generation != context.Execution.Generation)
                     {
                         throw new TravelFixLost(current, speed, "越障期间已中断，需要重新定位", releaseRadius: JumpRadius);
                     }
-                    context.Log($"朝目标前进持续受阻，在 ({current.Position.X:F1}, {current.Position.Y:F1}) 保持 W 进行{(doubleJump ? "二段跳" : "一段跳")}");
+                    // 步行跳跃期间只给按键续了期，手里的定位帧已经过期：先重新定位再继续，
+                    // 否则下一拍立刻判「上一张前进定位帧已过期」→ 松开 W → 大图复核空转 10 秒（真机每次抬升后都这样）。
+                    try { current = await LocateHeldAsync(hold, current.Frame, "受阻处理后重新定位", moveToken, 120); }
+                    catch (MinimapUnavailableException ex) { throw new TravelFixLost(current, speed, ex.Message); }
+                    if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
                     inputAt = Stopwatch.GetElapsedTime(0);
-                    progress = new(now, distance, session.Flying ? _measuredFlightSpeed : null);
+                    progress = new(current.Frame.SystemTimestamp, current.Position!.DistanceTo(target), session.Flying ? _measuredFlightSpeed : null);
                     checkpoint = previous = current;
                     pendingTurn = null;
                     continue;
@@ -1416,6 +1868,35 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
                         travelHeading = CameraSteering.Difference(current.FacingDegrees.Value - 90, 0);
                     motion = new(travelHeading, speed / 1000);
                     checkpoint = current;
+                }
+                // 流程 B（独立）：确认脱离卡墙后，按整条线路累计上升时长决定是否落地重置高度。
+                // 触发条件：飞行中 + 有受阻起点 + 已离开受阻点 ≥15px + 朝目标净前进 ≥25px（后退只会让距离变大，不算脱离）。
+                // 累计上升 <15 秒 → 不重置、清标记继续飞；≥15 秒 → 抛 FlightHeightResetRequested 交上层下坐骑落地重置高度再起飞。
+                // 这与流程 A（卡墙判定）是两条独立流程：3 次上升还在原地是流程 A 的「停」；这里是「脱离成功后」的高度管理。
+                if (session.Flying && obstacle.EscapeFrom is { } escaped && obstacle.EscapeDistance is { } escapeDistance
+                    && current.Position is { } nowPos && nowPos.SameMap(escaped))
+                {
+                    var fromBlocked = nowPos.DistanceTo(escaped);
+                    var netGain = escapeDistance - nowPos.DistanceTo(target);
+                    if (fromBlocked >= EscapeConfirmPixels && netGain >= EscapeProgressPixels)
+                    {
+                        // 本次卡墙事件结束：连续抬升计数清零，下次再受阻重新有 3 次机会（不累加历史）。
+                        var step = obstacle.LastStep;
+                        obstacle.ResetFlightLift();
+                        obstacle.ClearFlightEscape();
+                        _obstacleMemo?.ClearEscape();
+                        _obstacleMemo?.ResetStep(0);
+                        // 自动修正：脱离成功就用这一步替换掉之前的失败步骤，下次到该点直接从这里开始。
+                        onFlightEscape?.Invoke(target, step);
+                        context.Log($"已确认脱离卡墙：({escaped.X:F1}, {escaped.Y:F1}) → 离受阻点 {fromBlocked:0.#}px、朝目标净前进 {netGain:0.#}px（成功步骤 {step + 1}）");
+                        if (flightHeight?.ShouldReset == true)
+                        {
+                            flightHeight.Reset();
+                            throw new FlightHeightResetRequested(
+                                $"已脱离卡墙且整线累计上升达到 {FlightHeightBudget.ResetLiftSeconds:0} 秒，落地重置高度", step, target);
+                        }
+                        context.Log($"累计上升 {flightHeight?.ClimbSeconds:0.#} 秒未到 {FlightHeightBudget.ResetLiftSeconds:0} 秒，不重置高度，继续飞向目标");
+                    }
                 }
                 // Release once for the final walking approach; normal observation never lifts and presses W again.
                 var observationLag = Math.Max(0, NavigationSession.Age(current.Frame).TotalSeconds);
@@ -1486,126 +1967,5 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
         LogTravelTurn(current);
         if (pendingTurn is not null) context.Log("行进微调结束时未确认新的朝向");
         return (current, motion);
-    }
-}
-
-// A window covers one continuous hold in one movement mode, using validated minimap positions only.
-internal sealed class ForwardProgress(TimeSpan start, double initialDistance, double? measuredSpeed = null)
-{
-    private TimeSpan _lastGain = start, _windowStart = start;
-    private double _best = initialDistance, _windowDistance = initialDistance;
-    private double _normalSpeed = measuredSpeed ?? 0, _previousSpeed = measuredSpeed ?? 0;
-    private int _slowWindows;
-    private TimeSpan? _flightSlowSince;
-
-    internal bool WatchingSlowFlight => _flightSlowSince.HasValue;
-
-    internal bool ObserveFlight(TimeSpan now, double distance)
-    {
-        if (_flightSlowSince is not { } since)
-        {
-            if (Observe(now, distance))
-            {
-                _flightSlowSince = _windowStart = now;
-                _windowDistance = distance;
-            }
-            return false;
-        }
-
-        // A slide along an obstacle can still carry the mount towards the waypoint.
-        // Keep the normal-speed reference fixed while checking the recent approach.
-        var seconds = (now - _windowStart).TotalSeconds;
-        var gain = _windowDistance - distance;
-        if (seconds > 0 && gain > Math.Max(.8, Math.Max(4, _normalSpeed) * .5 * seconds))
-        {
-            _flightSlowSince = null;
-            _windowStart = _lastGain = now;
-            _windowDistance = _best = distance;
-            _slowWindows = 0;
-            return false;
-        }
-        if (seconds >= 1)
-        {
-            _windowStart = now;
-            _windowDistance = distance;
-        }
-        return (now - since).TotalSeconds >= 5;
-    }
-
-    public bool Observe(TimeSpan now, double distance)
-    {
-        if (distance < _best - .8) { _best = distance; _lastGain = now; }
-        if ((now - _lastGain).TotalSeconds >= 1.8) return true;
-        var seconds = (now - _windowStart).TotalSeconds;
-        if (seconds < 1) return false;
-        var speed = Math.Max(0, (_windowDistance - distance) / seconds);
-        _windowStart = now;
-        _windowDistance = distance;
-        if (_normalSpeed >= 4 && speed <= _normalSpeed * .5)
-            return ++_slowWindows >= 2;
-        _slowWindows = 0;
-        // Learn from two consecutive windows, so one noisy position cannot set an inflated reference.
-        _normalSpeed = Math.Min(_previousSpeed, speed);
-        _previousSpeed = speed;
-        return false;
-    }
-}
-
-public sealed record ForwardMotion(double Heading, double PixelsPerMillisecond)
-{
-    public static ForwardMotion Measure(MapPosition before, MapPosition after, int milliseconds)
-    {
-        var distance = before.DistanceTo(after);
-        if (distance is < 1.2 or > 35)
-            throw new NavigationException("W前进未得到可靠位移，可能被阻挡或发生位置跳变；已停止。");
-        return new(CameraSteering.Bearing(before, after), distance / milliseconds);
-    }
-}
-
-public static class CameraSteering
-{
-    internal static bool PartialFlightResponse(double? planned, double observed) =>
-        planned is { } angle && Math.Abs(angle) <= 30 && Math.Abs(observed) >= 1 &&
-        Math.Sign(observed) == Math.Sign(angle) && Math.Abs(angle) - Math.Abs(observed) > 5;
-
-    public static double Difference(double target, double current) => (target - current + 540) % 360 - 180;
-    public static double Bearing(MapPosition from, MapPosition to)
-    { _ = from.DistanceTo(to); return Math.Atan2(to.Y - from.Y, to.X - from.X) * 180 / Math.PI; }
-    internal static double UnwrapTurn(double observed, double expected) =>
-        expected + Difference(observed, expected);
-
-    internal static bool ConsistentDuringTurn(double before, double observed, double? expected)
-    {
-        var delta = Difference(observed, before);
-        if (Math.Abs(delta) <= 15) return true;
-        if (expected is not { } planned) return false;
-        return Math.Abs(Difference(observed, before + planned)) <= 15 ||
-            Math.Sign(delta) == Math.Sign(planned) && Math.Abs(delta) <= Math.Abs(planned);
-    }
-
-    public static bool ReliableGain(double change, double gain, double? expectedChange = null)
-    {
-        if (!double.IsFinite(gain) || Math.Abs(gain) is < .03 or > 2) return false;
-        var angle = Math.Abs(change);
-        if (expectedChange is { } expected && Math.Sign(expected) != Math.Sign(change)) return false;
-        if (angle is >= 3 and <= 120) return true;
-        // Near a half-turn the signed arrow angle wraps. Only accept a response consistent with calibration.
-        if (expectedChange is not { } planned) return false;
-        if (angle > 160) return Math.Abs(planned) >= 100 && Math.Abs(planned - change) <= 25;
-        return angle > 120 && Math.Abs(planned) >= 60 && Math.Abs(planned - change) <= Math.Abs(planned) * .45;
-    }
-    public static double MeasureGain(double before, double after, int delta)
-    {
-        var change = Difference(after, before);
-        var gain = change / delta;
-        return ReliableGain(change, gain) ? gain : throw new NavigationException("未测得可靠镜头转向响应。");
-    }
-    public static int MouseDelta(double error, double gain)
-    {
-        // The caller supplies the shortest signed turn. Packet size bounds each input, not the target angle.
-        if (!double.IsFinite(error) || !double.IsFinite(gain) || Math.Abs(gain) is < .03 or > 2)
-            throw new NavigationException("转向角度或标定增益无效，需重新观测。");
-        var delta = error / gain;
-        return Math.Sign(delta) * Math.Max(1, (int)Math.Round(Math.Abs(delta)));
     }
 }

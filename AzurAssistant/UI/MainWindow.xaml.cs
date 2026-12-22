@@ -379,6 +379,7 @@ public partial class MainWindow : Window
     private void OnAddQueue(object sender, RoutedEventArgs e) { if (ViewModel.SelectedRoute is { } item) ViewModel.RouteQueue.Add(item); }
     private void OnRemoveQueue(object sender, RoutedEventArgs e) { if (QueueList.SelectedIndex is var i && i >= 0) ViewModel.RouteQueue.RemoveAt(i); }
     private void OnRunQueue(object sender, RoutedEventArgs e) => ViewModel.RunQueue();
+    private void OnResumeRoute(object sender, RoutedEventArgs e) => ViewModel.RunResume();
     private void OnRouteMountChoiceClosed(object? sender, EventArgs e)
     {
         var kind = TakeRouteChoice(sender);

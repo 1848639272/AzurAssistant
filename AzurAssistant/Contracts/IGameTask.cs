@@ -107,6 +107,14 @@ public interface IContinuousKeyHold : IDisposable
     Task JumpAsync(FrameSnapshot observation, CancellationToken token, bool doubleJump = false) => throw new NotSupportedException("当前输入不支持向前跳跃。");
     /// <summary>在按住前进键期间补按一下其它键（例如飞行坐骑的 Shift 加速），不松开前进键。</summary>
     Task TapAsync(FrameSnapshot observation, GameKey key, CancellationToken token, TimeSpan? hold = null) => throw new NotSupportedException("当前输入不支持长按期间补按其它键。");
+    /// <summary>按住前进键期间长按另一个键一段时间（如飞行受阻时长按空格抬升）；期间用 renew 取新帧续期，不松开前进键。</summary>
+    Task LongPressAsync(FrameSnapshot observation, GameKey key, TimeSpan hold,
+        Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken token) =>
+        throw new NotSupportedException("当前输入不支持长按期间补按其它键。");
+    /// <summary>松开前进键、单独按住后退键（S）一段时间后再恢复前进键；卡在拐角时上下左右都过不去，必须先退出来。</summary>
+    Task BackpedalAsync(FrameSnapshot observation, TimeSpan hold,
+        Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken token) =>
+        throw new NotSupportedException("当前输入不支持后退脱离。");
 }
 
 /// <summary>One simultaneous A/D hold for a rhythm note; release is explicit and disposal is always safe.
