@@ -323,7 +323,8 @@ public sealed class FeatureCatalog : IDisposable
         Action<int, int>? onBatchDone = null,
         KiboAtlasStore? atlasStore = null,
         KiboFarmHistoryStore? historyStore = null,
-        Action<KiboAtlasSnapshot>? onAtlasScanned = null)
+        Action<KiboAtlasSnapshot>? onAtlasScanned = null,
+        KiboFarmProgressStore? progressStore = null)
     {
         var layout = _kiboLayout.Value;
         var templates = _kiboTemplates.Value;
@@ -349,10 +350,20 @@ public sealed class FeatureCatalog : IDisposable
                 }
                 : null;
 
+        Func<TaskContext, CancellationToken, Task<KiboFarmAtlasFilter?>>? prepareHistory =
+            !settings.KiboAtlasFilterEnabled && atlasStore is not null && historyStore is not null
+                ? (context, token) =>
+                {
+                    var atlas = atlasStore.Load();
+                    return Task.FromResult(atlas is null ? null : new KiboFarmAtlasFilter(atlas, historyStore));
+                }
+                : null;
+
         return new KiboFarmTask(
             context => new KiboFarmScreenDriver(context, templates, layout, _ocr),
             settings.KiboStartPage, settings.KiboStartSlot, settings.KiboEndPage, settings.KiboEndSlot,
-            settings.KiboRounds, onBatchDone, pageCount: layout.PageCount, prepareAtlasFilter: prepareAtlasFilter);
+            settings.KiboRounds, onBatchDone, pageCount: layout.PageCount, prepareAtlasFilter: prepareAtlasFilter,
+            progressStore: progressStore, prepareHistory: prepareHistory);
     }
 
     private readonly Lazy<KiboAtlasLayout> _kiboAtlasLayout = new(() =>

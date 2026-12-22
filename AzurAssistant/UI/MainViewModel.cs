@@ -974,6 +974,8 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         Notify(nameof(HasSettingsError));
         Notify(nameof(WeeklyProgressText));
         Notify(nameof(CommissionError));
+        CheckKiboFarmCompletion();
+        SyncKiboAtlasWithBattle(statusTime);
     }
 
     private void Notify([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

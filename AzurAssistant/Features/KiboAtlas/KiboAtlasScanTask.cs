@@ -405,12 +405,12 @@ public sealed class KiboAtlasScanTask : IGameTask
 
             if (hasContent)
             {
-                return new KiboAtlasEntry(
+                return KiboAtlasParser.WithFullSkillName(new KiboAtlasEntry(
                     No: detail.No,
                     Unlocked: true,
                     Name: detail.Name,
                     Survey: detail.Survey,
-                    EcoTasks: detail.EcoTasks);
+                    EcoTasks: detail.EcoTasks));
             }
 
             context.Log($"第 {attempt + 1} 次读取 {expectedNo} 详情不一致或信息不全（标题编号={detail.No ?? "无"}，名字={detail.Name ?? "无"}，生态条目={detail.EcoTasks?.Count ?? 0}），等待复核");

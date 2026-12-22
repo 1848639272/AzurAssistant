@@ -33,6 +33,11 @@ public sealed class KiboAtlasStore(string path)
                     Error = "星临图志记录文件为空。";
                     return null;
                 }
+                // 旧快照里被 OCR 截断的标题名（如「怯影之翼」只记成「怯」）按技能文本里的全名补全，
+                // 这样速刷读到的完整名字、进度统计和未完成名单都能对上同一只奇波。
+                var entries = snapshot.Entries.Select(KiboAtlasParser.WithFullSkillName).ToArray();
+                if (entries.Length != snapshot.Entries.Count || entries.Where((e, i) => !ReferenceEquals(e, snapshot.Entries[i])).Any())
+                    snapshot = snapshot with { Entries = entries };
                 return snapshot;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)

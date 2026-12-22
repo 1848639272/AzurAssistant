@@ -35,7 +35,9 @@ public sealed class AutomationController(
     Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, IGameTask>? createTrackedRoute = null,
     Func<Action<KiboAtlasSnapshot>?, Action<string>?, IGameTask>? createKiboAtlasScan = null,
     KiboAtlasStore? kiboAtlasStore = null,
-    Func<AssistantSettings, IGameTask>? createBackgroundMill = null)
+    Func<AssistantSettings, IGameTask>? createBackgroundMill = null,
+    KiboFarmProgressStore? kiboFarmProgressStore = null,
+    KiboFarmHistoryStore? kiboFarmHistoryStore = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -264,18 +266,26 @@ public sealed class AutomationController(
     public const double KiboFarmBudgetCeilingMinutes = 12 * 60;
 
     /// <summary>
-    /// 星临图志速刷的运行预算。每组预留进出关卡与替换上阵的开销，每轮按实测约 12 秒估算
-    /// ——早先按「每轮一分钟」估，虚高约六倍，长区间会跑到一半就被预算掐断。
+    /// 星临图志速刷的运行预算：先满先换最坏每栏位都要进出关卡，
+    /// 每轮按约 12 秒估算，三只同时上阵摊薄到每个栏位。
     /// </summary>
     internal static double KiboFarmBudgetMinutes(AssistantSettings settings)
     {
         var slots = KiboFarmPlan.Range(settings.KiboStartPage, settings.KiboStartSlot,
             settings.KiboEndPage, settings.KiboEndSlot).Count;
-        var groups = (slots + KiboFarmPlan.GroupSize - 1) / KiboFarmPlan.GroupSize;
-        return Math.Min(KiboFarmBudgetCeilingMinutes, 5 + groups * (2 + settings.KiboRounds * 0.2));
+        var perSlot = 2 + settings.KiboRounds * 0.2 / KiboFarmPlan.GroupSize;
+        return Math.Min(KiboFarmBudgetCeilingMinutes, 5 + slots * perSlot);
     }
 
 
+
+    public KiboFarmProgress? PendingKiboFarmProgress()
+    {
+        var snapshot = Settings;
+        var progress = kiboFarmProgressStore?.Load();
+        return progress?.Matches(snapshot.KiboStartPage, snapshot.KiboStartSlot, snapshot.KiboEndPage,
+            snapshot.KiboEndSlot, snapshot.KiboRounds, snapshot.KiboAtlasFilterEnabled) == true ? progress : null;
+    }
 
     public bool StartKiboFarm(Action<KiboAtlasSnapshot>? onAtlasScanned = null)
     {
@@ -300,6 +310,8 @@ public sealed class AutomationController(
             {
                 lock (_completionGate)
                 {
+                    if (kiboFarmProgressStore is not null)
+                        return createKiboFarm(snapshot, null, onAtlasScanned);
                     var page = resumePage;
                     var slot = resumeSlot;
                     return createKiboFarm(
@@ -319,6 +331,7 @@ public sealed class AutomationController(
     }
 
     public KiboAtlasStore? KiboAtlasStore => kiboAtlasStore;
+    public KiboFarmHistoryStore? KiboFarmHistoryStore => kiboFarmHistoryStore;
 
     public bool StartKiboAtlasScan(Action<KiboAtlasSnapshot>? onCompleted = null, Action<string>? reportProgress = null)
     {

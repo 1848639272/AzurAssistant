@@ -763,6 +763,8 @@
           </DockPanel>
           <TextBlock Text="{Binding KiboAtlasSummary}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
                      Visibility="{Binding HasKiboAtlasResult, Converter={StaticResource BoolVisibility}}" />
+          <TextBlock Text="{Binding KiboAtlasMissingText}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"
+                     Visibility="{Binding HasKiboAtlasMissing, Converter={StaticResource BoolVisibility}}" />
          </StackPanel>
         </Border>
         <Border x:Name="BackgroundMillCard" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">

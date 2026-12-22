@@ -12,14 +12,131 @@ public sealed class KiboFarmAtlasFilter
     private readonly KiboFarmHistoryStore _historyStore;
     private readonly Dictionary<string, int> _addedCasts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _uniqueNames = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string?> _bestMatchCache = new(StringComparer.Ordinal);
 
     private static string Simplified(string name) => Platform.NativeMethods.SimplifyChinese(name);
 
+    // 栏位名称带稀有度前缀（星彩 / 异色 / 闪光，以及「闪光异色」「闪光星彩」这类连写），
+    // 图鉴按本体名称登记，匹配时要逐层去掉前缀。
+    private static readonly string[] VariantPrefixes = ["星彩", "异色", "闪光"];
+
+    private static string StripVariantPrefixes(string key)
+    {
+        var bare = key;
+        while (true)
+        {
+            var stripped = false;
+            foreach (var prefix in VariantPrefixes)
+            {
+                if (!bare.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                bare = bare[prefix.Length..];
+                stripped = true;
+                break;
+            }
+            if (!stripped) return bare;
+        }
+    }
+
     // Use the original atlas spelling as the key. Never merge different recorded forms on conversion alone.
-    private string ResolveName(string raw)
+    /// <summary>
+    /// 精确（或去掉稀有度前缀后）在图鉴里查到该奇波就返回 true。不做错一字猜测——
+    /// 速刷读到名字先走这里校验，对不上就重新识别，而不是直接拿去用。
+    /// </summary>
+    public bool TryResolveExact(string raw, out string canonical)
+    {
+        var key = Simplified(raw.Trim());
+        if (_uniqueNames.TryGetValue(key, out var original) && original is not null)
+        {
+            canonical = original;
+            return true;
+        }
+        // 去掉稀有度前缀后再找本体名称；只有图鉴里确实存在该本体时才采用，避免误并不同奇波。
+        var bare = key;
+        while (true)
+        {
+            var stripped = false;
+            foreach (var prefix in VariantPrefixes)
+            {
+                if (!bare.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                bare = bare[prefix.Length..];
+                stripped = true;
+                break;
+            }
+            if (!stripped) break;
+            if (_uniqueNames.TryGetValue(bare, out var bareOriginal) && bareOriginal is not null)
+            {
+                canonical = bareOriginal;
+                return true;
+            }
+        }
+        canonical = raw.Trim();
+        return false;
+    }
+
+    /// <summary>精确名称或满足阈值且无歧义的 OCR 名称才可归属图鉴。</summary>
+    public bool IsRecognized(string? raw) => !string.IsNullOrWhiteSpace(raw)
+        && (TryResolveExact(raw, out _) || FindBestMatch(raw) is not null);
+
+    public string ResolveName(string raw)
     {
         var name = raw.Trim();
-        return _uniqueNames.GetValueOrDefault(Simplified(name)) ?? name;
+        return TryResolveExact(name, out var canonical) ? canonical : FindBestMatch(name) ?? name;
+    }
+
+    public const double MinimumNameSimilarity = 0.75;
+    public const double MinimumNameMargin = 0.15;
+
+    /// <summary>短名只精确匹配；模糊匹配最多一处编辑，且必须明显领先其他规范名称。</summary>
+    public string? FindBestMatch(string raw)
+    {
+        var bare = StripVariantPrefixes(Simplified(raw.Trim()));
+        if (bare.Length is < 3 or > 12 || _uniqueNames.ContainsKey(bare)) return null;
+        if (_bestMatchCache.TryGetValue(bare, out var cached)) return cached;
+        var scores = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var (known, original) in _uniqueNames)
+        {
+            if (original is null || known.Length is < 3 or > 12) continue;
+            var score = Similarity(bare, known);
+            scores[original] = Math.Max(scores.GetValueOrDefault(original), score);
+        }
+        var ranked = scores.OrderByDescending(p => p.Value).ToArray();
+        string? best = null;
+        if (ranked.Length > 0 && ranked[0].Value >= MinimumNameSimilarity
+            && (ranked.Length == 1 || ranked[0].Value - ranked[1].Value >= MinimumNameMargin)
+            && _uniqueNames.Any(p => p.Value == ranked[0].Key
+                && (1 - Similarity(bare, p.Key)) * Math.Max(bare.Length, p.Key.Length) <= 1.000001))
+            best = ranked[0].Key;
+        _bestMatchCache[bare] = best;
+        return best;
+    }
+
+    /// <summary>1 - 编辑距离/较长长度；完全一致为 1，毫无关系为 0。</summary>
+    private static double Similarity(string a, string b)
+    {
+        var max = Math.Max(a.Length, b.Length);
+        if (max == 0) return 1;
+        var prev = new int[b.Length + 1];
+        var cur = new int[b.Length + 1];
+        for (var j = 0; j <= b.Length; j++) prev[j] = j;
+        for (var i = 1; i <= a.Length; i++)
+        {
+            cur[0] = i;
+            for (var j = 1; j <= b.Length; j++)
+            {
+                var cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                cur[j] = Math.Min(Math.Min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            (prev, cur) = (cur, prev);
+        }
+        return 1.0 - (double)prev[b.Length] / max;
+    }
+
+    private void RegisterAlias(string alias, string canonical)
+    {
+        if (string.IsNullOrWhiteSpace(alias)) return;
+        var key = Simplified(alias.Trim());
+        if (!_uniqueNames.TryAdd(key, canonical) && _uniqueNames[key] != canonical)
+            _uniqueNames[key] = null;
     }
 
     public KiboFarmAtlasFilter(KiboAtlasSnapshot atlas, KiboFarmHistoryStore historyStore)
@@ -31,9 +148,10 @@ public sealed class KiboFarmAtlasFilter
         {
             if (string.IsNullOrWhiteSpace(entry.Name)) continue;
             var original = entry.Name.Trim();
-            var key = Simplified(original);
-            if (!_uniqueNames.TryAdd(key, original) && _uniqueNames[key] != original)
-                _uniqueNames[key] = null;
+            RegisterAlias(original, original);
+            // 技能任务文本「累计释放XXX主动战斗技能N次」里带真实全名：既补全被截断的标题名，也收作别名。
+            if (KiboAtlasParser.ExtractSkillPetName(entry.SkillTask?.RawText) is { } skillName)
+                RegisterAlias(skillName, original);
         }
 
         var existing = _historyStore.Load();
@@ -41,8 +159,7 @@ public sealed class KiboFarmAtlasFilter
         {
             foreach (var (name, entry) in existing.Records)
             {
-                var trimmed = ResolveName(name);
-                if (trimmed.Length == 0 || entry.AddedCasts <= 0) continue;
+                if (!TryResolveExact(name, out var trimmed) || entry.AddedCasts <= 0) continue;
                 _addedCasts[trimmed] = _addedCasts.GetValueOrDefault(trimmed) + entry.AddedCasts;
             }
         }
@@ -147,8 +264,8 @@ public sealed class KiboFarmAtlasFilter
 
         foreach (var raw in batchNames)
         {
-            if (string.IsNullOrWhiteSpace(raw)) continue;
-            var name = ResolveName(raw);
+            if (!IsRecognized(raw)) continue;
+            var name = ResolveName(raw!);
             var next = (updated.GetValueOrDefault(name)?.AddedCasts ?? 0) + completedRounds;
             updated[name] = new KiboFarmHistoryEntry(next, now);
         }
