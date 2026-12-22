@@ -151,7 +151,12 @@ public sealed class KiboFarmAtlasFilter
             RegisterAlias(original, original);
             // 技能任务文本「累计释放XXX主动战斗技能N次」里带真实全名：既补全被截断的标题名，也收作别名。
             if (KiboAtlasParser.ExtractSkillPetName(entry.SkillTask?.RawText) is { } skillName)
+            {
                 RegisterAlias(skillName, original);
+                if (entry.TruncatedName?.Trim() is { Length: > 0 } truncated && skillName == original
+                    && truncated.Length < original.Length && original.StartsWith(truncated, StringComparison.Ordinal))
+                    RegisterAlias(truncated, original);
+            }
         }
 
         var existing = _historyStore.Load();

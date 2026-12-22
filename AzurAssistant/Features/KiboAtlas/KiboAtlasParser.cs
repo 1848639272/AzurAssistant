@@ -63,7 +63,7 @@ public static partial class KiboAtlasParser
         if (full is null) return entry;
         if (string.IsNullOrEmpty(recorded)) return entry with { Name = full };
         if (full.Length > recorded.Length && full.StartsWith(recorded, StringComparison.Ordinal))
-            return entry with { Name = full };
+            return entry with { Name = full, TruncatedName = recorded };
         return entry;
     }
 

@@ -262,19 +262,27 @@ public sealed class AutomationController(
     internal static double RouteBudgetMinutes(RouteDefinition route) => route.Points.Sum(point =>
         (point.TeleportId is null ? 3 : 5) + (point.Action is { Kind: "wait", Seconds: { } seconds } ? seconds / 60 : 0));
 
-    /// <summary>速刷总预算上限：12 小时，够跑完一整片小屋区间。</summary>
+    /// <summary>速刷总预算上限：12 小时。</summary>
     public const double KiboFarmBudgetCeilingMinutes = 12 * 60;
 
     /// <summary>
-    /// 星临图志速刷的运行预算：先满先换最坏每栏位都要进出关卡，
-    /// 每轮按约 12 秒估算，三只同时上阵摊薄到每个栏位。
+    /// 普通模式按固定组数估算；过滤模式可能反复分段直到刷满，按图志上限预留总轮次，
+    /// 每次换下已满奇波或刷完配置轮次都可能产生一段进出关卡开销。
     /// </summary>
-    internal static double KiboFarmBudgetMinutes(AssistantSettings settings)
+    internal static double KiboFarmBudgetMinutes(AssistantSettings settings,
+        int skillMaxCount = KiboAtlasSnapshot.DefaultSkillMaxCount)
     {
         var slots = KiboFarmPlan.Range(settings.KiboStartPage, settings.KiboStartSlot,
             settings.KiboEndPage, settings.KiboEndSlot).Count;
-        var perSlot = 2 + settings.KiboRounds * 0.2 / KiboFarmPlan.GroupSize;
-        return Math.Min(KiboFarmBudgetCeilingMinutes, 5 + slots * perSlot);
+        if (!settings.KiboAtlasFilterEnabled)
+        {
+            var groups = (slots + KiboFarmPlan.GroupSize - 1) / KiboFarmPlan.GroupSize;
+            return Math.Min(KiboFarmBudgetCeilingMinutes, 5 + groups * (2 + settings.KiboRounds * 0.2));
+        }
+        var casts = skillMaxCount > 0 ? skillMaxCount : KiboAtlasSnapshot.DefaultSkillMaxCount;
+        var totalRounds = (double)slots * casts;
+        var segments = slots + Math.Ceiling(totalRounds / Math.Max(1, settings.KiboRounds));
+        return Math.Min(KiboFarmBudgetCeilingMinutes, 5 + segments * 2 + totalRounds * 0.2);
     }
 
 
@@ -295,7 +303,8 @@ public sealed class AutomationController(
             if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
             if (createKiboFarm is null) return RejectStart("星临图志速刷未装配。");
             var snapshot = Settings;
-            var atlasMissing = snapshot.KiboAtlasFilterEnabled && kiboAtlasStore?.Load() is null;
+            var atlas = snapshot.KiboAtlasFilterEnabled ? kiboAtlasStore?.Load() : null;
+            var atlasMissing = snapshot.KiboAtlasFilterEnabled && atlas is null;
             if (atlasMissing && snapshot.IsCloudMode)
                 return RejectStart("云游戏暂不支持自动扫描星临图志，请先在本地完成扫描或取消勾选「图鉴过滤模式」。");
             if (ModeError("kibo-farm") is { } modeError) return RejectStart(modeError);
@@ -322,7 +331,8 @@ public sealed class AutomationController(
             }
             var first = Create();
             var task = superviseKiboFarm is null ? first : superviseKiboFarm(first, Create);
-            var budgetMinutes = KiboFarmBudgetMinutes(snapshot) + (atlasMissing ? 20 : 0);
+            var budgetMinutes = KiboFarmBudgetMinutes(snapshot, atlas?.SkillMaxCount ?? KiboAtlasSnapshot.DefaultSkillMaxCount)
+                + (atlasMissing ? 20 : 0);
             return Start(() => task,
                 new TaskRunOptions(TimeSpan.FromMinutes(budgetMinutes) + (resumeBudget ?? TimeSpan.Zero),
                     RecoverForeground: true,
