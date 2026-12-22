@@ -38,7 +38,9 @@ public static class GachaOcrCollector
     {
         ArgumentNullException.ThrowIfNull(context);
         using var session = new GachaGameSession(context);
-        using var ocr = new GachaPpOcrEngine();
+        var vocabulary = GachaOcrVocabulary.Load(store.OcrLocalesPath);
+        using var ocr = new GachaPpOcrEngine(vocabulary);
+        context.Log($"[抽卡 OCR] 语言模式={vocabulary.Language}，使用内置 PP-OCRv5 多语言字符集");
         return await CollectAsync(store, mappings, "", progress, token, session, ocr, log: context.Log).ConfigureAwait(false);
     }
 
@@ -195,7 +197,8 @@ public static class GachaOcrCollector
                             $"倒计时={(info.Countdown.Length > 0 ? info.Countdown : "无")}");
                 // 类别读到限定徽标（弦定/羁点）时不按「无倒计时」跳过：倒计时行 OCR 偶尔漏行，不能把限定池当常驻漏掉。
                 var limitedBadge = info.Category is "弦定观测" or "羁点观测";
-                if (GachaBannerReader.IsStandardCategory(info.Category) || (!info.IsLimited && !limitedBadge))
+                if (GachaBannerReader.IsStandardCategory(info.Category)
+                    || (!info.IsLimited && !limitedBadge && info.Category.Length > 0))
                 {
                     log?.Invoke($"[抽卡 OCR] 缩略图 {idx + 1}/{total} (y={y:0})：卡池「{info.Name}」是常驻池（类别={info.Category}，无倒计时），跳过查看详情");
                     if (info.Category.Length > 0 && info.Category != GachaBannerCatalog.PendingCategory)
@@ -278,7 +281,8 @@ public static class GachaOcrCollector
                 throw new InvalidOperationException(
                     "没看到观测记录面板：已自动尝试打开「观测 → 观测详情 → 历史记录」但未成功（" +
                     $"{navigation.Detail}{(navigation.Trail.Length > 0 ? "；步骤：" + navigation.Trail : "")}）。" +
-                    "请确认游戏窗口在前台、已登录且不在加载中，然后重试。");
+                    "请确认游戏窗口在前台、已登录且不在加载中，然后重试。" +
+                    $"若界面用词未匹配，可在 {store.OcrLocalesPath} 配置语言词汇。");
             frame = navigation.Frame;
             found = navigation.Panel;
             banner = navigation.Banner;

@@ -35,6 +35,8 @@ static partial class Program
         TestGachaLease().GetAwaiter().GetResult();
         TestSameMinuteNewDraws().GetAwaiter().GetResult();
         TestOcr(mappings);
+        TestLanguages(mappings);
+        TestLanguageSafety().GetAwaiter().GetResult();
         CrossCheckCases(mappings);
 
         Console.WriteLine();

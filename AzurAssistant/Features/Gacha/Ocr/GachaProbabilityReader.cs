@@ -91,8 +91,8 @@ public static class GachaProbabilityReader
                 {
                     continue;
                 }
-                looks |= HasProbabilitySigns(items);
-                var reading = Interpret(frame, panel, items, requireTitle);
+                looks |= HasProbabilitySigns(items, ocr.Vocabulary);
+                var reading = Interpret(frame, panel, items, requireTitle, ocr.Vocabulary);
                 if (reading is not null) return (reading, true);
             }
         }
@@ -101,17 +101,20 @@ public static class GachaProbabilityReader
     }
 
     /// <summary>OCR 文本里是否带有概率说明页的特征：「概率说明 / 概率提升对象 / 查看详情 / 详情说明 / 出率行」。</summary>
-    public static bool HasProbabilitySigns(IReadOnlyList<GachaOcrItem>? items)
+    public static bool HasProbabilitySigns(IReadOnlyList<GachaOcrItem>? items, GachaOcrVocabulary? vocabulary = null)
     {
         if (items is null) return false;
+        vocabulary ??= GachaOcrVocabulary.Default;
         foreach (var item in items)
         {
             var text = GachaOcrText.Normalize(item.Text);
             if (text.Length == 0) continue;
-            if (text.Contains("概率说明", StringComparison.Ordinal)
-                || text.Contains("概率提升对象", StringComparison.Ordinal)
+            if (vocabulary.Contains(text, "probability")
+                || vocabulary.Contains(text, "rateUp")
+                || vocabulary.Contains(text, "viewDetails")
+                || vocabulary.Contains(text, "detailFooter")
+                || vocabulary.Contains(text, "rate")
                 || text.Contains("查看详情", StringComparison.Ordinal)
-                || text.Contains("详情说明", StringComparison.Ordinal)
                 || text.Contains("出率", StringComparison.Ordinal)
                 || RateRegex.IsMatch(text))
                 return true;
@@ -120,14 +123,15 @@ public static class GachaProbabilityReader
     }
 
     /// <summary>当前 OCR 结果里是否已经露出底部的「详情说明」（查看详情页读全的标志）。</summary>
-    public static bool HasDetailFooter(IReadOnlyList<GachaOcrItem>? items)
+    public static bool HasDetailFooter(IReadOnlyList<GachaOcrItem>? items, GachaOcrVocabulary? vocabulary = null)
     {
         if (items is null) return false;
+        vocabulary ??= GachaOcrVocabulary.Default;
         foreach (var item in items)
         {
             var text = GachaOcrText.Normalize(item.Text);
             if (text.Length == 0) continue;
-            if (text.Contains("详情说明", StringComparison.Ordinal)) return true;
+            if (vocabulary.Contains(text, "detailFooter")) return true;
             if (text.Contains("详情", StringComparison.Ordinal) && text.Contains("说明", StringComparison.Ordinal)) return true;
         }
         return false;
@@ -142,7 +146,7 @@ public static class GachaProbabilityReader
         try
         {
             var items = await ocr.ReadAsync(frame, region, 2, OcrPreprocessing.Original, token).ConfigureAwait(false);
-            return HasDetailFooter(items);
+            return HasDetailFooter(items, ocr.Vocabulary);
         }
         catch (Exception ex) when (ex is not OperationCanceledException) { return false; }
     }
@@ -174,17 +178,18 @@ public static class GachaProbabilityReader
     /// 必须看到「概率说明」与「概率提升对象」，再解析「占X星出率的N%」分类行与其下的名字行，写不到名字时返回 null。
     /// </summary>
     public static GachaProbabilityReading? Interpret(FrameSnapshot frame, PixelRegion panel, IReadOnlyList<GachaOcrItem>? items,
-        bool requireTitle = true)
+        bool requireTitle = true, GachaOcrVocabulary? vocabulary = null)
     {
         if (frame is null || items is null || items.Count == 0) return null;
+        vocabulary ??= GachaOcrVocabulary.Default;
         var hasTitle = false;
         GachaOcrItem? anchor = null;
         foreach (var item in items)
         {
             var text = GachaOcrText.Normalize(item.Text);
             if (text.Length == 0) continue;
-            if (text.Contains("概率说明", StringComparison.Ordinal)) hasTitle = true;
-            if (text.Contains("概率提升对象", StringComparison.Ordinal) && (anchor is null || item.Box.Y0 < anchor.Value.Box.Y0))
+            if (vocabulary.Contains(text, "probability")) hasTitle = true;
+            if (vocabulary.Contains(text, "rateUp") && (anchor is null || item.Box.Y0 < anchor.Value.Box.Y0))
                 anchor = item;
         }
         if (requireTitle && (!hasTitle || anchor is null)) return null;
@@ -199,26 +204,41 @@ public static class GachaProbabilityReader
             {
                 if (item.Cy >= listTop) continue;
                 var text = CleanUpName(item.Text);
-                if (text.Contains("概率") || text.Contains("详情") || text.Contains("记录")) continue;
+                if (IsInterfaceText(text, vocabulary)
+                    || text.Contains("概率") || text.Contains("详情") || text.Contains("记录")) continue;
                 if (!GachaBannerReader.IsPlausibleName(text)) continue;
                 pool = text;
                 break;
             }
         }
 
-        // 分类行：「占五星出率的100%」/「占四星出率的50%」（OCR 可能在行首带多余符号）。
+        // 中文实测格式保持原解析；日英通用格式必须在同一行绑定星级、出率语义和百分比。
         var sections = new List<(int Stars, string Rate, double Top)>();
+        var boundRateRegex = CreateBoundRateRegex(vocabulary);
+        var rateHeadingRegex = CreateBoundRateRegex(vocabulary, requirePercentage: false);
         foreach (var item in items)
         {
             var text = GachaOcrText.Normalize(item.Text);
             var match = RateRegex.Match(text);
-            var stars = 0;
             if (match.Success)
             {
-                stars = ParseStars(match.Groups[1].Value);
-                sections.Add((stars, match.Groups[2].Value + "%", item.Box.Y0));
+                sections.Add((ParseStars(match.Groups[1].Value), match.Groups[2].Value + "%", item.Box.Y0));
                 continue;
             }
+            match = boundRateRegex.Match(GachaOcrText.NormalizeName(item.Text));
+            if (match.Success)
+            {
+                sections.Add((ParseStars(match.Groups["stars"].Value), match.Groups["rate"].Value + "%", item.Box.Y0));
+                continue;
+            }
+            // 缺少百分比的外文分类仍是边界，防止它的名字继承上一组的星级与概率。
+            if (GachaOcrVocabulary.HasForeignScript(text)
+                || text.Contains("割合", StringComparison.Ordinal) || text.Contains("排出率", StringComparison.Ordinal))
+            {
+                if (rateHeadingRegex.IsMatch(GachaOcrText.NormalizeName(item.Text))) sections.Add((-1, "", item.Box.Y0));
+                continue;
+            }
+            // 无百分比的「占3/4/5星」只保留中文旧兜底。
             match = StarsDigitRegex.Match(text);
             if (match.Success) sections.Add((int.Parse(match.Groups[1].Value), "", item.Box.Y0));
         }
@@ -230,13 +250,15 @@ public static class GachaProbabilityReader
         for (var s = 0; s < sections.Count; s++)
         {
             var (stars, rate, top) = sections[s];
+            if (stars < 0) continue;
             var bottom = s + 1 < sections.Count ? sections[s + 1].Top : double.MaxValue;
             foreach (var item in items.OrderBy(i => i.Box.Y0))
             {
                 if (item.Box.Y0 <= top || item.Box.Y0 >= bottom) continue;
                 if (item.Box.Height < frame.Height * NameHeightRatio) continue;
                 var text = CleanUpName(item.Text);
-                if (text.Contains("出率") || text.Contains("概率") || text.Contains("详情说明")
+                if (IsInterfaceText(text, vocabulary)
+                    || text.Contains("出率") || text.Contains("概率") || text.Contains("详情说明")
                     || text.Contains("查看详情") || text.Contains("历史记录")) continue;
                 if (!GachaBannerReader.IsPlausibleName(text)) continue;
                 if (!seen.Add(text)) continue;
@@ -244,14 +266,41 @@ public static class GachaProbabilityReader
             }
         }
         if (entries.Count == 0) return null;
-        return new GachaProbabilityReading(pool, entries, HasDetailFooter(items));
+        return new GachaProbabilityReading(pool, entries, HasDetailFooter(items, vocabulary));
     }
 
-    /// <summary>清除名字前后的装饰符号（+、星形符号、括号、空白等）。</summary>
+    /// <summary>清除名字前后的装饰符号（+、星形符号、括号、空白等），保留外文词间空格。</summary>
     public static string CleanUpName(string? raw)
     {
-        var text = GachaOcrText.Normalize(raw);
+        var text = GachaOcrText.NormalizeName(raw);
         return text.Length == 0 ? "" : text.Trim(Decoration.ToCharArray());
+    }
+
+    private static bool IsInterfaceText(string text, GachaOcrVocabulary vocabulary) =>
+        vocabulary.IsUiLabel(text)
+        || vocabulary.Contains(text, "probability")
+        || vocabulary.Contains(text, "rateUp")
+        || vocabulary.Contains(text, "viewDetails")
+        || vocabulary.Contains(text, "detailFooter")
+        || vocabulary.Contains(text, "history")
+        || vocabulary.Contains(text, "observationDetails")
+        || vocabulary.Contains(text, "rate");
+
+    private static Regex CreateBoundRateRegex(GachaOcrVocabulary vocabulary, bool requirePercentage = true)
+    {
+        var aliases = vocabulary.Aliases("rate")
+            .Select(GachaOcrText.Normalize)
+            .Where(alias => alias.Length > 0)
+            .OrderByDescending(alias => alias.Length);
+        // 别名字符间允许 OCR 空白；连接词仅限常见语法与标点，避免跨日期/数字取星数。
+        var semantics = string.Join("|", aliases.Select(alias => string.Join(@"\s*", alias.Select(ch => Regex.Escape(ch.ToString())))));
+        if (semantics.Length == 0) return new Regex(@"(?!)");
+        const string stars = @"(?:[★☆]\s*(?<stars>[345])(?!\d)|星\s*(?<stars>[345])(?!\d)|(?<![\p{L}\p{N}.])(?<stars>[345])\s*[-‐‑–—]?\s*(?:stars?|星|[★☆]))";
+        const string before = @"(?:\s|[:：,，・·()（）\-–—]|の|的|of|for)*";
+        const string after = @"(?:\s|[:：,，()（）=]|の|的|is|at|of)*";
+        var percentage = requirePercentage ? after + @"(?<rate>\d+(?:\.\d+)?)\s*%" : "";
+        return new Regex(stars + before + "(?:" + semantics + ")" + percentage,
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
     /// <summary>由名字 OCR 框推算卡片区域（按帧比例偏移），并裁剪到面板内。</summary>

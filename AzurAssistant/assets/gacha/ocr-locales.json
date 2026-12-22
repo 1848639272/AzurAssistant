@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "language": "auto",
+  "keywords": {
+    "history": ["历史记录", "歷史記錄", "履歴", "観測履歴", "History", "Observation History"],
+    "observationDetails": ["观测详情", "觀測詳情", "観測詳細", "Observation Details"],
+    "probability": ["概率说明", "機率說明", "確率説明", "提供割合", "Probability Details", "Probability"],
+    "rateUp": ["概率提升对象", "機率提升對象", "確率アップ対象", "ピックアップ対象", "Rate-Up Targets", "Rate Up Targets"],
+    "viewDetails": ["查看详情", "查看詳情", "詳細を見る", "View Details"],
+    "detailFooter": ["详情说明", "詳情說明", "詳細説明", "Detailed Explanation"],
+    "empty": ["暂无记录", "暫無記錄", "履歴がありません", "記録がありません", "No records", "No history"],
+    "headerType": ["类型", "類型", "種類", "タイプ", "Type"],
+    "headerName": ["名称", "名稱", "名前", "Name"],
+    "headerPool": ["卡池", "卡池名称", "卡池名稱", "観測名", "ガチャ", "Banner", "Pool", "Banner Name"],
+    "headerTime": ["抽卡时间", "时间", "時間", "観測日時", "日時", "Time", "Date", "Observation Time"],
+    "rate": ["出率", "排出率", "提供割合", "割合", "Drop Rate"]
+  },
+  "categoryAliases": {}
+}

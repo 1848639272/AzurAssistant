@@ -101,6 +101,8 @@ public sealed class GachaWalker
         IReadOnlyDictionary<string, IReadOnlyList<string>>? oldFingerprintsByPool = null)
     {
         pools ??= GachaCategories.All;
+        if (!await GachaPageParser.LooksLikeHistoryAsync(initialFrame, initialPanel, _ocr, token).ConfigureAwait(false))
+            throw new InvalidOperationException("未确认历史记录表格，已停止五池定位。");
         var catPositions = await LocateCategoriesAsync(initialFrame, initialPanel, token).ConfigureAwait(false);
         var results = new Dictionary<string, GachaPoolScan>(StringComparer.Ordinal);
         foreach (var category in pools)
@@ -130,6 +132,12 @@ public sealed class GachaWalker
             {
                 var text = item.Text.Replace(" ", "").Replace("\u3000", "").Replace("：", "").Replace(":", "");
                 if (text.Length == 0) continue;
+                if (_ocr.Vocabulary.Category(text) is { } mapped)
+                {
+                    positions.TryAdd(mapped, (item.Cy - panel.Y) / panel.Height);
+                    continue;
+                }
+                if (_ocr.Vocabulary.PreserveNames([text])) continue;
                 foreach (var category in GachaCategories.All)
                 {
                     if (!text.Contains(category, StringComparison.Ordinal)

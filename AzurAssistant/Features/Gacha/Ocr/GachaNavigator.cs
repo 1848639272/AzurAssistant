@@ -283,12 +283,12 @@ public sealed class GachaNavigator
                 _log?.Invoke("[抽卡 OCR] 自动导航：检测到弹窗面板但内容不是历史记录表格（可能是「概率说明」页签），继续切到「历史记录」");
             }
             var panelModal = await ReadAsync(frame, ModalRegion(frame), token).ConfigureAwait(false);
-            var panelTab = FindKeyword(panelModal, "历史记录");
+            var panelTab = FindKeyword(panelModal, "历史记录", vocabulary: _ocr.Vocabulary);
             if (panelTab is not null)
                 return new Probe(ScreenKind.HistoryTab, Tab: panelTab);
             // 万一观测主界面也被 FindPanel 命中：底栏有「观测详情」按钮 → 仍按观测主界面处理。
             var panelFooter = await ReadAsync(frame, FooterRegion(frame), token).ConfigureAwait(false);
-            var panelDetail = FindKeyword(panelFooter, "观测详情");
+            var panelDetail = FindKeyword(panelFooter, "观测详情", vocabulary: _ocr.Vocabulary);
             if (panelDetail is not null)
                 return new Probe(ScreenKind.GachaHome, Detail: panelDetail);
             return new Probe(ScreenKind.DetailPage);
@@ -296,18 +296,18 @@ public sealed class GachaNavigator
 
         // 1) 观测详情模态页：出现「历史记录」页签 → 点击进入历史记录。
         var modal = await ReadAsync(frame, ModalRegion(frame), token).ConfigureAwait(false);
-        var historyTab = FindKeyword(modal, "历史记录");
+        var historyTab = FindKeyword(modal, "历史记录", vocabulary: _ocr.Vocabulary);
         if (historyTab is not null)
             return new Probe(ScreenKind.HistoryTab, Tab: historyTab);
 
         // 2) 观测主界面：左下角有「观测详情」按钮。
         var footer = await ReadAsync(frame, FooterRegion(frame), token).ConfigureAwait(false);
-        var detailButton = FindKeyword(footer, "观测详情");
+        var detailButton = FindKeyword(footer, "观测详情", vocabulary: _ocr.Vocabulary);
         if (detailButton is not null)
             return new Probe(ScreenKind.GachaHome, Detail: detailButton);
 
         // 3) 观测详情页没有直接读到「历史记录」页签，但读到了「概率说明」。
-        if (FindKeyword(modal, "概率说明") is not null)
+        if (FindKeyword(modal, "概率说明", vocabulary: _ocr.Vocabulary) is not null)
             return new Probe(ScreenKind.DetailPage);
 
         // 4) 画面还有其他 UI 文本但没有读到「观测详情」：试右侧卡池信息栏（类别徽标「羁点观测」等）。
@@ -370,25 +370,49 @@ public sealed class GachaNavigator
         }
     }
 
-    /// <summary>在 OCR 结果里找关键词（完整包含、被关键词包含的前缀片段，或高相似度容错）。</summary>
-    public static GachaOcrItem? FindKeyword(IReadOnlyList<GachaOcrItem>? items, string keyword, double threshold = 0.65)
+    /// <summary>按概念别名查找关键词；外文仅忽略大小写精确包含，中文沿用前缀与相似度容错。</summary>
+    public static GachaOcrItem? FindKeyword(IReadOnlyList<GachaOcrItem>? items, string keyword, double threshold = 0.65,
+        GachaOcrVocabulary? vocabulary = null)
     {
         if (items is null || items.Count == 0) return null;
+        vocabulary ??= GachaOcrVocabulary.Default;
+        var concept = keyword switch
+        {
+            "历史记录" => "history",
+            "观测详情" => "observationDetails",
+            "概率说明" => "probability",
+            _ => keyword,
+        };
+        var aliases = vocabulary.Aliases(concept);
+        if (aliases.Count == 0) aliases = [keyword];
         GachaOcrItem? best = null;
         var bestScore = 0.0;
         foreach (var item in items)
         {
             var text = GachaOcrText.Normalize(item.Text);
             if (text.Length == 0) continue;
-            double score;
-            if (text.Contains(keyword, StringComparison.Ordinal)) score = 1.0;
-            else if (text.Length >= 2 && keyword.StartsWith(text, StringComparison.Ordinal))
-                score = 0.7 + 0.2 * text.Length / keyword.Length; // 只读到「历史」「观测详情」前几个字也算强信号
-            else score = GachaOcrText.Similarity(text, keyword);
-            if (score >= threshold && score > bestScore)
+            foreach (var alias in aliases)
             {
-                best = item;
-                bestScore = score;
+                var target = GachaOcrText.Normalize(alias);
+                if (target.Length == 0) continue;
+                double score;
+                if (text.Contains(target, StringComparison.OrdinalIgnoreCase)) score = 1.0;
+                else
+                {
+                    // 全汉字日文别名也只精确匹配；只有既有中文关键词保留点击容错。
+                    var chinese = target is "历史记录" or "观测详情" or "概率说明"
+                        || (concept == keyword && target == keyword && !GachaOcrVocabulary.HasForeignScript(target)
+                            && aliases.Count == 1);
+                    if (!chinese || vocabulary.Language is "ja" or "en" || GachaOcrVocabulary.HasForeignScript(text)) continue;
+                    if (text.Length >= 2 && target.StartsWith(text, StringComparison.Ordinal))
+                        score = 0.7 + 0.2 * text.Length / target.Length;
+                    else score = GachaOcrText.Similarity(text, target);
+                }
+                if (score >= threshold && score > bestScore)
+                {
+                    best = item;
+                    bestScore = score;
+                }
             }
         }
         return best;

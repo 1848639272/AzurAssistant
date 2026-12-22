@@ -99,7 +99,7 @@ public sealed class GachaMappings
     {
         var name = (poolName ?? "").Trim();
         var cat = (category ?? "").Trim();
-        if (name.Length is < 2 or > 12 || !_categories.ContainsValue(cat)) return false;
+        if (name.Length is < 2 or > GachaOcrVocabulary.MaxNameLength || !_categories.ContainsValue(cat)) return false;
         lock (_learnGate)
         {
             foreach (var (staticName, categoryId) in _pools.Values)
@@ -147,11 +147,12 @@ public sealed class GachaMappings
     }
 
     /// <summary>卡池名称纠错（静态池名 + 自动读取到的新池名，阈值 0.5，同 fix_pool_name）。</summary>
-    public string FixPoolName(string? text)
+    public string FixPoolName(string? text, bool preserveUnknown = false)
     {
         var value = (text ?? "").Trim();
         if (value.Length == 0) return "";
         if (PoolNames.Contains(value, StringComparer.Ordinal)) return value;
+        if (preserveUnknown || GachaOcrVocabulary.RequiresOriginalName(value)) return value;
         var best = value;
         var score = 0.0;
         foreach (var candidate in PoolNames)
@@ -166,11 +167,12 @@ public sealed class GachaMappings
     /// 道具/角色名纠错：只在相似度很高且唯一时才替换（同 fix_item_name）。
     /// 返回 (名称, 是否可疑)；未知名称保持原样并标记可疑，绝不把「岚境之灵 / 焰境之灵」这类真实近名互相替换。
     /// </summary>
-    public (string Name, bool Suspect) FixItemName(string? text)
+    public (string Name, bool Suspect) FixItemName(string? text, bool preserveUnknown = false)
     {
         var value = (text ?? "").Trim();
         if (value.Length == 0) return ("", true);
         if (_itemNames.Contains(value) || _characterNames.Contains(value)) return (value, false);
+        if (preserveUnknown || GachaOcrVocabulary.RequiresOriginalName(value)) return (value, true);
         var topRatio = 0.0;
         var secondRatio = 0.0;
         var top = value;

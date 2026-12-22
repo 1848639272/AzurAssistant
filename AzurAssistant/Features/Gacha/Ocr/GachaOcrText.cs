@@ -8,10 +8,10 @@ namespace AzurAssistant.Features.Gacha;
 public static partial class GachaOcrText
 {
     // 允许 OCR 漏掉右括号（如「枫糖(4星」），仍取出名称与星级。
-    [GeneratedRegex(@"\(\s*([0-9]+)\s*星\s*\)?")]
+    [GeneratedRegex(@"\(\s*(?:([345])\s*(?:星|[★☆]|stars?)|[★☆]\s*([345]))\s*\)?$|\(\s*([★☆]{3,5})\s*\)?$", RegexOptions.IgnoreCase)]
     private static partial Regex StarSuffixPattern();
 
-    [GeneratedRegex(@"(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\s*(\d{1,2}):(\d{2})")]
+    [GeneratedRegex(@"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})[日T\s]*(\d{1,2}):(\d{2})")]
     private static partial Regex TimePattern();
 
     [GeneratedRegex(@"(20\d{2})(\d{2})(\d{2})(\d{2}):(\d{2})")]
@@ -34,16 +34,34 @@ public static partial class GachaOcrText
         return builder.ToString();
     }
 
-    /// <summary>「焰境之灵(3星)」→ ("焰境之灵", 3)。</summary>
+    public static string JoinFragments(string left, string right)
+    {
+        if (left.Length == 0) return right;
+        if (right.Length == 0) return left;
+        return char.IsAsciiLetterOrDigit(left[^1]) && char.IsAsciiLetterOrDigit(right[0])
+            ? left + " " + right : left + right;
+    }
+
+    /// <summary>外文名称保留词间空格，中文沿用原有去空白规则。</summary>
+    public static string NormalizeName(string? text)
+    {
+        var value = (text ?? "").Normalize(NormalizationForm.FormKC);
+        return GachaOcrVocabulary.HasForeignScript(value)
+            ? string.Join(" ", value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            : Normalize(value);
+    }
+
+    /// <summary>从名称后缀读取中日英星级，不将名称里的星号或数字当成稀有度。</summary>
     public static (string Name, int Stars) SplitStars(string? text)
     {
-        var normalized = Normalize(text).Trim();
+        var normalized = NormalizeName(text).Trim();
         var match = StarSuffixPattern().Match(normalized);
         if (!match.Success) return (normalized, 0);
-        var name = StarSuffixPattern().Replace(normalized, "").Trim();
-        return int.TryParse(match.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var stars)
-            ? (name, stars)
-            : (name, 0);
+        var name = normalized[..match.Index].Trim();
+        if (match.Groups[3].Success) return (name, match.Groups[3].Value.Length);
+        var digits = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+        return int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out var stars)
+            ? (name, stars) : (name, 0);
     }
 
     /// <summary>OCR 时间统一成 yyyy-MM-dd HH:mm 并校验为真实日期；无法解析返回空串。</summary>

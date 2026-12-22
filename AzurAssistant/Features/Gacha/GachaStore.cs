@@ -45,6 +45,7 @@ public sealed partial class GachaStore
     public string BackupsDirectory(string uid) => Path.Combine(AccountDirectory(uid), "backups");
     public string BannersPath => Path.Combine(Root, "settings", "banners.json");
     public string SyncSettingsPath => Path.Combine(Root, "settings", "auto-sync.json");
+    public string OcrLocalesPath => Path.Combine(Root, "settings", "ocr-locales.json");
     /// <summary>自动读取到的卡池目录（池名 / 分类 / 图标文件名）。</summary>
     public string PoolCatalogPath => Path.Combine(Root, "settings", "banner-catalog.json");
     /// <summary>从游戏观测界面截取的卡池图标 PNG 目录。</summary>

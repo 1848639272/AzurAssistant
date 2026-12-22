@@ -38,11 +38,6 @@ public static class GachaPanelLayout
     public const double SidebarX = 0.19;
     public static readonly double[] FallbackCols = [0.230, 0.528, 0.700, 0.847];
 
-    private static readonly (string Keyword, int Index)[] HeaderRules =
-    [
-        ("类型", 0), ("卡池", 2), ("抽卡时间", 3), ("时间", 3), ("名称", 1),
-    ];
-
     /// <summary>BGRA 帧 → BGR Mat（调用方负责 Dispose）。</summary>
     public static unsafe Mat ToBgrMat(FrameSnapshot frame)
     {
@@ -127,19 +122,16 @@ public static class GachaPanelLayout
     }
 
     /// <summary>用表头四个词反推列中心与表头 y；找不到返回 null（上层走兜底比例）。</summary>
-    public static (double[]? Cols, double? HeaderY) DetectHeader(IReadOnlyList<GachaOcrItem> items, double panelW)
+    public static (double[]? Cols, double? HeaderY) DetectHeader(IReadOnlyList<GachaOcrItem> items, double panelW,
+        GachaOcrVocabulary? vocabulary = null)
     {
+        vocabulary ??= GachaOcrVocabulary.Default;
         var found = new Dictionary<int, (double CenterX, double Y0)>();
         foreach (var item in items)
         {
-            var text = item.Text.Replace(" ", "").Replace("\u3000", "");
-            if (text.Length == 0 || text.Length > 6) continue;
-            foreach (var (keyword, index) in HeaderRules)
-            {
-                if (!text.Contains(keyword, StringComparison.Ordinal) || found.ContainsKey(index)) continue;
-                found[index] = (item.Cx / panelW, item.Box.Y0);
-                break;
-            }
+            var index = vocabulary.HeaderColumn(item.Text);
+            if (index < 0 || found.ContainsKey(index)) continue;
+            found[index] = (item.Cx / panelW, item.Box.Y0);
         }
         if (found.Count < 3 || !found.ContainsKey(1)) return (null, null);
         var cols = new double[4];
@@ -206,9 +198,9 @@ public static class GachaPanelLayout
                 scores[i] = [];
                 boxes[i] = [];
             }
-            foreach (var (col, _, item) in group)
+            foreach (var (col, _, item) in group.OrderBy(cell => cell.Item.Box.X0))
             {
-                joined[col] = (joined[col].Length > 0 ? joined[col] : "") + item.Text;
+                joined[col] = GachaOcrText.JoinFragments(joined[col], item.Text);
                 scores[col].Add(item.Score);
                 boxes[col].Add(item.Box);
             }

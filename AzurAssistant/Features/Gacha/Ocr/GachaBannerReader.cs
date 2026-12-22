@@ -22,7 +22,7 @@ public sealed record GachaBannerReading(FrameSnapshot Frame, string Name, string
 public static partial class GachaBannerReader
 {
     public const int MinNameChars = 2;
-    public const int MaxNameChars = 10;
+    public const int MaxNameChars = GachaOcrVocabulary.MaxNameLength;
     /// <summary>标题识别阈值：文本行高度至少占参考帧高度的 2.4%（1920×1080 下约 26px）。</summary>
     public const double TitleHeightRatio = 0.024;
     public const double CategorySimilarity = 0.8;
@@ -70,7 +70,7 @@ public static partial class GachaBannerReader
         try
         {
             var items = await ocr.ReadAsync(frame, PanelRegion(frame), 2, OcrPreprocessing.Original, token).ConfigureAwait(false);
-            var reading = Interpret(frame, items);
+            var reading = Interpret(frame, items, ocr.Vocabulary);
             if (reading is null) return null;
             var icon = await LocateIconAsync(frame, reading.Name, ocr, token).ConfigureAwait(false);
             return icon is { } located ? reading with { IconRegion = located } : reading;
@@ -131,8 +131,10 @@ public static partial class GachaBannerReader
     }
 
     /// <summary>纯函数：把右侧信息栏的 OCR 结果解析成卡池名与类别；识别不到标题时返回 null。</summary>
-    public static GachaBannerReading? Interpret(FrameSnapshot frame, IReadOnlyList<GachaOcrItem>? items)
+    public static GachaBannerReading? Interpret(FrameSnapshot frame, IReadOnlyList<GachaOcrItem>? items,
+        GachaOcrVocabulary? vocabulary = null)
     {
+        vocabulary ??= GachaOcrVocabulary.Default;
         if (items is null || items.Count == 0) return null;
         var entries = new List<(GachaOcrItem Item, string Text)>(items.Count);
         foreach (var item in items)
@@ -148,7 +150,7 @@ public static partial class GachaBannerReader
         foreach (var entry in entries)
         {
             if (entry.Item.Box.Height < minTitleHeight) continue;
-            if (!IsPlausibleName(entry.Text)) continue;
+            if (!IsPlausibleName(entry.Text) || vocabulary.IsUiLabel(entry.Text)) continue;
             if (tallest is null || entry.Item.Box.Height > tallest.Value.Item.Box.Height) tallest = entry;
         }
         if (tallest is null) return null;
@@ -164,7 +166,7 @@ public static partial class GachaBannerReader
             .ThenBy(entry => entry.Item.Box.X0)
             .Select(entry => entry.Text)
             .ToList();
-        var title = string.Concat(parts);
+        var title = parts.Aggregate("", GachaOcrText.JoinFragments);
         if (!IsPlausibleName(title)) title = tallest.Value.Text;
 
         // 类别徽标：与五个分类名之一高度相似的小字行（如「羁点观测」），标题行本身不参与。
@@ -173,7 +175,7 @@ public static partial class GachaBannerReader
         foreach (var entry in entries)
         {
             if (entry.Item.Box.Height >= minTitleHeight) continue;
-            var (matched, score) = MatchCategory(entry.Text);
+            var (matched, score) = MatchCategory(entry.Text, vocabulary);
             if (matched.Length == 0 || score <= categoryScore) continue;
             // 徽标只占一行，不能把下方较长的说明行（如「4次观测必定获得四星及以上内容」）当成类别。
             if (score < CategorySimilarity && entry.Text.Length > 6) continue;
@@ -202,29 +204,30 @@ public static partial class GachaBannerReader
     /// <summary>去掉空白与首尾装饰符号（「」·— 等），保留池名本体。</summary>
     public static string CleanName(string? raw)
     {
-        var text = GachaOcrText.Normalize(raw);
+        var text = GachaOcrText.NormalizeName(raw);
         if (text.Length == 0) return "";
         const string trim = "「」『』【】[]()（）<>《》·•・—–-~～!！?？:：,，.。、\"'“”‘’";
         return text.Trim(trim.ToCharArray());
     }
 
-    /// <summary>像卡池名的文本：2–10 个字，以中日韩汉字为主，不含量词/符号行（「15天14小时」「9610」）。</summary>
+    /// <summary>允许汉字、假名、英文及常见标题标点，排除纯数字和倒计时。</summary>
     public static bool IsPlausibleName(string? text)
     {
         var value = (text ?? "").Trim();
-        if (value.Length is < MinNameChars or > MaxNameChars) return false;
-        var cjk = 0;
+        if (value.Length is < MinNameChars or > MaxNameChars || IsCountdownText(value)) return false;
+        var letters = 0;
         foreach (var ch in value)
         {
-            if (ch is >= '\u3400' and <= '\u9FFF') { cjk++; continue; }
-            if (ch is '·' or '・' or '—' or '-' or '～' or '~' or ' ' or '　') continue;
+            if (ch is >= '\u3400' and <= '\u9FFF' or >= '\u3040' and <= '\u30ff' || char.IsAsciiLetter(ch))
+            { letters++; continue; }
+            if (char.IsAsciiDigit(ch) || ch is '·' or '・' or '—' or '-' or '～' or '~' or ' ' or '　' or '\'' or '’') continue;
             return false;
         }
-        return cjk >= MinNameChars;
+        return letters >= MinNameChars;
     }
 
     /// <summary>倒计时正则：15天10小时 / 15天10小时23分 / 3天 / 23小时 等。</summary>
-    [GeneratedRegex(@"\d+\s*天|\d+\s*小时|\d+\s*日", RegexOptions.Compiled)]
+    [GeneratedRegex(@"\d+\s*(?:天|小时|日|時間|days?\b|hours?\b|d(?=\d|\s|$)|h(?=\d|\s|$))", RegexOptions.IgnoreCase)]
     private static partial Regex CountdownPattern();
 
     /// <summary>文本行是否像"限时倒计时"：含天数/小时数且不是时间点（时间点带冒号，如 12:30）。</summary>
@@ -240,12 +243,13 @@ public static partial class GachaBannerReader
         category is "灵子常驻" or "角色常驻";
 
     /// <summary>把 OCR 文本匹配到五个分类名之一；返回分类名与相似度（0 表示不匹配）。</summary>
-    public static (string Category, double Score) MatchCategory(string? text)
+    public static (string Category, double Score) MatchCategory(string? text, GachaOcrVocabulary? vocabulary = null)
     {
+        vocabulary ??= GachaOcrVocabulary.Default;
         var value = GachaOcrText.Normalize(text);
         if (value.Length == 0) return ("", 0);
-        foreach (var category in GachaCategories.All)
-            if (value == category) return (category, 1.0);
+        if (vocabulary.Category(text) is { } exact) return (exact, 1.0);
+        if (vocabulary.PreserveNames([value])) return ("", 0);
         var best = "";
         var score = 0.0;
         foreach (var category in GachaCategories.All)

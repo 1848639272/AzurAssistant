@@ -12,5 +12,6 @@
   <ItemGroup>
     <ProjectReference Include="..\AzurAssistant\AzurAssistant.csproj" />
     <Content Include="Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="ModelSamples\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

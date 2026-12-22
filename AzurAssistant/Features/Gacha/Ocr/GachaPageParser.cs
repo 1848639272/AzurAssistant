@@ -6,6 +6,8 @@ namespace AzurAssistant.Features.Gacha;
 /// <summary>抽卡记录 OCR 引擎抽象（真实实现用助手的 PP-OCRv5；测试可注入假实现）。</summary>
 public interface IGachaOcrEngine : IDisposable
 {
+    GachaOcrVocabulary Vocabulary => GachaOcrVocabulary.Default;
+
     Task<IReadOnlyList<GachaOcrItem>> ReadAsync(FrameSnapshot frame, PixelRegion region, int scale,
         OcrPreprocessing preprocessing, CancellationToken token);
 
@@ -18,6 +20,9 @@ public sealed class GachaPpOcrEngine : IGachaOcrEngine
 {
     private readonly PpOcrReader _reader = new();
     private bool _disposed;
+    public GachaOcrVocabulary Vocabulary { get; }
+
+    public GachaPpOcrEngine(GachaOcrVocabulary? vocabulary = null) => Vocabulary = vocabulary ?? GachaOcrVocabulary.Default;
 
     public async Task<IReadOnlyList<GachaOcrItem>> ReadAsync(FrameSnapshot frame, PixelRegion region, int scale,
         OcrPreprocessing preprocessing, CancellationToken token)
@@ -42,7 +47,8 @@ public sealed class GachaPpOcrEngine : IGachaOcrEngine
         ObjectDisposedException.ThrowIf(_disposed, this);
         var items = await ReadAsync(frame, region, scale, preprocessing, token).ConfigureAwait(false);
         if (items.Count == 0) return "";
-        return string.Concat(items.OrderBy(i => i.Cy).ThenBy(i => i.Box.X0).Select(i => i.Text)).Trim();
+        return items.OrderBy(i => i.Cy).ThenBy(i => i.Box.X0).Select(i => i.Text)
+            .Aggregate("", GachaOcrText.JoinFragments).Trim();
     }
 
     public void Dispose()
@@ -126,12 +132,13 @@ public static class GachaPageParser
         {
             Box = new GachaOcrBox(item.Box.X0 - panel.X, item.Box.Y0 - panel.Y, item.Box.X1 - panel.X, item.Box.Y1 - panel.Y),
         }).ToList();
-        if (items.Any(item => item.Text.Contains("暂无记录", StringComparison.Ordinal))) return true;
+        if (items.Any(item => ocr.Vocabulary.Contains(item.Text, "empty"))) return true;
         // 时间列在面板最右侧：至少两行右列时间文本才算表格（概率说明里即便有单行「活动时间」也不算）。
         var timeCells = items.Count(item => item.Cx / pw >= 0.70 && GachaOcrText.NormalizeTime(item.Text).Length > 0);
         if (timeCells >= 2) return true;
-        if (PagePosition(items, pw, ph) is not null) return true;
-        return GachaPanelLayout.DetectHeader(items, pw).Cols is not null;
+        if (timeCells >= 1 && PagePosition(items, pw, ph) is not null
+            && items.Any(item => GachaOcrText.SplitStars(item.Text).Stars is 3 or 4 or 5)) return true;
+        return GachaPanelLayout.DetectHeader(items, pw, ocr.Vocabulary).Cols is not null;
     }
 
     public static async Task<GachaParsedPage> ParseAsync(FrameSnapshot frame, PixelRegion panel, GachaMappings mappings,
@@ -174,13 +181,13 @@ public static class GachaPageParser
         page.PositionCurrent = position?.Current;
         page.PositionTotal = position?.Total;
 
-        if (items.Any(item => item.Text.Contains("暂无记录", StringComparison.Ordinal)))
+        if (items.Any(item => ocr.Vocabulary.Contains(item.Text, "empty")))
         {
             page.Empty = true;
             return page;
         }
 
-        var (cols, headerY) = GachaPanelLayout.DetectHeader(items, pw);
+        var (cols, headerY) = GachaPanelLayout.DetectHeader(items, pw, ocr.Vocabulary);
         if (cols is null)
         {
             cols = GachaPanelLayout.FallbackCols;
@@ -192,7 +199,8 @@ public static class GachaPageParser
         var rows = GachaPanelLayout.GroupRows(bodyItems, pw, cols, headerY);
         foreach (var row in rows) GachaPanelLayout.EnsureCellBoxes(row, cols, pw);
 
-        var (recovered, visualCount) = await RecoverVisualRowsAsync(frame, panel, panelMat, ocr, mappings, rows, cols, headerY, token)
+        var preserveNames = ocr.Vocabulary.PreserveNames(items.Select(item => item.Text));
+        var (recovered, visualCount) = await RecoverVisualRowsAsync(frame, panel, panelMat, ocr, mappings, rows, cols, headerY, preserveNames, token)
             .ConfigureAwait(false);
         rows = recovered;
         page.RowCountVerified = rows.Count == 5 || visualCount;
@@ -228,7 +236,7 @@ public static class GachaPageParser
                 {
                     var (candidateName, candidateStars) = GachaOcrText.SplitStars(value);
                     if (candidateStars is 3 or 4 or 5) return true;
-                    var (fixedName, _) = mappings.FixItemName(candidateName);
+                    var (fixedName, _) = mappings.FixItemName(candidateName, preserveNames);
                     return mappings.ItemStars(fixedName) is 3 or 4 or 5;
                 }, token).ConfigureAwait(false);
                 retries++;
@@ -240,7 +248,7 @@ public static class GachaPageParser
                 }
             }
 
-            var (nameFixed, nameSuspect) = mappings.FixItemName(name);
+            var (nameFixed, nameSuspect) = mappings.FixItemName(name, preserveNames);
             var catalogStars = mappings.ItemStars(nameFixed);
             var colorStars = GachaPanelLayout.GuessStarsByColor(GachaPanelLayout.RowBgColor(frame, panel, row.Bbox));
             var boundaryConflict = stars is 3 or 4 or 5 && catalogStars is 3 or 4 or 5 && (stars == 5) != (catalogStars == 5);
@@ -250,7 +258,7 @@ public static class GachaPageParser
                 var alternate = await RereadCellAsync(frame, panel, ocr, row, 1, null, token).ConfigureAwait(false);
                 retries++;
                 var (alternateName, alternateStars) = GachaOcrText.SplitStars(alternate);
-                var (alternateFixed, _) = mappings.FixItemName(alternateName);
+                var (alternateFixed, _) = mappings.FixItemName(alternateName, preserveNames);
                 if (alternateFixed == nameFixed && alternateStars == catalogStars)
                 {
                     stars = alternateStars;
@@ -281,7 +289,7 @@ public static class GachaPageParser
                 stars = 0;
             }
 
-            var poolFixed = mappings.FixPoolName(poolRaw);
+            var poolFixed = mappings.FixPoolName(GachaOcrText.NormalizeName(poolRaw), preserveNames);
             // 分类优先用卡池名称反推（分类与池 1:1），比读左侧高亮稳。
             var category = mappings.CategoryForPoolName(poolFixed) ?? "";
             if (category.Length == 0) category = mappings.FixCategory(hintCategory);
@@ -388,7 +396,7 @@ public static class GachaPageParser
 
     private static async Task<(List<GachaRowGroup> Rows, bool Recovered)> RecoverVisualRowsAsync(
         FrameSnapshot frame, PixelRegion panel, OpenCvSharp.Mat panelMat, IGachaOcrEngine ocr, GachaMappings mappings,
-        List<GachaRowGroup> rows, double[] cols, double? headerY, CancellationToken token)
+        List<GachaRowGroup> rows, double[] cols, double? headerY, bool preserveNames, CancellationToken token)
     {
         var ph = panel.Height;
         var pw = panel.Width;
@@ -418,7 +426,7 @@ public static class GachaPageParser
             {
                 var (candidateName, candidateStars) = GachaOcrText.SplitStars(value);
                 if (candidateStars is 3 or 4 or 5) return true;
-                var (fixedName, _) = mappings.FixItemName(candidateName);
+                var (fixedName, _) = mappings.FixItemName(candidateName, preserveNames);
                 return mappings.ItemStars(fixedName) is 3 or 4 or 5;
             }, token).ConfigureAwait(false);
             row.Cells[3] = await RereadCellAsync(frame, panel, ocr, row, 3,
