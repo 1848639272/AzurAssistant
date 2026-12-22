@@ -67,6 +67,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         set
         {
             if (!IsAvailablePage(value) || value == _selectedPage) return;
+            _pointLocationCancellation?.Cancel();
             _selectedPage = value;
             Notify(string.Empty);
         }
@@ -834,9 +835,10 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public string? LogError => log?.StorageError;
     public bool HasLogError => !string.IsNullOrEmpty(LogError);
     public void StartTask() { if (!IsRestarting && !IsBusy && task is not null) Runner?.Start(task); Refresh(); }
-    public async Task StopTaskAsync() { if (automation is not null) await automation.StopAsync(); else if (Runner is not null) await Runner.StopAsync(); Refresh(); }
+    public async Task StopTaskAsync() { _pointLocationCancellation?.Cancel(); if (automation is not null) await automation.StopAsync(); else if (Runner is not null) await Runner.StopAsync(); Refresh(); }
     public async Task<PauseToggleResult> TogglePauseAsync()
     {
+        _pointLocationCancellation?.Cancel();
         var result = Runner is not null && !IsRestarting ? await Runner.TogglePauseAsync() : PauseToggleResult.None;
         Refresh();
         return result;

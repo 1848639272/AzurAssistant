@@ -492,14 +492,17 @@ public sealed class AutomationController(
         }
     }
 
-    public async Task<RouteRecordingResult> RecordPointAsync(string? mapId = null, string? teleportId = null)
+    public Task<RouteRecordingResult> RecordPointAsync(string? mapId = null, string? teleportId = null)
+        => RecordPointAsync(mapId, teleportId, CancellationToken.None);
+
+    public async Task<RouteRecordingResult> RecordPointAsync(string? mapId, string? teleportId, CancellationToken cancellationToken)
     {
         Task<RouteRecordingResult> request;
         Task<TaskResult> completion;
         lock (_completionGate)
         {
             if (!IsRecording || _recorder is null) return new(null, "录制会话已结束。");
-            request = _recorder.RequestPointAsync(mapId, teleportId);
+            request = _recorder.RequestPointAsync(mapId, teleportId, cancellationToken);
             completion = _recordingCompletion!;
         }
         await Task.WhenAny(request, completion);

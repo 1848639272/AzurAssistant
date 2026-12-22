@@ -57,6 +57,7 @@ public partial class MainWindow : Window
             if (_routePointWindow is { } pane) ThemePalette.Apply(pane, dark);
         };
         InitializeRoutePointWindow();
+        InitializeRoutePreview();
         QueueList.Reordered += (from, to) =>
         {
             if (!ViewModel.CanBeginRoute) return;
