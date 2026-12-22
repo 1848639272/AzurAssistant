@@ -285,7 +285,8 @@ public sealed class FeatureCatalog : IDisposable
             SeedsToBuy = seeds,
             CreateSeedShop = settings.HomeBuySeeds
                 ? context => new HomeSeedShop(context, _daily.Value, _realtimeAssets.Value, _ocr, timing,
-                    (frame, canInteract, token) => HomeShopTravel.MoveAsync(context, _daily.Value, _ocr, frame, canInteract, token)) : null
+                    (frame, canInteract, token) => HomeShopTravel.MoveAsync(context, _daily.Value, _ocr, frame, canInteract, token),
+                    _logDirectory) : null
         };
     }
 

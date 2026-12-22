@@ -83,6 +83,7 @@ public record DailyTaskSettings
     public bool HomeCenter { get; init; }
     public bool AncestralWarSong { get; init; }
     public bool HomeOrderBoard { get; init; }
+    public bool HomeOrderRefreshInsufficient { get; init; }
     public int HomeOrderMinAmount { get; init; } = HomeOrderPreferences.DefaultMinAmount;
     public IReadOnlyDictionary<string, IReadOnlyList<string>> HomeOrderForbiddenGoods { get; init; }
         = HomeOrderPreferences.Goods(null);
@@ -137,6 +138,7 @@ public record DailyTaskSettings
         HomeCenter = HomeCenter,
         AncestralWarSong = AncestralWarSong,
         HomeOrderBoard = HomeOrderBoard,
+        HomeOrderRefreshInsufficient = HomeOrderRefreshInsufficient,
         HomeOrderMinAmount = HomeOrderMinAmount,
         HomeOrderForbiddenGoods = HomeOrderForbiddenGoods,
         HomeShinyTreasure = HomeShinyTreasure,

@@ -681,15 +681,17 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     {
         var key = building + "/" + name;
         return Settings.HomeRecipeLimits is { } limits && limits.TryGetValue(key, out var limit)
-            ? limit : AssistantSettings.DefaultHomeRecipeLimit;
+            ? limit : DefaultHomeRecipeLimit(building);
     }
+    internal static int DefaultHomeRecipeLimit(string building)
+        => building == MillLayout.MillBuildingName ? HomeProductionOptions.DefaultMillRecipeLimit : AssistantSettings.DefaultHomeRecipeLimit;
     internal void SetHomeRecipeLimit(string building, string name, int limit)
     {
         if (GetHomeRecipeLimit(building, name) == limit) return;
         var key = building + "/" + name;
         var limits = (Settings.HomeRecipeLimits ?? new Dictionary<string, int>())
             .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
-        if (limit == AssistantSettings.DefaultHomeRecipeLimit) limits.Remove(key);
+        if (limit == DefaultHomeRecipeLimit(building)) limits.Remove(key);
         else limits[key] = limit;
         SaveSettings(Settings with { HomeRecipeLimits = limits });
     }

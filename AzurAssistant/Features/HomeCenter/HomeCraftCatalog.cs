@@ -9,15 +9,19 @@ public sealed record HomeProductionOptions(bool AddSeeds, bool CraftMaterials, b
     IReadOnlyDictionary<string, int>? RecipeLimits = null)
 {
     public const int DefaultRecipeLimit = 1000;
+    /// <summary>一条龙磨坊的每配方默认上限。其他建筑仍使用 DefaultRecipeLimit。</summary>
+    public const int DefaultMillRecipeLimit = 10_000;
     public bool AnyCraft => HomeCraftCatalog.Buildings.Any(BuildingEnabled);
     public bool Any => AddSeeds || AnyCraft;
     internal bool BuildingEnabled(HomeBuilding building)
         => HomeCraftCatalog.KindEnabled(building.Kind, this)
             && (DisabledBuildings is null || !DisabledBuildings.Contains(building.Name));
     internal bool RecipeEnabled(HomeBuilding building, string recipe) => !DisabledRecipes.Contains(building.RecipeKey(recipe));
+    internal static int DefaultLimit(HomeBuilding building)
+        => building.Name == MillLayout.MillBuildingName ? DefaultMillRecipeLimit : DefaultRecipeLimit;
     internal int RecipeLimit(HomeBuilding building, string recipe)
         => RecipeLimits is not null && RecipeLimits.TryGetValue(building.RecipeKey(recipe), out var limit)
-            ? limit : DefaultRecipeLimit;
+            ? limit : DefaultLimit(building);
 }
 
 
@@ -78,6 +82,61 @@ internal static class HomeCraftCatalog
     // Tightened to the queue label band (制作完成 / 空闲中). Do not use this alone to classify the page:
     // the hatchery left rail sits in a similar place.
     public static PixelRegion QueueSlot(int index) => new(280, 560 + index * 100, 130, 55);
+    // Column-wide queue region: the in-production pair may be in slot 0 (no completion banner)
+    // or in slot 1 (when slot 0 shows 「制作完成」); reading only slot 0 misses the in-production value.
+    public static PixelRegion QueueDisplayRegion => new(240, 540, 200, 320);
+
+    public readonly record struct QueueDisplay(int Current, int Capacity);
+
+    // Real column OCR glues the in-production pair to the timer, e.g.
+    // 「616制作完成！1/10052分26秒0/100等待中」. The in-production value is the single positive
+    // N/CAP pair (the one followed by a timer, or alone in a single-slot read); waiting slots
+    // are 0/CAP. Fail closed on ambiguity, malformed values, or leftover slash fragments.
+    public static QueueDisplay? ParseQueueDisplay(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var compact = Compact(text);
+        var positives = new List<QueueDisplay>();
+        var invalid = false;
+        var rest = Regex.Replace(compact,
+            @"(?<!\d)(\d{1,4})/(\d{1,4}?)(?=(?:\d{1,2}时)?\d{1,2}分\d{1,2}秒)(?:\d{1,2}时)?\d{1,2}分\d{1,2}秒",
+            match =>
+            {
+                if (!TryQueuePair(match.Groups[1].Value, match.Groups[2].Value, out var pair) || pair.Current <= 0)
+                {
+                    invalid = true;
+                    return "|";
+                }
+                positives.Add(pair);
+                return "|";
+            });
+        if (invalid) return null;
+        var pairPattern = @"(?<!\d)(\d{1,4})/(\d{1,4})(?!\d)";
+        var pairs = Regex.Matches(rest, pairPattern);
+        var leftover = Regex.Replace(rest, pairPattern, "|");
+        if (leftover.Contains('/')) return null;
+        foreach (Match match in pairs)
+        {
+            if (!TryQueuePair(match.Groups[1].Value, match.Groups[2].Value, out var pair)) return null;
+            if (pair.Current == 0) continue;
+            positives.Add(pair);
+        }
+        if (positives.Count != 1) return null;
+        var only = positives[0];
+        return only.Current > 0 && only.Capacity > 0 ? only : null;
+    }
+
+    private static bool TryQueuePair(string currentText, string capacityText, out QueueDisplay pair)
+    {
+        pair = default;
+        if (!int.TryParse(currentText, out var current) || !int.TryParse(capacityText, out var capacity)) return false;
+        if (capacity <= 0 || current < 0 || current > capacity) return false;
+        pair = new QueueDisplay(current, capacity);
+        return true;
+    }
+
+    public static bool QueueDisplayIncreasedByOne(QueueDisplay? before, QueueDisplay? after)
+        => before is { } b && after is { } a && a.Capacity == b.Capacity && a.Current == b.Current + 1;
     public static PixelRegion ListRegion(HomeBuilding building)
         => building.Kind switch
         {

@@ -40,7 +40,8 @@ internal sealed class HatcheryEggDetailReader(PpOcrReader ocr)
         return new HatchEggDetail(name, HatchEggClassifier.Classify(name), traits, failed, diagnostic);
     }
 
-    private async Task<string?> ReadNameAsync(FrameSnapshot frame, CancellationToken token)
+    /// <summary>只读右侧详情蛋名（名称区 OCR，不读词条、不取帧、不点击）；W1034 供前缀/busy 跳过日志记录真实蛋名。</summary>
+    public async Task<string?> ReadNameAsync(FrameSnapshot frame, CancellationToken token)
     {
         foreach (var (scale, prep) in NameAttempts)
         {

@@ -128,6 +128,17 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         await PressLeftAsync(target, modifiers, PressDuration, token, mountSelection);
     }
 
+    public async Task MovePointerToAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+    {
+        RequireNoHeldInput();
+        token.ThrowIfCancellationRequested();
+        RequireDrivenByAssistant("移动光标");
+        var target = Map(frame, point, TimeSpan.FromSeconds(1));
+        var modifiers = Coexist(CloudAssistAction.Click);
+        await host.MouseAsync("mouseMoved", target.X, target.Y, modifiers: modifiers);
+        host.NoteInput();
+    }
+
     public async Task ClickCurrentAsync(FrameSnapshot frame, CancellationToken token)
     {
         RequireNoHeldInput();

@@ -388,7 +388,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                     "order-close", pages: [DailyPage.OrderBoard]);
                 context.Log("已进入订单看板，开始刷新/提交流程");
                 var host = new OrderBoardHost(context, navigator, orderBoardReader, orderBoardSettings);
-                var outcome = await new OrderBoardWorkflow(context, host, orderBoardSettings).RunAsync(token);
+                var outcome = await new OrderBoardWorkflow(context, host, orderBoardSettings, logDirectory).RunAsync(token);
                 orderOutcome = outcome.Summary;
                 if (!outcome.Completed) incomplete.Add("订单看板：" + outcome.EndReason);
                 center = await EnsureCenterAsync();
@@ -418,7 +418,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 Sub("闪亮奇珍");
                 center = await EnsureCenterAsync();
                 var host = new ShinyTreasureHost(context, navigator, shinyReader);
-                var outcome = await new ShinyTreasureWorkflow(context, host, shinySettings).RunAsync(token);
+                var outcome = await new ShinyTreasureWorkflow(context, host, shinySettings, logDirectory).RunAsync(token);
                 shinyOutcome = outcome.Summary;
                 if (!outcome.Completed) incomplete.Add("闪亮奇珍：" + outcome.EndReason);
                 center = await EnsureCenterAsync();
