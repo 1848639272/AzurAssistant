@@ -839,6 +839,32 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         return Task.CompletedTask;
     }
 
+    public Task MovePointerAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+    {
+        RequireNoContinuousHold();
+        token.ThrowIfCancellationRequested();
+        ValidateHoldFrame(frame);
+        if (point.X < 0 || point.Y < 0 || point.X >= frame.Width || point.Y >= frame.Height)
+            throw new InvalidOperationException("移动目标超出游戏客户区。");
+        var target = _target ?? throw new InvalidOperationException("必须先激活游戏窗口。");
+        var geometry = target.Observe();
+        var native = ToNative(frame, point);
+        var desktop = new NativeMethods.Point { X = geometry.X + native.X, Y = geometry.Y + native.Y };
+        if (GetAncestor(WindowFromPoint(desktop), 2) != target.Handle)
+            throw new InputUnavailableException("目标位置被其他窗口遮挡，等待恢复。");
+        if (!GetClipCursor(out var clip)) throw new InvalidOperationException("无法检查鼠标可移动范围，未移动。");
+        if (desktop.X < clip.Left || desktop.X >= clip.Right || desktop.Y < clip.Top || desktop.Y >= clip.Bottom)
+            throw new InputUnavailableException("游戏暂时限制鼠标移动范围，等待恢复。");
+        RequireForeground(target);
+        token.ThrowIfCancellationRequested();
+        var move = MouseEvent(0x8000 | 0x4000 | 0x0001);
+        move.Value.Mouse.X = (int)((long)(desktop.X - GetSystemMetrics(76)) * 65535 / Math.Max(1, GetSystemMetrics(78) - 1));
+        move.Value.Mouse.Y = (int)((long)(desktop.Y - GetSystemMetrics(77)) * 65535 / Math.Max(1, GetSystemMetrics(79) - 1));
+        if (SendInput(1, [move], Marshal.SizeOf<Input>()) != 1)
+            throw new InvalidOperationException($"Windows 拒绝鼠标移动输入（错误 {Marshal.GetLastWin32Error()}）。");
+        return Task.CompletedTask;
+    }
+
     public Task MovePointerRelativeAsync(FrameSnapshot frame, int horizontal, int vertical, CancellationToken token)
     {
         if (horizontal is < -240 or > 240 || vertical is < -240 or > 240 || (horizontal == 0 && vertical == 0))

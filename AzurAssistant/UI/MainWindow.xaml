@@ -401,6 +401,9 @@
      <RadioButton x:Name="RouteEditorNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="route-editor" Checked="OnNavigate" IsChecked="{Binding IsRouteEditorPage, Mode=OneWay}" AutomationProperties.Name="路线编辑">
       <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE70F;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="路线编辑" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
      </RadioButton>
+     <RadioButton x:Name="GachaNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="gacha" Checked="OnNavigate" IsChecked="{Binding IsGachaPage, Mode=OneWay}" AutomationProperties.Name="抽卡分析">
+      <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE735;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="抽卡分析" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
+     </RadioButton>
      <RadioButton x:Name="CloudNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="cloud" Checked="OnNavigate" IsChecked="{Binding IsCloudPage, Mode=OneWay}" AutomationProperties.Name="云游戏">
       <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE753;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="云游戏" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
      </RadioButton>
@@ -1240,6 +1243,7 @@
        </Grid>
       </Border>
      </Grid>
+     <ui:GachaPage x:Name="GachaPage" Visibility="{Binding IsGachaPage, Converter={StaticResource BoolVisibility}}" Margin="0,0,0,10" />
      <StackPanel Grid.Row="1" Margin="0,14,0,0">
       <TextBlock Text="{Binding SettingsError}" Visibility="{Binding HasSettingsError, Converter={StaticResource BoolVisibility}}" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" />
       <Grid>

@@ -39,6 +39,21 @@ public sealed class ThemePalette : ResourceDictionary
         AddBrush("PreviewBackground", dark ? "#0C1216" : "#172733");
         AddBrush("PreviewInk", dark ? "#C3D3DC" : "#A6B8C1");
         AddBrush("PreviewMuted", dark ? "#93ABB8" : "#718995");
+        AddBrush("GachaAccent", dark ? "#F2C46D" : "#A9761B");
+        AddBrush("GachaAccentForeground", dark ? "#2A1F06" : "#FFFFFF");
+        AddBrush("GachaHeroStart", dark ? "#2A3C42" : "#E7F1EF");
+        AddBrush("GachaHeroEnd", dark ? "#1B2226" : "#FFFFFF");
+        AddBrush("GachaHeroBorder", dark ? "#7A6742" : "#D8C79C");
+        AddBrush("GachaGood", dark ? "#44BF83" : "#1F9D67");
+        AddBrush("GachaEven", dark ? "#EDBD46" : "#C08A1E");
+        AddBrush("GachaBad", dark ? "#EF6268" : "#D14B52");
+        AddBrush("GachaExpected", dark ? "#B5A0EE" : "#7C63C9");
+        AddBrush("GachaAvatar", dark ? "#3B4A4F" : "#EFE3D9");
+        AddBrush("GachaAvatarBorder", dark ? "#7E8F95" : "#C9AE94");
+        AddBrush("GachaBadge", dark ? "#10181A" : "#FFFFFF");
+        AddBrush("GachaBadgeInk", dark ? "#E8EEF1" : "#243544");
+        Add("GachaHeroStartColor", (Color)ColorConverter.ConvertFromString(dark ? "#2A3C42" : "#E7F1EF"));
+        Add("GachaHeroEndColor", (Color)ColorConverter.ConvertFromString(dark ? "#1B2226" : "#FFFFFF"));
     }
 
     public static ResourceDictionary Create(bool dark) => new ThemePalette(dark);

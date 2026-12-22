@@ -93,6 +93,7 @@ public sealed record HumanClickOptions(int DriftTolerancePixels = 14, int MinMov
 }
 public enum GameKey { Escape = 0x1B, Interact = 0x46, AutoBattle = 0x70, Slot1 = 0x31, Slot2 = 0x32, Slot3 = 0x33, Q = 0x51, E = 0x45, R = 0x52,
     Map = 0x4D, HomePortal = 0x48, Forward = 0x57, Left = 0x41, Backward = 0x53, Right = 0x44, Mount = 0x54, MovementMode = 0x11, Jump = 0x20,
+    Gacha = 0x72,
     /// <summary>左 Shift：长按跑步。游戏里 Ctrl 只是切走路，Shift 才是真的加速。</summary>
     Sprint = 0x10 }
 
@@ -177,6 +178,8 @@ public interface IGameInput
     /// <summary>A bounded relative pointer movement without pressing a button, guarded by the same observation and lease.</summary>
     Task ScrollAsync(FrameSnapshot frame, int notches, CancellationToken token)
         => throw new NotSupportedException();
+    Task MovePointerAsync(FrameSnapshot observation, ClientPoint point, CancellationToken token)
+        => throw new NotSupportedException("当前输入后端不支持绝对鼠标移动。");
     Task MovePointerRelativeAsync(FrameSnapshot observation, int horizontal, int vertical, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持相对转向。");
     Task<IContinuousKeyHold> BeginKeyHoldAsync(FrameSnapshot observation, GameKey key, CancellationToken token)

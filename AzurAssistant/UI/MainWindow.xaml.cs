@@ -47,6 +47,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = ViewModel = viewModel;
+        GachaPage.Logger = viewModel.WriteGachaLog;
+        GachaPage.StopHotkeyProvider = () => viewModel.EffectiveStopHotkey;
+        GachaPage.Collect = viewModel.CollectGachaAsync;
         ViewModel.ConfirmLoginStartup = () => MessageBox.Show(this,
             "是否开启开机自启动？当前账户登录 Windows 后，蔚蓝助手将以管理员权限自动启动，无需再次确认。",
             "蔚蓝助手 · 开机自启动", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
@@ -82,6 +85,7 @@ public partial class MainWindow : Window
         if (_startupHandled) return;
         _startupHandled = true;
         _refresh.Start();
+        GachaPage.StartBackgroundSync();
         var firstInstall = ShowFirstInstallNotice();
         if (_requestBorderAccessOnLoad) await RequestCaptureBorderPermissionAsync();
         if (_closing || _closedCleanly) return;
@@ -838,6 +842,8 @@ public partial class MainWindow : Window
         DisposeTray();
         if (_routeImportOperation is { IsCompleted: false } import) await import;
         if (_updateOperation is { IsCompleted: false } operation) await operation;
+        GachaPage.StopOcrCollection();
+        GachaPage.DisposeBackgroundSync();
         await ViewModel.StopAsync();
         _closedCleanly = true;
         // A stopped session may complete synchronously; never reenter Window.Close from its Closing event.
