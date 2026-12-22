@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Interaction;
 using AzurAssistant.Game.Navigation;
 using AzurAssistant.Game.Ui;
+using AzurAssistant.Runtime;
 using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.HomeCenter;
@@ -30,8 +32,25 @@ internal sealed record HomeSeed(string Id, string Crop, int UnitPrice)
     ];
 }
 
+internal enum SeedAvailability { Available, SoldOut, Unknown }
+
+internal sealed record SeedStock(HomeSeed Seed, SeedAvailability State, bool Located, ClientPoint? Center, string Reason);
+
+/// <summary>Test-only seams for HomeSeedShop; production always leaves this null.</summary>
+internal sealed class SeedShopTestHooks
+{
+    public Func<FrameSnapshot, bool>? IsShop { get; init; }
+    public Func<FrameSnapshot, bool>? IsReward { get; init; }
+    public Func<FrameSnapshot, string, PixelRegion?, TemplateMatch?>? Match { get; init; }
+    public Func<FrameSnapshot, string, PixelRegion?, (TemplateMatch? Matched, TemplateMatch Best)>? SeedMatch { get; init; }
+    public Func<FrameSnapshot, CancellationToken, PixelRegion, int, Task<IReadOnlyList<TextRegion>>>? OcrRead { get; init; }
+    public Func<FrameSnapshot, CancellationToken, Task<bool>>? IsHomeAsync { get; init; }
+    public int? ListStableSeconds { get; init; }
+}
+
 internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily, InteractionAssets interaction, PpOcrReader ocr,
-    DailyUiTiming? timing = null, Func<FrameSnapshot, Func<FrameSnapshot, bool>, CancellationToken, Task>? travelToShop = null)
+    DailyUiTiming? timing = null, Func<FrameSnapshot, Func<FrameSnapshot, bool>, CancellationToken, Task>? travelToShop = null,
+    string? logDirectory = null, SeedShopTestHooks? hooks = null)
 {
     private readonly TemplateCatalog _shop = new(Path.Combine(AppContext.BaseDirectory, "assets", "home-seeds"));
     private readonly HomeSceneReader _home = new(ocr, interaction);
@@ -46,16 +65,65 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
     private const int RowSpacing = 54;
     private const int CameraScanLimit = 20;
     private const int CameraScanDelta = 180;
+    private static readonly PixelRegion SeedListRegion = new(99, 253, 699, 716);
+    private const string SoldOutPhrase = "今日限购已售罄，次日4点刷新";
+    private FrameSnapshot? _lastDragBeforeFrame;
+    private FrameSnapshot? _lastDragAfterFrame;
 
     internal async Task<string> BuyAsync(IReadOnlyList<HomeSeed> targets, CancellationToken token)
     {
         if (targets.Count == 0) return "未勾选种子，跳过购买";
         await OpenAsync(token);
+        return await BuyOpenedAsync(targets, token);
+    }
+
+    internal async Task<string> BuyOpenedAsync(IReadOnlyList<HomeSeed> targets, CancellationToken token)
+    {
+        if (targets.Count == 0) return "未勾选种子，跳过购买";
         var purchased = new List<HomeSeed>();
+        var soldOut = new HashSet<HomeSeed>();
         try
         {
             var start = await WaitAsync("确认种子小铺与空订单",
                 frame => IsShop(frame) && Match(frame, "buy") is null && Match(frame, "quantity-max") is null, token);
+            context.Log($"买种目标（{targets.Count}）：{string.Join("、", targets.Select(seed => seed.Name))}");
+            var totalCost = 0;
+            var left = targets.ToList();
+            var unknown = new Dictionary<HomeSeed, string>();
+            var neverSeen = new HashSet<HomeSeed>(left);
+            var unchangedScrolls = 0;
+            var confirmedBottom = false;
+            var frame = start;
+
+            void ApplyStocks(IReadOnlyDictionary<HomeSeed, SeedStock> stocks)
+            {
+                foreach (var seed in left.ToArray())
+                {
+                    if (!stocks.TryGetValue(seed, out var stock)) continue;
+                    if (stock.State == SeedAvailability.SoldOut)
+                    {
+                        soldOut.Add(seed);
+                        left.Remove(seed);
+                        neverSeen.Remove(seed);
+                        unknown.Remove(seed);
+                        context.Log($"{seed.Name} 今日限购已售罄，跳过");
+                        context.Log($"「{seed.Name}」库存判定：{stock.Reason}");
+                    }
+                    else if (stock.State == SeedAvailability.Available)
+                    {
+                        neverSeen.Remove(seed);
+                        unknown.Remove(seed);
+                    }
+                    else if (stock.Located)
+                    {
+                        neverSeen.Remove(seed);
+                        unknown[seed] = stock.Reason;
+                    }
+                }
+            }
+
+            ApplyStocks(await ClassifySeedsAsync(start, left.ToList(), token));
+            if (left.Count == 0) return SoldOutPhrase;
             if (targets.Count > 1)
             {
                 var batch = await WaitAsync("确认批量购买开关",
@@ -66,15 +134,19 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
                         ? new ClientPoint(664, 1000) : null, token);
                     await WaitAsync("确认批量购买已开启", frame => IsShop(frame) && Match(frame, "batch-on") is not null, token);
                 }
+                frame = await WaitAsync("确认小铺种子列表", IsShop, token);
+                ApplyStocks(await ClassifySeedsAsync(frame, left.ToList(), token));
+                if (left.Count == 0) return SoldOutPhrase;
             }
-            var totalCost = 0;
-            var left = targets.ToList();
-            var unchangedScrolls = 0;
+
             for (var page = 0; page < 6 && left.Count > 0; page++)
             {
-                var frame = page == 0 ? start : await WaitAsync("确认小铺列表", IsShop, token);
+                if (page > 0) frame = await WaitAsync("确认小铺列表", IsShop, token);
+                ApplyStocks(await ClassifySeedsAsync(frame, left.ToList(), token));
+                if (left.Count == 0) break;
                 foreach (var seed in left.ToArray())
                 {
+                    if (unknown.ContainsKey(seed)) continue;
                     if (await FindProductAsync(frame, seed, token) is null) continue;
                     ClientPoint? verified = null;
                     async Task<bool> ConfirmCard(FrameSnapshot candidate, CancellationToken ct)
@@ -93,24 +165,53 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
                     frame = await WaitAsync("确认种子列表", IsShop, token);
                 }
                 if (left.Count == 0) break;
-                // Keep the pointer over the list by dragging within the gutter between cards.
                 frame = await WaitAsync("确认小铺可滚动列表", IsShop, token);
-                var beforeScroll = StockGrid(frame);
+                ApplyStocks(await ClassifySeedsAsync(frame, left.ToList(), token));
+                if (left.Count == 0) break;
+                // Keep the pointer over the list by dragging within the gutter between cards.
                 frame = await WaitAsync("刷新拖动前画面", IsShop, token);
+                _lastDragBeforeFrame = frame;
+                var beforeScroll = ListFingerprint(frame);
                 await ActAsync(frame, (f, ct) => context.Input.DragAsync(f, new(268, 882), new(268, 517), ct), token);
-                var afterScroll = await WaitForStockGridAsync("确认拖动后的小铺", token);
-                if (beforeScroll.SequenceEqual(afterScroll))
+                var afterScroll = await WaitForListStableAsync("确认拖动后的小铺", token, frame);
+                _lastDragAfterFrame = afterScroll.Frame;
+                if (beforeScroll.SequenceEqual(afterScroll.Fingerprint))
                 {
                     // Some clients only scroll this list with the wheel. The drag released inside the list.
                     var scrolled = await WaitAsync("刷新滚轮前画面", IsShop, token, navigationInput: true, stableFor: TimeSpan.Zero);
                     await ActAsync(scrolled, (f, ct) => context.Input.ScrollAsync(f, -1, ct), token);
-                    afterScroll = await WaitForStockGridAsync("确认滚轮后的小铺", token);
+                    var afterWheel = await WaitForListStableAsync("确认滚轮后的小铺", token, scrolled);
+                    afterScroll = afterWheel;
+                    _lastDragAfterFrame = afterWheel.Frame;
                 }
-                unchangedScrolls = beforeScroll.SequenceEqual(afterScroll) ? unchangedScrolls + 1 : 0;
-                if (unchangedScrolls >= 2) break;
+                frame = afterScroll.Frame;
+                unchangedScrolls = beforeScroll.SequenceEqual(afterScroll.Fingerprint) ? unchangedScrolls + 1 : 0;
+                confirmedBottom = unchangedScrolls >= 2;
+                if (confirmedBottom) break;
             }
-            foreach (var seed in left) context.Log($"小铺未找到可购买的{seed.Name}，跳过");
-            if (purchased.Count == 0) return "没有可购买的已选种子";
+
+            if (IsShop(frame))
+                ApplyStocks(await ClassifySeedsAsync(frame, left.ToList(), token));
+            var unresolved = left.Where(seed => unknown.ContainsKey(seed)).ToArray();
+            if (unresolved.Length > 0 || (left.Count > 0 && !confirmedBottom))
+            {
+                var names = unresolved.Length > 0 ? unresolved : left.ToArray();
+                var details = string.Join("；", names.Select(seed => $"{seed.Name}:{(unknown.TryGetValue(seed, out var reason) ? reason : "翻页结束仍未确认")}"));
+                var paths = SaveFailureShots(frame);
+                var message = $"自动买种：未能确认已选种子的库存状态（未知目标={details}；诊断帧={paths}）";
+                context.Log($"WARN {message}");
+                throw new UiStepException(message);
+            }
+            if (left.Count > 0)
+            {
+                foreach (var seed in left) context.Log($"小铺未找到可购买的{seed.Name}，跳过");
+                left.Clear();
+            }
+            if (purchased.Count == 0)
+            {
+                if (soldOut.Count == targets.Count) return SoldOutPhrase;
+                return "没有可购买的已选种子";
+            }
             async Task<bool> MatchesOrder(FrameSnapshot f, CancellationToken ct) =>
                 await ReadNumberAsync(f, new(1083, 986, 130, 44), ct) == totalCost;
             var order = await WaitAsync("核对订单总价", f => IsShop(f) && Match(f, "buy") is not null, token, MatchesOrder);
@@ -120,7 +221,10 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
             var receipt = await WaitAsync("确认种子购买结果", IsReward, token);
             await ClickAsync(receipt, "关闭种子购买结果", f => IsReward(f) ? new ClientPoint(963, 840) : null, token);
             await WaitAsync("确认种子奖励已关闭", IsShop, token);
-            return "已购买" + string.Join("、", purchased.Select(seed => seed.Name));
+            var bought = "已购买" + string.Join("、", purchased.Select(seed => seed.Name));
+            return soldOut.Count > 0 && purchased.Count + soldOut.Count == targets.Count
+                ? bought + "；其余目标今日限购已售罄，次日4点刷新"
+                : bought;
         }
         finally
         {
@@ -326,7 +430,7 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
 
         async Task<ClientPoint?> ReadNameplateAsync(PixelRegion region)
         {
-            var labels = await ocr.ReadAsync(frame, token, region, 2);
+            var labels = await ReadOcrAsync(frame, region, 2, token);
             var matches = labels.Where(line => line.Confidence >= .78 && line.Text.Trim() == "栗栗花小铺").ToArray();
             if (matches.Length != 1) return null;
             var label = matches[0];
@@ -368,22 +472,40 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
 
     internal bool CanInteractWithShop(FrameSnapshot frame) => ShopRow(frame) is not null;
 
-    internal bool IsHome(FrameSnapshot frame) => _home.HasHud(frame);
-    internal Task<bool> IsHomeAsync(FrameSnapshot frame, CancellationToken token) => _home.HasHudAsync(frame, token);
-    internal bool IsShop(FrameSnapshot frame) => Match(frame, "shop-title") is not null && CloseButton(frame) is not null;
+    internal bool IsHome(FrameSnapshot frame) => hooks?.IsHomeAsync is not null || _home.HasHud(frame);
+    internal Task<bool> IsHomeAsync(FrameSnapshot frame, CancellationToken token)
+        => hooks?.IsHomeAsync is { } isHome ? isHome(frame, token) : _home.HasHudAsync(frame, token);
+    internal bool IsShop(FrameSnapshot frame) => hooks?.IsShop?.Invoke(frame)
+        ?? (Match(frame, "shop-title") is not null && CloseButton(frame) is not null);
     private TemplateMatch? CloseButton(FrameSnapshot frame) => Match(frame, "shop-close") ?? Match(frame, "shop-close-hover");
-    internal bool IsReward(FrameSnapshot frame) => Match(frame, "reward-title") is not null && Match(frame, "reward-dismiss") is not null;
-    private TemplateMatch? Match(FrameSnapshot frame, string id) => _shop.Match(frame, id);
+    internal bool IsReward(FrameSnapshot frame) => hooks?.IsReward?.Invoke(frame)
+        ?? (Match(frame, "reward-title") is not null && Match(frame, "reward-dismiss") is not null);
+    private TemplateMatch? Match(FrameSnapshot frame, string id, PixelRegion? search = null)
+        => hooks?.Match is { } match ? match(frame, id, search) : _shop.Match(frame, id, search);
+    private TemplateMatch? MatchSeedWithCandidate(FrameSnapshot frame, string id, out TemplateMatch best, PixelRegion? search = null)
+    {
+        if (hooks?.SeedMatch is { } seedMatch)
+        {
+            var result = seedMatch(frame, id, search);
+            best = result.Best;
+            return result.Matched;
+        }
+        return _shop.MatchWithCandidate(frame, id, out best, search);
+    }
+    private Task<IReadOnlyList<TextRegion>> ReadOcrAsync(FrameSnapshot frame, PixelRegion region, int scale, CancellationToken token)
+        => hooks?.OcrRead is { } read ? read(frame, token, region, scale) : ocr.ReadAsync(frame, token, region, scale);
 
     internal async Task<ClientPoint?> FindProductAsync(FrameSnapshot frame, HomeSeed seed, CancellationToken token)
     {
         var point = Product(frame, seed, out var candidate);
         if (point is not null || candidate is not { } center) return point;
         // 压缩画面中的临界分数只用于定位文字，必须另外读出完整种名。
-        var title = await ocr.ReadAsync(frame, token, new(center.X - 63, center.Y - 15, 134, 32), 2);
-        return title.Any(line => line.Confidence >= .80 &&
-            line.Text.Replace(" ", "", StringComparison.Ordinal).StartsWith(seed.Name, StringComparison.Ordinal))
-            ? center : null;
+        var title = await ReadOcrAsync(frame, new(center.X - 63, center.Y - 15, 134, 32), 2, token);
+        if (!title.Any(line => line.Confidence >= .80 &&
+            line.Text.Replace(" ", "", StringComparison.Ordinal).StartsWith(seed.Name, StringComparison.Ordinal)))
+            return null;
+        // W1048: 即使模板候选判定可买，只要同卡读到售罄标记也不允许把售罄卡当可购买。
+        return await ReadSoldOutMarkAsync(frame, center, token) is null ? center : null;
     }
 
     internal ClientPoint? Product(FrameSnapshot frame, HomeSeed seed) => Product(frame, seed, out _);
@@ -391,13 +513,13 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
     private ClientPoint? Product(FrameSnapshot frame, HomeSeed seed, out ClientPoint? candidate)
     {
         candidate = null;
-        var title = _shop.MatchWithCandidate(frame, seed.Id, out var best);
+        var title = MatchSeedWithCandidate(frame, seed.Id, out var best);
         if (title is null)
         {
-            if (best.Score >= .80 && Available(best.Center)) candidate = best.Center;
+            if (best.Score >= .80 && Available(frame, best.Center)) candidate = best.Center;
             return null;
         }
-        if (Available(title.Center)) return title.Center;
+        if (Available(frame, title.Center)) return title.Center;
 
         // 已选卡的数量条可能覆盖商品名并成为最高分。只在其余位置找完整卡片。
         var area = _shop.SearchRegion(seed.Id);
@@ -412,16 +534,16 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
         ClientPoint? Other(int x, int y, int endX, int endY)
         {
             if (endX - x < bounds.Width || endY - y < bounds.Height) return null;
-            var candidate = _shop.Match(frame, seed.Id, new PixelRegion(x, y, endX - x, endY - y));
-            return candidate is not null && Available(candidate.Center) ? candidate.Center : null;
+            var found = Match(frame, seed.Id, new PixelRegion(x, y, endX - x, endY - y));
+            return found is not null && Available(frame, found.Center) ? found.Center : null;
         }
+    }
 
-        bool Available(ClientPoint center)
-        {
-            if (center.Y + 188 >= 976 || !HasUnselectedTitle(frame, center)) return false;
-            var badge = new PixelRegion(center.X - 67, center.Y + 106, 136, 41);
-            return _shop.Match(frame, "daily-limit", badge) is not null;
-        }
+    private bool Available(FrameSnapshot frame, ClientPoint center)
+    {
+        if (center.Y + 188 >= 976 || !HasUnselectedTitle(frame, center)) return false;
+        var badge = new PixelRegion(center.X - 67, center.Y + 106, 136, 41);
+        return Match(frame, "daily-limit", badge) is not null;
     }
 
     private static bool HasUnselectedTitle(FrameSnapshot frame, ClientPoint center)
@@ -432,6 +554,7 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
         var light = 0;
         for (var y = center.Y - height / 2; y < center.Y + height / 2; y++)
         {
+            if (y < 0 || y >= frame.Height) continue;
             var offset = y * frame.Stride + (center.X - width / 2) * 4;
             for (var x = 0; x < width; x++, offset += 4)
                 if (pixels[offset] + pixels[offset + 1] + pixels[offset + 2] > 3 * 150) light++;
@@ -439,20 +562,182 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
         return light > width * height / 2;
     }
 
-    private ClientPoint?[] StockGrid(FrameSnapshot frame) => HomeSeed.Choices.Select(seed => Product(frame, seed)).ToArray();
-
-    private async Task<ClientPoint?[]> WaitForStockGridAsync(string step, CancellationToken token)
+    private static PixelRegion ClampRegion(PixelRegion region, FrameSnapshot frame)
     {
-        ClientPoint?[] grid = [];
-        await WaitAsync(step, f =>
+        var x = Math.Clamp(region.X, 0, Math.Max(0, frame.Width - 1));
+        var y = Math.Clamp(region.Y, 0, Math.Max(0, frame.Height - 1));
+        var right = Math.Clamp(region.X + region.Width, x + 1, frame.Width);
+        var bottom = Math.Clamp(region.Y + region.Height, y + 1, frame.Height);
+        return new PixelRegion(x, y, right - x, bottom - y);
+    }
+
+    private static PixelRegion SoldOutMarkRegion(ClientPoint center) => new(center.X - 70, center.Y - 195, 140, 50);
+    private static PixelRegion TimerRegion(ClientPoint center) => new(center.X - 80, center.Y + 70, 160, 55);
+
+    private async Task<TextRegion?> ReadSoldOutMarkAsync(FrameSnapshot frame, ClientPoint center, CancellationToken token)
+    {
+        var region = ClampRegion(SoldOutMarkRegion(center), frame);
+        var lines = await ReadOcrAsync(frame, region, 2, token);
+        return lines.Where(line => line.Confidence >= .70
+                && (line.Text.Contains("售罄", StringComparison.Ordinal) || line.Text.Contains("售馨", StringComparison.Ordinal)))
+            .OrderByDescending(line => line.Confidence).FirstOrDefault();
+    }
+
+    private async Task<TextRegion?> ReadTimerAsync(FrameSnapshot frame, ClientPoint center, CancellationToken token)
+    {
+        var region = ClampRegion(TimerRegion(center), frame);
+        var lines = await ReadOcrAsync(frame, region, 2, token);
+        return lines.Where(line => line.Confidence >= .70 && Regex.IsMatch(line.Text, @"\d+\s*(小时|分钟|分|秒)"))
+            .OrderByDescending(line => line.Confidence).FirstOrDefault();
+    }
+
+    private static string CleanOcr(string text) => string.Concat(text.Where(ch => !char.IsWhiteSpace(ch)));
+
+    internal async Task<Dictionary<HomeSeed, SeedStock>> ClassifySeedsAsync(FrameSnapshot frame, IReadOnlyList<HomeSeed> seeds,
+        CancellationToken token)
+    {
+        var stocks = new Dictionary<HomeSeed, SeedStock>();
+        if (!IsShop(frame))
         {
-            if (!IsShop(f)) return false;
-            var current = StockGrid(f);
-            var unchanged = grid.SequenceEqual(current);
-            grid = current;
-            return unchanged;
-        }, token);
-        return grid;
+            foreach (var seed in seeds)
+                stocks[seed] = new SeedStock(seed, SeedAvailability.Unknown, false, null, "小铺页面不可确认(IsShop=假)");
+            return stocks;
+        }
+        IReadOnlyList<TextRegion>? listText = null;
+        foreach (var seed in seeds)
+        {
+            var title = MatchSeedWithCandidate(frame, seed.Id, out var best);
+            ClientPoint? center = title?.Center ?? (best.Score >= .80 ? best.Center : null);
+            if (center is null)
+            {
+                listText ??= await ReadOcrAsync(frame, ClampRegion(SeedListRegion, frame), 2, token);
+                var line = listText.Where(item => item.Confidence >= .80)
+                    .FirstOrDefault(item => CleanOcr(item.Text).StartsWith(seed.Name, StringComparison.Ordinal)
+                        || CleanOcr(item.Text).StartsWith(seed.Crop + "种子", StringComparison.Ordinal));
+                if (line is not null) center = new ClientPoint((int)Math.Round(line.X + line.Width / 2), (int)Math.Round(line.Y + line.Height / 2));
+            }
+            if (center is not { } card)
+            {
+                stocks[seed] = new SeedStock(seed, SeedAvailability.Unknown, false, null, "未定位到卡片标题");
+                continue;
+            }
+            var available = Available(frame, card);
+            var mark = await ReadSoldOutMarkAsync(frame, card, token);
+            if (mark is not null)
+            {
+                if (available)
+                {
+                    stocks[seed] = new SeedStock(seed, SeedAvailability.Unknown, true, card,
+                        $"可购买与售罄标记矛盾（标记=[{mark.Text}]）");
+                    continue;
+                }
+                var timer = await ReadTimerAsync(frame, card, token);
+                var dark = !HasUnselectedTitle(frame, card);
+                if (!dark && timer is null)
+                {
+                    stocks[seed] = new SeedStock(seed, SeedAvailability.Unknown, true, card,
+                        $"售罄标记=[{mark.Text}]({mark.Confidence:F2})但暗底/倒计时辅助证据缺失");
+                    continue;
+                }
+                stocks[seed] = new SeedStock(seed, SeedAvailability.SoldOut, true, card,
+                    $"标题已定位，售罄标记=[{mark.Text}]({mark.Confidence:F2})，倒计时={(timer is null ? "无" : $"[{timer.Text}]")}，标题暗底={(dark ? "是" : "否")}，Available=否");
+            }
+            else if (available)
+            {
+                stocks[seed] = new SeedStock(seed, SeedAvailability.Available, true, card, "可购买（标题模板定位+浅色标题+限购徽标）");
+            }
+            else
+            {
+                stocks[seed] = new SeedStock(seed, SeedAvailability.Unknown, true, card,
+                    "标题已定位，但未识别到售罄标记且不可购买");
+            }
+        }
+        return stocks;
+    }
+
+    /// <summary>列表指纹只包含种子标题位置（含售罄卡），不含 Available，避免售罄卡判定抖动导致稳定等待超时。</summary>
+    internal IReadOnlyList<(string Id, int X, int Y)> ListFingerprint(FrameSnapshot frame)
+    {
+        var result = new List<(string, int, int)>();
+        foreach (var seed in HomeSeed.Choices)
+        {
+            var title = MatchSeedWithCandidate(frame, seed.Id, out var best);
+            if (title is not null)
+                result.Add((seed.Id, title.Center.X, title.Center.Y));
+            else if (best.Score >= .70)
+                result.Add((seed.Id, best.Center.X, best.Center.Y));
+        }
+        return result;
+    }
+
+    private static string DescribeFingerprint(IReadOnlyList<(string Id, int X, int Y)> fingerprint)
+        => fingerprint.Count == 0 ? "空" : string.Join(",", fingerprint.Select(item => $"{item.Id}@({item.X},{item.Y})"));
+
+    private async Task<(FrameSnapshot Frame, IReadOnlyList<(string Id, int X, int Y)> Fingerprint)> WaitForListStableAsync(
+        string step, CancellationToken token, FrameSnapshot? beforeDrag = null)
+    {
+        IReadOnlyList<(string Id, int X, int Y)>? previous = null;
+        var seconds = hooks?.ListStableSeconds ?? 9;
+        try
+        {
+            var frame = await WaitAsync(step, f =>
+            {
+                if (!IsShop(f)) return false;
+                var current = ListFingerprint(f);
+                var unchanged = previous is not null && current.Count > 0 && current.SequenceEqual(previous);
+                previous = current;
+                return unchanged;
+            }, token, seconds: seconds);
+            return (frame, ListFingerprint(frame));
+        }
+        catch (UiStepException error) when (error.Message == step + "超时"
+            && (FailureFrame ?? _lastFrame) is { } last && IsShop(last))
+        {
+            var fingerprint = ListFingerprint(last);
+            var shots = new List<string>();
+            if (beforeDrag is not null) shots.Add($"拖动前={SaveSeedShot(beforeDrag, "拖动前") ?? "保存失败"}");
+            shots.Add($"超时={SaveSeedShot(last, "拖动后-列表稳定超时") ?? "保存失败"}");
+            context.Log($"WARN {step}：列表稳定等待超时（{seconds} 秒）：IsShop=是，指纹项数={fingerprint.Count}，指纹={DescribeFingerprint(fingerprint)}；按当前画面继续；诊断帧={string.Join("，", shots)}");
+            return (last, fingerprint);
+        }
+    }
+
+    private string? SaveSeedShot(FrameSnapshot frame, string reason)
+    {
+        if (logDirectory is null) return null;
+        try
+        {
+            var region = SeedListRegion;
+            if (frame.Width < region.X + region.Width || frame.Height < region.Y + region.Height
+                || frame.Pixels.Length < checked(frame.Width * frame.Height * 4)) return null;
+            var pixels = new byte[checked(region.Width * region.Height * 4)];
+            for (var y = 0; y < region.Height; y++)
+            {
+                var sourceOffset = ((region.Y + y) * frame.Width + region.X) * 4;
+                frame.Pixels.Span.Slice(sourceOffset, region.Width * 4).CopyTo(pixels.AsSpan(y * region.Width * 4));
+            }
+            var cropped = frame with { Width = region.Width, Height = region.Height, Pixels = pixels };
+            var path = DiagnosticScreenshotStore.TrySave(logDirectory, cropped, "自动买种", "列表诊断", reason, out var error);
+            if (path is not null)
+                context.Log($"自动买种诊断截图已保存：{path}（裁剪区域 {region.X},{region.Y},{region.Width},{region.Height}）");
+            else
+                context.Log($"自动买种 WARN 诊断截图保存失败：{error}");
+            return path;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or OverflowException or ArgumentException)
+        {
+            context.Log($"自动买种 WARN 诊断截图生成失败：{error.Message}");
+            return null;
+        }
+    }
+
+    private string SaveFailureShots(FrameSnapshot current)
+    {
+        var parts = new List<string>();
+        if (_lastDragBeforeFrame is { } before) parts.Add($"拖动前={SaveSeedShot(before, "拖动前") ?? "保存失败"}");
+        if (_lastDragAfterFrame is { } after) parts.Add($"拖动后={SaveSeedShot(after, "拖动后") ?? "保存失败"}");
+        if (parts.Count == 0) parts.Add($"当前={SaveSeedShot(current, "列表状态") ?? "无"}");
+        return string.Join("，", parts);
     }
 
     private async Task<int> SelectPurchaseQuantityAsync(HomeSeed seed, CancellationToken token)
@@ -491,14 +776,14 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
 
     private async Task<bool> IsDetailAsync(FrameSnapshot frame, HomeSeed seed, CancellationToken token)
     {
-        var text = await ocr.ReadAsync(frame, token, new(1231, 730, 355, 48), 2);
+        var text = await ReadOcrAsync(frame, new(1231, 730, 355, 48), 2, token);
         return string.Concat(text.Where(line => line.Confidence >= .7).Select(line => line.Text))
             .Replace(" ", "", StringComparison.Ordinal).StartsWith(seed.Name, StringComparison.Ordinal);
     }
 
     private async Task<int?> ReadNumberAsync(FrameSnapshot frame, PixelRegion region, CancellationToken token)
     {
-        var numbers = await ocr.ReadAsync(frame, token, region, 2);
+        var numbers = await ReadOcrAsync(frame, region, 2, token);
         foreach (var line in numbers.Where(line => line.Confidence >= .7))
             if (int.TryParse(line.Text.Trim().TrimStart(':', '：').Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var value))
                 return value;
