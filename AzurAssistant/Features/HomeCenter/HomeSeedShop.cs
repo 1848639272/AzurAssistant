@@ -175,7 +175,7 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
                 await ActAsync(frame, (f, ct) => context.Input.DragAsync(f, new(268, 882), new(268, 517), ct), token);
                 var afterScroll = await WaitForListStableAsync("确认拖动后的小铺", token, frame);
                 _lastDragAfterFrame = afterScroll.Frame;
-                if (beforeScroll.SequenceEqual(afterScroll.Fingerprint))
+                if (afterScroll.Stable && beforeScroll.SequenceEqual(afterScroll.Fingerprint))
                 {
                     // Some clients only scroll this list with the wheel. The drag released inside the list.
                     var scrolled = await WaitAsync("刷新滚轮前画面", IsShop, token, navigationInput: true, stableFor: TimeSpan.Zero);
@@ -185,8 +185,17 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
                     _lastDragAfterFrame = afterWheel.Frame;
                 }
                 frame = afterScroll.Frame;
-                unchangedScrolls = beforeScroll.SequenceEqual(afterScroll.Fingerprint) ? unchangedScrolls + 1 : 0;
-                confirmedBottom = unchangedScrolls >= 2;
+                if (afterScroll.Stable)
+                {
+                    unchangedScrolls = beforeScroll.SequenceEqual(afterScroll.Fingerprint) ? unchangedScrolls + 1 : 0;
+                    confirmedBottom = unchangedScrolls >= 2;
+                }
+                else
+                {
+                    // W1049: 未稳定/超时（含空指纹）不能算“无变化”，也不能确认到底。
+                    unchangedScrolls = 0;
+                    confirmedBottom = false;
+                }
                 if (confirmedBottom) break;
             }
 
@@ -673,7 +682,7 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
     private static string DescribeFingerprint(IReadOnlyList<(string Id, int X, int Y)> fingerprint)
         => fingerprint.Count == 0 ? "空" : string.Join(",", fingerprint.Select(item => $"{item.Id}@({item.X},{item.Y})"));
 
-    private async Task<(FrameSnapshot Frame, IReadOnlyList<(string Id, int X, int Y)> Fingerprint)> WaitForListStableAsync(
+    private async Task<(FrameSnapshot Frame, IReadOnlyList<(string Id, int X, int Y)> Fingerprint, bool Stable)> WaitForListStableAsync(
         string step, CancellationToken token, FrameSnapshot? beforeDrag = null)
     {
         IReadOnlyList<(string Id, int X, int Y)>? previous = null;
@@ -688,7 +697,7 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
                 previous = current;
                 return unchanged;
             }, token, seconds: seconds);
-            return (frame, ListFingerprint(frame));
+            return (frame, ListFingerprint(frame), true);
         }
         catch (UiStepException error) when (error.Message == step + "超时"
             && (FailureFrame ?? _lastFrame) is { } last && IsShop(last))
@@ -697,8 +706,8 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
             var shots = new List<string>();
             if (beforeDrag is not null) shots.Add($"拖动前={SaveSeedShot(beforeDrag, "拖动前") ?? "保存失败"}");
             shots.Add($"超时={SaveSeedShot(last, "拖动后-列表稳定超时") ?? "保存失败"}");
-            context.Log($"WARN {step}：列表稳定等待超时（{seconds} 秒）：IsShop=是，指纹项数={fingerprint.Count}，指纹={DescribeFingerprint(fingerprint)}；按当前画面继续；诊断帧={string.Join("，", shots)}");
-            return (last, fingerprint);
+            context.Log($"WARN {step}：列表稳定等待超时（{seconds} 秒）：Stable=false，IsShop=是，指纹项数={fingerprint.Count}，指纹={DescribeFingerprint(fingerprint)}；按当前画面继续；诊断帧={string.Join("，", shots)}");
+            return (last, fingerprint, false);
         }
     }
 
