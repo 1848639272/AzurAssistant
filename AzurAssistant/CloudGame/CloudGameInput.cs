@@ -79,7 +79,7 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         if (age < TimeSpan.Zero || age > maxAge)
         {
             if (refreshOnExpiry) throw new ObservationInvalidatedException(expiredBeforeInput: true);
-            throw new InputUnavailableException("观察帧已过期，等待重新观察。");
+            throw new ExpiredInputFrameException();
         }
         if (host.IsScaleSettling) throw new InputUnavailableException("云游戏画面大小正在变化，等待重新观察。");
         if (host.KeepAliveBusy) throw new InputUnavailableException("防挂机按键进行中，等待重新观察。");

@@ -17,9 +17,12 @@ internal static class BossApproach
     internal static TimeSpan AirStep(double distance) =>
         TimeSpan.FromMilliseconds(Math.Clamp((distance - 30) * 6, 120, 360));
 
-    // 保留原来的前六步。只有连续靠近才追加，最多三步。
-    internal static bool AllowStep(int step,int gains,double distance) =>
-        step < 6 || (step < 9 && distance>55 && gains>=2);
+    // 第十步起只在连续靠近时延长，计时包含取帧、开图和转向。
+    internal const int OriginalStepLimit = 9;
+    internal const int AirStepLimit = 15;
+    internal static bool AllowStep(int step, int gains, double distance, TimeSpan extraTime = default) =>
+        step < 6 || (distance > 55 && gains >= 2 && step < AirStepLimit &&
+            (step < OriginalStepLimit || extraTime < TimeSpan.FromSeconds(45)));
 
     internal static GameKey Toward(double relativeAngle) =>
         (((int)Math.Round(relativeAngle / 90) % 4 + 4) % 4) switch
@@ -31,6 +34,35 @@ internal static class BossApproach
     {
         GameKey.Right => 90, GameKey.Left => -90, GameKey.Backward => 180, _ => 0
     };
+}
+
+// 仅当之前两步确实靠近、当前停在降落边界附近时，允许一次复核后的短步。
+internal sealed class LandingStepRecovery
+{
+    private MapPosition? previous, baseline;
+    private bool used;
+
+    internal void RecordGain(MapPosition start)
+    {
+        baseline = previous;
+        previous = start;
+    }
+
+    internal double? TryDirection(MapPosition before, MapPosition observed, MapPosition verified,
+        MapPosition target, int gains)
+    {
+        if (used || gains < 2 || baseline is null || !baseline.SameMap(target) ||
+            !before.SameMap(target) || !observed.SameMap(target) || !verified.SameMap(target)) return null;
+        var distance = verified.DistanceTo(target);
+        if (distance is not (> 55 and <= 65) ||
+            !(before.DistanceTo(observed) <= 6 && observed.DistanceTo(verified) <= 4 &&
+              distance <= before.DistanceTo(target) + 1 && baseline.DistanceTo(verified) >= 3)) return null;
+        var error = CameraSteering.Difference(CameraSteering.Bearing(verified,target),
+            CameraSteering.Bearing(baseline,verified));
+        if (!double.IsFinite(error) || Math.Abs(error) > 35) return null;
+        used = true;
+        return error;
+    }
 }
 
 internal sealed class DistanceGuard
@@ -71,6 +103,7 @@ public sealed partial class BossFlyMover
     {
         context.Input.ReleaseAll();
         using var limit = context.Execution.CreateDeadline(token);
+        var started = context.Execution.Elapsed;
         limit.CancelAfter(TimeSpan.FromSeconds(20));
         var ct = limit.Token;
         try
@@ -82,7 +115,27 @@ public sealed partial class BossFlyMover
             }
             var fresh = await RawFrameAsync(ct);
             CheckBar(fresh);
-            var anchor = await session.LocateOnLocalMapAsync(target.MapId,fresh,ct);
+            LocalMapAnchor anchor;
+            for (int retry = 0; ; retry++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (_epoch != context.Execution.Generation) throw new LostApproachException("暂停后丢弃旧位置");
+                try
+                {
+                    // 只保留原画面的视口用于核对。恢复时先辨认当前页面，地图已开就直接重读箭头。
+                    anchor = await session.LocateOnLocalMapAsync(target.MapId, fresh, ct, confirmCurrentPage: retry > 0);
+                    break;
+                }
+                catch (ExpiredInputFrameException) when (retry < 2 && _epoch == context.Execution.Generation)
+                {
+                    context.Input.ReleaseAll();
+                    ct.ThrowIfCancellationRequested();
+                    var remaining = TimeSpan.FromSeconds(35) - (context.Execution.Elapsed - started);
+                    if (remaining <= TimeSpan.Zero) throw;
+                    limit.CancelAfter(remaining);
+                    context.Log($"大地图定位画面过期，已松键，重新确认页面和位置（{retry + 1}/2）");
+                }
+            }
             CheckBar(anchor.World.Frame);
             if (anchor.Generation != _epoch || !anchor.Position.SameMap(target)
                 || !double.IsFinite(anchor.Position.DistanceTo(target)))
@@ -119,7 +172,8 @@ public sealed partial class BossFlyMover
             var dx=Math.Clamp((int)Math.Round(error/_gain),-CorrectionMaxPixels,CorrectionMaxPixels);
             var frame=await FreshFrameAsync(session,token);
             CheckBar(frame);
-            await RotateAsync(session,frame,dx,token);
+            if (!await RotateAsync(session,frame,dx,token, stopped: true))
+                throw new LostApproachException("停步转向未完成，禁止沿旧方向继续飞行");
             error -= dx*_gain;
         }
     }

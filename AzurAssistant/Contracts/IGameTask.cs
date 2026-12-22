@@ -18,6 +18,7 @@ public sealed class ElevationRequiredException() : InvalidOperationException("�
 public sealed class InterruptedDragException(string message, Exception inner) : InvalidOperationException(message, inner);
 internal sealed class ForegroundLostException() : InputUnavailableException("游戏暂时不在前台，需要重新观察。");
 public class InputUnavailableException(string message) : InvalidOperationException(message);
+internal sealed class ExpiredInputFrameException() : InputUnavailableException("观察帧已过期，等待重新观察。");
 public sealed class UserContentionException(string message) : InputUnavailableException(message);
 internal sealed class MovementFrameTimeoutException() : InputUnavailableException("持续移动未收到新定位，已自动松开W。");
 /// <summary>Resuming invalidated an observation before any input was sent; callers must observe again.</summary>

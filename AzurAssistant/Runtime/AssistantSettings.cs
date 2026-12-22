@@ -212,7 +212,7 @@ public sealed record AssistantSettings : DailyTaskSettings
     /// 纯跑图模式：只做「面板/追踪 → 走位」，到达后立刻换下一个点位，不开打。
     /// 用来单独检验走位质量、找出需要补中转点的点位。
     /// </summary>
-    public bool BossFarmWalkOnly { get; init; } = true;
+    public bool BossFarmWalkOnly { get; init; } = false;
     /// <summary>
     /// 兼容旧版的文字名单。勾选新名单后清除此字段。
     /// 「指定位置：菜鸡」= 从菜鸡开始往后跑；「指定boss：菜鸡,森境鹿;」= 只跑这几只。排除boss：菜鸡,森境鹿 可反选。
