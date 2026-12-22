@@ -299,7 +299,8 @@ public sealed class FeatureCatalog : IDisposable
     public IGameTask CreateNavigation(NavigationTestRequest request, Action<NavigationStatus> report)
         => new NavigationTestTask(Navigation, request, report);
     public IGameTask CreateRoute(RouteDefinition route, Action<NavigationStatus> report, Func<PickupPreferences>? preferences = null,
-        string? combatTemplateName = null, AssistantSettings? markerSettings = null, RouteTraceRecording? trace = null, int tracePointOffset = 0)
+        string? combatTemplateName = null, AssistantSettings? markerSettings = null, RouteTraceRecording? trace = null, int tracePointOffset = 0,
+        RouteResumeState? resume = null)
         => new RouteTask(Navigation, route, report,
             route.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, route.AutoPickup == true, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
             combat: route.AutoCombat == true ? CombatTemplates.Load(route.CombatTemplateName ?? combatTemplateName ?? CombatTemplates.Default.Name) : null)
@@ -308,7 +309,8 @@ public sealed class FeatureCatalog : IDisposable
             ScreenshotOnSpecialKibo = markerSettings?.ScreenshotOnSpecialKibo ?? true,
             StopOnSpecialKibo = markerSettings?.StopOnSpecialKibo ?? false,
             Trace = trace,
-            TracePointOffset = tracePointOffset
+            TracePointOffset = tracePointOffset,
+            Resume = resume
         };
     public RouteRecordingTask CreateRouteRecording(Action<NavigationStatus> report) => new(Navigation, report);
 

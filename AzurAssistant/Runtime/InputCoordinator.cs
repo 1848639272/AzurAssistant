@@ -191,6 +191,22 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
                 return owner.ActAsync(frame, () => backendHold.TapAsync(frame, key, token, hold), token,
                     newInteraction: false, holdGeneration: generation);
             }
+            /// <summary>按住 W 期间长按另一个键（飞行受阻抬升）——必须转发到后端。</summary>
+            public Task LongPressAsync(FrameSnapshot frame, GameKey key, TimeSpan hold,
+                Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken token)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                return owner.ActAsync(frame, () => backendHold.LongPressAsync(frame, key, hold, renew, token), token,
+                    newInteraction: false, holdGeneration: generation);
+            }
+            /// <summary>松开 W、单独按住 S 后退脱离拐角再恢复 W——必须转发到后端。</summary>
+            public Task BackpedalAsync(FrameSnapshot frame, TimeSpan hold,
+                Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken token)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                return owner.ActAsync(frame, () => backendHold.BackpedalAsync(frame, hold, renew, token), token,
+                    newInteraction: false, holdGeneration: generation);
+            }
             public Task RefreshAsync(FrameSnapshot frame, CancellationToken token)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);

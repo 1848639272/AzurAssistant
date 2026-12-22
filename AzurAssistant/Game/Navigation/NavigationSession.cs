@@ -19,6 +19,9 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     internal FlightTurnCalibration? FlightCalibration { get; init; }
     internal Task<NavigationObservation> WorldPageReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveWorldPageAsync(frame, token);
     internal Func<CancellationToken, ValueTask<IDisposable>>? SuspendAmbientInput { get; init; }
+    /// <summary>临时暂停环境输入（路线的定时切换角色等后台动作），抬升/召唤坐骑这类长按期间不能被切换键打断。</summary>
+    internal async ValueTask<IDisposable?> SuspendAmbientAsync(CancellationToken token)
+        => SuspendAmbientInput is { } suspend ? await suspend(token) : null;
     internal Task<NavigationObservation> FlightHudReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveFlightHudAsync(frame, token);
     private readonly TerrainShadow? _terrainShadow = TerrainShadow.Create(context, recognizer);
     private TerrainComparison? _terrain;

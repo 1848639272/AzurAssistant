@@ -947,6 +947,135 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             }
         }
 
+        /// <summary>按住 W 期间长按另一个键（飞行受阻时长按空格抬升）：按住期间每 60 ms 取新帧续期，到时长再松开。</summary>
+        public async Task LongPressAsync(FrameSnapshot observation, GameKey key, TimeSpan hold,
+            Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken cancellation)
+        {
+            try { await LongPressCoreAsync(observation, key, hold, renew, cancellation); }
+            catch { owner.ReleaseAll(); throw; }
+        }
+
+        private async Task LongPressCoreAsync(FrameSnapshot observation, GameKey key, TimeSpan hold,
+            Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken cancellation)
+        {
+            var scan = checked((ushort)MapVirtualKey((uint)key, 0));
+            if (scan == 0) throw new InvalidOperationException($"无法映射按键 {key}。");
+            if (key == GameKey.Forward) throw new InvalidOperationException("长按补键不能是前进键。");
+            lock (owner._holdGate)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                if (_stopped || owner._continuous != this || !_frame.SameViewport(observation))
+                    throw new ObservationInvalidatedException();
+                owner.ValidateHoldFrame(observation);
+                if (owner._heldScans.Contains(scan) || SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
+                    throw new InvalidOperationException($"Windows 拒绝按键 {key}。");
+                owner._heldScans.Add(scan);
+            }
+            try
+            {
+                var started = Stopwatch.GetTimestamp();
+                var current = observation;
+                while (Stopwatch.GetElapsedTime(started) < hold)
+                {
+                    await Task.Delay(60, cancellation).ConfigureAwait(false);
+                    if (Stopwatch.GetElapsedTime(started) >= hold) break;
+                    current = await renew(current, cancellation).ConfigureAwait(false);
+                    await RefreshAsync(current, cancellation).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                lock (owner._holdGate)
+                {
+                    if (owner._continuous == this && owner._heldScans.Contains(scan))
+                    {
+                        if (SendInput(1, [KeyboardEvent(scan, true)], Marshal.SizeOf<Input>()) != 1)
+                        {
+                            owner.ReleaseAll();
+                            throw new InvalidOperationException("长按按键释放失败。");
+                        }
+                        owner._heldScans.Remove(scan);
+                    }
+                }
+            }
+        }
+
+        /// <summary>松开 W、单独按住 S 后退一段时间再恢复 W（卡在拐角时抬升/侧移都过不去，必须先退出来）；
+        /// 后退期间每 60 ms 取新帧续期，结束无论成败都保证 S 已松开。</summary>
+        public async Task BackpedalAsync(FrameSnapshot observation, TimeSpan hold,
+            Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken cancellation)
+        {
+            try { await BackpedalCoreAsync(observation, hold, renew, cancellation); }
+            catch { owner.ReleaseAll(); throw; }
+        }
+
+        private async Task BackpedalCoreAsync(FrameSnapshot observation, TimeSpan hold,
+            Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken cancellation)
+        {
+            if (key != GameKey.Forward) throw new InvalidOperationException("后退脱离需要前进键长按。");
+            var forward = checked((ushort)MapVirtualKey((uint)GameKey.Forward, 0));
+            var backward = checked((ushort)MapVirtualKey((uint)GameKey.Backward, 0));
+            if (forward == 0 || backward == 0) throw new InvalidOperationException("无法映射前进/后退按键。");
+            var pressed = false;
+            lock (owner._holdGate)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                if (_stopped || owner._continuous != this || !_frame.SameViewport(observation))
+                    throw new ObservationInvalidatedException();
+                owner.ValidateHoldFrame(observation);
+                if (!owner._heldScans.Contains(forward) || owner._heldScans.Contains(backward))
+                    throw new InvalidOperationException("后退脱离前前进键状态异常。");
+                // 同一批输入里先松 W 再按 S：W+S 同按在游戏里是停步，不会后退。
+                if (SendInput(2, [KeyboardEvent(forward, true), KeyboardEvent(backward, false)], Marshal.SizeOf<Input>()) != 2)
+                    throw new InvalidOperationException("Windows 拒绝后退按键。");
+                owner._heldScans.Remove(forward);
+                owner._heldScans.Add(backward);
+                pressed = true;
+            }
+            try
+            {
+                var started = Stopwatch.GetTimestamp();
+                var current = observation;
+                while (Stopwatch.GetElapsedTime(started) < hold)
+                {
+                    await Task.Delay(60, cancellation).ConfigureAwait(false);
+                    if (Stopwatch.GetElapsedTime(started) >= hold) break;
+                    current = await renew(current, cancellation).ConfigureAwait(false);
+                    await RefreshAsync(current, cancellation).ConfigureAwait(false);
+                }
+            }
+            catch { owner.ReleaseAll(); throw; }
+            finally
+            {
+                lock (owner._holdGate)
+                {
+                    if (pressed && owner._continuous == this)
+                    {
+                        if (owner._heldScans.Contains(backward))
+                        {
+                            if (SendInput(1, [KeyboardEvent(backward, true)], Marshal.SizeOf<Input>()) != 1)
+                            {
+                                owner.ReleaseAll();
+                                throw new InvalidOperationException("后退按键释放失败。");
+                            }
+                            owner._heldScans.Remove(backward);
+                        }
+                        if (!_stopped && !owner._heldScans.Contains(forward))
+                        {
+                            if (SendInput(1, [KeyboardEvent(forward, false)], Marshal.SizeOf<Input>()) != 1)
+                            {
+                                owner.ReleaseAll();
+                                throw new InvalidOperationException("恢复前进按键失败。");
+                            }
+                            owner._heldScans.Add(forward);
+                        }
+                    }
+                }
+            }
+        }
+
         private async Task<long> TapJumpAsync(ushort scan, FrameSnapshot observation, CancellationToken cancellation)
         {
             long pressedAt;
@@ -995,9 +1124,9 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                     if (_stopped || owner._continuous != this) throw new ObservationInvalidatedException();
                     owner.ValidateHoldFrame(observation);
                     if (observation.WindowHandle != _frame.WindowHandle || observation.ProcessId != _frame.ProcessId
-                        || observation.ViewportVersion != _frame.ViewportVersion || observation.SystemTimestamp <= _frame.SystemTimestamp)
+                        || observation.ViewportVersion != _frame.ViewportVersion || observation.SystemTimestamp < _frame.SystemTimestamp)
                         throw new InputUnavailableException("持续移动必须由同一视口的新定位帧续期。");
-                    _frame = observation;
+                    if (observation.SystemTimestamp > _frame.SystemTimestamp) _frame = observation;
                     return Task.CompletedTask;
                 }
                 catch { if (owner._continuous == this) owner.ReleaseAll(); throw; }

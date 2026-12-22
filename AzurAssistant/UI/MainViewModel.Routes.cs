@@ -266,6 +266,26 @@ public sealed partial class MainViewModel
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException) { SetRouteMessage(ex.Message); }
     }
+    public bool HasRouteResume => RouteResumeStore.ForCurrentUser().Read() is not null;
+    public string RouteResumeText => RouteResumeStore.ForCurrentUser().Read() is { } resume
+        ? $"上次中断：{resume.Route} 第 {resume.PointIndex + 1} 点 ({resume.X:F1}, {resume.Y:F1})" : "";
+    public void RunResume()
+    {
+        if (!CanBeginRoute) return;
+        var state = RouteResumeStore.ForCurrentUser().Read();
+        if (state is null) { SetRouteMessage("没有可继续的断点。"); return; }
+        try
+        {
+            var item = SavedRoutes.FirstOrDefault(row => row.Name == state.Route);
+            if (item is null) { SetRouteMessage("找不到断点所属路线，请恢复该路线后继续。"); return; }
+            var route = Routes.Read(item.Path);
+            if (!state.Matches(route, automation?.NavigationMaps ?? []))
+            { SetRouteMessage("路线内容已变化或断点坐标无效，请重新运行路线。"); return; }
+            if (automation?.StartRouteResume(route, state) == true) SetRouteMessage("正在前往上次中断位置并继续路线。");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        { SetRouteMessage(ex.Message); }
+    }
     public void AddAction(RouteAction action)
     {
         if (!CanChangeDraft) return;
@@ -789,6 +809,7 @@ public sealed partial class MainViewModel
         Notify(nameof(CanEnableDraftSwitch));
         Notify(nameof(CanAddEnemySweep)); Notify(nameof(SaveRouteHint));
         Notify(nameof(RouteTraceStatus)); Notify(nameof(HasRouteTraceStatus));
+        Notify(nameof(HasRouteResume)); Notify(nameof(RouteResumeText));
         Notify(nameof(AllRoutePointsEnabled)); Notify(nameof(CanSelectDraftPoints)); Notify(nameof(CanTestDraft));
     }
 }

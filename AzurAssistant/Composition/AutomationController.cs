@@ -24,6 +24,7 @@ public sealed class AutomationController(
     Func<TaskResult, Task>? dailyCompleted = null,
     Func<NavigationTestRequest, Action<NavigationStatus>, IGameTask>? createNavigation = null,
     Func<RouteDefinition, Action<NavigationStatus>, IGameTask>? createRoute = null,
+    Func<RouteDefinition, RouteResumeState, Action<NavigationStatus>, IGameTask>? createResumedRoute = null,
     Func<Action<NavigationStatus>, IRouteRecordingTask>? createRouteRecording = null,
     Func<AssistantSettings, Action<int, int>?, Action<KiboAtlasSnapshot>?, IGameTask>? createKiboFarm = null,
     Func<IGameTask, Func<IGameTask>, IGameTask>? superviseKiboFarm = null,
@@ -423,6 +424,26 @@ public sealed class AutomationController(
                 new TaskRunOptions(null, RecoverForeground: true, ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
             if (started && trace is not null) StartTraceExport(trace);
             return started;
+        }
+    }
+
+    internal bool StartRouteResume(RouteDefinition route, RouteResumeState resume)
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createResumedRoute is null) return RejectStart("路线续跑功能未装配。");
+            if (ModeError("route") is { } modeError) return RejectStart(modeError);
+            try
+            {
+                route.Validate(NavigationMaps);
+                route.RequireRunnable();
+                if (!resume.Matches(route, NavigationMaps)) return RejectStart("断点已过期或坐标无效，请重新运行路线。");
+                return Start(() => createResumedRoute(route, resume, status => Volatile.Write(ref _navigationStatus, status)),
+                    new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, RouteBudgetMinutes(route) + 1)) + (resumeBudget ?? TimeSpan.Zero),
+                        RecoverForeground: true, ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
+            }
+            catch (Exception ex) when (ex is InvalidDataException or ArgumentException) { return RejectStart(ex.Message); }
         }
     }
 

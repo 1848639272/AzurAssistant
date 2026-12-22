@@ -128,6 +128,17 @@ public static class Bootstrapper
             commissionSettings: commissionSettings, weeklyProgress: weekly,
             createNavigation: cloudDaily is null ? features.CreateNavigation : (request, report) => cloudDaily.SuperviseNavigation(features.CreateNavigation(request, report), createDaily),
             createTrackedRoute: CreateRoute,
+            createResumedRoute: (route, resume, report) =>
+            {
+                var snapshot = settings.Current;
+                IGameTask Build(Features.Routes.RouteDefinition part)
+                {
+                    var task = features.CreateRoute(part, report, combatTemplateName: snapshot.CombatTemplateName,
+                        markerSettings: snapshot, resume: Features.Routes.RouteRecoveryIdentity.Fingerprint(part) == resume.Fingerprint ? resume : null);
+                    return route.AutoPickup == true ? features.WithExtraRewards(task) : task;
+                }
+                return cloudDaily is null ? Build(route) : cloudDaily.SuperviseRoute(route, Build, createDaily);
+            },
             createRouteRecording: cloudDaily is null ? features.CreateRouteRecording : report => cloudDaily.CreateRouteRecording(() => features.CreateRouteRecording(report)),
             createKiboFarm: (snapshot, onBatchDone, onAtlasScanned) => features.CreateKiboFarm(snapshot, onBatchDone, kiboAtlasStore, kiboFarmHistoryStore, onAtlasScanned),
             superviseKiboFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
