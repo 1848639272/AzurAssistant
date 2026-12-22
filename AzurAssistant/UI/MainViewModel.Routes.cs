@@ -149,7 +149,8 @@ public sealed partial class MainViewModel
     {
         if (!point.HasCoordinates) return;
         var owner = point.Point.Map ?? _editing?.Route.Map;
-        var map = NavigationMaps.Single(m => m.Id == owner!.Id);
+        var map = RoutePreviewGeometry.Resolve(owner, NavigationMaps)
+            ?? throw new InvalidDataException("点位所属地图、楼层或坐标版本已失效。");
         point.ApplyCoordinates(map);
     }
 
@@ -790,5 +791,6 @@ public sealed partial class MainViewModel
         Notify(nameof(CanAddEnemySweep)); Notify(nameof(SaveRouteHint));
         Notify(nameof(RouteTraceStatus)); Notify(nameof(HasRouteTraceStatus));
         Notify(nameof(AllRoutePointsEnabled)); Notify(nameof(CanSelectDraftPoints)); Notify(nameof(CanTestDraft));
+        Notify(nameof(CanLocateCurrentPoint)); Notify(nameof(LocateCurrentPointLabel));
     }
 }

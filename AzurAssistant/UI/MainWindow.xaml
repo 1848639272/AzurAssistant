@@ -964,8 +964,8 @@
       <Grid Grid.ColumnSpan="3" x:Name="RouteEditorLayout" Visibility="{Binding IsRouteEditorPage, Converter={StaticResource BoolVisibility}}">
        <Grid.ColumnDefinitions><ColumnDefinition Width="7*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="3*"/></Grid.ColumnDefinitions>
        <Grid x:Name="RouteEditorLeftPanel">
-        <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="13"/><RowDefinition/></Grid.RowDefinitions>
-        <Border Grid.Row="1" Height="1" Background="{DynamicResource DividerBrush}"/>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+
 
       <ScrollViewer x:Name="RouteOperations" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
        <ScrollViewer.Style>
@@ -980,35 +980,30 @@
         </Style>
        </ScrollViewer.Style>
        <StackPanel x:Name="RouteLibrary" Margin="0,0,3,0">
-        <WrapPanel Margin="0,0,0,12">
-         <Button x:Name="RouteRecordButton" Content="路线录制" Click="OnBeginRouteRecording" IsEnabled="{Binding CanBeginRoute}" Style="{StaticResource RoutePrimary}" Margin="0,0,8,6"/>
-         <Button x:Name="RouteImportButton" Content="{Binding RouteImportLabel}" Click="OnRouteImportMenu" IsEnabled="{Binding CanImportRoute}" Style="{StaticResource RouteAction}" Margin="0,0,0,6">
-          <Button.ContextMenu><ContextMenu>
-           <MenuItem Header="选择路线文件…" Click="OnImportRoute"/>
-           <MenuItem Header="选择路线文件夹…" Click="OnImportRouteFolder"/>
-          </ContextMenu></Button.ContextMenu>
-         </Button>
-        </WrapPanel>
-        <DockPanel>
+         <DockPanel>
          <Button DockPanel.Dock="Right" x:Name="RouteFolderButton" Content="M1,4 L6.5,4 8,6 15,6 15,14 1,14 Z M1,7.5 L15,7.5" Style="{StaticResource RouteIcon}" Width="34" Height="34"
                  Margin="8,0,0,0" Click="OnOpenRouteDirectory" AutomationProperties.Name="打开路线文件夹" ToolTip="打开路线文件夹"/>
          <ComboBox x:Name="RouteSelector" ItemsSource="{Binding SavedRoutes}" ItemTemplate="{StaticResource SavedRouteChoice}" SelectedItem="{Binding SelectedRoute}"
                    ToolTip="{Binding SelectedRoute.Description}" IsEnabled="{Binding CanBeginRoute}" Style="{StaticResource RouteChoice}" AutomationProperties.Name="已保存路线"/>
         </DockPanel>
-        <TextBlock Text="{Binding SelectedRoute.Description}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-        <WrapPanel Margin="0,12,0,0">
-         <Button x:Name="RouteRunButton" Content="运行路线" Click="OnRunRoute" IsEnabled="{Binding CanRunRoute}" Style="{StaticResource RoutePrimary}" Margin="0,0,8,8"/>
-        </WrapPanel>
-        <WrapPanel Margin="0,4,0,0">
-         <Button x:Name="RouteEditButton" Content="编辑路线" Click="OnEditRoute" IsEnabled="{Binding CanRunRoute}" Style="{StaticResource RouteAction}" Margin="0,0,8,8"/>
-         <Button x:Name="RouteExportButton" Content="导出路线" Click="OnExportRoute" IsEnabled="{Binding CanRunRoute}" Style="{StaticResource RouteAction}" Margin="0,0,8,8"/>
-         <Button x:Name="RouteDeleteButton" Content="删除路线" Click="OnDeleteRoute" IsEnabled="{Binding CanRunRoute}" Style="{StaticResource RouteAction}" Margin="0,0,0,8"/>
-        </WrapPanel>
+         <TextBlock Text="{Binding SelectedRoute.Description}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+         <WrapPanel Margin="0,10,0,0">
+          <Button x:Name="RouteRecordButton" Content="路线录制" Click="OnBeginRouteRecording" IsEnabled="{Binding CanBeginRoute}" Style="{StaticResource RoutePrimary}" Margin="0,0,8,8"/>
+          <Button x:Name="RouteImportButton" Content="{Binding RouteImportLabel}" Click="OnRouteImportMenu" IsEnabled="{Binding CanImportRoute}" Style="{StaticResource RouteAction}" Margin="0,0,8,8">
+          <Button.ContextMenu><ContextMenu>
+           <MenuItem Header="选择路线文件…" Click="OnImportRoute"/>
+           <MenuItem Header="选择路线文件夹…" Click="OnImportRouteFolder"/>
+          </ContextMenu></Button.ContextMenu>
+         </Button>
+          <Button x:Name="RouteRunButton" Content="运行路线" Click="OnRunRoute" IsEnabled="{Binding CanRunRoute}" Style="{StaticResource RoutePrimary}" Margin="0,0,8,8"/>
+          <Button x:Name="RouteEditButton" Content="编辑路线" Click="OnEditRoute" IsEnabled="{Binding CanRunRoute}" Style="{StaticResource RouteAction}" Margin="0,0,8,8"/>
+          <Button x:Name="RouteExportButton" Content="导出路线" Click="OnExportRoute" IsEnabled="{Binding CanRunRoute}" Style="{StaticResource RouteAction}" Margin="0,0,8,8"/>
+          <Button x:Name="RouteDeleteButton" Content="删除路线" Click="OnDeleteRoute" IsEnabled="{Binding CanRunRoute}" Style="{StaticResource RouteAction}" Margin="0,0,8,8"/>
+         </WrapPanel>
         <TextBlock x:Name="RouteMountHint" Text="步行路线请从步行状态开始，骑乘由路线步骤切换。" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0"/>
-        <TextBlock Text="{Binding RouteMessage}" ToolTip="{Binding RouteMessage}" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,8,0,0"/>
-        <TextBlock Text="{Binding RouteTraceStatus}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="11"
-                   Visibility="{Binding HasRouteTraceStatus, Converter={StaticResource BoolVisibility}}"/>
-       </StackPanel>
+         <TextBlock Text="{Binding RouteMessage}" ToolTip="{Binding RouteMessage}" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,8,0,0"/>
+         <TextBlock Text="{Binding RouteTraceStatus}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="11" Visibility="{Binding HasRouteTraceStatus, Converter={StaticResource BoolVisibility}}"/>
+         </StackPanel>
       </ScrollViewer>
       <ScrollViewer x:Name="RouteDraftEditor" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
        <ScrollViewer.Style>
@@ -1030,60 +1025,31 @@
           <Button x:Name="RouteSaveButton" Content="保存路线" Click="OnSaveRecordedRoute" IsEnabled="{Binding CanSaveRoute}" Style="{StaticResource RoutePrimary}" Margin="0,0,8,8"
                   ToolTip="{Binding SaveRouteHint}" ToolTipService.ShowOnDisabled="True"/>
           <Button x:Name="RouteCancelDraftButton" Content="取消修改" Click="OnCancelRouteRecording" IsEnabled="{Binding CanCancelDraft}" Style="{StaticResource RouteAction}" Margin="0,0,8,8"/>
-          <Button x:Name="RouteTestDraftButton" Content="试跑选中点位" Click="OnTestRoutePoints" IsEnabled="{Binding CanTestDraft}"
+          <Button x:Name="RouteLocateCurrentPointButton" Content="{Binding LocateCurrentPointLabel}" Click="OnLocateCurrentRoutePoint" IsEnabled="{Binding CanLocateCurrentPoint}" Style="{StaticResource RouteAction}" Margin="0,0,8,8"/>
+           <Button x:Name="RouteTestDraftButton" Content="试跑选中点位" Click="OnTestRoutePoints" IsEnabled="{Binding CanTestDraft}"
                   Visibility="{Binding IsEditingSavedRoute, Converter={StaticResource BoolVisibility}}" Style="{StaticResource RouteAction}" Margin="0,0,0,8"/>
          </WrapPanel>
         </StackPanel>
       </ScrollViewer>
-       <ScrollViewer Grid.Row="2" x:Name="RouteBottomSection" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel>
-         <Border x:Name="NavigationCoordinateCard" Background="{DynamicResource SidebarBackground}" Padding="10,8" CornerRadius="8">
+       <Border Grid.Row="1" x:Name="RouteDraftPreviewCard" ClipToBounds="True" Background="{DynamicResource TileBackground}" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="8" Margin="0,10,0,0" Padding="8">
           <DockPanel>
-           <Button DockPanel.Dock="Right" x:Name="NavigationObserveButton" Content="定位测试" Click="OnNavigationObserve" IsEnabled="{Binding CanStartNavigation}"
-                   Style="{StaticResource RouteAction}" VerticalAlignment="Center" Margin="8,0,0,0"/>
-           <StackPanel>
-            <DockPanel>
-             <TextBlock x:Name="NavigationMapLabel" DockPanel.Dock="Right" Text="{Binding NavigationMapText}" Foreground="{DynamicResource Muted}"
-                        FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="7,0,0,0"/>
-             <TextBlock Text="角色坐标" FontWeight="SemiBold" FontSize="14"/>
-            </DockPanel>
-            <TextBlock x:Name="NavigationCoordinateLabel" Text="{Binding NavigationCoordinateText}" FontSize="16" FontWeight="SemiBold"
-                       TextWrapping="Wrap" Margin="0,3,0,4" ToolTip="角色箭头朝向：北0°，东90°，南180°，西270°"/>
-            <TextBlock Text="{Binding NavigationObservationText}" ToolTip="{Binding NavigationObservationText}" FontSize="11"
-                       Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis"/>
-           </StackPanel>
+           <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+            <Button DockPanel.Dock="Right" Content="适配路线" Click="OnFitRoutePreview" Style="{StaticResource RouteAction}" Padding="8,3" Margin="8,0,0,0"/>
+            <ComboBox x:Name="RoutePreviewMapSelector" DisplayMemberPath="Label" SelectionChanged="OnRoutePreviewMapChanged"
+                      Style="{StaticResource RouteChoice}" AutomationProperties.Name="路线预览地图"/>
+           </DockPanel>
+           <TextBlock DockPanel.Dock="Bottom" x:Name="RoutePreviewInfo" Foreground="{DynamicResource Muted}" FontSize="10" TextWrapping="Wrap" Margin="0,5,0,0"/>
+           <ui:RoutePreviewCanvas x:Name="RouteDraftPreview" MinHeight="80" AutomationProperties.Name="路线点位预览"/>
           </DockPanel>
          </Border>
-         <Grid x:Name="NavigationTargetFields" Margin="0,8,0,0">
-          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="7"/><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition Width="120"/></Grid.ColumnDefinitions>
-          <Grid.RowDefinitions><RowDefinition Height="34"/><RowDefinition Height="7"/><RowDefinition Height="34"/><RowDefinition Height="7"/><RowDefinition Height="34"/></Grid.RowDefinitions>
-          <TextBox x:Name="NavigationXBox" Text="{Binding NavigationX, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource RouteCoordinateInput}" MaxLength="9" AutomationProperties.Name="目标X坐标"/>
-          <TextBlock Text="X" Style="{StaticResource RouteAxis}"/>
-          <TextBox Grid.Column="2" x:Name="NavigationYBox" Text="{Binding NavigationY, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource RouteCoordinateInput}" MaxLength="9" AutomationProperties.Name="目标Y坐标"/>
-          <TextBlock Grid.Column="2" Text="Y" Style="{StaticResource RouteAxis}"/>
-          <Button Grid.Column="4" x:Name="NavigationMoveButton" Content="前往指定坐标" Click="OnNavigationMove"
-                  IsEnabled="{Binding CanMoveToCoordinate}" Style="{StaticResource RouteAction}" ToolTip="前往当前地图的坐标，识别到飞行坐骑时使用飞行导航。X 向右、Y 向下"/>
-          <Button Grid.Row="2" x:Name="NavigationFillButton" Content="填入观测坐标" Click="OnUseObservedCoordinate" Style="{StaticResource RouteAction}"/>
-          <ComboBox Grid.Row="4" x:Name="NavigationMapSelector" ItemsSource="{Binding NavigationMaps}" ItemTemplate="{StaticResource RouteChoiceName}"
-                    SelectedItem="{Binding SelectedTeleportMap}" IsEnabled="{Binding CanConfigure}" Style="{StaticResource RouteChoice}"
-                    AutomationProperties.Name="目标地图" ToolTip="{Binding SelectedTeleportMap.Name}"/>
-          <ComboBox Grid.Row="4" Grid.Column="2" x:Name="NavigationTeleportSelector" ItemsSource="{Binding TeleportChoices}" ItemTemplate="{StaticResource RouteChoiceName}"
-                    SelectedItem="{Binding SelectedTeleport}" IsEnabled="{Binding CanConfigure}" Style="{StaticResource RouteChoice}"
-                    AutomationProperties.Name="导航传送点" ToolTip="{Binding SelectedTeleport.Name}"/>
-          <Button Grid.Row="4" Grid.Column="4" x:Name="NavigationTeleportButton" Content="前往传送点" Click="OnNavigationTeleport"
-                  IsEnabled="{Binding CanStartNavigation}" Style="{StaticResource RouteAction}"/>
-         </Grid>
-        </StackPanel>
-       </ScrollViewer>
-
-       </Grid>
-       <Grid Grid.Column="2" x:Name="RouteEditorRightPanel">
+        </Grid>
+        <Grid Grid.Column="2" x:Name="RouteEditorRightPanel">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Button x:Name="RouteOpenPointsButton" Content="打开点位窗口" Click="OnOpenRoutePointWindow" HorizontalAlignment="Right"
                 Style="{StaticResource RouteAction}" Margin="0,0,0,8"
                 Visibility="{Binding IsRouteDraftOpen, Converter={StaticResource BoolVisibility}}"/>
 
-       <Border Grid.Row="1" x:Name="RouteFeaturesPanel" Visibility="{Binding IsRouteDraftOpen, Converter={StaticResource BoolVisibility}}">
+       <Border Grid.Row="1" x:Name="RouteFeaturesPanel">
         <TabControl x:Name="RouteEditTabs" Padding="5,4,5,4" Foreground="{DynamicResource Ink}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
          <TabControl.Template>
           <ControlTemplate TargetType="TabControl">
@@ -1120,7 +1086,7 @@
           </Style>
          </TabControl.Resources>
 
-          <TabItem Header="路线全局功能" x:Name="RouteOptionsTab">
+          <TabItem Header="选项" x:Name="RouteOptionsTab" Visibility="{Binding IsRouteDraftOpen, Converter={StaticResource BoolVisibility}}">
            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="4,6,5,0">
              <DockPanel Margin="0,0,0,4">
@@ -1151,7 +1117,7 @@
             </StackPanel>
            </ScrollViewer>
           </TabItem>
-          <TabItem Header="添加点位与操作" x:Name="RouteActionsTab" Visibility="{Binding IsRouteDraftOpen, Converter={StaticResource BoolVisibility}}">
+          <TabItem Header="点位操作" x:Name="RouteActionsTab" ToolTip="添加点位与操作" Visibility="{Binding IsRouteDraftOpen, Converter={StaticResource BoolVisibility}}">
            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel x:Name="RouteAddOperations" Margin="4,7,4,0" VerticalAlignment="Top">
              <ComboBox x:Name="RouteMountStepPicker" SelectedIndex="0" DropDownClosed="OnRouteMountChoiceClosed"
@@ -1178,14 +1144,51 @@
               <ComboBoxItem Content="索敌清怪" Tag="seek-and-clear" IsEnabled="{Binding CanAddEnemySweep}"
                             ToolTip="需先开启路线全局功能中的自动战斗" ToolTipService.ShowOnDisabled="True"/>
              </ComboBox>
-             <Button x:Name="RouteCaptureButton" Content="添加当前点" Click="OnCaptureRoutePoint" IsEnabled="{Binding CanCaptureRoutePoint}"
-                     Style="{StaticResource RouteAction}" Margin="0,0,0,7"/>
-             <Button x:Name="RouteAddTeleportButton" Content="添加传送点" Click="OnRecordTeleport" IsEnabled="{Binding CanRecordTeleport}"
-                     Style="{StaticResource RouteAction}" Margin="0,0,0,7"/>
-            </StackPanel>
+
+
+            <Button x:Name="RouteCaptureButton" Content="添加当前点" Click="OnCaptureRoutePoint" IsEnabled="{Binding CanCaptureRoutePoint}" Style="{StaticResource RouteAction}" Margin="0,0,0,7"/>
+             <Button x:Name="RouteAddTeleportButton" Content="添加传送点" Click="OnRecordTeleport" IsEnabled="{Binding CanRecordTeleport}" Style="{StaticResource RouteAction}" Margin="0,0,0,7"/>
+             </StackPanel>
            </ScrollViewer>
           </TabItem>
-        </TabControl>
+        <TabItem Header="定位" x:Name="RouteLocationTab">
+           <ScrollViewer x:Name="RouteBottomSection" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel>
+         <Border x:Name="NavigationCoordinateCard" Background="{DynamicResource SidebarBackground}" Padding="10,8" CornerRadius="8">
+          <DockPanel>
+           <Button DockPanel.Dock="Bottom" x:Name="NavigationObserveButton" Content="定位测试" Click="OnNavigationObserve" IsEnabled="{Binding CanStartNavigation}"
+                   Style="{StaticResource RouteAction}" VerticalAlignment="Center" Margin="0,8,0,0"/>
+           <StackPanel>
+            <DockPanel>
+             <TextBlock x:Name="NavigationMapLabel" DockPanel.Dock="Right" Text="{Binding NavigationMapText}" Foreground="{DynamicResource Muted}"
+                        FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="7,0,0,0"/>
+             <TextBlock Text="角色坐标" FontWeight="SemiBold" FontSize="14"/>
+            </DockPanel>
+            <TextBlock x:Name="NavigationCoordinateLabel" Text="{Binding NavigationCoordinateText}" FontSize="16" FontWeight="SemiBold"
+                       TextWrapping="Wrap" Margin="0,3,0,4" ToolTip="角色箭头朝向：北0°，东90°，南180°，西270°"/>
+            <TextBlock Text="{Binding NavigationObservationText}" ToolTip="{Binding NavigationObservationText}" FontSize="11"
+                       Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis"/>
+           </StackPanel>
+          </DockPanel>
+         </Border>
+         <StackPanel x:Name="NavigationTargetFields" Margin="0,8,0,0">
+          <Grid Height="34">
+           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="7"/><ColumnDefinition/></Grid.ColumnDefinitions>
+           <TextBox x:Name="NavigationXBox" Text="{Binding NavigationX, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource RouteCoordinateInput}" MaxLength="9" AutomationProperties.Name="目标X坐标"/>
+           <TextBlock Text="X" Style="{StaticResource RouteAxis}"/>
+           <TextBox Grid.Column="2" x:Name="NavigationYBox" Text="{Binding NavigationY, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource RouteCoordinateInput}" MaxLength="9" AutomationProperties.Name="目标Y坐标"/>
+           <TextBlock Grid.Column="2" Text="Y" Style="{StaticResource RouteAxis}"/>
+          </Grid>
+          <Button x:Name="NavigationMoveButton" Content="前往指定坐标" Click="OnNavigationMove" IsEnabled="{Binding CanMoveToCoordinate}" Style="{StaticResource RouteAction}" Margin="0,7,0,0" ToolTip="前往当前地图的坐标，识别到飞行坐骑时使用飞行导航。X 向右、Y 向下"/>
+          <Button x:Name="NavigationFillButton" Content="填入观测坐标" Click="OnUseObservedCoordinate" Style="{StaticResource RouteAction}" Margin="0,7,0,0"/>
+          <ComboBox x:Name="NavigationMapSelector" ItemsSource="{Binding NavigationMaps}" ItemTemplate="{StaticResource RouteChoiceName}" SelectedItem="{Binding SelectedTeleportMap}" IsEnabled="{Binding CanConfigure}" Style="{StaticResource RouteChoice}" AutomationProperties.Name="目标地图" ToolTip="{Binding SelectedTeleportMap.Name}" Margin="0,10,0,0"/>
+          <ComboBox x:Name="NavigationTeleportSelector" ItemsSource="{Binding TeleportChoices}" ItemTemplate="{StaticResource RouteChoiceName}" SelectedItem="{Binding SelectedTeleport}" IsEnabled="{Binding CanConfigure}" Style="{StaticResource RouteChoice}" AutomationProperties.Name="导航传送点" ToolTip="{Binding SelectedTeleport.Name}" Margin="0,7,0,0"/>
+          <Button x:Name="NavigationTeleportButton" Content="前往传送点" Click="OnNavigationTeleport" IsEnabled="{Binding CanStartNavigation}" Style="{StaticResource RouteAction}" Margin="0,7,0,0"/>
+         </StackPanel>
+        </StackPanel>
+       </ScrollViewer>
+          </TabItem>
+         </TabControl>
        </Border>
        <TextBlock Grid.Row="2" x:Name="RouteDraftMessage" Text="{Binding RouteMessage}" TextWrapping="Wrap"
                   Foreground="{DynamicResource Muted}" FontSize="11" MaxHeight="42" Margin="4,6,2,0" ToolTip="{Binding RouteMessage}"

@@ -14,6 +14,7 @@ public partial class MainWindow
 
     private void InitializeRoutePointWindow()
     {
+        RouteEditTabs.SelectedItem = ViewModel.IsRouteDraftOpen ? RouteOptionsTab : RouteLocationTab;
         ViewModel.PropertyChanged += OnRoutePointStateChanged;
         Loaded += (_, _) => RefreshRoutePointWindow();
         StateChanged += (_, _) => RefreshRoutePointWindow();
@@ -30,8 +31,8 @@ public partial class MainWindow
 
     private void OnRoutePointStateChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.IsRouteDraftOpen) && !ViewModel.IsRouteDraftOpen)
-            RouteEditTabs.SelectedItem = RouteOptionsTab;
+        if (e.PropertyName == nameof(MainViewModel.IsRouteDraftOpen))
+            RouteEditTabs.SelectedItem = ViewModel.IsRouteDraftOpen ? RouteOptionsTab : RouteLocationTab;
         if (e.PropertyName is nameof(MainViewModel.IsRouteEditorPage) or nameof(MainViewModel.IsRouteDraftOpen))
             RefreshRoutePointWindow();
     }
