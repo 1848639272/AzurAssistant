@@ -4,7 +4,7 @@
              xmlns:ui="clr-namespace:AzurAssistant.UI"
              Background="Transparent">
  <UserControl.Resources>
-  <!-- 按钮/胶囊：沿用助手主题色（浅色与深色自动切换），和地图页同一套语义色 -->
+  <!-- 按钮/胶囊沿用助手主题色，适配浅色与深色主题。 -->
   <Style x:Key="GachaPill" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="Foreground" Value="{DynamicResource Ink}" />
    <Setter Property="Background" Value="{DynamicResource InputBackground}" />
