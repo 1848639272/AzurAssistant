@@ -141,6 +141,7 @@ internal static class BossCentreReturn
         try
         {
             var anchor = await LocateAsync();
+            var recovery = new BossStepRecovery();
             int mapSteps=0, totalSteps=0;
             for (int pass=0; pass<2; pass++)
             {
@@ -169,7 +170,18 @@ internal static class BossCentreReturn
                     totalSteps++;
                     if (!NavigationSession.Fresh(pose.Frame) || !fight.Execution.IsObservationCurrent(pose.Frame))
                         throw new ObservationInvalidatedException();
-                    await fight.Input.HoldKeyAsync(pose.Frame,move.Key,TimeSpan.FromMilliseconds(move.Milliseconds),ct);
+                    var outcome = await recovery.MoveAsync(fight, pose.Frame, move.Key,
+                        TimeSpan.FromMilliseconds(move.Milliseconds), ct);
+                    if (outcome == BossStepResult.BossVisible) return CentreResult.BossVisible;
+                    if (outcome == BossStepResult.Relocate)
+                    {
+                        // The actual step duration is unknown. Discard the speed and bearing estimate too.
+                        anchor = await LocateAsync();
+                        plan = new CentrePlan(target, radius);
+                        pose = anchor.World with { Position = anchor.Position,
+                            FacingDegrees = anchor.World.FacingDegrees ?? anchor.FacingDegrees };
+                        continue;
+                    }
                     await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(350),ct);
                     try
                     {

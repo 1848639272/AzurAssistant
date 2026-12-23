@@ -98,7 +98,8 @@ public sealed partial class BossFlyMover
             await RequireStateAsync(session, token, MountState.Flying);
             var frame = await FreshFrameAsync(session, token);
             CheckBar(frame);
-            await CurrentInput.HoldKeyAsync(frame, GameKey.Forward, TimeSpan.FromMilliseconds(milliseconds), token);
+            // Even a partial probe is followed by a mandatory stationary map fix below.
+            await InterruptedStepAsync(frame, GameKey.Forward, TimeSpan.FromMilliseconds(milliseconds), token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(850), token);
             var anchor = await MapFixAsync(session, target, from.DistanceTo(target), token);
             return from = anchor.Position;

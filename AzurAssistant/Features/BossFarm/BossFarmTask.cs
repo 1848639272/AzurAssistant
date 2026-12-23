@@ -130,21 +130,40 @@ public sealed class BossFarmTask(
                 // 先不做放弃：同一点位出错就重来（最多 3 次），别因为一次异常把整只 Boss 跳过。
                 var outsideRetries = 0;
                 var blockRetries = 0;
+                var movementRetries = 0; // 前面绕路失败不能耗掉移动中断后的重跑机会。
                 for (var attempt = 1; ; attempt++)
                 {
                     try
                     {
                         diagnostics.Begin(point.Display);
-                        var result = await RunPointAsync(index, point, fight, assets, token);
-                        while (result.Resume)
+                        PointResult result;
+                        bool movementInterrupted = false;
+                        try
                         {
-                            token.ThrowIfCancellationRequested();
-                            result = await RunPointAsync(index, point, fight, assets, token, result.Kills, result.Left);
+                            result = await RunPointAsync(index, point, fight, assets, token);
+                            while (result.Resume)
+                            {
+                                token.ThrowIfCancellationRequested();
+                                result = await RunPointAsync(index, point, fight, assets, token, result.Kills, result.Left);
+                            }
+                        }
+                        catch (BossStepRetry ex) when (!token.IsCancellationRequested)
+                        {
+                            movementInterrupted = true;
+                            if (ex.Defeat is { } defeat)
+                            {
+                                BossDiagnostics.Save(fight, "移动中战败，复苏前", defeat);
+                                row.Defeats++;
+                                await RecoverFromDefeatAsync(fight, token);
+                            }
+                            fight.Log($"{ex.Message}，停止走位，重新确认当前点位");
+                            result = new PointResult(row.Kills, ex.Message, Retry:true);
                         }
                         // **落地后被挡住、走不到战位**：先重新传送这个点位再跑一次（第一次被阻塞就重试），
                         // 第二次还是被挡住才认了、换下一个点位。所有 Boss 都走这条，不特殊对待。
-                        if (result.Retry && !result.Checked && blockRetries >= BlockRetries) BossDiagnostics.Save(fight,result.Message);
-                        if (result.Retry && blockRetries < BlockRetries)
+                        var retries = movementInterrupted ? movementRetries : blockRetries;
+                        if (result.Retry && !result.Checked && retries >= BlockRetries) BossDiagnostics.Save(fight,result.Message);
+                        if (result.Retry && retries < BlockRetries)
                         {
                             if (!result.Checked && await RetryInterruptedAsync(fight,diagnostics,result.Message,token))
                             {
@@ -154,10 +173,10 @@ public sealed class BossFarmTask(
                             }
                             row.Retries++;
                             row.Issue(result.Message);
-                            blockRetries++;
+                            retries = movementInterrupted ? ++movementRetries : ++blockRetries;
                             await HoldFailureVerdictAsync(fight, token);
-                            context.Log($"点位 {point.Display} {result.Message}→ 第 {blockRetries}/{BlockRetries} 次重新传送这个点位再来");
-                            Progress(index, point, result.Kills, $"{result.Message}，重传（{blockRetries}/{BlockRetries}）");
+                            context.Log($"点位 {point.Display} {result.Message}→ 第 {retries}/{BlockRetries} 次重新传送这个点位再来");
+                            Progress(index, point, result.Kills, $"{result.Message}，重传（{retries}/{BlockRetries}）");
                             await fight.Execution.DelayAsync(TimeSpan.FromSeconds(3), token);
                             continue;
                         }
@@ -174,7 +193,18 @@ public sealed class BossFarmTask(
                         {
                             row.Retries++;
                             row.Issue(ex.Message);
-                            if (await RetryInterruptedAsync(fight,diagnostics,ex.Message,token))
+                            bool interrupted;
+                            try { interrupted = await RetryInterruptedAsync(fight, diagnostics, ex.Message, token); }
+                            catch (ObservationInvalidatedException) when (!token.IsCancellationRequested)
+                            {
+                                // Still no fresh picture. Return to the bounded point loop without issuing input.
+                                fight.Input.ReleaseAll();
+                                fight.Log("重跑前画面仍不可用，停止输入，等待重新确认当前点位");
+                                await fight.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+                                if (attempt >= PointRetries) { outsideRetries++; attempt = 0; }
+                                continue;
+                            }
+                            if (interrupted)
                             {
                                 if (walkOnly) { journal.Finish(true,"纯跑图见血条"); break; }
                                 await FinishExistingBattleAsync(fight,assets,token);
@@ -182,7 +212,8 @@ public sealed class BossFarmTask(
                             }
                         }
                         else BossDiagnostics.Save(fight,ex.Message);
-                        await HoldFailureVerdictAsync(fight, token);
+                        if (attempt < PointRetries || outsideRetries < OutsideRetries)
+                            await HoldFailureVerdictAsync(fight, token);
                         if (attempt < PointRetries)
                         {
                             context.Log($"点位 {point.Display} 第 {attempt} 次没走通（{ex.Message}），重来一遍");

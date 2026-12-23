@@ -473,16 +473,21 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         finally { ReleaseAll(); }
     }
 
-    private GameWindow ValidateObservation(FrameSnapshot frame, bool checkAge = true)
+    private GameWindow ValidateObservation(FrameSnapshot frame, bool checkAge = true, bool moving = false)
     {
         var target = _target ?? throw new InvalidOperationException("必须先激活游戏窗口。");
         var geometry = target.Observe();
         var age = WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp;
         if (frame.WindowHandle != target.Handle || frame.ProcessId != target.ProcessId)
             throw new InvalidOperationException("观察帧来自其他游戏窗口，已停止输入。");
-        if ((checkAge && (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1)))
-            || geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
-            || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight)
+        var changed = geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
+            || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight;
+        if (moving && !changed && age > TimeSpan.FromSeconds(1))
+        {
+            RequireForeground(target);
+            throw new MovementFrameExpiredException(age);
+        }
+        if (changed || (checkAge && (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1))))
             throw new InputUnavailableException("输入前观察帧或游戏前台已失效，请重新开始。" + DescribeObservationFailure(frame, geometry, age));
         RequireForeground(target);
         return target;
@@ -819,7 +824,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             while (clock.Elapsed < duration)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(Math.Clamp((duration - clock.Elapsed).TotalMilliseconds, 1, 25)), token);
-                ValidateObservation(frame);
+                ValidateObservation(frame, moving: true);
             }
         }
         catch (InputUnavailableException ex) when (_heldScans.Count > 0)

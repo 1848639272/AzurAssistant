@@ -948,9 +948,9 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
             var duration=retrying ? TimeSpan.FromMilliseconds(220) : BossApproach.AirStep(distance);
             if(airMapOnly && gains>=2 && distance>=65 && !corrected)
                 duration=TimeSpan.FromMilliseconds(Math.Min(400,duration.TotalMilliseconds+90));
-            await CurrentInput.HoldKeyAsync(frame,GameKey.Forward,duration,token);
+            var interrupted = await InterruptedStepAsync(frame, GameKey.Forward, duration, token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(800),token);
-            var to = retrying
+            var to = retrying || interrupted
                 ? (await MapFixAsync(session,target,distance,token)).Position
                 : await ConfirmAirPositionAsync(session,target,token);
             var remaining = to.DistanceTo(target);
@@ -1155,7 +1155,8 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
             // WASD 一律走已验证的短步原语（自带新鲜帧校验与释放）；空格 / T 这类用短长按。
             if (key is GameKey.Forward or GameKey.Backward or GameKey.Left or GameKey.Right)
             {
-                await CurrentInput.HoldKeyAsync(frame, key, slice, token);
+                if (await InterruptedStepAsync(frame, key, slice, token))
+                    throw new ObservationInvalidatedException(); // abandon all remaining slices, realign from a new fix
             }
             else
             {

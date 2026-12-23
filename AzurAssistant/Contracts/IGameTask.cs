@@ -16,6 +16,9 @@ public sealed record TaskResult(bool Success, string Message, bool FailureReport
 public sealed class ElevationRequiredException() : InvalidOperationException("游戏以管理员权限运行，请先以管理员身份重启助手，再运行功能。");
 /// <summary>An input precondition is unavailable. A continuing hold releases its owned key before this error propagates.</summary>
 public sealed class InterruptedDragException(string message, Exception inner) : InvalidOperationException(message, inner);
+// A WASD step may already have moved the character. Never replay the original input.
+internal sealed class MovementFrameExpiredException(TimeSpan age)
+    : InvalidOperationException($"移动中观察帧已过期（{age.TotalMilliseconds:F0}ms），已释放按键。");
 internal sealed class ForegroundLostException() : InputUnavailableException("游戏暂时不在前台，需要重新观察。");
 public class InputUnavailableException(string message) : InvalidOperationException(message);
 internal sealed class ExpiredInputFrameException() : InputUnavailableException("观察帧已过期，等待重新观察。");

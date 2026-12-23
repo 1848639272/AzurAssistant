@@ -83,6 +83,20 @@ public sealed partial class BossFlyMover
     private sealed class BarReachedException : Exception;
     private sealed class LostApproachException(string message) : Exception(message);
     private TimeSpan? mapClosedAt;
+    private readonly BossStepRecovery stepRecovery = new();
+
+    private async Task<bool> InterruptedStepAsync(FrameSnapshot frame, GameKey key, TimeSpan duration,
+        CancellationToken token)
+    {
+        if (_epoch != context.Execution.Generation) throw new LostApproachException("暂停后丢弃旧位置");
+        var outcome = await stepRecovery.MoveAsync(context, frame, key, duration, token);
+        if (outcome == BossStepResult.BossVisible)
+        {
+            _barSeen = true;
+            throw new BarReachedException();
+        }
+        return outcome == BossStepResult.Relocate;
+    }
 
     private NavigationSession MonitoredSession() => new(context, recognizer) { ObserveFrame = CheckBar };
 
@@ -213,7 +227,16 @@ public sealed partial class BossFlyMover
                 CheckBar(frame);
                 var duration = step==0 || distance<22 ? 220 : 400;
                 context.Log($"落地步行 {step+1}，距离 {distance:F1}，{key} {duration}ms");
-                await CurrentInput.HoldKeyAsync(frame,key,TimeSpan.FromMilliseconds(duration),token);
+                if (await InterruptedStepAsync(frame, key, TimeSpan.FromMilliseconds(duration), token))
+                {
+                    anchor = await MapFixAsync(session, target, distance, token);
+                    here = anchor.Position;
+                    forward = (anchor.World.FacingDegrees ?? anchor.FacingDegrees) - 90;
+                    stalled = 0;
+                    guard.Reset();
+                    guard.Receding(here.DistanceTo(target));
+                    continue;
+                }
                 await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(320),token);
                 var pose=await TryLocateAsync(session,target.MapId,token,false,.85);
                 var next=pose?.Position;
