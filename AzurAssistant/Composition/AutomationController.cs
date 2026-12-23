@@ -237,6 +237,18 @@ public sealed class AutomationController(
         catch (Exception ex) { return RejectStart($"无法启动功能：{ex.Message}"); }
     }
 
+    public Task<TaskResult>? StartGacha(IGameTask task)
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) { RejectStart("已有功能正在运行或收尾，请等待完成。"); return null; }
+            if (ModeError("gacha") is { } modeError) { RejectStart(modeError); return null; }
+            if (!Start(() => task, new TaskRunOptions(null, RecoverForeground: true,
+                    ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)))) return null;
+            return runner.Completion;
+        }
+    }
+
     public Task StopAsync() => runner.StopAsync();
 
     public bool StartRoute(RouteDefinition route, bool saveTrace = false, int retryCount = 0)

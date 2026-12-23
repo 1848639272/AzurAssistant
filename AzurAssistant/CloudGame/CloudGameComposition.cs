@@ -213,6 +213,7 @@ internal sealed class CloudGameComposition
     {
         (bool Selected, string Id, string Name)[] wanted = kind switch
         {
+            "gacha" => [(true, kind, "抽卡 OCR 采集")],
             "realtime" => [(true, kind, "实时辅助")],
             "navigation" => [(true, kind, "导航测试")],
             "route" => [(true, kind, "运行路线")],
