@@ -75,6 +75,7 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         host.EnsureInputReady();
         if (frame.WindowHandle != host.SurfaceHandle || frame.ProcessId != Environment.ProcessId)
             throw new InvalidOperationException("观察帧不是来自当前云游戏画面，已停止输入。");
+        if (host.MinimizedStreamStalled) throw new ObservationInvalidatedException();
         var age = Now - frame.SystemTimestamp;
         if (age < TimeSpan.Zero || age > maxAge)
         {

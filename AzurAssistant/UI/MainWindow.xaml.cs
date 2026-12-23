@@ -619,6 +619,33 @@ public partial class MainWindow : Window
             ViewModel.RecordHotkey(target == "pause", binding.Text);
         else ViewModel.ShowHotkeyValidationError(error!);
     }
+    private CancellationTokenSource? _diagnosticExport;
+    private async void OnExportDiagnostics(object sender, RoutedEventArgs e)
+    {
+        if (_diagnosticExport is not null) { _diagnosticExport.Cancel(); return; }
+        if (ViewModel.DiagnosticDirectory is not { } logs) return;
+        if (MessageBox.Show(this, "是否打包logs和系统环境参数到桌面，以便发送给开发者进行分析？\n\n仅保存在本机。日志和截图可能包含游戏 UID、路线和本机路径，请检查后再分享。",
+            "问题诊断", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var button = (Button)sender;
+        using var cancel = new CancellationTokenSource();
+        _diagnosticExport = cancel;
+        button.Content = "取消打包";
+        void OnClose(object? s, EventArgs args) => cancel.Cancel();
+        Closed += OnClose;
+        try
+        {
+            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            var mode = ViewModel.IsCloudRunning ? "云游戏" : "本地客户端";
+            var dpi = VisualTreeHelper.GetDpi(this);
+            var display = $"主屏 {SystemParameters.PrimaryScreenWidth:0} × {SystemParameters.PrimaryScreenHeight:0} DIP，助手窗口缩放 {dpi.DpiScaleX:P0}，WPF 渲染级别 {RenderCapability.Tier >> 16}";
+            var result = await Task.Run(() => DiagnosticBundle.Create(logs, desktop, mode, display, DateTime.Now, cancel.Token));
+            if (IsLoaded) MessageBox.Show(this, $"已保存到桌面\n{Path.GetFileName(result.Path)}\n共 {result.Count} 个日志文件，跳过 {result.Skipped} 个。", "问题诊断");
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (IsLoaded) MessageBox.Show(this, $"打包失败，{ex.Message}", "问题诊断", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        finally { Closed -= OnClose; _diagnosticExport = null; button.Content = "问题诊断"; }
+    }
+
     private void OnOpenLogs(object sender, RoutedEventArgs e) => ViewModel.OpenLogs();
     private void OnRestartElevated(object sender, RoutedEventArgs e) => ViewModel.RestartElevated();
 

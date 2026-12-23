@@ -32,7 +32,7 @@ public sealed class AutomationController(
     Func<string?, IGameTask>? createBossRecorder = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
     Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null,
-    Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, IGameTask>? createTrackedRoute = null,
+    Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, int, IGameTask>? createTrackedRoute = null,
     Func<Action<KiboAtlasSnapshot>?, Action<string>?, IGameTask>? createKiboAtlasScan = null,
     KiboAtlasStore? kiboAtlasStore = null,
     Func<AssistantSettings, IGameTask>? createBackgroundMill = null)
@@ -239,7 +239,7 @@ public sealed class AutomationController(
 
     public Task StopAsync() => runner.StopAsync();
 
-    public bool StartRoute(RouteDefinition route, bool saveTrace = false)
+    public bool StartRoute(RouteDefinition route, bool saveTrace = false, int retryCount = 0)
     {
         lock (_completionGate)
         {
@@ -248,7 +248,7 @@ public sealed class AutomationController(
             if (ModeError("route") is { } modeError) return RejectStart(modeError);
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在启动路线"));
             var trace = saveTrace && createTrackedRoute is not null ? new RouteTraceRecording([route], 1) : null;
-            var started = Start(() => BuildRoute(route, trace),
+            var started = Start(() => BuildRoute(route, trace, retryCount),
                 new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, RouteBudgetMinutes(route) + 1)) + (resumeBudget ?? TimeSpan.Zero), RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
             if (started && trace is not null) StartTraceExport(trace);
@@ -411,7 +411,7 @@ public sealed class AutomationController(
         }
     }
 
-    public bool StartRouteQueue(IReadOnlyList<RouteDefinition> routes, int rounds, bool saveTrace = false, IReadOnlySet<int>? traceRoutes = null)
+    public bool StartRouteQueue(IReadOnlyList<RouteDefinition> routes, int rounds, bool saveTrace = false, IReadOnlySet<int>? traceRoutes = null, int retryCount = 0)
     {
         lock (_completionGate)
         {
@@ -419,17 +419,17 @@ public sealed class AutomationController(
             var trace = createTrackedRoute is not null && (saveTrace || traceRoutes is { Count: > 0 })
                 ? new RouteTraceRecording(routes, rounds, saveTrace ? null : traceRoutes) : null;
             var started = Start(() => new RouteQueueTask(routes.Select((route, index) =>
-                BuildRoute(route, trace?.IncludesRoute(index + 1) == true ? trace : null)).ToArray(), rounds, trace),
+                BuildRoute(route, trace?.IncludesRoute(index + 1) == true ? trace : null, retryCount)).ToArray(), rounds, trace),
                 new TaskRunOptions(null, RecoverForeground: true, ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
             if (started && trace is not null) StartTraceExport(trace);
             return started;
         }
     }
 
-    private IGameTask BuildRoute(RouteDefinition route, RouteTraceRecording? trace)
+    private IGameTask BuildRoute(RouteDefinition route, RouteTraceRecording? trace, int retryCount)
     {
         void Report(NavigationStatus status) => Volatile.Write(ref _navigationStatus, status);
-        return createTrackedRoute is not null ? createTrackedRoute(route, Report, trace) : createRoute!(route, Report);
+        return createTrackedRoute is not null ? createTrackedRoute(route, Report, trace, Math.Clamp(retryCount, 0, 99)) : createRoute!(route, Report);
     }
 
     private int _traceExportVersion;

@@ -7,8 +7,10 @@ namespace AzurAssistant.Features.Commissions;
 
 /// <summary>Event-only evidence. Ordinary commissions keep their own reward and result requirements.</summary>
 internal sealed class AncestralWarSongRecognizer(ICommissionRecognizer common, TemplateCatalog templates,
-    PpOcrReader ocr, CommissionLayout layout) : ICommissionRecognizer
+    PpOcrReader ocr, CommissionLayout layout) : ICommissionRecognizer, ISoloDungeonReader
 {
+    public DungeonVision Vision { get; } = new(templates, ocr, layout);
+
     // The pitch bounds drag alignment and rejects inconsistent numerals. It never supplies a missing target.
     internal const int CardPitch = 162;
 
@@ -187,6 +189,8 @@ internal sealed class AncestralWarSongRecognizer(ICommissionRecognizer common, T
         }
 
         var shared = await common.ObserveAsync(frame, read, token);
+        if (read == CommissionRead.SoloBattle && shared.Page is CommissionPage.Investigation or CommissionPage.DungeonCombat)
+            return shared;
         if (shared.Page == CommissionPage.World) return Page(CommissionPage.World);
         if (shared.Page == CommissionPage.Menu)
         {

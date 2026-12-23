@@ -22,7 +22,7 @@ public static class Bootstrapper
     {
         var dataDirectory = settingsPath is null ? DataRoot() : Path.GetDirectoryName(Path.GetFullPath(settingsPath))!;
         var log = startupLog ?? new DailyLogStore(Path.Combine(dataDirectory, "logs"));
-        log.Write("蔚蓝助手 v1.0.8 已就绪");
+        log.Write("蔚蓝助手 v1.0.9 已就绪");
         var settings = new SettingsStore(settingsPath ?? Path.Combine(dataDirectory, "settings.json"),
             preferences => PickupAllowlistCatalog.Default.Normalize(preferences), message => log.Write(message));
         // The game mode is fixed at start-up; the local client path is unchanged.
@@ -97,7 +97,7 @@ public static class Bootstrapper
         Func<AssistantSettings, IGameTask> createDaily = snapshot => snapshot.CustomRoutes || snapshot.EnterGame || DailyFeatureOrder.Choices.Any(choice => choice.Selected(snapshot))
                 ? features.WithExtraRewards(features.CreateDaily(snapshot), snapshot, daily: true) : features.CreateDaily(snapshot);
         IGameTask CreateRoute(Features.Routes.RouteDefinition route, Action<Game.Navigation.NavigationStatus> report,
-            Features.Routes.RouteTraceRecording? trace)
+            Features.Routes.RouteTraceRecording? trace, int retryCount)
         {
             var snapshot = settings.Current;
             return cloudDaily is null ? Build(route) : cloudDaily.SuperviseRoute(route, Build, createDaily);
@@ -105,7 +105,8 @@ public static class Bootstrapper
             IGameTask Build(Features.Routes.RouteDefinition part)
             {
                 var task = features.CreateRoute(part, report, combatTemplateName: snapshot.CombatTemplateName,
-                    markerSettings: snapshot, trace: trace, tracePointOffset: route.Points.Count - part.Points.Count);
+                    markerSettings: snapshot, trace: trace, tracePointOffset: route.Points.Count - part.Points.Count,
+                    retryCount: retryCount);
                 return route.AutoPickup == true ? features.WithExtraRewards(task) : task;
             }
         }

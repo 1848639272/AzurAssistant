@@ -22,13 +22,30 @@ internal sealed class RouteMarkerFound(NavigationObservation world, FrameSnapsho
 }
 
 internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
-    Func<RouteMarkerFound, RouteMarkerFound?>? onConfirmed = null, RouteMarkers.Counter? specialCount = null) : IDisposable
+    Func<RouteMarkerFound, RouteMarkerFound?>? onConfirmed = null, RouteMarkers.Counter? specialCount = null,
+    TaskExecution? execution = null, CancellationToken token = default) : IDisposable
 {
     internal sealed class Counter(TimeSpan clearDelay)
     {
         private int _confirmed, _candidate = -1;
         private TimeSpan _since, _last;
         private readonly object _gate = new();
+        private FrameSnapshot? _prior;
+        private int _generation;
+
+        internal bool Confirm(int count, FrameSnapshot sample, int generation)
+        {
+            lock (_gate)
+            {
+                var reset = _prior is null || generation != _generation || !_prior.SameViewport(sample);
+                if (!reset && (sample.Id <= _prior!.Id || sample.SystemTimestamp <= _prior.SystemTimestamp ||
+                    sample.Pixels.Span.SequenceEqual(_prior.Pixels.Span))) return false;
+                _prior = sample;
+                _generation = generation;
+                return Observe(count, sample.SystemTimestamp, reset);
+            }
+        }
+
         public bool Observe(int current, TimeSpan time, bool newObservationSeries = false)
         {
             lock (_gate)
@@ -52,20 +69,25 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
     private readonly Counter _eggs = new(TimeSpan.Zero), _kibo = specialCount ?? new(TimeSpan.FromSeconds(10));
     private readonly WorldMarkerReader _reader = new(eggs, kibo);
     private TimeSpan _last;
+    private int _generation;
+    private readonly TaskExecution _execution = execution ?? TaskExecution.Uncontrolled;
     private Task<(int Eggs, int Kibo)>? _reading;
     private NavigationObservation? _sample;
     public void Observe(NavigationObservation world)
     {
+        token.ThrowIfCancellationRequested();
         if (_reading is { IsCompleted: false }) return;
         if (_reading is not null)
         {
             var result = _reading.GetAwaiter().GetResult();
             _reading = null;
             var previous = _sample!;
-            if (previous.Frame.SameViewport(world.Frame) && world.Frame.SystemTimestamp - previous.Frame.SystemTimestamp < TimeSpan.FromSeconds(2))
+            if (_generation == _execution.Generation && _execution.IsObservationCurrent(world.Frame) &&
+                previous.Frame.SameViewport(world.Frame) && world.Frame.SystemTimestamp > previous.Frame.SystemTimestamp &&
+                world.Frame.SystemTimestamp - previous.Frame.SystemTimestamp < TimeSpan.FromSeconds(2))
             {
                 var egg = _eggs.Observe(result.Eggs, previous.Frame.SystemTimestamp);
-                var special = kibo && _kibo.Observe(result.Kibo, previous.Frame.SystemTimestamp);
+                var special = kibo && _kibo.Confirm(result.Kibo, previous.Frame, _generation);
                 if (egg || special)
                 {
                     var found = new RouteMarkerFound(world, previous.Frame, egg, special, previous.Position);
@@ -78,7 +100,8 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
         _last = world.Frame.SystemTimestamp;
         var frame = world.Frame;
         _sample = world;
-        _reading = Task.Run(() => _reader.Count(frame));
+        var generation = _generation = _execution.Generation;
+        _reading = Task.Run(() => _reader.Count(frame, generation, token));
     }
     internal sealed record Pictures(string Folder, string[] Stems);
     private readonly string _root = Path.GetFullPath(logDirectory ?? Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs"));
@@ -293,7 +316,12 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
-    public void Dispose() { try { _reading?.GetAwaiter().GetResult(); } finally { _reader.Dispose(); } }
+    public void Dispose()
+    {
+        try { _reading?.GetAwaiter().GetResult(); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { _reader.Dispose(); }
+    }
 }
 
 /// <summary>Samples gameplay independently of localization and reports a confirmed match to the route owner.</summary>
@@ -308,7 +336,6 @@ internal sealed class RouteKiboMonitor(TaskContext context, Func<FrameSnapshot, 
     {
         using var reader = new WorldMarkerReader(false, true);
         var after = System.Diagnostics.Stopwatch.GetElapsedTime(0);
-        var generation = context.Execution.Generation;
         try
         {
             while (true)
@@ -322,13 +349,13 @@ internal sealed class RouteKiboMonitor(TaskContext context, Func<FrameSnapshot, 
                     if (!NavigationCapturesMap && NavigationSession.Fresh(frame) && context.Execution.IsObservationCurrent(frame)
                         && worldHud(frame))
                     {
-                        var result = reader.Count(frame).Kibo;
+                        var result = reader.Count(frame, current, token).Kibo;
                         token.ThrowIfCancellationRequested();
-                        if (current == context.Execution.Generation && !NavigationCapturesMap)
+                        if (current == context.Execution.Generation && !NavigationCapturesMap &&
+                            context.Execution.IsObservationCurrent(frame) && NavigationSession.Fresh(frame))
                         {
-                            if (Counter.Observe(result, after, current != generation))
+                            if (Counter.Confirm(result, frame, current))
                                 onFound(new RouteMarkerFound(new NavigationObservation(frame, NavigationPage.World), frame, false, true));
-                            generation = current;
                         }
                     }
                 }

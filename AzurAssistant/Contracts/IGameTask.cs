@@ -139,6 +139,9 @@ internal static class DragMotion
 
 public interface IGameInput
 {
+    // Read-only check. A backend without window focus evidence cannot authorize a viewport rebind.
+    internal bool? HasObservationFocus(FrameSnapshot frame) => this is IGameWindowFocus focus
+        ? focus.HasInputFocus(frame.WindowHandle, frame.ProcessId) && !focus.HasMovedSince(frame) : null;
     Task ActivateAsync(CancellationToken token);
     Task<bool> TryActivateWindowAsync(nint window, int processId, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持指定窗口的置前确认。");

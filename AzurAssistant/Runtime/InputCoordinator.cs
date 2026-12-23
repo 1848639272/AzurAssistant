@@ -41,6 +41,7 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
 
 
         private bool _disposed;
+        bool? IGameInput.HasObservationFocus(FrameSnapshot frame) => !_disposed ? backend.HasObservationFocus(frame) : false;
         public async Task ActivateAsync(CancellationToken token)
         {
             using var action = await _execution.EnterActionAsync(token);

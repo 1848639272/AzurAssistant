@@ -23,7 +23,7 @@ internal sealed record CloudNetworkVerdict(CloudNetworkTier Tier, CloudPauseKind
         CloudPauseKind.Blur => "画面模糊",
         CloudPauseKind.Capture => "取帧失败",
         CloudPauseKind.Frozen => "网页帧率过低",
-        CloudPauseKind.Minimized => "云游戏窗口已最小化",
+        CloudPauseKind.Minimized => "最小化后画面停止刷新",
         CloudPauseKind.Render => "画面停止刷新",
         CloudPauseKind.Disconnected => "串流已断开",
         _ => "正常"
@@ -94,6 +94,27 @@ internal sealed partial class CloudNetworkMonitor
     // Frame numbers restart per source. Metadata-only copies retain the same owned pixel buffer.
     private readonly ConditionalWeakTable<byte[], FrameSample> _samples = new();
     private FrameSample? _lastFrame;
+    private FrameSnapshot? _canvasFrame;
+    private TimeSpan _canvasChanged;
+    private volatile bool _canvasStalled;
+    internal bool CanvasStalled => _canvasStalled;
+
+    // Canvas 没有视频解码计数。网页仍在绘制时，重复读到同一张图不能证明串流正常。
+    // 暂停期间仍允许取帧，画面变化后由原有的连续新帧检查恢复任务。
+    private void ObserveMinimizedCanvas(FrameSnapshot? frame, CloudGameElement stream, TimeSpan now)
+    {
+        if (!_host.IsHostMinimized || !_host.NetworkGuardActive || stream.Kind != "canvas" || frame is null)
+        {
+            _canvasFrame = null;
+            _canvasStalled = false;
+            return;
+        }
+        if (_canvasFrame is null || _canvasFrame.ViewportVersion != frame.ViewportVersion ||
+            !_canvasFrame.Pixels.Span.SequenceEqual(frame.Pixels.Span))
+            _canvasChanged = now;
+        _canvasFrame = frame;
+        _canvasStalled = now - _canvasChanged >= TimeSpan.FromSeconds(3);
+    }
     private readonly Dictionary<string, Condition> _conditions = new();
     private TimeSpan _lastFluctuatingCause = TimeSpan.MinValue / 2; // halved: now − MinValue would throw OverflowException
     private string _lastFluctuatingReasons = "";
@@ -150,6 +171,8 @@ internal sealed partial class CloudNetworkMonitor
             _conditions.Clear();
             _samples.Clear();
             _lastFrame = null;
+            _canvasFrame = null;
+            _canvasStalled = false;
             _captureFailingSince = null;
         }
     }
@@ -194,6 +217,7 @@ internal sealed partial class CloudNetworkMonitor
             var t = _thresholds;
             if (frame is not null && frame.ViewportVersion != _host.ViewportVersion) return;
             var lowRes = !CloudGameOptions.IsUsableFrame(width, height, stream, _host.Is1080pApplied);
+            ObserveMinimizedCanvas(lowRes ? null : frame, stream, now);
             var blurry = false;
             if (metrics is { Judgeable: true } m)
             {
@@ -265,8 +289,9 @@ internal sealed partial class CloudNetworkMonitor
             : now - _pageAt <= t.PageDataStale && _page is { LatencyMs: not null } or { LossPercent: not null } or { BandwidthMBps: not null }
                 ? CloudNetworkTier.Good : CloudNetworkTier.Unknown;
 
-        if (_host.IsHostMinimized) return new(tier, CloudPauseKind.Minimized, "请还原云游戏窗口，控制台可以保持最小化");
-        if (_host.StallReason is { } render) return new(tier, CloudPauseKind.Render, render);
+        if (_host.IsHostHidden) return new(tier, CloudPauseKind.Render, "云游戏窗口已隐藏，请重新显示窗口");
+        if (_host.StallReason is { } render)
+            return new(tier, _host.IsHostMinimized ? CloudPauseKind.Minimized : CloudPauseKind.Render, render);
         if (_captureFailingSince is { } failing && now - failing >= t.CaptureFailureFor)
             return new(tier, CloudPauseKind.Capture, $"连续 {(now - failing).TotalSeconds:0} 秒未取得画面");
         if (Cond("fps-stalled").Held(now, t.StalledFpsFor)) return new(tier, CloudPauseKind.Frozen, Cond("fps-stalled").Detail);
@@ -276,6 +301,8 @@ internal sealed partial class CloudNetworkMonitor
             return new(tier, switching ? CloudPauseKind.Switching : CloudPauseKind.Resolution, Cond("low-res").Detail);
         }
         if (Cond("blur-severe").Held(now, t.SevereBlurFor)) return new(tier, CloudPauseKind.Blur, Cond("blur-severe").Detail);
+        if (_host.IsHostMinimized && _canvasStalled)
+            return new(tier, CloudPauseKind.Minimized, "连续 3 秒画面完全相同，若未恢复请还原云游戏窗口");
         var notices = new List<string>();
         if (recent) notices.Add(fluctuating.Count > 0 ? _lastFluctuatingReasons : _lastFluctuatingReasons + "（刚恢复，观察中）");
         if (Cond("fps-low").Held(now, t.StalledFpsFor)) notices.Add(Cond("fps-low").Detail);

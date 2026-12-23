@@ -177,12 +177,15 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool AutoLogging { get; init; }
     public bool RealtimeFastMode { get; init; }
     public bool AutoTeleport { get; init; }
+    public bool PreferTeleportInList { get; init; }
     public bool HideUid { get; init; }
     public bool ScreenshotOnSpecialKibo { get; init; } = true;
     public bool StopOnSpecialKibo { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableHashSet<string>? RouteTraceFiles { get; init; }
     public DailyRouteList RouteQueue { get; init; } = new([]);
+    public bool RetryStandaloneRoute { get; init; }
+    public int StandaloneRouteRetries { get; init; } = 1;
     public bool LoopQueue { get; init; }
     public int QueueRounds { get; init; } = 2;
     public bool SaveWholeQueueTrace { get; init; }

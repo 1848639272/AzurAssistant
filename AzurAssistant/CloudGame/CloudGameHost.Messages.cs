@@ -289,7 +289,7 @@ public sealed partial class CloudGameHost
             RaiseFatal("云游戏画面已消失（串流可能已结束、页面被刷新或被踢下线）");
         if (visibility != _lastVisibility)
         {
-            if (visibility == "hidden") _log("警告：网页报告为不可见（visibilityState=hidden），云游戏画面可能暂停。请不要最小化助手窗口。");
+            if (visibility == "hidden") _log("网页报告为不可见，继续监测画面是否刷新。");
             else if (_lastVisibility == "hidden") _log("网页已恢复可见");
             _lastVisibility = visibility;
         }

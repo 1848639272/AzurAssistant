@@ -158,7 +158,8 @@ internal sealed partial class CloudGameInput
                     if (owner.Host.FatalReason is { } fatal) throw new InputUnavailableException("云游戏已中断：" + fatal);
                     if (owner.Host.Status.Stage == CloudPageStage.Reconnecting) throw new InputUnavailableException("云游戏网络重连中，已自动松开按键。");
                     if (owner.Host.NetworkGuardActive && owner.Host.NetworkPaused) throw new ObservationInvalidatedException();
-                    if (owner.Host.IsHostMinimized || _frame.ViewportVersion != owner.Host.ViewportVersion)
+                    if (owner.Host.MinimizedStreamStalled) throw new ObservationInvalidatedException();
+                    if (owner.Host.IsHostHidden || _frame.ViewportVersion != owner.Host.ViewportVersion)
                         throw new InputUnavailableException("云游戏画面区域已失效，已自动松开按键。");
                     if (CloudWatchdogReleased || Now - _frame.SystemTimestamp > (_cruising ? TimeSpan.FromMilliseconds(1100) : HoldWatchdog))
                         throw new MovementFrameTimeoutException();

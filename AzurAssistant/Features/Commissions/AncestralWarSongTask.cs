@@ -73,12 +73,8 @@ internal sealed class AncestralWarSongTask(ICommissionRecognizer recognizer, Com
 
                 submission = $"{chapter}第 {run} 场已发起挑战（{fee}）";
                 await s.ClickAsync(team, "start", submission, token);
-                var battle = await s.WaitAsync("等待祖灵战歌加载", u => u.Page is Battle or Investigation || Chest(u),
-                    token, timeout: loadingTimeout);
-                if (battle.Ui.Page == Investigation)
-                    battle = await s.WaitAsync("等待可确认的 F1 托管入口，未解锁时请手动继续",
-                        u => u.Page == Battle || Chest(u), token);
-                await s.RunAutoBattleAsync(battle, Chest, actions, battleTimeout, token);
+                await s.RunSoloBattleAsync(Chest, actions, loadingTimeout, loadingTimeout, battleTimeout, token,
+                    allowLeaveParty: false);
 
                 var chest = await PrepareClaimAsync(s, unit, progress.Claimed, token);
                 var before = chest.Ui.Stamina ?? stage.Ui.Stamina;

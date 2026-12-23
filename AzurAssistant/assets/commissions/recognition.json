@@ -1,6 +1,6 @@
 {
   "SchemaVersion": 1,
-  "AssetVersion": "2026.12.19.2",
+  "AssetVersion": "2026.12.23",
   "ReferenceWidth": 1920,
   "ReferenceHeight": 1080,
   "Templates": {
@@ -2240,6 +2240,158 @@
       },
       "Source": "蓝色星原：旅谣 · 祖灵战歌",
       "Version": "2026.12.19.2"
+    },
+    "dungeon-objective-title": {
+      "File": "dungeon-objective-title.png",
+      "Search": {
+        "X": 12,
+        "Y": 76,
+        "Width": 166,
+        "Height": 60
+      },
+      "Threshold": 0.85,
+      "Sha256": "7087E9031F272B6E12F3724034FCD3800680E5000C865889512DE9A080CC1B69",
+      "Source": "蓝色星原：旅谣 · 委托副本",
+      "SourceCrop": {
+        "X": 30,
+        "Y": 91,
+        "Width": 87,
+        "Height": 26
+      },
+      "Version": "2026.12.23"
+    },
+    "dungeon-investigation-marker-variant-1": {
+      "File": "dungeon-investigation-marker-variant-1.png",
+      "Search": {
+        "X": 210,
+        "Y": 80,
+        "Width": 1500,
+        "Height": 877
+      },
+      "Threshold": 0.82,
+      "Sha256": "088E3A74507D342433FECACEC35F7E6251AAFC3618891E7BBF54A4B47114097D",
+      "Source": "蓝色星原：旅谣 · 委托副本",
+      "SourceCrop": {
+        "X": 954,
+        "Y": 175,
+        "Width": 32,
+        "Height": 28
+      },
+      "Version": "2026.12.23"
+    },
+    "dungeon-investigation-marker-variant-2": {
+      "File": "dungeon-investigation-marker-variant-2.png",
+      "Search": {
+        "X": 210,
+        "Y": 80,
+        "Width": 1500,
+        "Height": 877
+      },
+      "Threshold": 0.82,
+      "Sha256": "DDB9C7ED52EE63D56C5E04B3F22452861F1300DAAFBDF2EBEE20AF237D203A10",
+      "Source": "蓝色星原：旅谣 · 委托副本",
+      "SourceCrop": {
+        "X": 969,
+        "Y": 310,
+        "Width": 32,
+        "Height": 28
+      },
+      "Version": "2026.12.23"
+    },
+    "dungeon-wave-objective": {
+      "File": "dungeon-wave-objective.png",
+      "Search": {
+        "X": 12,
+        "Y": 110,
+        "Width": 290,
+        "Height": 53
+      },
+      "Threshold": 0.85,
+      "Sha256": "E5DB89E258388E3EC2415B070C257BA218CEB7B2A573DD5914681CA76E0B2224",
+      "Source": "蓝色星原：旅谣 · 委托副本",
+      "SourceCrop": {
+        "X": 30,
+        "Y": 124,
+        "Width": 119,
+        "Height": 25
+      },
+      "Version": "2026.12.23"
+    },
+    "dungeon-countdown": {
+      "File": "dungeon-countdown.png",
+      "Search": {
+        "X": 861,
+        "Y": 128,
+        "Width": 140,
+        "Height": 90
+      },
+      "Threshold": 0.85,
+      "Sha256": "16BA18142F8DAD79873DD5BCC27B03E3C8EC1662E2D540DCD009149E41BA0AF0",
+      "Source": "蓝色星原：旅谣 · 委托副本",
+      "SourceCrop": {
+        "X": 900,
+        "Y": 156,
+        "Width": 48,
+        "Height": 30
+      },
+      "Version": "2026.12.23"
+    },
+    "dungeon-chest-objective": {
+      "File": "dungeon-chest-objective.png",
+      "Search": {
+        "X": 12,
+        "Y": 110,
+        "Width": 304,
+        "Height": 53
+      },
+      "Threshold": 0.85,
+      "Sha256": "6F361D4F7417159A0548AAB28BE3D2406AC3D48F5DD341172FAD4F4675A07EA2",
+      "Source": "蓝色星原：旅谣 · 委托副本",
+      "SourceCrop": {
+        "X": 30,
+        "Y": 124,
+        "Width": 215,
+        "Height": 25
+      },
+      "Version": "2026.12.23"
+    },
+    "dungeon-chest-marker": {
+      "File": "dungeon-chest-marker.png",
+      "Search": {
+        "X": 210,
+        "Y": 80,
+        "Width": 1500,
+        "Height": 877
+      },
+      "Threshold": 0.85,
+      "Sha256": "419DD65254C51A645921A80BAF8F42E4D1AD960CADAED7FA03B5F7457121507F",
+      "Source": "蓝色星原：旅谣 · 委托副本",
+      "SourceCrop": {
+        "X": 928,
+        "Y": 175,
+        "Width": 31,
+        "Height": 30
+      },
+      "Version": "2026.12.23"
+    },
+    "dungeon-chest-interaction": {
+      "File": "dungeon-chest-interaction.png",
+      "Search": {
+        "X": 1180,
+        "Y": 509,
+        "Width": 178,
+        "Height": 170
+      },
+      "Threshold": 0.88,
+      "Sha256": "FC83F70309A37B88898A32785C6B9BE60E3EAB2A3E9E1311363D29350A51119E",
+      "Source": "蓝色星原：旅谣 · 委托副本",
+      "SourceCrop": {
+        "X": 1205,
+        "Y": 556,
+        "Width": 76,
+        "Height": 27
+      },
+      "Version": "2026.12.23"
     }
   }
 }

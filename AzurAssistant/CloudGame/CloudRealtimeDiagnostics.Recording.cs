@@ -6,6 +6,7 @@ using System.Windows.Media.Imaging;
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.Realtime;
 using AzurAssistant.Game.Interaction;
+using AzurAssistant.Game.Navigation;
 using AzurAssistant.UI;
 using AzurAssistant.Vision;
 
@@ -198,6 +199,8 @@ internal sealed partial class CloudRealtimeDiagnostics
 
         // Interface members with default bodies: every one must reach upstream's recognizer, or the defaults (false / Unknown)
         // would silently change the assist (no tool badge, no egg showcase, no fresh-frame recheck).
+        Task<TeleportOverlap?> IRealtimeRecognizer.ReadTeleportListAsync(FrameSnapshot frame, CancellationToken token)
+            => inner.ReadTeleportListAsync(frame, token);
         public bool ReconfirmsSelection(FrameSnapshot previous, FrameSnapshot current, PickupItem item)
             => inner.ReconfirmsSelection(previous, current, item);
         public Task<bool> ConfirmSelectionAsync(FrameSnapshot previous, FrameSnapshot current, PickupItem item, CancellationToken token)

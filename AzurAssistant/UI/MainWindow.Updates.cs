@@ -88,9 +88,15 @@ public partial class MainWindow
     private void OnVersionNotes(object sender, RoutedEventArgs e) => ShowNotice(NoticePage.Release);
     private void ShowNotice(NoticePage page) => new VersionNotesWindow(this, ViewModel.EffectiveDarkMode, page).ShowDialog();
 
+    internal static string? SystemVersionWarning(Version current) =>
+        current >= new Version(10, 0, 19041) ? null :
+        $"当前 Windows 版本为 {current}，蔚蓝助手最低需要 Windows 10 2004（10.0.19041）。当前系统可能无法正常运行助手。";
+
     private bool ShowFirstInstallNotice()
     {
         if (!File.Exists(InstallNoticePath)) return false;
+        if (SystemVersionWarning(Environment.OSVersion.Version) is { } warning)
+            MessageBox.Show(this, warning, "系统兼容性提示", MessageBoxButton.OK, MessageBoxImage.Warning);
         ShowNotice(NoticePage.Usage);
         try { File.Delete(InstallNoticePath); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

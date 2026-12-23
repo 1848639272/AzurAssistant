@@ -6,6 +6,41 @@ namespace AzurAssistant.Game.Navigation;
 
 // An uncertain response to a projected click must not restart the step or the route.
 internal sealed class CoveredTeleportException(string message) : NavigationException(message);
+internal sealed class TeleportRecoveryException(string message) : NavigationException(message);
+
+internal enum TeleportPhase { NotSent, Uncertain, Sent, Landed }
+
+// One step owns this state across retries, including a replacement navigation session.
+internal sealed class TeleportAttempt(bool previouslyIssued = false, Action? issued = null)
+{
+    internal TeleportPhase Phase { get; private set; } = previouslyIssued ? TeleportPhase.Sent : TeleportPhase.NotSent;
+
+    internal async Task DispatchAsync(Func<Task> click)
+    {
+        if (Phase != TeleportPhase.NotSent) throw new TeleportRecoveryException("传送可能已生效，禁止重复点击。");
+        Phase = TeleportPhase.Uncertain;
+        try { await click(); }
+        catch (ObservationInvalidatedException)
+        {
+            // The input lease rejected the observation before dispatch. ActAsync may retry from a fresh frame.
+            Phase = TeleportPhase.NotSent;
+            throw;
+        }
+        Issued();
+    }
+
+    internal void Issued()
+    {
+        Phase = TeleportPhase.Sent;
+        issued?.Invoke();
+    }
+
+    internal void Landed()
+    {
+        if (Phase == TeleportPhase.Uncertain) Issued();
+        Phase = TeleportPhase.Landed;
+    }
+}
 
 /// <summary>Selects a map, moves its viewport, verifies the named detail and validates the destination.</summary>
 public sealed class MapTeleporter(TaskContext context, INavigationRecognizer recognizer, NavigationSession session)
@@ -20,26 +55,33 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         NavigationStability stability = NavigationStability.Target) =>
         session.ActAsync(source, accept, action, step, token, stability, teleportOnly: true, stableMilliseconds: 500);
 
-    public async Task RunAsync(string mapId, string teleportId, CancellationToken token, bool previouslyIssued = false, Action? issued = null)
+    public Task RunAsync(string mapId, string teleportId, CancellationToken token, bool previouslyIssued = false, Action? issued = null)
+        => RunAsync(mapId, teleportId, token, new TeleportAttempt(previouslyIssued, issued));
+
+    internal async Task RunAsync(string mapId, string teleportId, CancellationToken token, TeleportAttempt attempt)
     {
         var map = recognizer.Maps.Single(m => m.Id == mapId);
         var target = map.Teleports.Single(t => t.Id == teleportId);
         if (target.UsesHomePortal)
         {
-            await EnterHomeAsync(token, previouslyIssued, issued);
+            await EnterHomeAsync(token, attempt.Phase != TeleportPhase.NotSent, attempt.Issued);
+            attempt.Landed();
             recognizer.BeginLocalization();
             return;
         }
         var destination = recognizer.Maps.Single(m => m.Id == target.ArrivalMapId);
         recognizer.SelectTeleport(mapId, teleportId);
-        var current = await WaitAsync(o => o.Page != NavigationPage.Unknown, "确认传送起点", token,
-            recognizer.StartConfirmTimeout?.TotalSeconds ?? 12, stability: NavigationStability.Target);
-        if (previouslyIssued && !(current.Page == NavigationPage.TeleportDetail &&
-            Displayed(current) == mapId && current.SelectedName == target.Name && current.TeleportButton is not null))
+        if (attempt.Phase != TeleportPhase.NotSent)
         {
+            // The same detail may remain visible during a delayed transfer. It is never permission to send again.
+            context.Log($"传送{(attempt.Phase == TeleportPhase.Uncertain ? "可能已发出" : "已发出")}，仅复核{target.Name}落点");
+            session.RestartMovementTracking();
             await ConfirmLandingAsync(target, destination, map, token);
+            attempt.Landed();
             return;
         }
+        var current = await WaitAsync(o => o.Page != NavigationPage.Unknown, "确认传送起点", token,
+            recognizer.StartConfirmTimeout?.TotalSeconds ?? 12, stability: NavigationStability.Target);
         if (current.Page == NavigationPage.MainMenu) current = await session.EnsureWorldAsync(token);
         for (var transition = 0; transition < 6; transition++)
         {
@@ -111,8 +153,9 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
                     observeForInput: (_, _) => throw new NavigationException("遮挡节点复核帧已失效。"));
                 current = await WaitAsync(o => o.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices,
                     "等待遮挡节点详情或重叠列表", token);
-                await CompleteAsync(current, map, destination, target, token, issued);
+                await CompleteAsync(current, map, destination, target, token, attempt);
             }
+            catch (NavigationViewportChangedException) when (attempt.Phase != TeleportPhase.NotSent) { throw; }
             catch (Exception ex) when (!token.IsCancellationRequested &&
                 ex is NavigationException or InputUnavailableException or OperationCanceledException)
             {
@@ -127,14 +170,14 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
             current = await WaitAsync(o => o.Page is NavigationPage.TeleportDetail or NavigationPage.OverlapChoices,
                 "等待目标详情或重叠列表", token, stability: NavigationStability.Target);
         }
-        await CompleteAsync(current, map, destination, target, token, issued);
+        await CompleteAsync(current, map, destination, target, token, attempt);
     }
 
     private string? Displayed(NavigationObservation o) => o.DisplayedMapId ?? o.Position?.MapId
         ?? (recognizer.Maps.Count == 1 && o.Page != NavigationPage.WorldMap ? recognizer.Layout.MapId : null);
 
     private async Task CompleteAsync(NavigationObservation current, NavigationMap map, NavigationMap destination,
-        NavigationTeleport target, CancellationToken token, Action? issued)
+        NavigationTeleport target, CancellationToken token, TeleportAttempt attempt)
     {
         var mapId = map.Id;
         if (current.Page == NavigationPage.OverlapChoices)
@@ -150,10 +193,10 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
             throw new NavigationException("详情页未确认指定传送点，未点击传送。");
         context.Log("已确认" + target.Name + "，执行一次传送");
         await ActAsync(current, o => o.Page == NavigationPage.TeleportDetail && Displayed(o) == mapId && o.SelectedName == target.Name && o.TeleportButton is not null,
-            (o, ct) => context.Input.ClickAsync(o.Frame, o.TeleportButton!.Value, ct), "传送", token);
-        issued?.Invoke();
+            (o, ct) => attempt.DispatchAsync(() => context.Input.ClickAsync(o.Frame, o.TeleportButton!.Value, ct)), "传送", token);
         await context.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
         await ConfirmLandingAsync(target, destination, map, token);
+        attempt.Landed();
     }
 
     private async Task<NavigationObservation> ConfirmCoveredAsync(NavigationObservation initial, NavigationMap map,

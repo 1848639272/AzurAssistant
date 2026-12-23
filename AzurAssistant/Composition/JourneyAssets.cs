@@ -23,7 +23,7 @@ public static class JourneyAssets
                 throw new InvalidDataException("适龄标识模板校验失败。");
         daily ??= new DailyUiRecognizer(new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "daily")), new WorldHudReader(ocr));
         async Task<JourneyPage> ReadGamePage(FrameSnapshot frame, CancellationToken token) =>
-            (await daily.ObserveAsync(frame, token)).Page switch
+            (await daily.ObserveWithCompactWorldEscAsync(frame, token)).Page switch
         {
             DailyPage.World => JourneyPage.InGame,
             DailyPage.Menu => JourneyPage.Menu,

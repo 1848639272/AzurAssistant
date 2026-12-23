@@ -25,7 +25,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             await context.Execution.WaitAsync(token);
             try { return await RunOnceAsync(context, token); }
             catch (RouteCombatException ex) { return new(false, ex.Message); }
-            catch (NavigationException ex) when (attempt < retryCount && ex is not CoveredTeleportException)
+            catch (NavigationException ex) when (attempt < retryCount && ex is not CoveredTeleportException and not TeleportRecoveryException)
             {
                 context.Log($"路线“{route.Name}”失败，将重新确认起点后重试（{attempt + 1}/{retryCount}）：{ex.Message}");
             }
@@ -54,9 +54,10 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
         if (watch is not null) context = context with { Frames = watch };
         var tracingTeleport = false;
         NavigationObservation? latestWorldFix = null;
+        var calibration = FlightCalibration;
         NavigationSession CreateSession() => new(context, recognizer, ObserveStatus)
         {
-            FlightCalibration = FlightCalibration,
+            FlightCalibration = calibration,
             SuspendAmbientInput = switchGate is null ? null : switchGate.SuspendAsync,
             ObserveConfirmedPosition = Trace is null ? null : ObservePosition,
             LocalizationInterrupted = Trace is { } recording ? recording.Break : null
@@ -103,7 +104,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             using var markers = route.MarkEggs == true || pairedKibo
                 ? new RouteMarkers(route.MarkEggs == true, pairedKibo, logDirectory,
                     found => ReactToMarker(found, context, ScreenshotOnSpecialKibo, false, logDirectory, Trace, token),
-                    kiboMonitor?.Counter) : null;
+                    kiboMonitor?.Counter, context.Execution, token) : null;
             var riding = new RouteMount(context, session);
             var activeMapId = firstMap.Id;
             var checkInitialRiding = true;
@@ -112,7 +113,8 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             RouteAction? activeMount = null;
             TimeSpan liftApplied = TimeSpan.Zero;
             var stepRetries = 0;
-            var teleportIssued = false;
+            TeleportAttempt? teleport = null;
+            var verifyTeleportMount = false;
             var mountSelected = false;
             var singleInputStarted = false;
             NavigationObservation? markerOrigin = null;
@@ -121,11 +123,13 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             var checkLastBoundary = watch is not null;
             for (var index = 0; index < route.Points.Count || checkLastBoundary;)
             {
+                using var teleportScope = index < route.Points.Count && route.Points[index].TeleportId is not null
+                    ? await SuspendSwitchAsync(token) : null;
                 try
                 {
                     if (watch is not null)
                     {
-                        if (index == route.Points.Count || route.Points[index].Action?.Kind != RouteDefinition.SweepAction)
+                        if (teleport is null && (index == route.Points.Count || route.Points[index].Action?.Kind != RouteDefinition.SweepAction))
                             await watch.CheckBoundaryAsync(token);
                         if (index == route.Points.Count) { checkLastBoundary = false; continue; }
                         var point = route.Points[index];
@@ -138,7 +142,8 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     index++;
                     liftApplied = TimeSpan.Zero;
                     stepRetries = 0;
-                    teleportIssued = mountSelected = singleInputStarted = false;
+                    teleport = null;
+                    verifyTeleportMount = mountSelected = singleInputStarted = false;
                     if (watch is not null) watch.Watching = false;
                     // Commit the step before using the map. A failed screenshot must not replay an action.
                     await CompleteScreenshotsAsync();
@@ -172,12 +177,16 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     { throw new RouteCombatException("路线战斗交接未能确认角色位置或骑乘状态：" + ex.Message); }
                 }
                 catch (Exception ex) when (index < route.Points.Count && !singleInputStarted && !token.IsCancellationRequested
-                    && ex is not HomeTurnRecoveryException and not CoveredTeleportException
+                    && ex is not HomeTurnRecoveryException and not CoveredTeleportException and not TeleportRecoveryException
                     && ex is NavigationException or InputUnavailableException or InterruptedDragException or OperationCanceledException)
                 {
                     Trace?.Break();
                     context.Input.ReleaseAll();
                     session.ObserveRouteWorld = null;
+                    var dispatched = teleport is { Phase: not TeleportPhase.NotSent };
+                    var viewportRecovery = verifyTeleportMount || teleport is not null && ex is NavigationViewportChangedException;
+                    if (dispatched && ex is NavigationWaitTimeoutException || stepRetries >= 3 && (dispatched || viewportRecovery))
+                        throw new TeleportRecoveryException($"第 {index + 1} 步传送未能安全确认，已停止路线：{ex.Message}");
                     if (stepRetries >= 3)
                         throw new NavigationException($"第 {index + 1} 步恢复 3 次仍未完成：{ex.Message}");
                     stepRetries++;
@@ -185,6 +194,15 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     finalArrival = null;
                     context.Log($"第 {index + 1} 步尝试恢复（{stepRetries}/3）：{ex.Message}");
                     await context.Execution.WaitAsync(token);
+                    if (teleport is not null && ex is NavigationViewportChangedException changed)
+                    {
+                        Volatile.Write(ref latestWorldFix, null);
+                        calibration = null;
+                        session = CreateSession();
+                        riding = new RouteMount(context, session);
+                        verifyTeleportMount = true;
+                        await session.BindTeleportViewportAsync(changed, token);
+                    }
                 }
                 finally { if (watch is not null) watch.Watching = false; }
             }
@@ -267,6 +285,8 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             async Task RunPointAsync(int i)
             {
                 var point = route.Points[i];
+                session.PreciseFlightLanding = point.PreciseLanding && point.X.HasValue && point.Y.HasValue
+                    && i + 1 < route.Points.Count && route.Points[i + 1].Action?.Kind == "dismount";
                 session.RouteStep = $"{route.Name} {i + 1 + TracePointOffset}/{route.Points.Count + TracePointOffset}";
                 Trace?.BeginPoint(i + 1 + TracePointOffset, point.TeleportId is not null);
                 context.Log($"路线 {route.Name}：{i + 1}/{route.Points.Count}，{point.Name}");
@@ -367,7 +387,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 }
                 if (point.TeleportId is { } id)
                 {
-                    using var suspended = await SuspendSwitchAsync(token);
+                    var node = map.Teleports.Single(n => n.Id == id);
                     tracingTeleport = true;
                     if (pendingScreenshots is not null)
                         session.ObserveDepartureMap = frame =>
@@ -377,15 +397,17 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                         };
                     try
                     {
-                        await session.TeleportAsync(map.Id, id, token, teleportIssued, () =>
+                        teleport ??= new TeleportAttempt(issued: () =>
                         {
-                            teleportIssued = true;
                             if (pendingScreenshots?.Depart() > 0)
                                 context.Log("传送前未取得对应的地图，仅保留特殊奇波现场截图");
                         });
+                        await session.TeleportAsync(map.Id, id, token, teleport);
+                        if (verifyTeleportMount && !node.UsesHomePortal && node.ArrivalMapId != "200000")
+                            await riding.ConfirmAfterTeleportAsync(activeMount, token);
                     }
                     finally { session.ObserveDepartureMap = null; tracingTeleport = false; Trace?.Break(); }
-                    activeMapId = map.Teleports.Single(n => n.Id == id).ArrivalMapId;
+                    activeMapId = node.ArrivalMapId;
                     if (activeMapId == "200000") { session.SetMount(false); activeMount = null; }
                     mover = null;
                     finalArrival = null;

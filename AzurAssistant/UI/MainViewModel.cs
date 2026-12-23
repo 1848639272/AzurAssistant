@@ -773,6 +773,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool AutoMining { get => Settings.AutoMining; set => SaveSettings(Settings with { AutoMining = value }); }
     public bool HideUid { get => Settings.HideUid; set => SaveSettings(Settings with { HideUid = value }); }
     public int RealtimeModeIndex { get => Settings.RealtimeFastMode ? 1 : 0; set { if (value is 0 or 1) SaveSettings(Settings with { RealtimeFastMode = value == 1 }); } }
+    public bool PreferTeleportInList { get => Settings.PreferTeleportInList; set => SaveSettings(Settings with { PreferTeleportInList = value }); }
     public bool AutoTeleport { get => Settings.AutoTeleport; set => SaveSettings(Settings with { AutoTeleport = value }); }
     public bool AutoLogging { get => Settings.AutoLogging; set => SaveSettings(Settings with { AutoLogging = value }); }
     public string? SettingsError => automation?.SettingsError;
@@ -841,6 +842,8 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         Refresh();
         return result;
     }
+    internal string? DiagnosticDirectory => log?.DirectoryPath;
+
     public void OpenLogs()
     {
         if (log is null) return;

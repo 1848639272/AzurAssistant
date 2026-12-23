@@ -39,8 +39,9 @@ internal sealed class MountHud
     internal bool IsGroundMount(FrameSnapshot frame) => Read(frame) == State.Ground;
     internal enum WheelTab { Unknown, Mount, Vehicle }
 
-    internal readonly record struct Wheel(ClientPoint? Center, WheelTab Tab, double Score)
+    internal readonly record struct Wheel(ClientPoint? Center, WheelTab Tab, double Score, int LeftText = 0, int RightText = 0, int Rechecked = 0)
     {
+        public string Diagnostic => $"圆心 {Score:F3}，坐骑深字 {LeftText}，载具白字 {RightText}，复核 {Rechecked}";
         public bool Open => Center is not null || Tab != WheelTab.Unknown;
 
         public ClientPoint? MountSlot(int slot)
@@ -58,40 +59,62 @@ internal sealed class MountHud
         ClientPoint? center = prompt is null ? null : new(prompt.Center.X, prompt.Center.Y - 20);
         var left = ReadTab(frame, 826);
         var right = ReadTab(frame, 1094);
-        var tab = (left, right) switch
+        var tab = (left.Selected, right.Selected) switch
         {
             (true, false) => WheelTab.Mount,
             (false, true) => WheelTab.Vehicle,
             _ => WheelTab.Unknown
         };
-        return new(center, tab, score);
+        int rechecked = 0;
+        if (center is not null && left.Selected == true && right.Selected is null && right.DarkBackground)
+        {
+            // 未选中页签的白字会因缩放变暗。只有两侧背景及左侧文字均已确认才局部复核。
+            int first = 0, second = 0;
+            for (var y = 158; y <= 178; y++)
+            {
+                var row = frame.Pixels.Span.Slice(y * frame.Stride);
+                int background = 0;
+                for (var x = 31; x <= 85; x++) background += Luma(row, 1094 - x) + Luma(row, 1094 + x);
+                var threshold = Math.Max(180, background / 110 + 90);
+                for (var x = -18; x <= 18; x++)
+                    if (Luma(row, 1094 + x) >= threshold)
+                    {
+                        if (x < 0) first++; else second++;
+                    }
+            }
+            rechecked = first + second;
+            if (first >= 20 && second >= 20 && rechecked >= 80) tab = WheelTab.Mount;
+        }
+        return new(center, tab, score, left.DarkText, right.LightText, rechecked);
     }
 
-    // 选中项为白底深字，未选中项为暗底白字。两侧背景和文字必须同时符合，过渡帧不选位。
-    private static bool? ReadTab(FrameSnapshot frame, int centerX)
+    private static int Luma(ReadOnlySpan<byte> row, int x) =>
+        (row[x * 4] + 2 * row[x * 4 + 1] + row[x * 4 + 2]) / 4;
+
+    private static (bool? Selected, bool DarkBackground, int DarkText, int LightText) ReadTab(FrameSnapshot frame, int centerX)
     {
         int bright = 0, dark = 0, lightText = 0, darkText = 0;
-        var pixels = frame.Pixels.Span;
         for (var y = 158; y <= 178; y++)
-        for (var x = -85; x <= 85; x++)
         {
-            var i = y * frame.Stride + (centerX + x) * 4;
-            var luma = (pixels[i] + 2 * pixels[i + 1] + pixels[i + 2]) / 4;
-            if (Math.Abs(x) > 30)
+            var row = frame.Pixels.Span.Slice(y * frame.Stride);
+            for (var x = -85; x <= 85; x++)
             {
-                if (luma >= 200) bright++;
-                if (luma < 154) dark++;
-            }
-            else if (Math.Abs(x) <= 18)
-            {
-                if (luma >= 200) lightText++;
-                if (luma < 135) darkText++;
+                var luma = Luma(row, centerX + x);
+                if (Math.Abs(x) > 30)
+                {
+                    if (luma >= 200) bright++;
+                    if (luma < 154) dark++;
+                }
+                else if (Math.Abs(x) <= 18)
+                {
+                    if (luma >= 200) lightText++;
+                    if (luma < 135) darkText++;
+                }
             }
         }
-        const int background = 2 * 55 * 21;
-        if (bright >= background * .9 && darkText >= 80) return true;
-        if (dark >= background * .9 && lightText >= 80) return false;
-        return null;
+        const int required = 2 * 55 * 21 * 9 / 10;
+        bool? selected = bright >= required && darkText >= 80 ? true : dark >= required && lightText >= 80 ? false : null;
+        return (selected, dark >= required, darkText, lightText);
     }
 
     internal bool IsWheelOpen(FrameSnapshot frame) => ReadWheel(frame).Open;

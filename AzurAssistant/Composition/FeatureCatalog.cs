@@ -252,7 +252,7 @@ public sealed class FeatureCatalog : IDisposable
                 new JengaVisionTracker(), new JengaMotionPredictor()));
         }
         return new RealtimeTask(recognizer, settings.AutoSkipDialogue, settings.AutoPickup, timing,
-            autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport,
+            autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport, preferTeleportInList: settings.PreferTeleportInList,
             combatTemplate: settings.AutoCombat ? CombatTemplates.Load(settings.CombatTemplateName) : null, miniGames: miniGames);
     }
 
@@ -299,9 +299,9 @@ public sealed class FeatureCatalog : IDisposable
     public IGameTask CreateNavigation(NavigationTestRequest request, Action<NavigationStatus> report)
         => new NavigationTestTask(Navigation, request, report);
     public IGameTask CreateRoute(RouteDefinition route, Action<NavigationStatus> report, Func<PickupPreferences>? preferences = null,
-        string? combatTemplateName = null, AssistantSettings? markerSettings = null, RouteTraceRecording? trace = null, int tracePointOffset = 0)
+        string? combatTemplateName = null, AssistantSettings? markerSettings = null, RouteTraceRecording? trace = null, int tracePointOffset = 0, int retryCount = 0)
         => new RouteTask(Navigation, route, report,
-            route.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, route.AutoPickup == true, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
+            route.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, route.AutoPickup == true, retryCount: retryCount, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
             combat: route.AutoCombat == true ? CombatTemplates.Load(route.CombatTemplateName ?? combatTemplateName ?? CombatTemplates.Default.Name) : null)
         {
             FlightCalibration = _flightCalibration,

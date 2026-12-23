@@ -233,6 +233,29 @@ public sealed partial class MainViewModel
     internal bool StopOnSpecialKibo => Settings.StopOnSpecialKibo;
     internal bool SaveSpecialKiboOptions(bool screenshot, bool stop)
         => SaveSettings(Settings with { ScreenshotOnSpecialKibo = screenshot, StopOnSpecialKibo = stop });
+    public bool RetryStandaloneRoute
+    {
+        get => Settings.RetryStandaloneRoute;
+        set => SaveSettings(Settings with { RetryStandaloneRoute = value });
+    }
+    private string? _invalidRetryCount;
+    public string StandaloneRouteRetryText
+    {
+        get => _invalidRetryCount ?? Settings.StandaloneRouteRetries.ToString();
+        set
+        {
+            if (!int.TryParse(value, out var count) || count is < 1 or > 99) { _invalidRetryCount = value ?? ""; return; }
+            _invalidRetryCount = null;
+            SaveSettings(Settings with { StandaloneRouteRetries = count });
+        }
+    }
+    private int RouteRetryCount => RetryStandaloneRoute ? Settings.StandaloneRouteRetries : 0;
+    private bool ValidRetryCount()
+    {
+        if (!RetryStandaloneRoute || _invalidRetryCount is null) return true;
+        SetRouteMessage("失败重试次数应为 1–99。");
+        return false;
+    }
     public bool LoopQueue
     {
         get => Settings.LoopQueue;
@@ -251,7 +274,7 @@ public sealed partial class MainViewModel
     }
     public void RunQueue()
     {
-        if (!CanBeginRoute || RouteQueue.Count == 0) return;
+        if (!CanBeginRoute || RouteQueue.Count == 0 || !ValidRetryCount()) return;
         if (LoopQueue && QueueRounds is < 2 or > 99) { SetRouteMessage("循环次数应为 2–99。"); return; }
         try
         {
@@ -261,7 +284,7 @@ public sealed partial class MainViewModel
             foreach (var route in routes) route.RequireRunnable();
             var traceRoutes = RouteQueue.Select((item, index) => (item.SavesTrace, Number: index + 1))
                 .Where(item => item.SavesTrace).Select(item => item.Number).ToHashSet();
-            if (automation?.StartRouteQueue(routes, LoopQueue ? QueueRounds : 1, SaveWholeQueueTrace, traceRoutes) == true)
+            if (automation?.StartRouteQueue(routes, LoopQueue ? QueueRounds : 1, SaveWholeQueueTrace, traceRoutes, RouteRetryCount) == true)
                 SetRouteMessage("正在按顺序执行路线。");
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException) { SetRouteMessage(ex.Message); }
@@ -747,8 +770,9 @@ public sealed partial class MainViewModel
         if (!CanRunRoute || SelectedRoute is not { } selected) return;
         var run = Routes.ForSaving(selected.Route);
         if (!CanRunRouteDefinition(run)) return;
+        if (!ValidRetryCount()) return;
         if (selected.IsBuiltIn && (confirmBuiltIn?.Invoke(selected) != true || !CanRunRoute || SelectedRoute != selected)) return;
-        if (automation?.StartRoute(run, selected.SavesTrace) == true) SetRouteMessage("正在运行“" + selected.Name + "”，可随时暂停或停止。");
+        if (automation?.StartRoute(run, selected.SavesTrace, RouteRetryCount) == true) SetRouteMessage("正在运行“" + selected.Name + "”，可随时暂停或停止。");
         Refresh();
     }
     public async Task TestDraftAsync(Func<SavedRoute, bool>? confirmBuiltIn = null)

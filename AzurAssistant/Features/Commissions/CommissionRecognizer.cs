@@ -26,8 +26,10 @@ public sealed record CommissionLayout(int SchemaVersion, string Version, Diction
 }
 
 public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader ocr, TemplateCatalog templates, CommissionLayout layout,
-    CloudGame.CloudTolerances? cloud = null) : ICommissionRecognizer
+    CloudGame.CloudTolerances? cloud = null) : ICommissionRecognizer, ISoloDungeonReader
 {
+    private readonly DungeonVision _dungeon = new(templates, ocr, layout);
+    DungeonVision ISoloDungeonReader.Vision => _dungeon;
     private const double CrisisTitleMinHeight = 35;
     private static readonly HashSet<string> CrisisNames = Enumerable.Range(1, 6)
         .SelectMany(tier => CommissionOptions.GetCrisisChoices(tier).Concat(CommissionOptions.GetSpecialChoices(tier)))
@@ -573,6 +575,8 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
                 { HubSection = regional ? CommissionHubSection.Regional : CommissionHubSection.Assembly };
         }
         targets.Clear();
+        // Only the single-player battle entry may consume these objective observations.
+        var hud = read == CommissionRead.SoloBattle ? await _dungeon.ReadAsync(frame, token) : default;
         var gear = Match("auto-gear");
         var runningText = Match("auto-running");
         if (gear || runningText)
@@ -594,7 +598,8 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
                     if (!shortcut) shortcut = IsAutoBattleShortcut(await Text($"auto-key-wide-x{scale}", scale, wider, keepLowConfidence: true), wider);
             }
             diagnostic.Add("auto-key-confirmed=" + shortcut);
-            if (shortcut || Match("dungeon-goal") || Match("dungeon-goal-crisis") || Match("dungeon-goal-story") || InvestigationVisible())
+            if (shortcut || Match("dungeon-goal") || Match("dungeon-goal-crisis") || Match("dungeon-goal-story") || InvestigationVisible()
+                || hud is { Native: NativeBattle.Idle, Goal: not DungeonGoal.Unknown })
             {
                 // F1 is a key action. Evidence-source changes must not reset otherwise stable battle observations.
                 targets.Clear();
@@ -602,6 +607,12 @@ public sealed class CommissionRecognizer(IDailyUiRecognizer shared, PpOcrReader 
             }
         }
         targets.Clear();
+        if (hud is { Native: NativeBattle.Absent, Goal: DungeonGoal.Investigate or DungeonGoal.Fight })
+        {
+            diagnostic.Add($"单人副本目标={hud.Goal}");
+            return Result(hud.Goal == DungeonGoal.Fight ? CommissionPage.DungeonCombat : CommissionPage.Investigation)
+                with { Dungeon = hud };
+        }
         if (InvestigationVisible())
         {
             targets.Clear();

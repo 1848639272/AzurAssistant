@@ -177,7 +177,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             FacingDegrees: world ? ReadFacing(frame) : null));
     }
 
-    // A marker retry only needs to know whether M has already taken effect. This
+    // Recovery only needs to know whether M has already taken effect. This
     // observation never authorizes closing a map or supplies a player position.
     Task<NavigationObservation> INavigationRecognizer.ObserveMarkerPageAsync(FrameSnapshot frame, CancellationToken token)
     {
@@ -217,13 +217,16 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         _templates.ValidateFrame(frame);
         if ((playerRead is MapPlayerRead.GroundAnchor or MapPlayerRead.CoveredNode) && _templates.Match(frame, "map-filter-heading") is not null)
         {
+            var background = playerRead == MapPlayerRead.GroundAnchor ? Register(frame, false, null, token) : null;
+            var panel = new NavigationObservation(frame, NavigationPage.MapFilter, Registration: background?.Match,
+                DisplayedMapId: background?.Map.Id);
             var selected = _templates.Match(frame, "map-filter-all-selected", out var checkedScore);
             var cleared = _templates.Match(frame, "map-filter-all-unselected", out var emptyScore);
             if (selected is not null && checkedScore > emptyScore)
-                return new(frame, NavigationPage.MapFilter, FilterButton: selected.Center, FilterSelection: MapFilterSelection.Selected);
+                return panel with { FilterButton = selected.Center, FilterSelection = MapFilterSelection.Selected };
             if (cleared is not null && emptyScore > checkedScore)
-                return new(frame, NavigationPage.MapFilter, FilterSelection: MapFilterSelection.Cleared);
-            return new(frame, NavigationPage.MapFilter);
+                return panel with { FilterSelection = MapFilterSelection.Cleared };
+            return panel;
         }
         if (_templates.Match(frame, "world-map-title") is not null || _templates.Match(frame, "world-map-title-compact") is not null)
         {
@@ -258,9 +261,9 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             var world = _templates.Match(frame, "world-map-button")?.Center;
             if (registration is null)
             {
-                var overlap = await ReadOverlapAsync(frame, token);
-                return new(frame, overlap.Point is null ? NavigationPage.OtherMap : NavigationPage.OverlapChoices,
-                    OverlapChoice: overlap.Point, SelectedName: overlap.Name,
+                if (TeleportOverlap.FindAnchor(frame, _templates, out _) is not null)
+                    return new(frame, NavigationPage.Unknown, Diagnostic: "重叠列表所在地图尚未确认");
+                return new(frame, NavigationPage.OtherMap,
                     Diagnostic: "已进入地区地图，但可见地形或缩放不足以定位；请检查当前视口是否在未探索区域", WorldMapButton: world);
             }
             var (map, match) = registration.Value;
@@ -279,13 +282,22 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                 return new(frame, NavigationPage.TeleportDetail, position, match, TeleportButton: button.Center,
                     SelectedName: titles.Length == 1 ? titles[0].Name : null, FacingDegrees: facing, Diagnostic: Describe(match), DisplayedMapId: map.Id);
             }
-            var choice = await ReadOverlapAsync(frame, token);
-            if (choice.Point is not null)
-                return new(frame, NavigationPage.OverlapChoices, position, match, OverlapChoice: choice.Point,
-                    SelectedName: choice.Name, FacingDegrees: facing, Diagnostic: Describe(match), DisplayedMapId: map.Id);
-            if (playerRead == MapPlayerRead.CoveredNode && (_templates.Match(frame, "overlap-teleport-icon") is not null ||
-                _templates.Match(frame, "overlap-row-divider") is not null))
-                return new(frame, NavigationPage.Unknown, Diagnostic: "重叠列表未确认目标，未选择节点");
+            var overlap = await ReadOverlapAsync(frame, token);
+            if (overlap is not null)
+            {
+                // 采集交互也有同款分隔线。单独的非节点列表不应遮蔽地图定位，也不能授权点击底图。
+                if (!overlap.HasTeleportIcon && overlap.Rows.All(r => r.Node is null && r.Text.Length > 0) &&
+                    playerRead != MapPlayerRead.CoveredNode)
+                    return new(frame, NavigationPage.LocalMap, position, match, FacingDegrees: facing, DisplayedMapId: map.Id,
+                        Diagnostic: "列表未见传送节点");
+                if (map.Id != _targetMap)
+                    return new(frame, NavigationPage.OverlapChoices, position, match, DisplayedMapId: map.Id,
+                        Diagnostic: "重叠列表位于其他地区，不选择节点");
+                if (overlap.ForTarget(_targetTeleport) is { Node: { } node } choice)
+                    return new(frame, NavigationPage.OverlapChoices, position, match, OverlapChoice: choice.Point,
+                        SelectedName: node.Name, FacingDegrees: facing, Diagnostic: Describe(match), DisplayedMapId: map.Id);
+                return new(frame, NavigationPage.Unknown, Diagnostic: "重叠列表未确认唯一目标，未选择节点");
+            }
             var expected = map.Teleports.SingleOrDefault(t => !t.UsesHomePortal && map.Id == _targetMap && t.Id == _targetTeleport);
             ClientPoint? icon = null;
             CoveredTeleport? covered = null;
@@ -310,7 +322,14 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                         expected.IconTemplate == "map-node-icon" && MapDragPlanner.Plan(match, expected.X, expected.Y) is null &&
                         ArrowCoversNode(frame, arrow.Point, new((int)Math.Round(projected.X), (int)Math.Round(projected.Y)), out var tip))
                         covered = new(map.Id, expected.Id, arrow.Point, tip);
-                    iconDiagnostic += icon is not null ? "，已确认" : found is null ? "，未通过图标匹配" : "，偏离预期位置";
+                    if (BehindWorldDifficulty(projected.X, projected.Y) ||
+                        (found is { } center && BehindWorldDifficulty(center.X, center.Y)))
+                    {
+                        icon = null;
+                        covered = null;
+                        iconDiagnostic += "，世界难度控件遮挡，需移图";
+                    }
+                    else iconDiagnostic += icon is not null ? "，已确认" : found is null ? "，未通过图标匹配" : "，偏离预期位置";
                 }
                 else iconDiagnostic = "；目标尚未进入可点击范围";
             }
@@ -330,6 +349,10 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         }
         return (await LocateMinimapAsync(frame, token)) with { Page = NavigationPage.World };
     }
+
+    // 地图上的图标可能透过世界难度控件可见，点击却会打开难度页。先拖到无遮挡区域再识别。
+    internal static bool BehindWorldDifficulty(double x, double y) =>
+        x is >= 40 and <= 344 && y is >= 132 and <= 212;
 
     public Task<NavigationObservation> ObserveMinimapAsync(FrameSnapshot frame, CancellationToken token) =>
         ObserveMovingAsync(frame, null, null, 0, null, null, token);
@@ -846,34 +869,8 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             && refined.Project(center.X, center.Y).DistanceTo(estimate) <= 6 ? refined : null;
     }
 
-    private async Task<(ClientPoint? Point, string? Name)> ReadOverlapAsync(FrameSnapshot frame, CancellationToken token)
-    {
-        var icon = _templates.Match(frame, "overlap-teleport-icon");
-        var divider = icon is null ? _templates.Match(frame, "overlap-row-divider")?.Center
-            : new ClientPoint(icon.Center.X + 23, icon.Center.Y);
-        if (divider is not { } anchor) return (null, null);
-        var expected = Maps.Single(m => m.Id == _targetMap).Teleports.FirstOrDefault(t => t.Id == _targetTeleport);
-        static string Letters(string s) => string.Concat(s.Where(char.IsLetterOrDigit));
-        (ClientPoint? Point, string? Name) other = (null,null);
-        foreach (var offset in new[] { 0, -1, 1, -2, 2, -3, 3 })
-        {
-            var y = anchor.Y + offset * 54;
-            if (y < 100 || y > frame.Height - 100 || anchor.X + 170 >= frame.Width) continue;
-            if (offset != 0 && _templates.Match(frame,"overlap-row-divider",new(anchor.X - 12, y - 24, 24, 48)) is null) continue;
-            var x = anchor.X + 6;
-            var roi = new PixelRegion(x, y - 22, Math.Min(350,frame.Width-x), 45);
-            if (frame.DeferIfObscured(roi.X, roi.Y, roi.Width, roi.Height)) return (null, null);
-            if (expected?.OverlapTemplate is { } label && _templates.Match(frame,label,roi) is { } match)
-                return (match.Center,expected.Name);
-            var text = await _ocr.ReadAsync(frame, token, roi, 2);
-            var name = Letters(string.Concat(text.Where(t => t.Confidence >= .80).OrderBy(t => t.X).Select(t => t.Text)));
-            var names = Maps.SelectMany(m => m.Teleports).Select(t => t.Name).Distinct().Where(s => Letters(s) == name).ToArray();
-            if (names.Length != 1) continue;
-            other = (new ClientPoint(x+75,y),names[0]);
-            if (names[0] == expected?.Name) return other;
-        }
-        return other;
-    }
+    private Task<TeleportOverlap?> ReadOverlapAsync(FrameSnapshot frame, CancellationToken token) =>
+        TeleportOverlap.ReadAsync(frame, _templates, _ocr, Maps.Single(m => m.Id == _targetMap).Teleports, token);
 
     private (ClientPoint Point, double? ImageAngle)? FindPlayerMarker(FrameSnapshot frame) =>
         ScanPlayerMarker(frame, coveredNode: false);
@@ -973,7 +970,10 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         tip = null;
         var dx = node.X - arrow.X;
         var dy = node.Y - arrow.Y;
-        if (Math.Abs(dx) > 14 || dy is < 4 or > 21 || dx * dx + dy * dy > 21 * 21) return false;
+        if (Math.Abs(dx) > 14 || dy < 4 || dx * dx + dy * dy > 27 * 27) return false;
+        // The arrow can cover just the upper branch. In that case require both an intact
+        // blue center and a tapering stem, not just a patch of color near the projection.
+        bool upperBranch = dx * dx + dy * dy > 21 * 21;
         var pixels = frame.Pixels.Span;
         int gold = 0, blue = 0, center = 0, sides = 0;
         Span<int> widths = stackalloc int[13];
@@ -997,8 +997,16 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             if (y >= 5) widths[y]++;
             if (x == 0 && y is >= 7 and <= 9) exposed++;
         }
-        if (gold < 45 || blue < 40 || sides >= blue / 2) return false;
-        if (center >= 8) return true;
+        if (blue < 40 || sides >= blue / 2) return false;
+        if (upperBranch)
+        {
+            if (gold < 20 || center < 15 || dy < 16) return false;
+        }
+        else
+        {
+            if (gold < 45) return false;
+            if (center >= 8) return true;
+        }
 
         // When the arrow hides the center, only click a visible part of the narrow
         // blue stem. Reject water, vertical bands, and a gap at the click itself.

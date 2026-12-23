@@ -14,6 +14,27 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
     internal bool Riding(FrameSnapshot frame) => _hud.IsRiding(frame);
     internal bool OnFoot(FrameSnapshot frame) => _hud.IsOnFoot(frame);
 
+    internal async Task ConfirmAfterTeleportAsync(RouteAction? expected, CancellationToken token)
+    {
+        MountHud.State? first = null;
+        var start = TimeSpan.Zero;
+        var generation = context.Execution.Generation;
+        await session.WaitAsync(o =>
+        {
+            if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
+            var state = o.Page == NavigationPage.World && MountHud.CanRead(o.Frame)
+                ? _hud.Read(o.Frame) : MountHud.State.Unknown;
+            if (state is not (MountHud.State.OnFoot or MountHud.State.Ground or MountHud.State.Flying))
+            { first = null; return false; }
+            if (first != state) { first = state; start = o.Frame.SystemTimestamp; return false; }
+            return o.Frame.SystemTimestamp - start >= TimeSpan.FromMilliseconds(200);
+        }, "视口恢复后复核骑乘状态", token, 5, 0, requestFreshFrame: true, observe: session.WorldPageReader);
+        if (expected is not null && first != (expected.MountType == "flying" ? MountHud.State.Flying : MountHud.State.Ground))
+            throw new TeleportRecoveryException("传送后骑乘类型与当前路线不一致，已停止移动。");
+        session.SetMount(first != MountHud.State.OnFoot, first == MountHud.State.Flying);
+        context.Log("已复核传送后的骑乘状态：" + (session.Flying ? "飞行坐骑" : session.Mounted ? "地面坐骑" : "步行"));
+    }
+
     internal async Task<NavigationObservation> EnsureOnFootAsync(NavigationObservation start, CancellationToken token)
     {
         start = await ResolveHudAsync(start, token, start.Position);
@@ -108,7 +129,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             if (wheel.Tab == MountHud.WheelTab.Unknown || next.Tab != wheel.Tab
                 || wheel.Center is not { } center || next.Center is not { } latest
                 || Math.Abs(center.X - latest.X) > 3 || Math.Abs(center.Y - latest.Y) > 3)
-                throw new NavigationException("骑乘轮盘状态不稳定，未发送退出操作。");
+                throw new NavigationException($"骑乘轮盘状态不稳定，未发送退出操作。{wheel.Diagnostic} → {next.Diagnostic}");
 
             // 退出结果不明时只复核画面，避免重复 Esc 打开菜单。
             _wheelRecovery = WheelRecovery.Closing;
@@ -171,7 +192,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
                 }
                 previous = point;
                 reason = wheel.Center is null ? $"未识别到编辑轮盘提示，匹配分数 {wheel.Score:F3}"
-                    : point is null ? "未确认坐骑页选中" : "轮盘位置尚未稳定";
+                    : point is null ? $"未确认坐骑页选中（{wheel.Diagnostic}）" : "轮盘位置尚未稳定";
             }
         }
         catch (OperationCanceledException) when (deadline.Token.IsCancellationRequested && !token.IsCancellationRequested)

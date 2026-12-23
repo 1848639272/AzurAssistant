@@ -37,7 +37,12 @@ public sealed record RoutePoint([property: JsonRequired] string Name,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? FacingDegrees = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TeleportId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteLanding? Landing = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteAction? Action = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteAction? Action = null)
+{
+    /// <summary>仅在紧接下骑的飞行坐标点收紧落脚范围，普通途径点沿用巡航容差。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PreciseLanding { get; init; }
+}
 public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion, [property: JsonRequired] string Name,
     [property: JsonRequired] RouteMap Map, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AutoPickup,
     [property: JsonRequired] IReadOnlyList<RoutePoint> Points,

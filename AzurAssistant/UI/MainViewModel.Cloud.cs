@@ -33,7 +33,7 @@ public sealed partial class MainViewModel
     public string GameModeHint => ModeChangePending
         ? $"已选择「{(Settings.IsCloudMode ? "云游戏" : "本地客户端")}」，重启助手后生效。"
         : IsCloudRunning
-            ? "当前为云游戏模式：游戏画面显示在窗口右侧，任务在浏览器内部操作，窗口可以被遮挡但不能最小化。"
+            ? "云游戏使用独立窗口。自动任务可在窗口被遮挡或最小化时运行，若画面停止刷新，请还原窗口。"
             : "当前为本地客户端模式。";
 
     public bool CloudLock1080p

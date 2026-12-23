@@ -88,6 +88,7 @@ public sealed class SettingsStore
         if (value.DailyRoutes is null || value.RouteQueue is null || value.DailyRoutes.Concat(value.RouteQueue).Any(r => r is null || string.IsNullOrWhiteSpace(r.Name) || string.IsNullOrWhiteSpace(r.File)
             || Path.GetFileName(r.File) != r.File || r.File.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !r.File.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("自定义路线列表或路线队列格式无效。");
+        if (value.StandaloneRouteRetries is < 1 or > 99) throw new InvalidDataException("单条路线重试次数应为 1–99。");
         if (value.QueueRounds is < 2 or > 99) throw new InvalidDataException("路线循环次数应为 2–99。");
         if (value.RouteTraceFiles?.Any(file => string.IsNullOrWhiteSpace(file) || Path.GetFileName(file) != file
             || file.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !file.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) == true)

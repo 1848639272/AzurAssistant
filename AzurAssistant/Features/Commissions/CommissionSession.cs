@@ -11,7 +11,7 @@ internal sealed class CommissionStepException(string message, bool allowPageReco
 }
 
 /// <summary>Bounded observations and actions within the runner's existing frame feed and input lease.</summary>
-internal sealed class CommissionSession(TaskContext context, ICommissionRecognizer recognizer, CommissionLayout layout, DailyUiTiming timing)
+internal sealed partial class CommissionSession(TaskContext context, ICommissionRecognizer recognizer, CommissionLayout layout, DailyUiTiming timing)
 {
     private TimeSpan _after = Now;
     private long _lastId;
@@ -24,7 +24,7 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
 
     public async Task<CommissionFrame> WaitAsync(string step, Func<CommissionObservation, bool> accept, CancellationToken token,
         CommissionRead read = CommissionRead.Details, TimeSpan? timeout = null, TimeSpan? maxFrameAge = null,
-        TimeSpan? autoBattlePollInterval = null, Func<CommissionFrame, CancellationToken, Task>? observeEntry = null)
+        TimeSpan? autoBattlePollInterval = null, Func<CommissionFrame, CancellationToken, Task>? observeEntry = null, Action? interrupted = null)
     {
         using var deadline = context.Execution.CreateDeadline(token);
         deadline.CancelAfter(timeout ?? timing.StepTimeout);
@@ -39,20 +39,22 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
                 var frame = await context.Frames.ReadAfterAsync(_after, deadline.Token);
                 await context.Execution.WaitAsync(deadline.Token);
                 if (generation != context.Execution.Generation)
-                { generation = context.Execution.Generation; previous = null; }
+                { generation = context.Execution.Generation; previous = null; interrupted?.Invoke(); }
                 if (frame.Id <= _lastId || frame.SystemTimestamp <= _after || !Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
-                { previous = null; await context.Execution.DelayAsync(timing.PollInterval, deadline.Token); continue; }
+                { previous = null; interrupted?.Invoke(); await context.Execution.DelayAsync(timing.PollInterval, deadline.Token); continue; }
                 CheckIdentity(frame);
-                if (previous is not null && !previous.Frame.SameViewport(frame)) previous = null;
+                if (previous is not null && !previous.Frame.SameViewport(frame)) { previous = null; interrupted?.Invoke(); }
                 _after = frame.SystemTimestamp; _lastId = frame.Id;
                 var recognitionStarted = Now;
                 var ui = await recognizer.ObserveAsync(frame, read, deadline.Token);
                 await context.Execution.WaitAsync(deadline.Token);
-                if (!context.Execution.IsObservationCurrent(frame)) { previous = null; continue; }
+                if (!context.Execution.IsObservationCurrent(frame)) { previous = null; interrupted?.Invoke(); continue; }
                 last = $"{ui.Page}；识别耗时 {(Now - recognitionStarted).TotalMilliseconds:F0}ms；帧龄 {(Now - frame.SystemTimestamp).TotalMilliseconds:F0}ms；{ui.EvidenceKey}；{ui.Diagnostic}";
                 var current = new CommissionFrame(frame, ui, read);
                 if (ui.Page != CommissionPage.Menu) _menu.Clear();
                 if (observeEntry is not null) await observeEntry(current, deadline.Token);
+                if (interrupted is not null && (!Fresh(frame, maxFrameAge) || !context.Execution.IsObservationCurrent(frame)))
+                { previous = null; interrupted(); continue; }
                 if (Fresh(frame, maxFrameAge) && ui.Page != CommissionPage.Unknown && accept(ui))
                 {
                     var reuseMenu = ui.Page == CommissionPage.Menu && _menu.CanReuse(frame, context.Execution);
@@ -117,7 +119,7 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
         else
         {
             battle = await DelayAndObserveAsync("等待自动战斗按钮可操作", actionTiming.AutoBattleDelay,
-                u => u.Page == CommissionPage.Battle || endOfBattle(u), token);
+                u => u.Page == CommissionPage.Battle || endOfBattle(u), token, battle.Read);
             if (endOfBattle(battle.Ui)) return battle;
             if (!battle.Ui.AutoRunning)
             {
@@ -133,11 +135,11 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
     }
 
     public async Task<CommissionFrame> DelayAndObserveAsync(string step, TimeSpan delay,
-        Func<CommissionObservation, bool> accept, CancellationToken token)
+        Func<CommissionObservation, bool> accept, CancellationToken token, CommissionRead read = CommissionRead.Details)
     {
         await context.Execution.DelayAsync(delay, token);
         _after = Now;
-        return await WaitAsync(step, accept, token);
+        return await WaitAsync(step, accept, token, read);
     }
 
     internal async Task<CommissionFrame> OpenEntryAsync(CommissionFrame source, string? target, string step, string confirm,
@@ -261,7 +263,7 @@ internal sealed class CommissionSession(TaskContext context, ICommissionRecogniz
         if (!_identity.SameClientSurface(frame))
             throw new InputUnavailableException("委托执行中窗口或视口已变化，请重新开始。");
     }
-    private static bool Same(CommissionObservation a, CommissionObservation b) => a.EvidenceKey == b.EvidenceKey
+    internal static bool Same(CommissionObservation a, CommissionObservation b) => a.EvidenceKey == b.EvidenceKey
         && a.Targets.Count == b.Targets.Count && a.Targets.All(t => b.Targets.TryGetValue(t.Key, out var p)
             && Math.Abs(t.Value.X - p.X) <= 6 && Math.Abs(t.Value.Y - p.Y) <= 6);
 }
