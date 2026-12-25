@@ -23,7 +23,7 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
     private const double TowerStationaryThresholdPx = 4.0;
     private const double TightMarginFactor = 0.34;
     private const double GoodMarginFactor = 0.42;
-    private const double FallbackMarginFactor = 0.50;
+    private const double FallbackMarginFactor = 0.56;
     private const double GoodRelaxRampSeconds = 1.5;
     private const double FallbackRelaxStartSeconds = 6.0;
     private const double FallbackRelaxRampSeconds = 4.0;
@@ -215,15 +215,16 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
             return JengaDropPlan.NotReady("verifying-orbit-shape");
 
         var scalePxPerUnit = carriedFit.Amplitude / NativeBirdRx;
-        if (scalePxPerUnit is < MinScalePxPerUnit or > MaxScalePxPerUnit)
+        if (_calibratedOrbit is { } calibrated)
         {
-            if (_calibratedOrbit is { } calibrated)
+            if (scalePxPerUnit is < MinScalePxPerUnit or > MaxScalePxPerUnit
+                || Math.Abs(scalePxPerUnit - calibrated.ScalePxPerUnit) > calibrated.ScalePxPerUnit * 0.05)
                 scalePxPerUnit = calibrated.ScalePxPerUnit;
-            else
-            {
-                _lastScale = scalePxPerUnit;
-                return JengaDropPlan.NotReady("orbit-scale-out-of-range");
-            }
+        }
+        else if (scalePxPerUnit is < MinScalePxPerUnit or > MaxScalePxPerUnit)
+        {
+            _lastScale = scalePxPerUnit;
+            return JengaDropPlan.NotReady("orbit-scale-out-of-range");
         }
         _lastScale = scalePxPerUnit;
 
@@ -246,7 +247,8 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
             : Math.Clamp(1.0 - totalSpan / _timing.FullObservationSpanSeconds, 0.0, 1.0);
 
         var elapsedWait = Math.Max(0.0, (now - _layerWaitStartedAt.Value).TotalSeconds);
-        var wEff = Math.Min(Math.Min(carriedWidth, towerModel.Width) * 0.78, 0.36 * scalePxPerUnit);
+        var pairWidth = 0.5 * (carriedWidth + towerModel.Width);
+        var wEff = Math.Min(pairWidth * 0.78, 0.36 * scalePxPerUnit);
         var tightMargin = TightMarginFactor * wEff;
         var goodMargin = GoodMarginFactor * wEff;
 
@@ -270,9 +272,10 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
         {
             isPerfectBudget = false;
             var beta = Math.Clamp((elapsedWait - FallbackRelaxStartSeconds) / FallbackRelaxRampSeconds, 0.0, 1.0);
-            var fallbackMargin = FallbackMarginFactor * wEff;
-            allowedMargin = goodMargin + beta * (fallbackMargin - goodMargin);
-            nominalLimit = (0.24 + beta * 0.06) * wEff;
+            var extra = Math.Clamp((elapsedWait - (FallbackRelaxStartSeconds + FallbackRelaxRampSeconds)) / 6.0, 0.0, 1.0);
+            var factor = GoodMarginFactor + beta * (FallbackMarginFactor - GoodMarginFactor) + extra * 0.12;
+            allowedMargin = factor * wEff;
+            nominalLimit = (0.24 + beta * 0.06 + extra * 0.04) * wEff;
         }
 
         JengaDropPlan? bestOverall = null;
@@ -433,33 +436,83 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
 
         if (_history.Count > 0)
         {
-            var prev = _history[^1];
-            var dt = tObs - prev.T;
-            if (dt is > 0 and < 0.065)
+            // Detect stale old-bird/old-carried discontinuity across wider frame gaps and prune prior outlier history.
+            if (obs.Bird is { } currB)
             {
-                if (obs.Bird is { } currB && prev.Obs.Bird is { } prevB && Math.Abs(currB.X - prevB.X) > 160.0)
+                var birdMatched = false;
+                for (var i = _history.Count - 1; i >= 0; i--)
                 {
-                    if (++_consecutiveBirdJumps < 2)
-                        obs = obs with { Bird = null };
+                    if (_history[i].Obs.Bird is not { } prevB) continue;
+                    birdMatched = true;
+                    var dtB = tObs - _history[i].T;
+                    var maxBirdStep = Math.Max(160.0, 580.0 * Math.Sin(Math.Min(1.5, 0.8 * dtB)) * 1.25 + 60.0);
+                    if (dtB is > 0 and < 0.70 && Math.Abs(currB.X - prevB.X) > maxBirdStep)
+                    {
+                        if (++_consecutiveBirdJumps < 2)
+                        {
+                            obs = obs with { Bird = null };
+                        }
+                        else
+                        {
+                            _consecutiveBirdJumps = 0;
+                            for (var k = 0; k < _history.Count; k++)
+                            {
+                                if (_history[k].Obs.Bird is not null)
+                                    _history[k] = _history[k] with { Obs = _history[k].Obs with { Bird = null } };
+                            }
+                        }
+                    }
                     else
+                    {
                         _consecutiveBirdJumps = 0;
+                    }
+                    break;
                 }
-                else
-                {
+                if (!birdMatched)
                     _consecutiveBirdJumps = 0;
-                }
+            }
+            else
+            {
+                _consecutiveBirdJumps = 0;
+            }
 
-                if (obs.Carried is { } currC && prev.Obs.Carried is { } prevC && Math.Abs(currC.X - prevC.X) > 160.0)
+            if (obs.Carried is { } currC)
+            {
+                var carriedMatched = false;
+                for (var i = _history.Count - 1; i >= 0; i--)
                 {
-                    if (++_consecutiveCarriedJumps < 2)
-                        obs = obs with { Carried = null };
+                    if (_history[i].Obs.Carried is not { } prevC) continue;
+                    carriedMatched = true;
+                    var dtC = tObs - _history[i].T;
+                    var maxCarriedStep = Math.Max(160.0, 580.0 * Math.Sin(Math.Min(1.5, 0.8 * dtC)) * 1.25 + 60.0);
+                    if (dtC is > 0 and < 0.70 && Math.Abs(currC.X - prevC.X) > maxCarriedStep)
+                    {
+                        if (++_consecutiveCarriedJumps < 2)
+                        {
+                            obs = obs with { Carried = null };
+                        }
+                        else
+                        {
+                            _consecutiveCarriedJumps = 0;
+                            for (var k = 0; k < _history.Count; k++)
+                            {
+                                if (_history[k].Obs.Carried is not null)
+                                    _history[k] = _history[k] with { Obs = _history[k].Obs with { Carried = null } };
+                            }
+                        }
+                    }
                     else
+                    {
                         _consecutiveCarriedJumps = 0;
+                    }
+                    break;
                 }
-                else
-                {
+                if (!carriedMatched)
                     _consecutiveCarriedJumps = 0;
-                }
+            }
+            else
+            {
+                _consecutiveCarriedJumps = 0;
             }
 
             // Detect tower re-acquisition discontinuity even across wider frame gaps and prune stale tower history.
@@ -468,7 +521,9 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
                 if (_history[i].Obs.Tower is not { } prevT) continue;
                 var dtTower = tObs - _history[i].T;
                 var maxTowerStep = Math.Max(60.0, _lastKnownTowerSwayAmp * NativeTowerOmega * Math.Max(dtTower, 0.08) * 1.6 + 35.0);
-                if (dtTower is > 0 and < 0.35 && obs.Tower is { } currT && Math.Abs(currT.X - prevT.X) > maxTowerStep)
+                if (dtTower is > 0 and < 0.35 && obs.Tower is { } currT
+                    && (Math.Abs(currT.X - prevT.X) > maxTowerStep
+                        || Math.Abs(currT.ReceivingFaceTop - prevT.ReceivingFaceTop) > 40.0))
                 {
                     if (++_consecutiveTowerJumps < 2)
                     {
@@ -548,7 +603,7 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
             : 0.0;
         var nominalOffset = xLand - (xTower + desiredOffset);
 
-        double[] relJitters = [-0.010, 0.0, 0.010];
+        double[] relJitters = [-0.015, 0.0, 0.015];
         double[] fallJitters = [-0.012, 0.0, 0.012];
         double[] towerJitters = [-0.012, 0.0, 0.012];
 
@@ -626,18 +681,28 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
         var tList = new List<double>(_history.Count);
         var xList = new List<double>(_history.Count);
         var wList = new List<double>(_history.Count);
+        var carriedT = new List<double>(_history.Count);
+        var carriedX = new List<double>(_history.Count);
+        var carriedW = new List<double>(_history.Count);
         foreach (var s in _history)
         {
             if (s.Obs.Carried is { } c)
             {
+                var conf = Math.Clamp(c.Confidence, 0.35, 1.0);
                 tList.Add(s.T);
                 xList.Add(c.X);
-                wList.Add(Math.Clamp(c.Confidence, 0.35, 1.0));
+                wList.Add(conf);
+                carriedT.Add(s.T);
+                carriedX.Add(c.X);
+                carriedW.Add(conf);
             }
             else if (s.Obs.Bird is { } b && attachSamples.Count > 0)
             {
+                var proxyX = b.X + PredictAttach(s.T);
+                if (_calibratedOrbit is { } calOrbit && Math.Abs(proxyX - calOrbit.Cx) > calOrbit.Amplitude * 1.25)
+                    continue;
                 tList.Add(s.T);
-                xList.Add(b.X + PredictAttach(s.T));
+                xList.Add(proxyX);
                 wList.Add(0.55 * Math.Clamp(b.Confidence, 0.35, 1.0));
             }
         }
@@ -646,9 +711,12 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
         var span = tList[^1] - tList[0];
         if (span < _timing.ShortObservationSpanSeconds) return null;
 
-        var tsArr = tList.ToArray();
-        var xsArr = xList.ToArray();
-        var wsArr = wList.ToArray();
+        var useCleanCarried = carriedT.Count >= _timing.FullObservationMinSamples
+            && carriedT[^1] - carriedT[0] >= _timing.FullObservationSpanSeconds;
+        var tsArr = (useCleanCarried ? carriedT : tList).ToArray();
+        var xsArr = (useCleanCarried ? carriedX : xList).ToArray();
+        var wsArr = (useCleanCarried ? carriedW : wList).ToArray();
+        span = tsArr[^1] - tsArr[0];
 
         // Short-arc mode with cross-layer calibrated orbit memory.
         if (span < _timing.FullObservationSpanSeconds || tList.Count < _timing.FullObservationMinSamples)
@@ -722,9 +790,15 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
         var amp = double.Hypot(bestBeta[1], bestBeta[2]);
         var phase0Full = Math.Atan2(bestBeta[2], bestBeta[1]);
 
+        var existingCal = _calibratedOrbit;
+        var calPhase0 = 0.0;
+        var calRms = double.PositiveInfinity;
+        var hasCalFit = existingCal is not null
+            && TryFitShortArcPhase(tsArr, xsArr, wsArr, existingCal, out calPhase0, out calRms);
+
         // Fallback to 2nd-order Fourier model if trajectory is significantly non-sinusoidal (elliptical / deformed loop).
         double[]? fourier2 = null;
-        if (bestRms > 4.5 && span >= 1.80)
+        if (bestRms > 4.5 && span >= 1.80 && !(hasCalFit && calRms <= 8.0))
         {
             var f2BestOmega = bestOmega;
             var f2Beta = FitFourier2Irls(tsArr, xsArr, wsArr, bestOmega, out var f2Rms);
@@ -760,10 +834,41 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
         }
 
         var candidateScale = amp / NativeBirdRx;
-        if (fourier2 is null && span >= 1.85 && candidateScale is >= MinScalePxPerUnit and <= MaxScalePxPerUnit && bestRms <= 6.5)
-            _calibratedOrbit = new CalibratedOrbit(bestBeta[0], amp, bestOmega, candidateScale);
-        else if (fourier2 is not null)
-            _calibratedOrbit = null;
+        if (existingCal is not null
+            && hasCalFit
+            && calRms <= 8.5
+            && (Math.Abs(candidateScale - existingCal.ScalePxPerUnit) > existingCal.ScalePxPerUnit * 0.045
+                || bestRms > calRms * 1.08
+                || (span < 2.10 && bestRms > calRms * 0.72)))
+        {
+            return new HorizontalTrajectoryModel
+            {
+                Cx = existingCal.Cx,
+                Amplitude = existingCal.Amplitude,
+                Omega = existingCal.Omega,
+                Phase0 = calPhase0,
+                RmsResidual = calRms
+            };
+        }
+
+        if (fourier2 is null
+            && candidateScale is >= MinScalePxPerUnit and <= MaxScalePxPerUnit)
+        {
+            if (existingCal is null && span >= 1.85 && bestRms <= 6.5)
+            {
+                _calibratedOrbit = new CalibratedOrbit(bestBeta[0], amp, bestOmega, candidateScale);
+            }
+            else if (existingCal is not null
+                && span >= 2.60
+                && bestRms <= 4.5
+                && Math.Abs(candidateScale - existingCal.ScalePxPerUnit) <= existingCal.ScalePxPerUnit * 0.04)
+            {
+                var smoothedCx = 0.85 * existingCal.Cx + 0.15 * bestBeta[0];
+                var smoothedAmp = 0.85 * existingCal.Amplitude + 0.15 * amp;
+                var smoothedOmega = 0.85 * existingCal.Omega + 0.15 * bestOmega;
+                _calibratedOrbit = new CalibratedOrbit(smoothedCx, smoothedAmp, smoothedOmega, smoothedAmp / NativeBirdRx);
+            }
+        }
 
         return new HorizontalTrajectoryModel
         {
@@ -861,6 +966,20 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
         }
 
         var amp = double.Hypot(bestBeta[1], bestBeta[2]);
+        if (_lastKnownTowerSwayAmp >= 16.0 && amp < Math.Min(8.0, _lastKnownTowerSwayAmp * 0.30))
+        {
+            return new TowerSwayModel
+            {
+                CenterX = medX,
+                Amplitude = 0.0,
+                Omega = NativeTowerOmega,
+                Phase0 = 0.0,
+                ReceivingFaceY = faceY,
+                Width = width,
+                RmsResidual = ComputeRms(xList, medX),
+                NeedsMoreSwaySpan = true
+            };
+        }
         if (amp < TowerStationaryThresholdPx)
         {
             if (span >= 2.0) _lastKnownTowerSwayAmp = 0.0;
@@ -892,7 +1011,7 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
             amp = double.Hypot(bestBeta[1], bestBeta[2]);
         }
 
-        if (span >= 1.35)
+        if (span >= 1.35 && bestRms < 6.0)
             _lastKnownTowerSwayAmp = Math.Max(_lastKnownTowerSwayAmp * 0.7, amp);
 
         return new TowerSwayModel
@@ -956,38 +1075,61 @@ public sealed class JengaMotionPredictor(JengaTiming? timing = null) : IJengaMot
     {
         phase0 = 0;
         rms = double.PositiveInfinity;
-        if (ts.Length < 4 || cal.Amplitude <= 10.0) return false;
+        var n = ts.Length;
+        if (n < 4 || cal.Amplitude <= 10.0) return false;
 
-        // Solve sum w * [(x - cx)/A - (u*sin(wt) + v*cos(wt))]^2 for (u=cos(phi0), v=sin(phi0)).
-        double a00 = 1e-6, a01 = 0, a11 = 1e-6, b0 = 0, b1 = 0;
-        for (var i = 0; i < ts.Length; i++)
+        var irlsWeights = new double[n];
+        Array.Copy(ws, irlsWeights, n);
+        Span<double> absRes = n <= 512 ? stackalloc double[n] : new double[n];
+
+        for (var iter = 0; iter < 3; iter++)
         {
-            var wt = cal.Omega * ts[i];
-            var s = Math.Sin(wt);
-            var c = Math.Cos(wt);
-            var y = (xs[i] - cal.Cx) / cal.Amplitude;
-            var w = ws[i];
-            a00 += w * s * s;
-            a01 += w * s * c;
-            a11 += w * c * c;
-            b0 += w * s * y;
-            b1 += w * c * y;
+            // Solve sum w * [(x - cx)/A - (u*sin(wt) + v*cos(wt))]^2 for (u=cos(phi0), v=sin(phi0)).
+            double a00 = 1e-6, a01 = 0, a11 = 1e-6, b0 = 0, b1 = 0;
+            for (var i = 0; i < n; i++)
+            {
+                var wt = cal.Omega * ts[i];
+                var s = Math.Sin(wt);
+                var c = Math.Cos(wt);
+                var y = (xs[i] - cal.Cx) / cal.Amplitude;
+                var w = irlsWeights[i];
+                a00 += w * s * s;
+                a01 += w * s * c;
+                a11 += w * c * c;
+                b0 += w * s * y;
+                b1 += w * c * y;
+            }
+
+            var det = a00 * a11 - a01 * a01;
+            if (Math.Abs(det) < 1e-9) return false;
+            var u = (a11 * b0 - a01 * b1) / det;
+            var v = (-a01 * b0 + a00 * b1) / det;
+            if (double.Hypot(u, v) < 0.15) return false;
+
+            phase0 = Math.Atan2(v, u);
+            for (var i = 0; i < n; i++)
+            {
+                var pred = cal.Cx + cal.Amplitude * Math.Sin(cal.Omega * ts[i] + phase0);
+                absRes[i] = Math.Abs(xs[i] - pred);
+            }
+
+            if (iter < 2)
+            {
+                var madScale = Math.Max(2.0, 1.4826 * Median(absRes));
+                var huberK = 1.5 * madScale;
+                for (var i = 0; i < n; i++)
+                {
+                    var huber = absRes[i] <= huberK ? 1.0 : huberK / absRes[i];
+                    irlsWeights[i] = ws[i] * huber;
+                }
+            }
         }
 
-        var det = a00 * a11 - a01 * a01;
-        if (Math.Abs(det) < 1e-9) return false;
-        var u = (a11 * b0 - a01 * b1) / det;
-        var v = (-a01 * b0 + a00 * b1) / det;
-        if (double.Hypot(u, v) < 0.15) return false;
-
-        phase0 = Math.Atan2(v, u);
         double sqErr = 0, sumW = 0;
-        for (var i = 0; i < ts.Length; i++)
+        for (var i = 0; i < n; i++)
         {
-            var pred = cal.Cx + cal.Amplitude * Math.Sin(cal.Omega * ts[i] + phase0);
-            var err = xs[i] - pred;
-            sqErr += ws[i] * err * err;
-            sumW += ws[i];
+            sqErr += irlsWeights[i] * absRes[i] * absRes[i];
+            sumW += irlsWeights[i];
         }
         rms = Math.Sqrt(sqErr / Math.Max(1e-9, sumW));
         return double.IsFinite(rms);
