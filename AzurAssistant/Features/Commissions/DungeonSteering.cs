@@ -13,12 +13,40 @@ internal sealed class DungeonSteering
     private double? _bearing, _response;
     private int _stepsAtProgress;
     private int? _lastY;
-    private int _frontFrames;
-    internal bool NeedsDistance => _steps % 3 == 0;
+    private int _frontFrames, _rimCorrections, _rimWait;
+    private int? _rimDistance;
+    private bool _checkProgress;
+    internal bool NeedsDistance => _checkProgress || _steps % 3 == 0;
 
-    internal DungeonMove Next(DungeonGuide guide)
+    internal DungeonMove Next(DungeonGuide guide, bool investigating = false)
     {
         if (guide.Prompt) { _frontFrames = 0; return default; }
+        // 屏幕边缘的投影不代表真实朝向。先抬镜头，仍居中时只探测一小步，随后必须看到距离缩短。
+        if (investigating && guide.Marker is { Center.Y: <= 200 } rim && Math.Abs(rim.Center.X - 960) <= 52)
+        {
+            _pitch = 2;
+            _lastTurn = 0;
+            _bearing = null;
+            if (_rimCorrections++ < 2)
+            {
+                _frontFrames = 0;
+                _checkProgress = true;
+                return new(Y: -120);
+            }
+            if (guide.Meters is not > 0 || _rimDistance is int last && guide.Meters >= last)
+            {
+                _frontFrames = 0;
+                if (++_rimWait > 3) throw new CommissionStepException("调查标记贴边，未确认靠近目标，停止移动", false);
+                return default;
+            }
+            if (++_frontFrames < 2) return default;
+            _frontFrames = _rimWait = 0;
+            _meters = _rimDistance = guide.Meters;
+            _steps++;
+            _stepsAtProgress = _steps;
+            _checkProgress = true;
+            return new(ForwardMs: 120);
+        }
         if (_pitch < 2)
         {
             _pitch++;
@@ -71,8 +99,17 @@ internal sealed class DungeonSteering
             return new(X: _lastTurn);
         }
 
+        _rimDistance = null;
+        _rimWait = 0;
         if (guide.Meters is int meters)
         {
+            if (investigating && _checkProgress && _meters is int previous && meters > previous + 1)
+            {
+                if (++_farther >= 2) throw new CommissionStepException("调查目标距离连续增大，停止移动", false);
+                _frontFrames = 0;
+                return default;
+            }
+            _checkProgress = false;
             if (_meters is null || meters < _meters) { _stepsAtProgress = _steps; _farther = 0; }
             else if (meters > _meters && ++_farther >= 2) return Reacquire();
             _meters = meters;
@@ -84,6 +121,7 @@ internal sealed class DungeonSteering
         if (++_frontFrames < 2) return default;
         _turns = 0;
         _steps++;
+        _checkProgress = investigating;
         return new(ForwardMs: _meters is <= 3 ? 95 : 210);
     }
 

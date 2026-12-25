@@ -168,7 +168,7 @@ internal sealed class DungeonBattle(TaskContext context, ICommissionRecognizer r
             await context.Input.PressKeyAsync(frame, GameKey.Interact, token);
             return;
         }
-        var move = _steering.Next(guide);
+        var move = _steering.Next(guide, _stage == DungeonGoal.Investigate);
         if (move == default) return;
         var mark = guide.Marker is { } m ? $"({m.Center.X},{m.Center.Y}) {m.Score:F2}" : "未定位";
         context.Log($"{_stage} 标记 {mark}，距离 {guide.Meters?.ToString() ?? "?"}，转向 ({move.X},{move.Y})，前进 {move.ForwardMs}ms");

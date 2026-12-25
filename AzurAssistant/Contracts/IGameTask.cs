@@ -16,8 +16,12 @@ public sealed record TaskResult(bool Success, string Message, bool FailureReport
 public sealed class ElevationRequiredException() : InvalidOperationException("游戏以管理员权限运行，请先以管理员身份重启助手，再运行功能。");
 /// <summary>An input precondition is unavailable. A continuing hold releases its owned key before this error propagates.</summary>
 public sealed class InterruptedDragException(string message, Exception inner) : InvalidOperationException(message, inner);
+// A WASD step may already have moved the character. Never replay the original input.
+internal sealed class MovementFrameExpiredException(TimeSpan age)
+    : InvalidOperationException($"移动中观察帧已过期（{age.TotalMilliseconds:F0}ms），已释放按键。");
 internal sealed class ForegroundLostException() : InputUnavailableException("游戏暂时不在前台，需要重新观察。");
 public class InputUnavailableException(string message) : InvalidOperationException(message);
+internal sealed class ExpiredInputFrameException() : InputUnavailableException("观察帧已过期，等待重新观察。");
 public sealed class UserContentionException(string message) : InputUnavailableException(message);
 internal sealed class MovementFrameTimeoutException() : InputUnavailableException("持续移动未收到新定位，已自动松开W。");
 /// <summary>Resuming invalidated an observation before any input was sent; callers must observe again.</summary>
@@ -93,6 +97,7 @@ public sealed record HumanClickOptions(int DriftTolerancePixels = 14, int MinMov
 }
 public enum GameKey { Escape = 0x1B, Interact = 0x46, AutoBattle = 0x70, Slot1 = 0x31, Slot2 = 0x32, Slot3 = 0x33, Q = 0x51, E = 0x45, R = 0x52,
     Map = 0x4D, HomePortal = 0x48, Forward = 0x57, Left = 0x41, Backward = 0x53, Right = 0x44, Mount = 0x54, MovementMode = 0x11, Jump = 0x20,
+    Gacha = 0x72,
     /// <summary>左 Shift：长按跑步。游戏里 Ctrl 只是切走路，Shift 才是真的加速。</summary>
     Sprint = 0x10 }
 
@@ -147,6 +152,9 @@ public interface IGameInput
         => throw new NotSupportedException("当前输入后端不支持指定窗口的置前确认。");
     Task PrepareForObservationAsync(CancellationToken token) => ActivateAsync(token);
     Task ClickAsync(FrameSnapshot observation, ClientPoint point, CancellationToken token);
+    /// <summary>Moves the pointer to a client-area point without pressing any mouse button.</summary>
+    Task MovePointerToAsync(FrameSnapshot observation, ClientPoint point, CancellationToken token)
+        => throw new NotSupportedException("当前输入后端不支持绝对移动鼠标。");
     /// <summary>Reads the live desktop pointer coordinates and physical mouse/escape button state for user contention checks.</summary>
     bool TryReadPointerState(out DesktopPointerState state) { state = default; return false; }
     /// <summary>Moves smoothly along a human-like curve to the target point and clicks, aborting immediately on user contention.</summary>
@@ -180,6 +188,8 @@ public interface IGameInput
     /// <summary>A bounded relative pointer movement without pressing a button, guarded by the same observation and lease.</summary>
     Task ScrollAsync(FrameSnapshot frame, int notches, CancellationToken token)
         => throw new NotSupportedException();
+    Task MovePointerAsync(FrameSnapshot observation, ClientPoint point, CancellationToken token)
+        => throw new NotSupportedException("当前输入后端不支持绝对鼠标移动。");
     Task MovePointerRelativeAsync(FrameSnapshot observation, int horizontal, int vertical, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持相对转向。");
     Task<IContinuousKeyHold> BeginKeyHoldAsync(FrameSnapshot observation, GameKey key, CancellationToken token)

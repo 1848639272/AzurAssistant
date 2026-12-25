@@ -1,6 +1,6 @@
 {
   "schemaVersion": 5,
-  "name": "【内置】弗利斯城邦-采蛋测试",
+  "name": "【内置】弗利斯城邦-采蛋",
   "map": {
     "id": "101000",
     "floor": 0,
@@ -3915,7 +3915,7 @@
     }
   ],
   "markKibo": true,
-  "description": "这是一条内置的弗利斯城邦的采蛋测试路线，期间默认打开特殊奇波扫描，注意1号坐骑放蝴蝶，预计时长60分钟",
+  "description": "覆盖 53 个采蛋点，默认开启采集和特殊奇波扫描。1 号坐骑推荐蝴蝶，约 60 分钟。",
   "characterSwitchSeconds": 20,
   "characterSwitchEnabled": true
 }

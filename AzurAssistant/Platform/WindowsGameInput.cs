@@ -254,6 +254,52 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         finally { ReleaseAll(); }
     }
 
+    public async Task MovePointerToAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+    {
+        lock (_holdGate)
+            if (_continuous is { AllowsMountSelection: false }) throw new InvalidOperationException("请先结束持续移动。");
+        token.ThrowIfCancellationRequested();
+        var target = _target ?? throw new InvalidOperationException("必须先激活游戏窗口。");
+        var geometry = target.Observe();
+        var age = WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp;
+        if (frame.WindowHandle != target.Handle || frame.ProcessId != target.ProcessId)
+            throw new InvalidOperationException("观察帧来自其他游戏窗口，已停止输入。");
+        if (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1)
+            || geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
+            || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight)
+            throw new InputUnavailableException("观察帧或窗口位置已变化，等待重新观察。");
+        if (point.X < 0 || point.Y < 0 || point.X >= frame.Width || point.Y >= frame.Height)
+            throw new InvalidOperationException("移动位置超出游戏客户区。");
+        RequireForeground(target);
+        var native = ToNative(frame, point);
+        var desktop = new NativeMethods.Point { X = geometry.X + native.X, Y = geometry.Y + native.Y };
+        if (GetAncestor(WindowFromPoint(desktop), 2) != target.Handle)
+            throw new InputUnavailableException("目标位置被其他窗口遮挡，等待恢复。");
+        if (!GetClipCursor(out var clip))
+            throw new InvalidOperationException("无法检查鼠标可移动范围，未移动。");
+        if (desktop.X < clip.Left || desktop.X >= clip.Right || desktop.Y < clip.Top || desktop.Y >= clip.Bottom)
+            throw new InputUnavailableException("游戏暂时限制鼠标移动范围，等待目标可移动。");
+        token.ThrowIfCancellationRequested();
+        RequireForeground(target);
+        if (target.Observe() != geometry)
+            throw new InputUnavailableException("移动前窗口状态变化，等待重新观察。");
+        var move = MouseEvent(0x8000 | 0x4000 | 0x0001);
+        move.Value.Mouse.X = (int)((long)(desktop.X - GetSystemMetrics(76)) * 65535 / Math.Max(1, GetSystemMetrics(78) - 1));
+        move.Value.Mouse.Y = (int)((long)(desktop.Y - GetSystemMetrics(77)) * 65535 / Math.Max(1, GetSystemMetrics(79) - 1));
+        token.ThrowIfCancellationRequested();
+        if (!GetClipCursor(out clip))
+            throw new InvalidOperationException("无法检查鼠标可移动范围，未移动。");
+        RequireForeground(target);
+        if (target.Observe() != geometry
+            || GetAncestor(WindowFromPoint(desktop), 2) != target.Handle
+            || desktop.X < clip.Left || desktop.X >= clip.Right || desktop.Y < clip.Top || desktop.Y >= clip.Bottom
+            || WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp > TimeSpan.FromSeconds(1))
+            throw new InputUnavailableException("移动鼠标前窗口或观察已失效，等待重新观察。");
+        if (SendInput(1, [move], Marshal.SizeOf<Input>()) != 1)
+            throw new InvalidOperationException($"Windows 拒绝鼠标移动（错误 {Marshal.GetLastWin32Error()}）。");
+        await Task.CompletedTask;
+    }
+
     public bool TryReadPointerState(out DesktopPointerState state)
     {
         if (!GetCursorPos(out var pointer))
@@ -473,16 +519,21 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         finally { ReleaseAll(); }
     }
 
-    private GameWindow ValidateObservation(FrameSnapshot frame, bool checkAge = true)
+    private GameWindow ValidateObservation(FrameSnapshot frame, bool checkAge = true, bool moving = false)
     {
         var target = _target ?? throw new InvalidOperationException("必须先激活游戏窗口。");
         var geometry = target.Observe();
         var age = WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp;
         if (frame.WindowHandle != target.Handle || frame.ProcessId != target.ProcessId)
             throw new InvalidOperationException("观察帧来自其他游戏窗口，已停止输入。");
-        if ((checkAge && (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1)))
-            || geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
-            || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight)
+        var changed = geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
+            || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight;
+        if (moving && !changed && age > TimeSpan.FromSeconds(1))
+        {
+            RequireForeground(target);
+            throw new MovementFrameExpiredException(age);
+        }
+        if (changed || (checkAge && (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1))))
             throw new InputUnavailableException("输入前观察帧或游戏前台已失效，请重新开始。" + DescribeObservationFailure(frame, geometry, age));
         RequireForeground(target);
         return target;
@@ -819,7 +870,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             while (clock.Elapsed < duration)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(Math.Clamp((duration - clock.Elapsed).TotalMilliseconds, 1, 25)), token);
-                ValidateObservation(frame);
+                ValidateObservation(frame, moving: true);
             }
         }
         catch (InputUnavailableException ex) when (_heldScans.Count > 0)
@@ -836,6 +887,32 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         wheel.Value.Mouse.Data = unchecked((uint)(120 * notches));
         if (SendInput(1, [wheel], Marshal.SizeOf<Input>()) != 1)
             throw new InvalidOperationException("Windows 拒绝滚轮输入。");
+        return Task.CompletedTask;
+    }
+
+    public Task MovePointerAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+    {
+        RequireNoContinuousHold();
+        token.ThrowIfCancellationRequested();
+        ValidateHoldFrame(frame);
+        if (point.X < 0 || point.Y < 0 || point.X >= frame.Width || point.Y >= frame.Height)
+            throw new InvalidOperationException("移动目标超出游戏客户区。");
+        var target = _target ?? throw new InvalidOperationException("必须先激活游戏窗口。");
+        var geometry = target.Observe();
+        var native = ToNative(frame, point);
+        var desktop = new NativeMethods.Point { X = geometry.X + native.X, Y = geometry.Y + native.Y };
+        if (GetAncestor(WindowFromPoint(desktop), 2) != target.Handle)
+            throw new InputUnavailableException("目标位置被其他窗口遮挡，等待恢复。");
+        if (!GetClipCursor(out var clip)) throw new InvalidOperationException("无法检查鼠标可移动范围，未移动。");
+        if (desktop.X < clip.Left || desktop.X >= clip.Right || desktop.Y < clip.Top || desktop.Y >= clip.Bottom)
+            throw new InputUnavailableException("游戏暂时限制鼠标移动范围，等待恢复。");
+        RequireForeground(target);
+        token.ThrowIfCancellationRequested();
+        var move = MouseEvent(0x8000 | 0x4000 | 0x0001);
+        move.Value.Mouse.X = (int)((long)(desktop.X - GetSystemMetrics(76)) * 65535 / Math.Max(1, GetSystemMetrics(78) - 1));
+        move.Value.Mouse.Y = (int)((long)(desktop.Y - GetSystemMetrics(77)) * 65535 / Math.Max(1, GetSystemMetrics(79) - 1));
+        if (SendInput(1, [move], Marshal.SizeOf<Input>()) != 1)
+            throw new InvalidOperationException($"Windows 拒绝鼠标移动输入（错误 {Marshal.GetLastWin32Error()}）。");
         return Task.CompletedTask;
     }
 

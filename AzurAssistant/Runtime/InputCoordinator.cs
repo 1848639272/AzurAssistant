@@ -71,6 +71,8 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             => frame.DeferIfObscured(point.X, point.Y, 1, 1)
                 ? Task.FromException(new ObservationInvalidatedException())
                 : ClickWhenReadyAsync(frame, () => backend.ClickAsync(frame, point, token), token);
+        public Task MovePointerToAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+            => ActAsync(frame, () => backend.MovePointerToAsync(frame, point, token), token);
         public Task HoldCurrentMouseAsync(FrameSnapshot frame, TimeSpan duration, CancellationToken token)
             => ActAsync(frame, () => backend.HoldCurrentMouseAsync(frame, duration, token), token);
         public Task ClickMiddleAsync(FrameSnapshot frame, CancellationToken token)
@@ -135,6 +137,9 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             => ActAsync(frame, () => backend.HoldKeyAsync(frame, key, duration, token), token);
         public Task ScrollAsync(FrameSnapshot frame, int notches, CancellationToken token)
             => ActAsync(frame, () => backend.ScrollAsync(frame, notches, token), token);
+        public Task MovePointerAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+            => frame.DeferIfObscured(point.X, point.Y, 1, 1) ? Task.FromException(new ObservationInvalidatedException())
+                : ActAsync(frame, () => backend.MovePointerAsync(frame, point, token), token);
         public Task MovePointerRelativeAsync(FrameSnapshot frame, int horizontal, int vertical, CancellationToken token)
             => ActAsync(frame, () => backend.MovePointerRelativeAsync(frame, horizontal, vertical, token), token);
         public async Task<IContinuousKeyHold> BeginKeyHoldAsync(FrameSnapshot frame, GameKey key, CancellationToken token)

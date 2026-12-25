@@ -47,6 +47,10 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = ViewModel = viewModel;
+        void UpdatePreviewVisibility() => ViewModel.SetPreviewWindowVisible(IsVisible && WindowState != WindowState.Minimized);
+        IsVisibleChanged += (_, _) => UpdatePreviewVisibility();
+        StateChanged += (_, _) => UpdatePreviewVisibility();
+        UpdatePreviewVisibility();
         ViewModel.ConfirmLoginStartup = () => MessageBox.Show(this,
             "是否开启开机自启动？当前账户登录 Windows 后，蔚蓝助手将以管理员权限自动启动，无需再次确认。",
             "蔚蓝助手 · 开机自启动", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
@@ -57,6 +61,7 @@ public partial class MainWindow : Window
             if (_routePointWindow is { } pane) ThemePalette.Apply(pane, dark);
         };
         InitializeRoutePointWindow();
+        InitializeRoutePreview();
         QueueList.Reordered += (from, to) =>
         {
             if (!ViewModel.CanBeginRoute) return;
@@ -513,6 +518,11 @@ public partial class MainWindow : Window
     private async void OnTestRoutePoints(object sender, RoutedEventArgs e) => await ViewModel.TestDraftAsync(route =>
         new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private Task? _routeImportOperation;
+    private void OnOnlineRoutes(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.CanBeginRoute) new OnlineRoutesWindow(ViewModel) { Owner = this }.ShowDialog();
+    }
+
     private void OnRouteImportMenu(object sender, RoutedEventArgs e)
     {
         if (ViewModel.CancelRouteImport()) return;

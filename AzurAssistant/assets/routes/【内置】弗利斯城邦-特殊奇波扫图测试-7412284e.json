@@ -1,6 +1,6 @@
 {
   "schemaVersion": 5,
-  "name": "【内置】弗利斯城邦-特殊奇波扫图测试",
+  "name": "【内置】弗利斯城邦-特殊奇波扫图",
   "map": {
     "id": "101000",
     "floor": 0,
@@ -1832,7 +1832,7 @@
     }
   ],
   "markKibo": true,
-  "description": "这是一条城邦扫描特殊奇波的扫图测试路线，需要提前将坐骑1号栏换成蝴蝶，耗时预估50min。扫描到特殊奇波会截图保存。",
+  "description": "全图扫描特殊奇波，发现后自动截图。1 号坐骑推荐蝴蝶，约 50 分钟。",
   "characterSwitchSeconds": 11,
   "characterSwitchEnabled": true
 }

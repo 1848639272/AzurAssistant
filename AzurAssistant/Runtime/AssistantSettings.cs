@@ -60,6 +60,14 @@ public record DailyTaskSettings
     public bool HomeHatchery { get; init; } = true;
     public bool HomeCollectHatched { get; init; }
     public bool HomeStartHatching { get; init; }
+    // 孵化词条筛选：0=不限，1=概率增高（默认），2=必定；特殊蛋默认不勾，只孵普通蛋。
+    public int HomeHatchTraitQuality { get; init; } = 1;
+    public int HomeHatchTraitSunburst { get; init; } = 1;
+    public int HomeHatchTraitShine { get; init; } = 1;
+    public bool HomeHatchExcludeNoTrait { get; init; }
+    public bool HomeHatchSpecialSmooth { get; init; }
+    public bool HomeHatchSpecialEverglow { get; init; }
+    public bool HomeHatchSpecialDawn { get; init; }
     public bool HomeAddSeeds { get; init; } = false;
     public bool HomeBuySeeds { get; init; }
     public string[] HomeSeedsToBuy { get; init; } = [];
@@ -75,6 +83,8 @@ public record DailyTaskSettings
     public bool HomeCenter { get; init; }
     public bool AncestralWarSong { get; init; }
     public bool HomeOrderBoard { get; init; }
+    /// <summary>订单看板「刷新材料不足的订单」子开关，默认关闭。</summary>
+    public bool HomeOrderRefreshInsufficient { get; init; }
     public int HomeOrderMinAmount { get; init; } = HomeOrderPreferences.DefaultMinAmount;
     public IReadOnlyDictionary<string, IReadOnlyList<string>> HomeOrderForbiddenGoods { get; init; }
         = HomeOrderPreferences.Goods(null);
@@ -110,6 +120,13 @@ public record DailyTaskSettings
         HomeHatchery = HomeHatchery,
         HomeCollectHatched = HomeCollectHatched,
         HomeStartHatching = HomeStartHatching,
+        HomeHatchTraitQuality = HomeHatchTraitQuality,
+        HomeHatchTraitSunburst = HomeHatchTraitSunburst,
+        HomeHatchTraitShine = HomeHatchTraitShine,
+        HomeHatchExcludeNoTrait = HomeHatchExcludeNoTrait,
+        HomeHatchSpecialSmooth = HomeHatchSpecialSmooth,
+        HomeHatchSpecialEverglow = HomeHatchSpecialEverglow,
+        HomeHatchSpecialDawn = HomeHatchSpecialDawn,
         HomeAddSeeds = HomeAddSeeds,
         HomeBuySeeds = HomeBuySeeds,
         HomeSeedsToBuy = [.. HomeSeedsToBuy ?? []],
@@ -122,6 +139,7 @@ public record DailyTaskSettings
         HomeCenter = HomeCenter,
         AncestralWarSong = AncestralWarSong,
         HomeOrderBoard = HomeOrderBoard,
+        HomeOrderRefreshInsufficient = HomeOrderRefreshInsufficient,
         HomeOrderMinAmount = HomeOrderMinAmount,
         HomeOrderForbiddenGoods = HomeOrderForbiddenGoods,
         HomeShinyTreasure = HomeShinyTreasure,
@@ -216,6 +234,7 @@ public sealed record AssistantSettings : DailyTaskSettings
     /// 用来单独检验走位质量、找出需要补中转点的点位。
     /// </summary>
     public bool BossFarmWalkOnly { get; init; } = true;
+    public bool BossFarmStopOnSpecialKibo { get; init; }
     /// <summary>
     /// 兼容旧版的文字名单。勾选新名单后清除此字段。
     /// 「指定位置：菜鸡」= 从菜鸡开始往后跑；「指定boss：菜鸡,森境鹿;」= 只跑这几只。排除boss：菜鸡,森境鹿 可反选。

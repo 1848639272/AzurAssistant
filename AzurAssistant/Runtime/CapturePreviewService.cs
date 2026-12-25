@@ -66,6 +66,7 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                var readStart = Stopwatch.GetTimestamp();
                 FrameSnapshot frame;
                 try { frame = await source.ReadAsync(cancellationToken).ConfigureAwait(false); }
                 catch (TimeoutException ex)
@@ -83,11 +84,25 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 var now = TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
-                if (frame.Id <= lastId || frame.SystemTimestamp <= lastTimestamp || now - frame.SystemTimestamp > TimeSpan.FromSeconds(1)
-                    || frame.SystemTimestamp > now + TimeSpan.FromMilliseconds(50))
-                    throw new InvalidOperationException("收到过期或重复画面，请重新连接。");
-                if (frame.Width <= 0 || frame.Height <= 0 || frame.Pixels.Length != checked(frame.Width * frame.Height * 4))
-                    throw new InvalidOperationException("画面数据尺寸异常，请重新连接。");
+                var age = now - frame.SystemTimestamp;
+                var badId = frame.Id <= lastId;
+                var badTime = frame.SystemTimestamp <= lastTimestamp;
+                var late = age > TimeSpan.FromSeconds(1);
+                var early = age < TimeSpan.FromMilliseconds(-50);
+                var badSize = frame.Width <= 0 || frame.Height <= 0 || frame.Pixels.Length != (long)frame.Width * frame.Height * 4;
+                if (badId || badTime || late || early || badSize)
+                {
+                    var reasons = new List<string>(5);
+                    if (badId) reasons.Add("帧号未递增");
+                    if (badTime) reasons.Add("时间戳未递增");
+                    if (late) reasons.Add("超龄");
+                    if (early) reasons.Add("超前");
+                    if (badSize) reasons.Add("尺寸异常");
+                    var delta = lastTimestamp == TimeSpan.MinValue ? "无前帧" : $"{(frame.SystemTimestamp - lastTimestamp).TotalMilliseconds:F2}ms";
+                    log?.Invoke($"取帧拒绝 [{string.Join("、", reasons)}] 帧号 {lastId} → {frame.Id}，时间戳差 {delta}，帧龄 {age.TotalMilliseconds:F2}ms，读取耗时 {Stopwatch.GetElapsedTime(readStart).TotalMilliseconds:F2}ms，尺寸 {frame.Width}×{frame.Height}，字节 {frame.Pixels.Length}");
+                    throw new InvalidOperationException(badId || badTime || late || early
+                        ? "收到过期或重复画面，请重新连接。" : "画面数据尺寸异常，请重新连接。");
+                }
                 lastId = frame.Id;
                 lastTimestamp = frame.SystemTimestamp;
                 lock (_gate) _diagnosticFrame = frame;

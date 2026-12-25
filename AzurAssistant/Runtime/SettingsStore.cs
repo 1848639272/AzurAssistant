@@ -110,6 +110,14 @@ public sealed class SettingsStore
             throw new InvalidDataException(error);
     }
 
+    /// <summary>孵化词条档位只允许 0(不限)/1(概率增高)/2(必定)；越界或非法值回落默认「概率增高」并记日志。</summary>
+    private int NormalizeHatchTrait(string name, int value)
+    {
+        if (value is 0 or 1 or 2) return value;
+        _log?.Invoke($"孵化词条「{name}」取值 {value} 非法（只允许 0–2），已回落「概率增高」(1)（原值不入库）");
+        return 1;
+    }
+
     private AssistantSettings Normalize(AssistantSettings value)
     {
         HotkeyBinding.TryParsePair(value.PauseHotkey, value.StopHotkey, out var pause, out var stop, out _);
@@ -125,6 +133,9 @@ public sealed class SettingsStore
         return value with { PauseHotkey = pause.Text, StopHotkey = stop.Text,
             PickupAllowlist = _normalizePickup?.Invoke(value.PickupAllowlist) ?? value.PickupAllowlist,
             RouteTraceFiles = value.RouteTraceFiles is { Count: > 0 } files ? files.WithComparer(StringComparer.OrdinalIgnoreCase) : null,
+            HomeHatchTraitQuality = NormalizeHatchTrait("资质", value.HomeHatchTraitQuality),
+            HomeHatchTraitSunburst = NormalizeHatchTrait("星彩", value.HomeHatchTraitSunburst),
+            HomeHatchTraitShine = NormalizeHatchTrait("闪光", value.HomeHatchTraitShine),
             BackgroundMillRecipes = HomePreferences.Names(value.BackgroundMillRecipes?
                 .Where(name => !string.IsNullOrWhiteSpace(name) && name.Length <= 40 && !name.Any(char.IsControl))
                 .Select(name => name.Trim()).ToArray()),

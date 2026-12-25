@@ -382,12 +382,19 @@ public static class MapDragPlanner
     public static int OriginCount => Origins.Length;
 
     public static (ClientPoint From, ClientPoint To)? Plan(MapImageMatch transform, double x, double y, int origin = 0)
+        => Plan(transform, x, y, origin, 640, 420);
+
+    internal static (ClientPoint From, ClientPoint To)? PlanBoss(MapImageMatch transform, double x, double y, int origin)
+        => Plan(transform, x, y, origin, 768, 504);
+
+    private static (ClientPoint From, ClientPoint To)? Plan(MapImageMatch transform, double x, double y, int origin,
+        double horizontal, double vertical)
     {
         if (origin < 0 || origin >= OriginCount) throw new ArgumentOutOfRangeException(nameof(origin));
         var target = transform.Unproject(x, y);
         var dx = 760 - target.X; var dy = 520 - target.Y;
         if (Math.Abs(dx) < 55 && Math.Abs(dy) < 55) return null;
-        var factor = Math.Min(1, Math.Min(640 / Math.Max(1, Math.Abs(dx)), 420 / Math.Max(1, Math.Abs(dy))));
+        var factor = Math.Min(1, Math.Min(horizontal / Math.Max(1, Math.Abs(dx)), vertical / Math.Max(1, Math.Abs(dy))));
         var shiftX = (int)Math.Round(dx * factor); var shiftY = (int)Math.Round(dy * factor);
         // Translate the entire gesture inside the map interior, preserving its direction and length.
         var from = new ClientPoint(Math.Clamp(Origins[origin].X, 120 - Math.Min(0, shiftX), 1420 - Math.Max(0, shiftX)),

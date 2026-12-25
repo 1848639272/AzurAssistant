@@ -3,6 +3,7 @@ using System.IO;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Globalization;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -23,6 +24,36 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     Func<string, string, string?>? applyHotkeys = null, string? routesDirectory = null) : INotifyPropertyChanged
 {
     private FrameSnapshot? _displayedFrame;
+    private bool _previewWindowVisible = true;
+
+    internal void SetPreviewWindowVisible(bool visible)
+    {
+        if (_previewWindowVisible == visible) return;
+        _previewWindowVisible = visible;
+        if (!visible) ClearPreview();
+    }
+
+    private void ClearPreview()
+    {
+        _displayedFrame = null;
+        if (PreviewImage is null) return;
+        PreviewImage = null;
+        Notify(nameof(PreviewImage));
+        Notify(nameof(ShowPlaceholder));
+    }
+
+    internal static BitmapSource CreatePreviewBitmap(FrameSnapshot frame)
+    {
+        // WPF 同步复制像素。只有完整且从零开始的紧密数组可以直接传入。
+        var pixels = frame.Pixels;
+        var data = MemoryMarshal.TryGetArray(pixels, out var segment)
+            && segment is { Offset: 0, Array: { } array } && segment.Count == array.Length
+            && (long)frame.Stride * frame.Height == array.Length
+            ? array : pixels.ToArray();
+        var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgr32, null, data, frame.Stride);
+        bitmap.Freeze();
+        return bitmap;
+    }
     private PreviewSnapshot? _lastSnapshot;
     private long _lastLog;
     private static readonly TimeSpan ErrorIndicatorDuration = TimeSpan.FromSeconds(10);
@@ -67,7 +98,9 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         set
         {
             if (!IsAvailablePage(value) || value == _selectedPage) return;
+            _pointLocationCancellation?.Cancel();
             _selectedPage = value;
+            if (!IsHomePage) ClearPreview();
             Notify(string.Empty);
         }
     }
@@ -681,15 +714,17 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     {
         var key = building + "/" + name;
         return Settings.HomeRecipeLimits is { } limits && limits.TryGetValue(key, out var limit)
-            ? limit : AssistantSettings.DefaultHomeRecipeLimit;
+            ? limit : DefaultHomeRecipeLimit(building);
     }
+    internal static int DefaultHomeRecipeLimit(string building)
+        => building == MillLayout.MillBuildingName ? HomeProductionOptions.DefaultMillRecipeLimit : AssistantSettings.DefaultHomeRecipeLimit;
     internal void SetHomeRecipeLimit(string building, string name, int limit)
     {
         if (GetHomeRecipeLimit(building, name) == limit) return;
         var key = building + "/" + name;
         var limits = (Settings.HomeRecipeLimits ?? new Dictionary<string, int>())
             .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
-        if (limit == AssistantSettings.DefaultHomeRecipeLimit) limits.Remove(key);
+        if (limit == DefaultHomeRecipeLimit(building)) limits.Remove(key);
         else limits[key] = limit;
         SaveSettings(Settings with { HomeRecipeLimits = limits });
     }
@@ -835,9 +870,10 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public string? LogError => log?.StorageError;
     public bool HasLogError => !string.IsNullOrEmpty(LogError);
     public void StartTask() { if (!IsRestarting && !IsBusy && task is not null) Runner?.Start(task); Refresh(); }
-    public async Task StopTaskAsync() { if (automation is not null) await automation.StopAsync(); else if (Runner is not null) await Runner.StopAsync(); Refresh(); }
+    public async Task StopTaskAsync() { _pointLocationCancellation?.Cancel(); if (automation is not null) await automation.StopAsync(); else if (Runner is not null) await Runner.StopAsync(); Refresh(); }
     public async Task<PauseToggleResult> TogglePauseAsync()
     {
+        _pointLocationCancellation?.Cancel();
         var result = Runner is not null && !IsRestarting ? await Runner.TogglePauseAsync() : PauseToggleResult.None;
         Refresh();
         return result;
@@ -888,7 +924,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         };
         Message = current.Message;
         // Preview rendering is independent of the frame feed used by running tasks.
-        var displayFrame = ShowPreview ? frame : null;
+        var displayFrame = _previewWindowVisible && IsHomePage && ShowPreview ? frame : null;
         var previewInterval = TimeSpan.FromMilliseconds(Settings.LowPerformanceMode ? 400 : 200);
         if (displayFrame is null || !ReferenceEquals(_displayedFrame, displayFrame)
             && (PreviewImage is null || now - _lastPreviewUpdate >= previewInterval))
@@ -897,9 +933,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             PreviewImage = null;
             if (displayFrame is not null)
             {
-                PreviewImage = BitmapSource.Create(displayFrame.Width, displayFrame.Height, 96, 96, PixelFormats.Bgr32, null,
-                    displayFrame.Pixels.ToArray(), displayFrame.Stride);
-                PreviewImage.Freeze();
+                PreviewImage = CreatePreviewBitmap(displayFrame);
                 _lastPreviewUpdate = now;
             }
         }
@@ -977,6 +1011,8 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         Notify(nameof(HasSettingsError));
         Notify(nameof(WeeklyProgressText));
         Notify(nameof(CommissionError));
+        CheckKiboFarmCompletion();
+        SyncKiboAtlasWithBattle(statusTime);
     }
 
     private void Notify([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));

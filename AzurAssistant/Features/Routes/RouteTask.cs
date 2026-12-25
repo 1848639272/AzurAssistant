@@ -121,7 +121,8 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             RouteMarkers.Pictures? missingMaps = null;
             var markerSettle = TimeSpan.Zero;
             var checkLastBoundary = watch is not null;
-            for (var index = 0; index < route.Points.Count || checkLastBoundary;)
+            var index = 0;
+            while (index < route.Points.Count || checkLastBoundary)
             {
                 using var teleportScope = index < route.Points.Count && route.Points[index].TeleportId is not null
                     ? await SuspendSwitchAsync(token) : null;
@@ -282,7 +283,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 missingMaps = null;
             }
 
-            async Task RunPointAsync(int i)
+            void BeginPoint(int i)
             {
                 var point = route.Points[i];
                 session.PreciseFlightLanding = point.PreciseLanding && point.X.HasValue && point.Y.HasValue
@@ -290,6 +291,12 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 session.RouteStep = $"{route.Name} {i + 1 + TracePointOffset}/{route.Points.Count + TracePointOffset}";
                 Trace?.BeginPoint(i + 1 + TracePointOffset, point.TeleportId is not null);
                 context.Log($"路线 {route.Name}：{i + 1}/{route.Points.Count}，{point.Name}");
+            }
+
+            async Task RunPointAsync(int i)
+            {
+                var point = route.Points[i];
+                BeginPoint(i);
                 var map = point.Map is { } owner ? recognizer.Maps.Single(m => m.Id == owner.Id) : firstMap;
                 session.ObserveRouteWorld = null;
                 if (point.Action?.Kind == RouteDefinition.SweepAction)
@@ -447,6 +454,27 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                     deadline.CancelAfter(expires - elapsed);
                 }
                 var target = map.Position(point.X!.Value, point.Y!.Value);
+                MapPosition? NextFlightPoint()
+                {
+                    if (!session.Flying || collector is not null || stepRetries != 0 ||
+                        pendingScreenshots?.HasPending == true || route.Points[i].PreciseLanding || i + 1 >= route.Points.Count)
+                        return null;
+                    var next = route.Points[i + 1];
+                    if (next.Action is not null || next.TeleportId is not null || next.PreciseLanding ||
+                        next.X is not { } x || next.Y is not { } y || (next.Map?.Id ?? firstMap.Id) != map.Id) return null;
+                    return map.Position(x, y);
+                }
+                void AdvanceFlight(MapPosition next)
+                {
+                    deadline.Token.ThrowIfCancellationRequested();
+                    index = ++i;
+                    target = next;
+                    started = context.Execution.Elapsed;
+                    expires = TimeSpan.FromMinutes(3);
+                    bestMapDistance = double.PositiveInfinity;
+                    deadline.CancelAfter(expires);
+                    BeginPoint(i);
+                }
                 while (true)
                 {
                     var generation = context.Execution.Generation;
@@ -464,8 +492,10 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                             }
                         }
                         if (markers is not null) session.ObserveRouteWorld = markers.Observe;
-                        finalArrival = await mover.MoveAsync(target, deadline.Token, maximumDistance: double.PositiveInfinity,
-                            verifiedMapDistance: VerifiedMapProgress);
+                        var flight = NextFlightPoint() is not null
+                            ? new CoordinateMover.FlightPath(NextFlightPoint, AdvanceFlight) : null;
+                        finalArrival = await mover.MoveRouteAsync(target, deadline.Token, double.PositiveInfinity,
+                            VerifiedMapProgress, flight);
                     }
                     catch (RouteMarkerFound found)
                     {

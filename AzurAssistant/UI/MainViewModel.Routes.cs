@@ -149,7 +149,8 @@ public sealed partial class MainViewModel
     {
         if (!point.HasCoordinates) return;
         var owner = point.Point.Map ?? _editing?.Route.Map;
-        var map = NavigationMaps.Single(m => m.Id == owner!.Id);
+        var map = RoutePreviewGeometry.Resolve(owner, NavigationMaps)
+            ?? throw new InvalidDataException("点位所属地图、楼层或坐标版本已失效。");
         point.ApplyCoordinates(map);
     }
 
@@ -719,6 +720,16 @@ public sealed partial class MainViewModel
         if (failures.Count > 0) message += $"有 {failures.Count} 个文件导入失败：" + string.Join("、", failures.Take(3));
         return (firstPath, message);
     }
+    internal RouteStore LibraryForImport => Routes;
+
+    internal void ImportOnlineRoute(RouteDefinition route)
+    {
+        if (!CanBeginRoute) throw new InvalidOperationException("当前正在执行任务或编辑路线，请稍后再试。");
+        route.RequireRunnable();
+        var path = Routes.Save(route);
+        SelectWrittenRoute(path, $"已导入路线「{route.Name}」。");
+    }
+
     private void SelectWrittenRoute(string path, string message)
     {
         LoadRoutes();
@@ -814,5 +825,6 @@ public sealed partial class MainViewModel
         Notify(nameof(CanAddEnemySweep)); Notify(nameof(SaveRouteHint));
         Notify(nameof(RouteTraceStatus)); Notify(nameof(HasRouteTraceStatus));
         Notify(nameof(AllRoutePointsEnabled)); Notify(nameof(CanSelectDraftPoints)); Notify(nameof(CanTestDraft));
+        Notify(nameof(CanLocateCurrentPoint)); Notify(nameof(LocateCurrentPointLabel));
     }
 }

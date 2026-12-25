@@ -89,10 +89,10 @@ public sealed partial class NavigationSession
             mapShownSettle: mapShownSettle);
 
     internal async Task<LocalMapAnchor> LocateOnLocalMapAsync(string mapId, FrameSnapshot referenceFrame, CancellationToken token,
-        bool requireHeading = false)
+        bool requireHeading = false, bool confirmCurrentPage = false)
     {
         const int recoveryLimit = 3;
-        var reobserve = requireHeading || !context.Execution.IsObservationCurrent(referenceFrame);
+        var reobserve = confirmCurrentPage || requireHeading || !context.Execution.IsObservationCurrent(referenceFrame);
         for (var recoveries = 0; ; recoveries++)
         {
             await context.Execution.WaitAsync(token);

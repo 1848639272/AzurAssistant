@@ -278,10 +278,15 @@ public sealed class FeatureCatalog : IDisposable
             new OrderBoardReader(_dailyTemplates.Value, _ocr), OrderBoardSettings.From(settings),
             new ShinyTreasureReader(_ocr), ShinyTreasureSettings.From(settings))
         {
+            HatchEggFilter = HatchEggFilterOptions.From(settings.HomeHatchTraitQuality, settings.HomeHatchTraitSunburst,
+                settings.HomeHatchTraitShine, settings.HomeHatchExcludeNoTrait, settings.HomeHatchSpecialSmooth,
+                settings.HomeHatchSpecialEverglow, settings.HomeHatchSpecialDawn),
+            HatchEggReader = new HatcheryEggDetailReader(_ocr),
             SeedsToBuy = seeds,
             CreateSeedShop = settings.HomeBuySeeds
                 ? context => new HomeSeedShop(context, _daily.Value, _realtimeAssets.Value, _ocr, timing,
-                    (frame, canInteract, token) => HomeShopTravel.MoveAsync(context, _daily.Value, _ocr, frame, canInteract, token)) : null
+                    (frame, canInteract, token) => HomeShopTravel.MoveAsync(context, _daily.Value, _ocr, frame, canInteract, token),
+                    _logDirectory) : null
         };
     }
 
@@ -323,7 +328,8 @@ public sealed class FeatureCatalog : IDisposable
         Action<int, int>? onBatchDone = null,
         KiboAtlasStore? atlasStore = null,
         KiboFarmHistoryStore? historyStore = null,
-        Action<KiboAtlasSnapshot>? onAtlasScanned = null)
+        Action<KiboAtlasSnapshot>? onAtlasScanned = null,
+        KiboFarmProgressStore? progressStore = null)
     {
         var layout = _kiboLayout.Value;
         var templates = _kiboTemplates.Value;
@@ -349,10 +355,20 @@ public sealed class FeatureCatalog : IDisposable
                 }
                 : null;
 
+        Func<TaskContext, CancellationToken, Task<KiboFarmAtlasFilter?>>? prepareHistory =
+            !settings.KiboAtlasFilterEnabled && atlasStore is not null && historyStore is not null
+                ? (context, token) =>
+                {
+                    var atlas = atlasStore.Load();
+                    return Task.FromResult(atlas is null ? null : new KiboFarmAtlasFilter(atlas, historyStore));
+                }
+                : null;
+
         return new KiboFarmTask(
             context => new KiboFarmScreenDriver(context, templates, layout, _ocr),
             settings.KiboStartPage, settings.KiboStartSlot, settings.KiboEndPage, settings.KiboEndSlot,
-            settings.KiboRounds, onBatchDone, pageCount: layout.PageCount, prepareAtlasFilter: prepareAtlasFilter);
+            settings.KiboRounds, onBatchDone, pageCount: layout.PageCount, prepareAtlasFilter: prepareAtlasFilter,
+            progressStore: progressStore, prepareHistory: prepareHistory);
     }
 
     private readonly Lazy<KiboAtlasLayout> _kiboAtlasLayout = new(() =>
@@ -408,7 +424,10 @@ public sealed class FeatureCatalog : IDisposable
             ? CombatTemplates.Default
             : CombatTemplates.Load(settings.BossCombatTemplate!);
         points = ApplyRunSpec(points, settings.BossRunSpec);
-        return new BossFarmTask(Navigation, points, combat, null, _ocr, settings.BossFarmWalkOnly);
+        return new BossFarmTask(Navigation, points, combat, null, _ocr, settings.BossFarmWalkOnly)
+        {
+            StopOnSpecialKibo = settings.BossFarmStopOnSpecialKibo
+        };
     }
 
     // 保留原有的指定位置、指定名单和裸名称写法。排除名单逐项校验，避免拼错后误跑全部。

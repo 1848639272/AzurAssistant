@@ -217,6 +217,16 @@ public sealed class RouteStore(string directory, IReadOnlyList<NavigationMap> ma
         route.Validate(maps);
         return route;
     }
+    internal RouteDefinition ReadBytes(byte[] bytes, out string mapName)
+    {
+        if (bytes.Length > 2 * 1024 * 1024) throw new InvalidDataException("路线文件超过2MB。");
+        ReadOnlySpan<byte> data = bytes;
+        if (data.StartsWith(System.Text.Encoding.UTF8.Preamble)) data = data[System.Text.Encoding.UTF8.Preamble.Length..];
+        var route = JsonSerializer.Deserialize<RouteDefinition>(data, Json)
+            ?? throw new InvalidDataException("路线文件为空。");
+        mapName = route.Validate(maps).Name;
+        return route;
+    }
     public RouteDefinition ForSaving(RouteDefinition route)
     {
         route.Validate(maps);

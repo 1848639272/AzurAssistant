@@ -6,7 +6,12 @@ namespace AzurAssistant.Vision;
 
 public enum TemplateChannel { Gray, RedMinusBlue, GreenMinusRed }
 public sealed record ImageTemplate(int Width, int Height, byte[] ChannelPixels, TemplateChannel Channel = TemplateChannel.Gray);
-public sealed record TemplateMatch(double Score, ClientPoint Center);
+public sealed record TemplateMatch(double Score, ClientPoint Center)
+{
+    /// <summary>匹配峰在搜索区内的左上角偏移（仅诊断日志用，不参与判定）。</summary>
+    public int PeakX { get; init; }
+    public int PeakY { get; init; }
+}
 
 public static class OpenCvTemplateMatcher
 {
@@ -48,7 +53,11 @@ public static class OpenCvTemplateMatcher
         Cv2.MinMaxLoc(scores, out var minimum, out var best, out var minimumPoint, out var point);
         if (allowInvertedContrast && -minimum > best) { best = -minimum; point = minimumPoint; }
         return new(double.IsFinite(best) ? best : 0,
-            new ClientPoint(search.X + point.X + template.Width / 2, search.Y + point.Y + template.Height / 2));
+            new ClientPoint(search.X + point.X + template.Width / 2, search.Y + point.Y + template.Height / 2))
+        {
+            PeakX = point.X,
+            PeakY = point.Y
+        };
     }
 
     private static void ConvertChannel(Mat source, Mat target, TemplateChannel channel)

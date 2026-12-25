@@ -22,7 +22,7 @@ public static class Bootstrapper
     {
         var dataDirectory = settingsPath is null ? DataRoot() : Path.GetDirectoryName(Path.GetFullPath(settingsPath))!;
         var log = startupLog ?? new DailyLogStore(Path.Combine(dataDirectory, "logs"));
-        log.Write("蔚蓝助手 v1.0.9 已就绪");
+        log.Write("蔚蓝助手 v1.0.10 已就绪");
         var settings = new SettingsStore(settingsPath ?? Path.Combine(dataDirectory, "settings.json"),
             preferences => PickupAllowlistCatalog.Default.Normalize(preferences), message => log.Write(message));
         // The game mode is fixed at start-up; the local client path is unchanged.
@@ -61,6 +61,7 @@ public static class Bootstrapper
         var weekly = new WeeklyProgressStore(Path.Combine(dataDirectory, "weekly-progress.json"));
         var kiboAtlasStore = new KiboAtlasStore(Path.Combine(dataDirectory, "data", "kibo-atlas.json"));
         var kiboFarmHistoryStore = new KiboFarmHistoryStore(Path.Combine(dataDirectory, "data", "kibo-farm-history.json"));
+        var kiboFarmProgressStore = new KiboFarmProgressStore(Path.Combine(dataDirectory, "data", "kibo-farm-progress.json"));
         var routesDirectory = Path.Combine(settingsPath is null ? AssistantPaths.Current.LibraryDirectory : dataDirectory, "routes");
         try { Features.Routes.BuiltInRoutes.Install(Path.Combine(AppContext.BaseDirectory, "assets", "routes"), routesDirectory); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -130,13 +131,14 @@ public static class Bootstrapper
             createNavigation: cloudDaily is null ? features.CreateNavigation : (request, report) => cloudDaily.SuperviseNavigation(features.CreateNavigation(request, report), createDaily),
             createTrackedRoute: CreateRoute,
             createRouteRecording: cloudDaily is null ? features.CreateRouteRecording : report => cloudDaily.CreateRouteRecording(() => features.CreateRouteRecording(report)),
-            createKiboFarm: (snapshot, onBatchDone, onAtlasScanned) => features.CreateKiboFarm(snapshot, onBatchDone, kiboAtlasStore, kiboFarmHistoryStore, onAtlasScanned),
+            createKiboFarm: (snapshot, onBatchDone, onAtlasScanned) => features.CreateKiboFarm(snapshot, onBatchDone, kiboAtlasStore, kiboFarmHistoryStore, onAtlasScanned, kiboFarmProgressStore),
             superviseKiboFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
             createBossFarm: snapshot => features.CreateBossFarm(snapshot),
             createBossRecorder: label => features.CreateBossRecorder(label),
             superviseBossFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
             createKiboAtlasScan: (onCompleted, reportProgress) => features.CreateKiboAtlasScan(kiboAtlasStore, onCompleted, reportProgress),
-            kiboAtlasStore: kiboAtlasStore,
+            kiboAtlasStore: kiboAtlasStore, kiboFarmProgressStore: kiboFarmProgressStore,
+            kiboFarmHistoryStore: kiboFarmHistoryStore,
             createBackgroundMill: snapshot =>
             {
                 // 断线重进时重建页面会话，保留该次运行中尚未核实的领取或生产动作。

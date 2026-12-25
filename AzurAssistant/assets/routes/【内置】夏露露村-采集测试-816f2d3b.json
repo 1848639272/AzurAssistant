@@ -2,7 +2,7 @@
   "schemaVersion": 5,
   "characterSwitchEnabled": false,
   "characterSwitchSeconds": 11,
-  "name": "【内置】夏露露村-采集测试",
+  "name": "【内置】夏露露村-采集",
   "map": {
     "id": "200000",
     "floor": 0,
@@ -714,5 +714,5 @@
       "facingDegrees": 314
     }
   ],
-  "description": "这是一条助手内置的夏露露村所有采集点测试路线，预估耗时10min"
+  "description": "覆盖全村采集点，默认开启自动采集，约 10 分钟。"
 }

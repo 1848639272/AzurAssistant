@@ -400,12 +400,23 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         return new(true, $"{Name}已结算并结束，本场领取未核实，此前已确认领取 {previousClaims} 份，{endpoint}");
     }
 
+    // 加载预算覆盖过场和网络等待。周本已出现单人目标后，只需要给原生托管保留独立的观察期。
+    internal TimeSpan NativeEntryWindow
+    {
+        get
+        {
+            var window = loadingTimeout ?? TimeSpan.FromSeconds(15);
+            return kind == CommissionKind.Weekly && window > TimeSpan.FromSeconds(15)
+                ? TimeSpan.FromSeconds(15) : window;
+        }
+    }
+
     private Task<CommissionFrame> FightAsync(CommissionSession s, CancellationToken token, bool singlePlayer = true)
     {
         bool Finished(CommissionObservation ui) => ui.Page == CommissionPage.Reward || IsDirectStaminaResult(ui)
             || kind == CommissionKind.Crisis && singlePlayer && ui.Page == CommissionPage.CrisisResult && ui.Has("return");
         return s.RunSoloBattleAsync(Finished, ActionTiming, loadingTimeout ?? TimeSpan.FromSeconds(90),
-            loadingTimeout ?? TimeSpan.FromSeconds(15), battleTimeout ?? TimeSpan.FromMinutes(10), token,
+            NativeEntryWindow, battleTimeout ?? TimeSpan.FromMinutes(10), token,
             allowFallback: singlePlayer);
     }
 
