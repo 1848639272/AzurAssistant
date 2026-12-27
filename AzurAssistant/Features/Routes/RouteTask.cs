@@ -91,7 +91,11 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
             Altitude = altitude,
             SuspendAmbientInput = switchGate is null ? null : switchGate.SuspendAsync,
             ObserveConfirmedPosition = Trace is null ? null : ObservePosition,
-            LocalizationInterrupted = Trace is { } recording ? recording.Break : null
+            LocalizationInterrupted = Trace is null && altitude is null ? null : () =>
+            {
+                altitude?.ClearCoverage();
+                Trace?.Break();
+            }
         };
         void ObserveStatus(NavigationObservation status)
         {
@@ -112,7 +116,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
         using var pulseStop = switchGate is null ? null : CancellationTokenSource.CreateLinkedTokenSource(token);
         var pulse = switchGate is null ? null : new RouteSwitchPulse(navigationContext,
             TimeSpan.FromSeconds(route.CharacterSwitchSeconds!.Value), switchGate, recognizer.HasTravelHud,
-            altitude is null ? null : () => cruiseActive.Value).RunAsync(pulseStop!.Token);
+            altitude is null ? null : () => cruiseActive.Value, () => altitude?.RecordScan()).RunAsync(pulseStop!.Token);
         var kiboStopped = false;
         var pendingScreenshots = route.MarkKibo == true && ScreenshotOnSpecialKibo && !StopOnSpecialKibo
             ? new RouteMarkers.PendingScreenshots() : null;
@@ -513,7 +517,8 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                         var slice = route.Points.Skip(first).Take(last-first+1).Select(p=>map.Position(p.X!.Value,p.Y!.Value)).ToArray();
                         var join = CruiseRejoin.Nearest(slice,0,here);
                         if (join.Index > 0 && here.DistanceTo(slice[0]) > CoordinateMover.FlightCruiseArrivalRadius
-                            && altitude is not null && FlightCorridor.CanJoin(here,join.Projection,altitude.CanFlyLevel))
+                            && altitude is not null && FlightCorridor.CanJoin(here,join.Projection,altitude.CanFlyLevel)
+                            && FlightBypass.IsPathClear([(here.X, here.Y), (join.Projection.X, join.Projection.Y)], here.MapId))
                         {
                             context.Log($"制动后接回第 {first+join.Index+1} 点前最近航段，距航线 {join.Distance*CoordinateMover.MetersPerPixel(here):F1} 米");
                             first += join.Index;

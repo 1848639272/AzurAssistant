@@ -5,7 +5,7 @@ using AzurAssistant.Game.Navigation;
 namespace AzurAssistant.Features.Routes;
 
 internal sealed class RouteSwitchPulse(TaskContext context, TimeSpan interval, RouteSwitchGate gate,
-    Func<FrameSnapshot, bool> hasWorldHud, Func<bool>? cruiseActive = null)
+    Func<FrameSnapshot, bool> hasWorldHud, Func<bool>? cruiseActive = null, Action? onScan = null)
 {
     private int _slot = 1;
 
@@ -50,6 +50,7 @@ internal sealed class RouteSwitchPulse(TaskContext context, TimeSpan interval, R
                 {
                     var mode = cruiseActive is null ? "路线中" : "自动巡航中";
                     context.Log($"定时切换角色（{mode}）：切换到 {slot}（间隔 {interval.TotalSeconds:g} 秒）");
+                    onScan?.Invoke();
                     next = gate.ActiveElapsed + interval;
                     continue;
                 }
