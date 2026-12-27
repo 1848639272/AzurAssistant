@@ -3,6 +3,9 @@ namespace AzurAssistant.Game.Navigation;
 // Aim farther along a straight line without changing which waypoint must be passed.
 internal sealed class CruiseSteering
 {
+    internal const double ArrivalRadius = 30;
+    private const int MaxPacket = 192;
+
     private TimeSpan? _lastTurn;
     private int _turnSign;
     private double _speed;
@@ -36,8 +39,8 @@ internal sealed class CruiseSteering
             var ux = (next.X - start.X) / length0;
             var uy = (next.Y - start.Y) / length0;
             var progress = (fix.X - start.X) * ux + (fix.Y - start.Y) * uy;
-            return progress >= 0 && progress <= length0 + CoordinateMover.FlightCruiseArrivalRadius
-                && Math.Abs((fix.X - start.X) * uy - (fix.Y - start.Y) * ux) <= CoordinateMover.FlightCruiseArrivalRadius * 1.5;
+            return progress >= 0 && progress <= length0 + ArrivalRadius
+                && Math.Abs((fix.X - start.X) * uy - (fix.Y - start.Y) * ux) <= ArrivalRadius * 1.5;
         }
         var a = points[index - 1];
         var b = points[index];
@@ -49,8 +52,8 @@ internal sealed class CruiseSteering
         var dy = (b.Y - a.Y) / length;
         var forward = (fix.X - b.X) * dx + (fix.Y - b.Y) * dy;
         var offset = Math.Abs((fix.X - b.X) * dy - (fix.Y - b.Y) * dx);
-        return forward >= 0 && forward <= b.DistanceTo(c) + CoordinateMover.FlightCruiseArrivalRadius
-            && offset <= CoordinateMover.FlightCruiseArrivalRadius * 1.5;
+        return forward >= 0 && forward <= b.DistanceTo(c) + ArrivalRadius
+            && offset <= ArrivalRadius * 1.5;
     }
 
     private static bool StraightExit(IReadOnlyList<MapPosition> p) =>
@@ -72,7 +75,7 @@ internal sealed class CruiseSteering
         var target = points[index];
         var distance = fix.DistanceTo(target);
         var lookahead = Math.Clamp(pixelsPerSecond * 6, 150, 255);
-        if (distance >= lookahead || distance <= CoordinateMover.FlightCruiseArrivalRadius) return target;
+        if (distance >= lookahead || distance <= ArrivalRadius) return target;
         var line = index > 0 && points[index - 1].SameMap(target) && points[index - 1].DistanceTo(target) > 1
             ? CameraSteering.Bearing(points[index - 1], target) : CameraSteering.Bearing(fix, target);
         // A resumed slice has no incoming leg. Use the outgoing line if its next two legs agree.
@@ -136,7 +139,7 @@ internal sealed class CruiseSteering
         error = raw - Math.Clamp(_pending, -20, 20);
         var angle = Math.Abs(error);
         var distance = fix.DistanceTo(points[index]);
-        if (!double.IsFinite(error) || distance <= CoordinateMover.FlightCruiseArrivalRadius || raw * error <= 0) return 0;
+        if (!double.IsFinite(error) || distance <= ArrivalRadius || raw * error <= 0) return 0;
         var direct = CameraSteering.Difference(CameraSteering.Bearing(fix, points[index]), heading);
         var directMiss = Math.Abs(direct) >= 90 || Math.Abs(Math.Sin(direct * Math.PI / 180)) * distance > 26;
         if (!directMiss && (angle <= 10 || angle < 90 && Math.Sin(angle * Math.PI / 180) * aimDistance < 24)) return 0;
@@ -148,7 +151,7 @@ internal sealed class CruiseSteering
         var limit = angle >= 45 ? (tightBend ? 18 : 16) : angle >= 26 ? 12 : 9;
         var degrees = Math.Min(limit, angle * .62);
         var response = gain ?? .125;
-        var delta = CoordinateMover.FlightCruisePacket(CameraSteering.MouseDelta(Math.CopySign(degrees, error), response));
+        var delta = Math.Clamp(CameraSteering.MouseDelta(Math.CopySign(degrees, error), response), -MaxPacket, MaxPacket);
         _command = delta * response;
         return delta;
     }

@@ -98,7 +98,7 @@ internal sealed class RouteTerrainFlight(TerrainFlightSettings settings)
 
     internal double ClimbAfterBlock(TerrainFlightLeg leg, int attempts)
     {
-        if (attempts >= 3) throw new WallStuckException("本点已尝试三次抬升仍然受阻，停止继续顶墙");
+        if (attempts >= 3) throw new NavigationException("本点已尝试三次抬升仍然受阻，停止继续顶墙");
         var height = EstimatedHeightMeters!.Value;
         return height + Math.Clamp(leg.FlightHeightMeters - height, 8, 12);
     }
@@ -213,7 +213,7 @@ internal sealed class RouteTerrainFlight(TerrainFlightSettings settings)
         var projection = lengthSquared <= 1e-12 ? 0 : Math.Clamp(((current.X - leg.FromX) * dx + (current.Y - leg.FromY) * dy) / lengthSquared, 0, 1);
         var x = current.X - (leg.FromX + dx * projection);
         var y = current.Y - (leg.FromY + dy * projection);
-        return Math.Sqrt(x * x + y * y) * CoordinateMover.MetersPerPixel(target);
+        return Math.Sqrt(x * x + y * y) * (FlightRegion.ByMapId(target.MapId)?.MetersPerPixel ?? 2100.0 / FlightRegion.CanvasSize);
     }
 
     private static double ScanGapSquared(TerrainFlightSettings settings, TerrainFlightLeg leg)

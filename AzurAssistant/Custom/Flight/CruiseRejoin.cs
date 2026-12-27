@@ -37,7 +37,7 @@ internal static class CruiseRejoin
             if (t<=0 || progress>650) continue;
             var hit=a with {X=a.X+t*dx,Y=a.Y+t*dy};
             var distance=fix.DistanceTo(hit);
-            if (distance > (straightOnly ? CoordinateMover.FlightCruiseArrivalRadius : 240)) continue;
+            if (distance > (straightOnly ? CruiseSteering.ArrivalRadius : 240)) continue;
             if (distance+.5 < best.Distance) best=new(i+1,hit,distance);
         }
         return best;
