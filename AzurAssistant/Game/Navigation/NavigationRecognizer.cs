@@ -334,7 +334,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                 else iconDiagnostic = "；目标尚未进入可点击范围";
             }
             return new(frame, NavigationPage.LocalMap, position, match, TeleportIcon: icon, FacingDegrees: facing, Diagnostic: Describe(match) + iconDiagnostic,
-                DisplayedMapId: map.Id, WorldMapButton: world, FilterButton: playerRead == MapPlayerRead.GroundAnchor && position is null
+                DisplayedMapId: map.Id, WorldMapButton: world, FilterButton: playerRead is MapPlayerRead.GroundAnchor or MapPlayerRead.None && position is null
                     ? _templates.Match(frame, "map-filter-button")?.Center : null) { CoveredNode = covered };
         }
         var daily = playerRead == MapPlayerRead.GroundAnchor

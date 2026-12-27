@@ -305,6 +305,38 @@ public sealed class BossFarmTask(
 
     private const double CentreRadius = 5;
 
+    // Only the paired reward title and blank-area prompt authorize this click.
+    internal static async Task<bool> DismissRewardAsync(TaskContext fight, FrameSnapshot first, CancellationToken token)
+    {
+        if (BossSignals.RewardClose(first) is not { } button || !fight.Execution.IsObservationCurrent(first)) return false;
+        fight.Input.ReleaseAll();
+        var generation = fight.Execution.Generation;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(attempt == 0 ? 160 : 850),token);
+            var next = await fight.Frames.ReadForInputCheckAsync(Now,token);
+            if (generation != fight.Execution.Generation || next == null || !first.SameViewport(next)
+                || next.Id <= first.Id || next.SystemTimestamp <= first.SystemTimestamp
+                || !fight.Execution.IsObservationCurrent(next) || !NavigationSession.Fresh(next))
+                throw new ObservationInvalidatedException();
+            if (BossSignals.RewardClose(next) is not { } current ||
+                Math.Abs(current.X-button.X)>5 || Math.Abs(current.Y-button.Y)>5) return true;
+            if (!NavigationSession.Fresh(next) || !fight.Execution.IsObservationCurrent(next))
+                throw new ObservationInvalidatedException();
+            await fight.Input.ClickAsync(next,current,token);
+            fight.Log($"已确认获得奖励和关闭提示，点击下方空白区域（{attempt+1}/2）");
+            first = next;
+        }
+        await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(850),token);
+        var check = await fight.Frames.ReadForInputCheckAsync(Now,token);
+        if (check == null || !first.SameViewport(check) || !NavigationSession.Fresh(check)
+            || generation != fight.Execution.Generation || !fight.Execution.IsObservationCurrent(check))
+            throw new ObservationInvalidatedException();
+        if (BossSignals.RewardClose(check)!=null)
+            throw new BossConfirmationBlocked("奖励弹窗两次关闭未成功，停止重复点击");
+        return true;
+    }
+
 
     /// <summary>先归一化云端画面再识别战斗界面，避免原始宽度偏差导致漏读。</summary>
     private async Task<FrameSnapshot?> ReadCombatWorldAsync(TaskContext fight, CancellationToken token)
@@ -314,6 +346,7 @@ public sealed class BossFarmTask(
             token.ThrowIfCancellationRequested();
             if (await fight.Frames.ReadForInputCheckAsync(Now, token) is { } fresh)
             {
+                if (await DismissRewardAsync(fight,fresh,token)) continue;
                 if (BossSignals.Revive(fresh)!=null)
                 {
                     BossDiagnostics.Save(fight,"战败，复苏前",fresh);
@@ -321,7 +354,15 @@ public sealed class BossFarmTask(
                     await RecoverFromDefeatAsync(fight,token);
                     throw new NavigationException("战败后重新确认目标");
                 }
-                try { return (await new NavigationSession(fight, recognizer).WorldForInputAsync(fresh, token)).Frame; }
+                try
+                {
+                    if ((await recognizer.ObserveMarkerPageAsync(fresh,token)).Page == NavigationPage.LocalMap)
+                    {
+                        fight.Log("等待战斗时仍在地区地图，重新确认并关图");
+                        return await BossBattleGate.ReturnToWorldAsync(fight,recognizer,token);
+                    }
+                    return (await new NavigationSession(fight, recognizer).WorldForInputAsync(fresh, token)).Frame;
+                }
                 catch (Exception ex) when (ex is InputUnavailableException or ObservationInvalidatedException
                     or NavigationWaitTimeoutException)
                 {
@@ -386,7 +427,7 @@ public sealed class BossFarmTask(
         fight.Log("先完成当前 Boss 战斗，结束后重新读取目标面板，不直接计入目标次数");
         var switches = new SwitchMonitor();
         var outcome=await FightAsync(current,fight,assets,BlueFightLimit,token,switches);
-        if (outcome == FightOutcome.Killed) journal.UnassignedKills++;
+        if (outcome == FightOutcome.Killed) journal.RecordTakeover();
         if (outcome == FightOutcome.Killed && switches.UnavailableSlot > 0)
             await RecoverTeamAsync(fight, assets, token);
         if (outcome==FightOutcome.Timeout)
@@ -428,7 +469,8 @@ public sealed class BossFarmTask(
     private async Task<PointResult> RunPointAsync(int index, BossFarmPoint point, TaskContext fight,
         BossFarmAssets assets, CancellationToken token, int priorKills = 0, int? priorLeft = null)
     {
-        if (await fight.Frames.ReadForInputCheckAsync(Now,token) is { } start && assets.IsDefeat(start))
+        if (await fight.Frames.ReadForInputCheckAsync(Now,token) is { } start &&
+            !await DismissRewardAsync(fight,start,token) && assets.IsDefeat(start))
         {
             BossDiagnostics.Save(fight,"开始点位时发现战败",start);
             if (journal.Current is { } defeated) defeated.Defeats++;
@@ -461,7 +503,11 @@ public sealed class BossFarmTask(
         }
         catch (BossPanelChanged ex) { BossDiagnostics.Save(fight,ex.Message); return new PointResult(0,"跳过："+ex.Message, Incomplete:true); }
         if (!walkOnly && remaining==null) return new PointResult(0,"次数不可信，跳过", Incomplete:true);
-        if (remaining is { } read) journal.Current?.PanelReads.Add(read);
+        if (remaining is { } read && journal.Current is { } row)
+        {
+            int missing = row.RecordPanel(read);
+            if (missing > 0) fight.Log($"面板扣次但击杀未确认 {missing} 次，仅记录差额");
+        }
         fight.Log(walkOnly ? "纯走位，面板操作已确认" : $"面板确认剩余 {remaining}/5");
         // 剩余次数 <= StopRemaining（正式版 = 0）就跳过这个点位。
         if (priorLeft.HasValue && remaining == 0)
@@ -540,18 +586,33 @@ public sealed class BossFarmTask(
                 // 同一张规范化的新帧用于血条判断与战斗轮换。
                 var frame = seen ? await BossBattleGate.ReturnToWorldAsync(fight,recognizer,token)
                     : await ReadCombatWorldAsync(fight, token);
+                if (frame == null || !NavigationSession.Fresh(frame) || !fight.Execution.IsObservationCurrent(frame))
+                {
+                    fight.Input.ReleaseAll();
+                    fight.Log("未取得有效大世界画面，暂停刷新判定并确认当前页面");
+                    try { frame = await BossBattleGate.ReturnToWorldAsync(fight, recognizer, token); }
+                    catch (NavigationWaitTimeoutException)
+                    {
+                        BossDiagnostics.Save(fight, "等待刷新未能恢复大世界");
+                        return new PointResult(priorKills + progress.Kills, "大世界未恢复，保留点位待补跑", Incomplete:true);
+                    }
+                }
                 var now = fight.Execution.Elapsed;
-                var visible=frame is not null && (EnemyHealthBars.BossFrameOnly(frame) || seen && EnemyHealthBars.BossGauge(frame));
+                var visible=EnemyHealthBars.BossFrameOnly(frame) || seen && EnemyHealthBars.BossGauge(frame);
                 seen=false;
                 var verdict = progress.Observe(visible, now, arrivedAt);
                 if (verdict == BossWaitVerdict.Retry && fight.Frames is BossDiagnostics retryDiagnostics)
                 {
                     // 仍在已知战位，截图期间刷新就保留本点进度，不进入任务启动时的独立接管流程。
-                    if (!await RetryInterruptedAsync(fight, retryDiagnostics, progress.Reason, token))
-                        return new PointResult(priorKills + progress.Kills, $"{progress.Reason}，预计剩余 {progress.RemainingAfterKills}/5", true, Checked:true);
-                    frame = await BossBattleGate.ReturnToWorldAsync(fight, recognizer, token);
+                    await RetryInterruptedAsync(fight, retryDiagnostics, progress.Reason, token);
+                    try { frame = await BossBattleGate.ReturnToWorldAsync(fight, recognizer, token); }
+                    catch (NavigationWaitTimeoutException)
+                    {
+                        BossDiagnostics.Save(fight, "重传前未确认大世界");
+                        return new PointResult(priorKills + progress.Kills, "重传前未确认大世界，待补跑", Incomplete:true);
+                    }
                     if (!EnemyHealthBars.BossGauge(frame))
-                        return new PointResult(priorKills + progress.Kills, progress.Reason, true, Checked:true);
+                        return new PointResult(priorKills + progress.Kills, $"{progress.Reason}，预计剩余 {progress.RemainingAfterKills}/5", true, Checked:true);
                     fight.Log($"重新确认当前战位血槽，保留已击杀 {priorKills + progress.Kills} 次的进度");
                     verdict = progress.Observe(true, fight.Execution.Elapsed, arrivedAt);
                 }
@@ -559,7 +620,7 @@ public sealed class BossFarmTask(
                     return new PointResult(priorKills + progress.Kills, progress.Reason, verdict == BossWaitVerdict.Retry);
                 if (verdict == BossWaitVerdict.Wait)
                 {
-                    if (frame != null) frames++;
+                    frames++;
                     if (now >= reportAt && progress.RespawnDeadline is { } deadline)
                     {
                         fight.Log($"等待 Boss 刷新，剩余 {(deadline-now).TotalSeconds:0} 秒，本段有效画面 {frames} 帧");
@@ -783,6 +844,8 @@ public sealed class BossFarmTask(
                 if (!gauge && !recognizer.HasTravelHud(frame))
                 {
                     evidence.Interrupt();
+                    if (await DismissRewardAsync(fight,frame,ct))
+                        journal.Current?.Issue("战斗中关闭获得奖励弹窗");
                     continue;
                 }
                 if (gauge)

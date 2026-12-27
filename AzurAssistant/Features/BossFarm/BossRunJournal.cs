@@ -19,9 +19,24 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
         public string Status { get; internal set; } = "未开始";
         public int Visits { get; internal set; }
         public int Kills { get; internal set; }
+        public int TakeoverKills { get; internal set; }
         public int Retries { get; internal set; }
         public int Defeats { get; internal set; }
         public int Heals { get; internal set; }
+        // Compare adjacent panel observations only. Never use this discrepancy to authorize a kill.
+        public int UnconfirmedDeductions { get; private set; }
+        private int killsAtRead;
+        internal int RecordPanel(int remaining)
+        {
+            var confirmed = Kills + TakeoverKills;
+            var missing = PanelReads.Count == 0 || remaining > PanelReads[^1] ? 0 :
+                Math.Max(0, PanelReads[^1] - remaining - (confirmed - killsAtRead));
+            killsAtRead = confirmed;
+            PanelReads.Add(remaining);
+            UnconfirmedDeductions += missing;
+            return missing;
+        }
+
         public List<int> PanelReads { get; } = [];
         public Dictionary<string,int> Issues { get; } = [];
         public TimeSpan Duration { get; internal set; }
@@ -45,6 +60,11 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
     internal int Pass { get; private set; } = 1;
     internal Row? Current { get; private set; }
     internal int UnassignedKills { get; set; }
+    internal void RecordTakeover()
+    {
+        UnassignedKills++;
+        if (Current is { } row) row.TakeoverKills++;
+    }
     internal int Completed => Rows.Count(r => r.Complete);
     internal string[] Unfinished => Rows.Where(r => !r.Complete)
         .Select(r => $"{r.Name}（{(r.LastResult.Length == 0 ? r.Status : r.LastResult)}）").ToArray();
@@ -112,20 +132,22 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
             string file = Path.Combine(dir, $"BossFarm-{started:yyyyMMdd-HHmmss}-{key}");
             string mode = walkOnly ? "纯跑图" : "速刷";
             var data = new { Version = typeof(BossRunJournal).Assembly.GetName().Version?.ToString(),
-                EnvironmentName, Mode = mode, Start = started, End = end, Reason = reason, Pass, Completed, UnassignedKills, Rows };
+                EnvironmentName, Mode = mode, Start = started, End = end, Reason = reason, Pass, Completed, UnassignedKills,
+                UnconfirmedDeductions = Rows.Sum(r => r.UnconfirmedDeductions), Rows };
             var md = new StringBuilder("# Boss " + mode + "统计\n\n")
                 .AppendLine($"{EnvironmentName} · {data.Version} · 确认击杀 {Rows.Sum(r => r.Kills)} 次 · 战败 {Rows.Sum(r => r.Defeats)} 次")
                 .AppendLine().AppendLine($"{started:yyyy-MM-dd HH:mm:ss} 至 {end:yyyy-MM-dd HH:mm:ss}，完成 {Completed}/{Rows.Length}，{reason}")
                 .AppendLine().AppendLine("耗时为各次到访累计。面板列按顺序列出实际读到的剩余次数。击杀只统计明确确认的本点战斗。")
-                .AppendLine($"现场接管且未归属目标的击杀共 {UnassignedKills} 次，单独记录。")
-                .AppendLine().AppendLine("| Boss | 状态 | 累计耗时 | 确认击杀 | 面板 | 到访 | 重试 | 战败 | 回血传送 | 异常及次数 | 最后结果 |")
-                .AppendLine("|---|---|---|---:|---|---:|---:|---:|---:|---|---|");
+                .AppendLine($"现场接管且未归属目标的击杀共 {UnassignedKills} 次。接管列按当时正在处理的点位列出，不计入该目标的确认击杀。")
+                .AppendLine($"面板扣次但击杀未确认 {data.UnconfirmedDeductions} 次。按相邻面板读数之差扣除期间已确认和接管的击杀，仅供排查，不计入击杀。")
+                .AppendLine().AppendLine("| Boss | 状态 | 累计耗时 | 确认击杀 | 接管 | 扣次未确认 | 面板 | 到访 | 重试 | 战败 | 回血传送 | 异常及次数 | 最后结果 |")
+                .AppendLine("|---|---|---|---:|---:|---:|---|---:|---:|---:|---:|---|---|");
             static string Cell(string s) => s.Replace('|','／').ReplaceLineEndings(" ");
             foreach (var row in Rows)
             {
                 string issues = string.Join("、", row.Issues.Select(e => $"{e.Key} ×{e.Value}"));
                 string reads = string.Join("→",row.PanelReads.Select(v => $"{v}/5"));
-                md.AppendLine($"| {Cell(row.Name)} | {row.Status} | {row.Duration:hh\\:mm\\:ss} | {row.Kills} | {reads} | {row.Visits} | {row.Retries} | {row.Defeats} | {row.Heals} | {Cell(issues)} | {Cell(row.LastResult)} |");
+                md.AppendLine($"| {Cell(row.Name)} | {row.Status} | {row.Duration:hh\\:mm\\:ss} | {row.Kills} | {row.TakeoverKills} | {row.UnconfirmedDeductions} | {reads} | {row.Visits} | {row.Retries} | {row.Defeats} | {row.Heals} | {Cell(issues)} | {Cell(row.LastResult)} |");
             }
             File.WriteAllText(file+".md",md.ToString(),Encoding.UTF8);
             File.WriteAllText(file+".json",JsonSerializer.Serialize(data,new JsonSerializerOptions

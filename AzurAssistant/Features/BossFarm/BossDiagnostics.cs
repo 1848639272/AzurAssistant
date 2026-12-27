@@ -53,6 +53,13 @@ internal sealed class BossDiagnostics(IFrameFeed source, string? directory = nul
         timeout.CancelAfter(TimeSpan.FromSeconds(12));
         var ct = timeout.Token;
         FrameSnapshot? world = null, localMap = null;
+        bool returnedToWorld = false;
+        var key = Guid.NewGuid().ToString("N")[..8];
+        void Store(FrameSnapshot frame, bool map)
+        {
+            if (map) localMap = frame; else world = frame;
+            Write(ctx.Log, reason, frame, map ? "大地图" : "大世界", key);
+        }
         void Guard()
         {
             ct.ThrowIfCancellationRequested();
@@ -64,7 +71,7 @@ internal sealed class BossDiagnostics(IFrameFeed source, string? directory = nul
             var page = await session.WaitAsync(o => expected.HasValue ? o.Page == expected :
                 o.Page is NavigationPage.World or NavigationPage.LocalMap, "重跑前确认截图页面",
                 ct, 4, 150, NavigationStability.Page, observationOnly:true, requestFreshFrame:true,
-                observe:recognizer.ObserveMapAnchorAsync);
+                observe:(f,t) => BossBattleGate.PageAsync(recognizer,f,t));
             Guard();
             return page;
         }
@@ -84,14 +91,15 @@ internal sealed class BossDiagnostics(IFrameFeed source, string? directory = nul
             var page = await ReadPageAsync();
             if (page.Page == NavigationPage.World)
             {
-                world = page.Frame;
+                Store(page.Frame, false);
                 await PressAsync(page,GameKey.Map);
                 page = await ReadPageAsync(NavigationPage.LocalMap);
             }
-            localMap = page.Frame;
+            Store(page.Frame, true);
             await PressAsync(page,GameKey.Escape);
             var returned = await ReadPageAsync(NavigationPage.World);
-            world ??= returned.Frame;
+            returnedToWorld = true;
+            if (world == null) Store(returned.Frame, false);
         }
         catch (BossOnScreenException)
         {
@@ -103,9 +111,17 @@ internal sealed class BossDiagnostics(IFrameFeed source, string? directory = nul
             ctx.Log($"重跑前截图或返回大世界未完成：{ex.Message}");
         }
         token.ThrowIfCancellationRequested();
-        var key = Guid.NewGuid().ToString("N")[..8];
-        if (world != null) Write(ctx.Log,reason,world,"大世界",key);
-        if (localMap != null) Write(ctx.Log,reason,localMap,"大地图",key);
+        if (localMap != null && !returnedToWorld && generation == ctx.Execution.Generation)
+        {
+            try
+            {
+                var recovered = await BossBattleGate.ReturnToWorldAsync(ctx,recognizer,token);
+                if (EnemyHealthBars.BossGauge(recovered)) return true;
+                if (world == null) Store(recovered,false);
+            }
+            catch (Exception ex) when (ex is NavigationException or InputUnavailableException)
+            { ctx.Log($"补拍大世界失败，保留已保存的地图：{ex.Message}"); }
+        }
         if (world == null || localMap == null)
         {
             ctx.Log($"重跑前截图不完整：{point}，大世界 {world != null}，大地图 {localMap != null}");

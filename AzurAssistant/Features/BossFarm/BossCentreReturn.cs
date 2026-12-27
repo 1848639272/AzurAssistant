@@ -16,9 +16,9 @@ internal sealed class CentrePlan(MapPosition target, double radius)
     private double speed = .03;
     private int stalled, steps, duration, gains;
     internal bool Closing => gains >= 2;
-    internal int MapLimit => Closing ? 10 : 5;
+    internal int MapLimit => Closing ? 16 : 5;
     private int minimapMisses;
-    internal double MinimapSeconds => minimapMisses >= 2 ? 1.2 : 2.5;
+    internal double MinimapSeconds => minimapMisses >= 2 ? .65 : 2.5;
     internal void RecordMinimap(bool located) => minimapMisses = located ? 0 : minimapMisses + 1;
     internal static readonly TimeSpan InitialDeadline = TimeSpan.FromSeconds(45);
     internal static readonly TimeSpan MaximumDeadline = TimeSpan.FromSeconds(100);
@@ -102,6 +102,7 @@ internal static class BossCentreReturn
     {
         var session = new NavigationSession(fight, recognizer)
         {
+            VerifySlowLocalMap = true,
             ObserveFrame = frame =>
             {
                 if (fight.Execution.IsObservationCurrent(frame) && EnemyHealthBars.BossFrameOnly(frame))
@@ -216,7 +217,8 @@ internal static class BossCentreReturn
                         fight.Log($"小地图失效，停止移动并开大地图复核（{++mapSteps}/{plan.MapLimit}）");
                         anchor=await LocateAsync();
                         if (anchor.Position.DistanceTo(target)<=radius) return CentreResult.Arrived;
-                        pose=anchor.World with { Position=anchor.Position };
+                        pose=anchor.World with { Position=anchor.Position,
+                            FacingDegrees=anchor.World.FacingDegrees ?? anchor.FacingDegrees };
                     }
                 }
                 Guard();

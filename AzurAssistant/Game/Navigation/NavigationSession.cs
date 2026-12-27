@@ -104,6 +104,25 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     public static bool Fresh(FrameSnapshot frame, double milliseconds) => Age(frame) is var age
         && age >= TimeSpan.Zero && age < TimeSpan.FromMilliseconds(milliseconds);
 
+    // Opt-in only for stationary Boss map reads. Never extends the lifetime of an input frame.
+    internal bool VerifySlowLocalMap { get; init; }
+
+    internal static bool SameStationaryMap(FrameSnapshot basis, FrameSnapshot latest)
+    {
+        if (!basis.SameViewport(latest) || latest.Id <= basis.Id || latest.SystemTimestamp <= basis.SystemTimestamp
+            || basis.Width < 640 || basis.Height < 360 || basis.Pixels.Length < basis.Stride * basis.Height
+            || latest.Pixels.Length < latest.Stride * latest.Height) return false;
+        int changed = 0, total = 0;
+        for (int y = 100; y < basis.Height - 100; y += 17)
+            for (int x = 120; x < basis.Width - 120; x += 17)
+            {
+                int i = y * basis.Stride + x * 4 + 1;
+                total++;
+                if (Math.Abs(basis.Pixels.Span[i] - latest.Pixels.Span[i]) > 24) changed++;
+            }
+        return changed * 100 < total * 3;
+    }
+
     internal bool HasTravelHud(FrameSnapshot frame) => recognizer.HasTravelHud(frame);
 
     public async Task<NavigationObservation> WaitAsync(Func<NavigationObservation, bool> accept, string step,
@@ -146,7 +165,6 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 CheckMovementGeneration();
                 if (generation != context.Execution.Generation || !context.Execution.IsObservationCurrent(frame))
                 { diagnostic = "识别期间任务或视口已变化"; previous = null; continue; }
-                // Only stationary, read-only marker map observations can outlive the normal observation window.
                 if (!(observationOnly ? Fresh(frame, 2000) : Fresh(frame)) &&
                     !(markerMapId is not null && observationOnly && stability == NavigationStability.MapPlayer &&
                       (observation.Page is NavigationPage.LocalMap or NavigationPage.TeleportDetail) &&

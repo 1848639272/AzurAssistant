@@ -43,6 +43,14 @@ internal static class BossSignals
         return score >= threshold ? new(x+at.X+template.Width/2,y+at.Y+template.Height/2) : null;
     }
 
+    internal static ClientPoint? RewardClose(FrameSnapshot frame)
+    {
+        if (Match(frame,"reward-title",895,300,130,100,.83) == null ||
+            (Match(frame,"reward-close",815,765,290,95,.82) ??
+             Match(frame,"reward-faint",815,765,290,95,.71)) is not { } prompt) return null;
+        return new ClientPoint(prompt.X,prompt.Y + 90);
+    }
+
     public static ClientPoint? Revive(FrameSnapshot f) =>
         Match(f,"revive",883,750,155,120) is { } button && Match(f,"failed",660,235,605,145,.64)!=null ? button : null;
     // 同区和跨区提示的正文不同。只匹配地图面板、弹窗、取消和确认图标。
