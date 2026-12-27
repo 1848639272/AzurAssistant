@@ -5,9 +5,17 @@ using AzurAssistant.Game.Navigation;
 namespace AzurAssistant.Features.Routes;
 
 internal sealed class RouteSwitchPulse(TaskContext context, TimeSpan interval, RouteSwitchGate gate,
-    Func<FrameSnapshot, bool> hasWorldHud)
+    Func<FrameSnapshot, bool> hasWorldHud, Func<bool>? cruiseActive = null)
 {
     private int _slot = 1;
+
+    private async Task<int> TapNextAsync(FrameSnapshot frame, CancellationToken token)
+    {
+        var slot = _slot;
+        await context.Input.TapSlotKeyAsync(frame, slot, token);
+        _slot = slot % 3 + 1;
+        return slot;
+    }
 
     public async Task RunAsync(CancellationToken token)
     {
@@ -15,6 +23,11 @@ internal sealed class RouteSwitchPulse(TaskContext context, TimeSpan interval, R
         while (true)
         {
             await context.Execution.WaitAsync(token);
+            if (cruiseActive is not null && !cruiseActive())
+            {
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(200), token);
+                continue;
+            }
             var remaining = next - gate.ActiveElapsed;
             if (remaining > TimeSpan.Zero || !gate.CanSwitch)
             {
@@ -28,11 +41,15 @@ internal sealed class RouteSwitchPulse(TaskContext context, TimeSpan interval, R
                 using var observationBudget = context.Execution.CreateDeadline(token);
                 observationBudget.CancelAfter(TimeSpan.FromSeconds(1));
                 var frame = await context.Frames.ReadAfterAsync(Stopwatch.GetElapsedTime(0), observationBudget.Token);
+                var slot = 0;
                 if (gate.CanSwitch && NavigationSession.Fresh(frame) && hasWorldHud(frame)
-                    && await gate.TrySwitchAsync(() => context.Input.TapSlotKeyAsync(frame, _slot, observationBudget.Token), observationBudget.Token))
+                    && await gate.TrySwitchAsync(async () =>
+                    {
+                        if (cruiseActive?.Invoke() != false) slot = await TapNextAsync(frame, observationBudget.Token);
+                    }, observationBudget.Token) && slot != 0)
                 {
-                    context.Log($"定时切换角色：切换到 {_slot}（间隔 {interval.TotalSeconds:g} 秒）");
-                    _slot = _slot % 3 + 1;
+                    var mode = cruiseActive is null ? "路线中" : "自动巡航中";
+                    context.Log($"定时切换角色（{mode}）：切换到 {slot}（间隔 {interval.TotalSeconds:g} 秒）");
                     next = gate.ActiveElapsed + interval;
                     continue;
                 }
