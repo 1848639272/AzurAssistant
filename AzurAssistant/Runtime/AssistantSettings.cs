@@ -227,6 +227,16 @@ public sealed record AssistantSettings : DailyTaskSettings
     public string BossPointIds { get; init; } = "";
     /// <summary>每日 Boss 速刷：整轮重复次数。</summary>
     public int BossCycles { get; init; } = 1;
+    /// <summary>自动奇波对决：运行模式（until-victory / single / repeat）。</summary>
+    public string KiboDuelGoalMode { get; init; } = "until-victory";
+    /// <summary>自动奇波对决：最大尝试/连打次数（1–99）。</summary>
+    public int KiboDuelMaxAttempts { get; init; } = 1;
+    /// <summary>自动奇波对决：完成后点击「退出挑战」并返回大世界。</summary>
+    public bool KiboDuelExitToWorld { get; init; } = true;
+    /// <summary>自动奇波对决：保存诊断帧与决策轨迹日志。</summary>
+    public bool KiboDuelSaveDiagnostics { get; init; }
+    /// <summary>自动奇波对决：仅观察不操作（Dry-Run 调试模式）。</summary>
+    public bool KiboDuelObserveOnly { get; init; }
     /// <summary>每日 Boss 速刷：使用的战斗模板名（留空=内置默认方案）。</summary>
     public string? BossCombatTemplate { get; init; }
     /// <summary>
