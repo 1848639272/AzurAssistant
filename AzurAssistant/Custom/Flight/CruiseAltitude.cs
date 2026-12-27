@@ -5,7 +5,7 @@ using AzurAssistant.Game.Navigation;
 namespace AzurAssistant.Features.Routes;
 
 // Observes the original navigator. Owns only vertical keys and never advances or rejects a waypoint.
-internal sealed class CruiseAltitude(RouteDefinition route, TaskContext context, RouteMountSpeeds speeds,
+internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext context, RouteMountSpeeds speeds,
     CancellationToken lifetime, string? temporaryMapId = null, FlightHeightField? field = null,
     FlightSolidObstacles? obstacles = null) : IDisposable
 {
@@ -624,6 +624,7 @@ internal sealed class CruiseAltitude(RouteDefinition route, TaskContext context,
 
     internal void Invalidate()
     {
+        ClearCoverage();
         Release();
         _target = null;
         ResetDrift();
@@ -765,6 +766,7 @@ internal sealed class CruiseAltitude(RouteDefinition route, TaskContext context,
             _generation = pause.Generation;
             context.Log($"暂停后恢复地形升降，沿用暂停前估计海拔 {_flight.EstimatedHeightMeters:0.#}m");
         }
+        if (EstimatedHeightMeters is null) ClearCoverage();
         if (EstimatedHeightMeters is null && observation.Position is { } recovered && !observation.IsAnchorRelative
             && !observation.HasPendingPosition && observation.Page == NavigationPage.World
             && CurrentLeg(route, _index, recovered) is not null && context.Execution.IsObservationCurrent(frame)
@@ -786,6 +788,7 @@ internal sealed class CruiseAltitude(RouteDefinition route, TaskContext context,
             || observation.Page != NavigationPage.World || !context.Execution.IsObservationCurrent(frame)
             || !NavigationSession.Fresh(frame, 350))
         {
+            ClearCoverage();
             Release();
             return;
         }
@@ -804,6 +807,8 @@ internal sealed class CruiseAltitude(RouteDefinition route, TaskContext context,
                     route.TerrainFlight!.ScanRadiusMeters, aboveGround.Value));
             }
         }
+        if (observation.IsAnchorRelative) ClearCoverage();
+        else PublishCoverage(position, radius, frame);
         var settings = route.TerrainFlight!;
         var blocked = StillBlocked(position);
         var allowLive = cruising && !observation.IsAnchorRelative && !blocked && context.Execution.Elapsed >= _keepClearUntil;
@@ -1008,14 +1013,29 @@ internal sealed class CruiseAltitude(RouteDefinition route, TaskContext context,
         }
         catch (Exception ex) when (!token.IsCancellationRequested && ex is ObservationInvalidatedException or MovementFrameTimeoutException)
         {
+            ClearCoverage();
             Release();
             _target = null;
         }
     }
 
+    internal void ClearCoverage() => OnCoverageCleared();
+    internal void RecordScan() => OnScan();
+
+    partial void OnCoverageCleared();
+    partial void PublishCoverage(MapPosition position, double radius, FrameSnapshot frame);
+    partial void OnScan();
+    partial void DetachObservation();
+    partial void DisposeCoverage();
+
     public void Dispose()
     {
+        DetachObservation();
         try { Release(); }
-        finally { _check.Dispose(); }
+        finally
+        {
+            try { _check.Dispose(); }
+            finally { DisposeCoverage(); }
+        }
     }
 }
