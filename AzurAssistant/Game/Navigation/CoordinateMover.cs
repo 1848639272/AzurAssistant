@@ -581,7 +581,7 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
                         distance = fix.DistanceTo(target);
                         context.Log($"巡航已进入前方直线航段，改追 ({target.X:F1},{target.Y:F1})");
                     }
-                    if (orbit.Observe(index,target,fix))
+                    if (orbit.ObserveLeg(targets,index,fix))
                     {
                         var hit = CruiseRejoin.Nearest(targets,index,fix);
                         if (hit.Index <= index || hit.Distance > FlightCruiseArrivalRadius || hit.Projection.DistanceTo(fix)+6 >= distance)
