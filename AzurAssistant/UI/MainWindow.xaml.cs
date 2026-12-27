@@ -513,6 +513,8 @@ public partial class MainWindow : Window
     }
     private void OnRunBackgroundMill(object sender, RoutedEventArgs e) => ViewModel.RunBackgroundMill();
     private async void OnStopBackgroundMill(object sender, RoutedEventArgs e) => await ViewModel.StopBackgroundMillAsync();
+    private void OnRunKiboDuel(object sender, RoutedEventArgs e) => ViewModel.RunKiboDuel();
+    private async void OnStopKiboDuel(object sender, RoutedEventArgs e) => await ViewModel.StopKiboDuelAsync();
     private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute(route =>
         new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private async void OnTestRoutePoints(object sender, RoutedEventArgs e) => await ViewModel.TestDraftAsync(route =>

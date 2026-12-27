@@ -23,6 +23,7 @@ using AzurAssistant.Features.Routes;
 using AzurAssistant.Features.BossFarm;
 using AzurAssistant.Features.KiboFarm;
 using AzurAssistant.Features.KiboAtlas;
+using AzurAssistant.Features.KiboDuel;
 using AzurAssistant.Game.Kibo;
 using AzurAssistant.Game.Interaction;
 using AzurAssistant.Platform;
@@ -375,6 +376,60 @@ public sealed class FeatureCatalog : IDisposable
         KiboAtlasLayout.Load(Path.Combine(AppContext.BaseDirectory, "assets", "kibo-atlas")));
     private readonly Lazy<TemplateCatalog> _kiboAtlasTemplates = new(() =>
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "kibo-atlas")));
+
+    private readonly Lazy<KiboDuelLayout> _kiboDuelLayout = new(() =>
+        KiboDuelLayout.Load(Path.Combine(AppContext.BaseDirectory, "assets", "kibo-duel")));
+    private readonly Lazy<TemplateCatalog> _kiboDuelTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "kibo-duel")));
+
+    /// <summary>创建可复用的奇波对决服务（供实用工具与未来自动寻路/连打流程共用）。</summary>
+    public IKiboDuelService CreateKiboDuelService(
+        AssistantSettings settings,
+        KiboDuelStrategySet? strategies = null,
+        bool? saveDiagnosticsOverride = null,
+        bool? observeOnlyOverride = null)
+    {
+        var layout = _kiboDuelLayout.Value;
+        var templates = _kiboDuelTemplates.Value;
+        var response = ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode);
+        var timing = KiboDuelTiming.ForMode(response, _cloud is not null);
+        var recognizer = new KiboDuelRecognizer(
+            templates,
+            layout,
+            _ocr,
+            isWorldPageAsync: async (frame, ct) =>
+            {
+                var obs = await _daily.Value.ObserveAsync(frame, ct).ConfigureAwait(false);
+                return obs.Page == DailyPage.World;
+            },
+            cloud: _cloud,
+            thresholdOffset: timing.TemplateThresholdOffset);
+        var observeOnly = observeOnlyOverride ?? settings.KiboDuelObserveOnly;
+        IKiboDuelExecutor executor = observeOnly
+            ? new DryRunKiboDuelExecutor()
+            : new KiboDuelScreenExecutor(layout, timing);
+        var saveDiag = saveDiagnosticsOverride ?? settings.KiboDuelSaveDiagnostics;
+        var diagnostics = saveDiag ? new KiboDuelDiagnostics(_logDirectory) : null;
+        return new KiboDuelRunner(recognizer, executor, strategies ?? KiboDuelStrategySet.CreateDefault(layout), timing, diagnostics);
+    }
+
+    public IGameTask CreateKiboDuel(AssistantSettings settings)
+    {
+        var goal = settings.KiboDuelGoalMode switch
+        {
+            "single" => DuelMatchGoalKind.SingleMatch,
+            "repeat" => DuelMatchGoalKind.RepeatCount,
+            _ => DuelMatchGoalKind.UntilVictory
+        };
+        var request = new KiboDuelRequest(
+            GoalKind: goal,
+            MaxAttempts: Math.Clamp(settings.KiboDuelMaxAttempts, 1, 99),
+            LineupMode: DuelLineupMode.KeepIfReady,
+            ExitToWorldWhenDone: settings.KiboDuelExitToWorld,
+            SaveDiagnostics: settings.KiboDuelSaveDiagnostics,
+            ObserveOnly: settings.KiboDuelObserveOnly);
+        return new KiboDuelTask(CreateKiboDuelService(settings), request);
+    }
 
     /// <summary>星临图志扫描：进入星临图志逐条读取解锁状态与技能任务剩余次数，落盘单一 JSON。</summary>
     public IGameTask CreateKiboAtlasScan(

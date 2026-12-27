@@ -1,0 +1,254 @@
+{
+  "SchemaVersion": 2,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "lobby-edit": {
+      "File": "lobby-edit.png",
+      "Search": {
+        "X": 1760,
+        "Y": 955,
+        "Width": 145,
+        "Height": 115
+      },
+      "Sha256": "D5D8130F0235567844A2A0257BF7A093B277246099003572689F9AFF39C2E165",
+      "Threshold": 0.82,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    },
+    "editor-save": {
+      "File": "editor-save.png",
+      "Search": {
+        "X": 1540,
+        "Y": 950,
+        "Width": 260,
+        "Height": 90
+      },
+      "Sha256": "EA29FE15EA3351D7FDE483A52A397AE92F14129703FE201598C51DE80C775319",
+      "Threshold": 0.82,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    },
+    "starter-confirm": {
+      "File": "starter-confirm.png",
+      "Search": {
+        "X": 820,
+        "Y": 960,
+        "Width": 280,
+        "Height": 90
+      },
+      "Sha256": "769BD1A7356D195994410CC6628D21219B07F29B75DB0826FDC5B8DF180045A6",
+      "Threshold": 0.82,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    },
+    "starter-confirm-hover": {
+      "File": "starter-confirm-hover.png",
+      "Search": {
+        "X": 820,
+        "Y": 960,
+        "Width": 280,
+        "Height": 90
+      },
+      "Sha256": "4BE45EA06D12F87DEC31E3D6542215EFC3056B08EEAB8688ABE7AE4A556D87FA",
+      "Threshold": 0.8,
+      "Source": "20261226-162109/07-Unknown-89.png",
+      "Version": "1"
+    },
+    "battle-pause": {
+      "File": "battle-pause.png",
+      "Search": {
+        "X": 1820,
+        "Y": 10,
+        "Width": 90,
+        "Height": 76
+      },
+      "Sha256": "511FE86065E9D91AA2D3A05EFA91EE5B75DD1541635AE4D3AB3EE530A566E544",
+      "Threshold": 0.8,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    },
+    "battle-rotate": {
+      "File": "battle-rotate.png",
+      "Search": {
+        "X": 1670,
+        "Y": 730,
+        "Width": 220,
+        "Height": 75
+      },
+      "Sha256": "7FAC534420D697AF6102372B6E342C09A7E669B33F9130F4543F618DEFBD4F00",
+      "Threshold": 0.78,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    },
+    "battle-cancel-summon": {
+      "File": "battle-cancel-summon.png",
+      "Search": {
+        "X": 1655,
+        "Y": 870,
+        "Width": 200,
+        "Height": 120
+      },
+      "Sha256": "B143BDDF83D8546FBCF719F103CAF4D217C8DC38197C7D42E685410EF2EBA4C3",
+      "Threshold": 0.76,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    },
+    "battle-replace-bottom": {
+      "File": "battle-replace-bottom.png",
+      "Search": {
+        "X": 760,
+        "Y": 990,
+        "Width": 400,
+        "Height": 65
+      },
+      "Sha256": "FB743569F459254A6F81BDD53EE96151A1F73EC3FA999F0BEAC618AD742B7898",
+      "Threshold": 0.74,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    },
+    "battle-replace-esc": {
+      "File": "battle-replace-esc.png",
+      "Search": {
+        "X": 830,
+        "Y": 675,
+        "Width": 260,
+        "Height": 70
+      },
+      "Sha256": "9D2C887B50AE3A75DD35BF98115661B2CB82B343DF5B43768D5825827674B744",
+      "Threshold": 0.7,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    },
+    "battle-abandon": {
+      "File": "battle-abandon.png",
+      "Search": {
+        "X": 840,
+        "Y": 495,
+        "Width": 240,
+        "Height": 85
+      },
+      "Sha256": "B78457C0FA35E5AE78F7D19043502AB121336D7805320CA7C768F58AFC0A2803",
+      "Threshold": 0.78,
+      "Source": "20261226-162109/20-Unknown-526.png",
+      "Version": "1"
+    },
+    "result-rematch": {
+      "File": "result-rematch.png",
+      "Search": {
+        "X": 1320,
+        "Y": 880,
+        "Width": 280,
+        "Height": 180
+      },
+      "Sha256": "C017A78C0F816F6799B0C4F91EEF344B3F989477D6CB0A2A2005C4A162FE3D39",
+      "Threshold": 0.8,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    },
+    "result-levelup": {
+      "File": "result-levelup.png",
+      "Search": {
+        "X": 900,
+        "Y": 420,
+        "Width": 280,
+        "Height": 140
+      },
+      "Sha256": "D106FB91962CC182EC711A356498EE72B47D163CE1DA5EDA361D740FC3DC3BD6",
+      "Threshold": 0.78,
+      "Source": "20261227-121504-121504-5a33b9/capture.png",
+      "Version": "1"
+    },
+    "result-defeat-rematch": {
+      "File": "result-defeat-rematch.png",
+      "Search": {
+        "X": 1051,
+        "Y": 745,
+        "Width": 320,
+        "Height": 110
+      },
+      "Sha256": "971D815F00CF3BBE6C662F14FE024AFCEF30EF4416EFF617667E5FEE950D3183",
+      "Threshold": 0.8,
+      "Source": "20261227-145727-145726-c5df91/60-Unknown-1098.png",
+      "Version": "1"
+    },
+    "result-defeat-exit": {
+      "File": "result-defeat-exit.png",
+      "Search": {
+        "X": 640,
+        "Y": 744,
+        "Width": 320,
+        "Height": 110
+      },
+      "Sha256": "10B5244C334FEBC077BC83694A3D1DC233103ABCE356F9BC61D697B00DF3D904",
+      "Threshold": 0.8,
+      "Source": "20261227-145727-145726-c5df91/60-Unknown-1098.png",
+      "Version": "1"
+    },
+    "result-exit": {
+      "File": "result-exit.png",
+      "Search": {
+        "X": 1560,
+        "Y": 880,
+        "Width": 290,
+        "Height": 180
+      },
+      "Sha256": "F438DDBEFAF3C0496A9ABD8C621534A4D65DE1B42BB9B880F443F0B99145EF6A",
+      "Threshold": 0.8,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    },
+    "energy-0": {
+      "File": "energy-0.png",
+      "Search": {
+        "X": 1070,
+        "Y": 574,
+        "Width": 34,
+        "Height": 38
+      },
+      "Sha256": "35FCAF1D5C38A5E6EB65B1571FB2F9E372A67C6C2F345FF483D475DE150A7081",
+      "Threshold": 0.62,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    },
+    "energy-1": {
+      "File": "energy-1.png",
+      "Search": {
+        "X": 1070,
+        "Y": 574,
+        "Width": 34,
+        "Height": 38
+      },
+      "Sha256": "EC66B6B775CD2BA5AD82CFE89FD7F10096276134C6BEBA5008F71D7AA819352C",
+      "Threshold": 0.62,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    },
+    "energy-2": {
+      "File": "energy-2.png",
+      "Search": {
+        "X": 1070,
+        "Y": 574,
+        "Width": 34,
+        "Height": 38
+      },
+      "Sha256": "94D2226CE0862A8262DF3A587D8FC300327708955DE1DE9052B95DD4AC821156",
+      "Threshold": 0.62,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    },
+    "energy-3": {
+      "File": "energy-3.png",
+      "Search": {
+        "X": 1070,
+        "Y": 574,
+        "Width": 34,
+        "Height": 38
+      },
+      "Sha256": "1C78C305BF138012AA45A871F9523A7C68E15096BED8A7E7C21A59796EA21686",
+      "Threshold": 0.62,
+      "Source": "2026-12-25 22-33-48.mkv",
+      "Version": "1"
+    }
+  }
+}

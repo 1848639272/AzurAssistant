@@ -37,7 +37,9 @@ public sealed class AutomationController(
     KiboAtlasStore? kiboAtlasStore = null,
     Func<AssistantSettings, IGameTask>? createBackgroundMill = null,
     KiboFarmProgressStore? kiboFarmProgressStore = null,
-    KiboFarmHistoryStore? kiboFarmHistoryStore = null)
+    KiboFarmHistoryStore? kiboFarmHistoryStore = null,
+    Func<AssistantSettings, IGameTask>? createKiboDuel = null,
+    Func<IGameTask, Func<IGameTask>, IGameTask>? superviseKiboDuel = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -389,6 +391,42 @@ public sealed class AutomationController(
     public Task StopBackgroundMillAsync()
     {
         lock (_completionGate) return IsBackgroundMillRunning ? runner.StopAsync() : Task.CompletedTask;
+    }
+
+    private Task<TaskResult>? _kiboDuelRun;
+    public bool IsKiboDuelRunning
+    {
+        get { lock (_completionGate) return _kiboDuelRun is { IsCompleted: false } && runner.Completion == _kiboDuelRun; }
+    }
+
+    public bool StartKiboDuel()
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createKiboDuel is null) return RejectStart("自动奇波对决未装配。");
+            var snapshot = Settings;
+            if (SettingsError is { } readError) return RejectStart(readError);
+            if (snapshot.KiboDuelMaxAttempts is < 1 or > 99) return RejectStart("最大尝试次数应在 1–99 之间。");
+            if (ModeError("kibo-duel") is { } modeError) return RejectStart(modeError);
+            var response = ResponseTiming.FromLowPerformanceMode(snapshot.LowPerformanceMode);
+            _startError = null;
+            IGameTask Create() => createKiboDuel(snapshot);
+            var first = Create();
+            var task = superviseKiboDuel is null ? first : superviseKiboDuel(first, Create);
+            var budget = TimeSpan.FromMinutes(Math.Clamp(snapshot.KiboDuelMaxAttempts, 1, 99) * 8 + 10) + (resumeBudget ?? TimeSpan.Zero);
+            if (!Start(() => task,
+                new TaskRunOptions(budget, RequiresGameInput: !snapshot.KiboDuelObserveOnly, ResponseTiming: response,
+                    RecoverForeground: !snapshot.KiboDuelObserveOnly, RandomInteractionDelay: snapshot.RandomInteractionDelay,
+                    MinimumClickInterval: response.Scale(TimeSpan.FromMilliseconds(80))))) return false;
+            _kiboDuelRun = runner.Completion;
+            return true;
+        }
+    }
+
+    public Task StopKiboDuelAsync()
+    {
+        lock (_completionGate) return IsKiboDuelRunning ? runner.StopAsync() : Task.CompletedTask;
     }
 
     /// <summary>整轮含所有补跑和云端恢复，暂停时间沿用任务框架的处理。</summary>
