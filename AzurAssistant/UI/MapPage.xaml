@@ -1,0 +1,223 @@
+<UserControl x:Class="AzurAssistant.UI.MapPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:AzurAssistant.UI">
+ <UserControl.Resources>
+  <Style x:Key="TinyButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Padding" Value="7,2" /><Setter Property="FontSize" Value="10.5" />
+   <Setter Property="FontWeight" Value="Normal" /><Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style x:Key="GroupHeaderButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" />
+   <Setter Property="Padding" Value="6,4" /><Setter Property="FontWeight" Value="Normal" />
+   <Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Margin" Value="0,2,0,0" />
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource HoverBackground}" /></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Opacity" Value="0.75" /></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="LayerRow" TargetType="CheckBox">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}" /><Setter Property="Cursor" Value="Hand" />
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+    <Border x:Name="RowChrome" Background="Transparent" CornerRadius="6" Padding="6,2" Height="28">
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+      <ContentPresenter VerticalAlignment="Center" />
+      <Border x:Name="Track" Grid.Column="1" Width="30" Height="16" CornerRadius="8" VerticalAlignment="Center"
+              Background="{DynamicResource SidebarBackground}" BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1">
+       <Ellipse x:Name="Knob" Width="10" Height="10" HorizontalAlignment="Left" VerticalAlignment="Center"
+                Margin="2,0,0,0" Fill="{DynamicResource Muted}" />
+      </Border>
+     </Grid>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsChecked" Value="True">
+      <Setter TargetName="Track" Property="Background" Value="{DynamicResource Accent}" />
+      <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource Accent}" />
+      <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right" />
+      <Setter TargetName="Knob" Property="Margin" Value="0,0,2,0" />
+      <Setter TargetName="Knob" Property="Fill" Value="{DynamicResource AccentForeground}" />
+     </Trigger>
+     <Trigger Property="IsMouseOver" Value="True">
+      <Setter TargetName="RowChrome" Property="Background" Value="{DynamicResource HoverBackground}" />
+     </Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True">
+      <Setter TargetName="RowChrome" Property="BorderBrush" Value="{DynamicResource Accent}" />
+      <Setter TargetName="RowChrome" Property="BorderThickness" Value="1" />
+     </Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="SearchKindButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Padding" Value="7,2" /><Setter Property="FontSize" Value="10" />
+   <Setter Property="FontWeight" Value="Normal" /><Setter Property="Margin" Value="0,0,4,4" />
+   <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <Style x:Key="SearchRow" TargetType="Border">
+   <Setter Property="Background" Value="Transparent" />
+   <Setter Property="CornerRadius" Value="5" />
+   <Setter Property="Padding" Value="2,3,4,3" />
+   <Setter Property="Margin" Value="0,0,0,1" />
+   <Setter Property="Cursor" Value="Hand" />
+   <Style.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource HoverBackground}" /></Trigger>
+   </Style.Triggers>
+  </Style>
+ </UserControl.Resources>
+ <Grid>
+  <Grid.ColumnDefinitions>
+   <ColumnDefinition x:Name="SidebarColumn" Width="300" />
+   <ColumnDefinition x:Name="SidebarGapColumn" Width="12" />
+   <ColumnDefinition Width="*" />
+  </Grid.ColumnDefinitions>
+  <Border x:Name="SidebarPanel" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="12,10">
+   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel>
+     <TextBlock Text="地图" FontWeight="SemiBold" FontSize="13" />
+     <TextBlock Text="点位图标/路线继承自 APbetterMap，小地图定位复用助手画面识别（8192 画布）" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,8" />
+     <WrapPanel x:Name="RegionPanel" Margin="0,0,0,6" />
+
+     <Border Background="{DynamicResource CardBackground}" CornerRadius="7" Padding="9,7" Margin="0,2,0,8">
+      <DockPanel>
+       <CheckBox x:Name="MiniThroughBox" DockPanel.Dock="Right" Content="穿透" FontSize="11" VerticalAlignment="Center" IsEnabled="False"
+                 ToolTip="悬浮小地图鼠标穿透（默认开）：点不到窗口，只显示；取消勾选后可拖动窗口、用底部滑轨调透明度" Checked="OnMiniThroughChanged" Unchecked="OnMiniThroughChanged" />
+       <Button x:Name="MiniButton" Content="打开悬浮小地图" Click="OnToggleMini" Padding="10,4" FontSize="11" HorizontalAlignment="Left" />
+      </DockPanel>
+     </Border>
+
+     <!-- 搜索 / 追踪队列（APbetterMap 的搜索页：输入词看结果，清空输入看追踪队列；可整段折叠） -->
+     <Button x:Name="SearchSectionToggle" Style="{StaticResource GroupHeaderButton}" Tag="search" Click="OnSectionToggleClick"
+             ToolTip="折叠或展开「搜索 / 追踪」" AutomationProperties.Name="折叠或展开搜索与追踪">
+      <DockPanel>
+       <TextBlock x:Name="SearchSummary" DockPanel.Dock="Right" Foreground="{DynamicResource Muted}" FontSize="10.5" VerticalAlignment="Center" Visibility="Collapsed" />
+       <StackPanel Orientation="Horizontal">
+        <TextBlock x:Name="SearchSectionChevron" Text="▾" FontSize="10" Foreground="{DynamicResource Muted}" Width="12" VerticalAlignment="Center" />
+        <TextBlock Text="搜索 / 追踪" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" />
+       </StackPanel>
+      </DockPanel>
+     </Button>
+     <StackPanel x:Name="SearchSectionBody">
+      <Grid>
+       <TextBox x:Name="SearchBox" Style="{StaticResource CompactTextBox}" Height="30" Padding="9,0,9,0" HorizontalAlignment="Stretch" VerticalContentAlignment="Center"
+                AutomationProperties.Name="搜索点位" TextChanged="OnSearchChanged" KeyDown="OnSearchKeyDown" />
+       <TextBlock x:Name="SearchPlaceholder" Text="搜索点位名称 / 分类（Ctrl+F）；清空查看追踪队列" Foreground="{DynamicResource Muted}" FontSize="11"
+                  Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
+      </Grid>
+      <WrapPanel Orientation="Horizontal" Margin="0,6,0,0">
+       <CheckBox x:Name="HideDoneBox" Content="隐藏已完成" FontSize="11" Margin="0,0,12,4" Checked="OnHideDoneChanged" Unchecked="OnHideDoneChanged"
+                 ToolTip="地图与悬浮小地图隐藏已标记完成的点位" />
+       <CheckBox x:Name="TrackOnlyBox" Content="只看追踪" FontSize="11" Margin="0,0,12,4" Checked="OnTrackOnlyChanged" Unchecked="OnTrackOnlyChanged"
+                 ToolTip="地图与悬浮小地图只显示已加入追踪队列的点位，即使对应图层已关闭。仍遵循「隐藏已完成」和「追踪单个」。" />
+       <CheckBox x:Name="TrackSingleBox" Content="追踪单个" FontSize="11" Margin="0,0,0,4" Checked="OnTrackSingleChanged" Unchecked="OnTrackSingleChanged"
+                 ToolTip="只追当前地图里离你最近的那一个目标：地图与悬浮小地图只显示它，到达后自动从追踪列表移除并换下一个，同时清掉另一张地图上的同种点位；手动移出追踪时也会一并清掉（新加入追踪不受影响；默认关，关闭时为队列轮转，到达后只给该点冷却 11 分钟，各点冷却互相独立）" />
+      </WrapPanel>
+      <WrapPanel Orientation="Horizontal" Margin="0,0,0,2">
+       <CheckBox x:Name="RangeRingBox" Content="范围轨迹" FontSize="11" Margin="0,0,0,4" Checked="OnRangeRingChanged" Unchecked="OnRangeRingChanged"
+                 ToolTip="随跑图自动记录走过的范围轨迹（暖黄覆盖），并显示当前范围圈（骑乘约 100 米、步行约 35 米，可调 5–200 米；每天 04:00 自动清空）" />
+       <Button x:Name="RangeMinusButton" Content="−" Style="{StaticResource TinyButton}" Margin="8,0,0,0" VerticalAlignment="Top" Click="OnRangeMinus" ToolTip="范围轨迹半径 −5 米" />
+       <TextBlock x:Name="RangeMetersText" Text="100 米" FontSize="11" VerticalAlignment="Center" Margin="5,0,5,0" />
+       <Button x:Name="RangePlusButton" Content="+" Style="{StaticResource TinyButton}" VerticalAlignment="Top" Click="OnRangePlus" ToolTip="范围轨迹半径 +5 米" />
+       <Button x:Name="RangeClearButton" Content="清空" Style="{StaticResource TinyButton}" Margin="8,0,0,0" VerticalAlignment="Top" Click="OnClearSweep" ToolTip="清空当前地图已记录的范围轨迹" />
+      </WrapPanel>
+      <WrapPanel x:Name="SearchKindsPanel" Margin="0,6,0,0" Visibility="Collapsed" />
+      <WrapPanel x:Name="SearchActionsPanel" Margin="0,4,0,0" Visibility="Collapsed">
+       <Button x:Name="AllSelectButton" Content="全选" Style="{StaticResource TinyButton}" Margin="0,0,4,4" Click="OnAllSelectClick"
+               ToolTip="把列表里所有能追踪的条目都勾上；已全选时再点一次清空" />
+       <Button x:Name="TrackSelectedButton" Content="追踪选中" Style="{StaticResource TinyButton}" Margin="0,0,4,4" Click="OnTrackSelectedClick"
+               ToolTip="把勾选的目标一次性加入追踪队列" />
+       <Button x:Name="ClearQueueButton" Content="清空队列" Style="{StaticResource TinyButton}" Margin="0,0,4,4" Click="OnClearQueueClick"
+               Visibility="Collapsed" ToolTip="清空当前地图的追踪队列（追踪单个开启时，别的地图上的同种点位一并清掉）" />
+      </WrapPanel>
+      <TextBlock x:Name="SearchEmpty" Text="还没有追踪目标 · 搜名称或分类，勾选后点「追踪选中」" Foreground="{DynamicResource Muted}" FontSize="10.5"
+                 TextWrapping="Wrap" Margin="2,6,0,6" Visibility="Collapsed" />
+      <ScrollViewer x:Name="SearchScroll" MaxHeight="270" Margin="0,2,0,8" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+       <ItemsControl x:Name="SearchList" />
+      </ScrollViewer>
+     </StackPanel>
+
+     <!-- 图层（APbetterMap 图层页：分组可折叠 + 整组全开/全关 + 分类行图标/完成进度/开关） -->
+     <Grid Margin="0,4,0,2">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+      <Button x:Name="LayersSectionToggle" Style="{StaticResource GroupHeaderButton}" Padding="8,4" Margin="0" Tag="layers" Click="OnSectionToggleClick"
+              ToolTip="折叠或展开图层列表" AutomationProperties.Name="折叠或展开图层">
+       <StackPanel Orientation="Horizontal">
+        <TextBlock x:Name="LayersSectionChevron" Text="▾" FontSize="10" Foreground="{DynamicResource Muted}" Width="12" VerticalAlignment="Center" />
+        <TextBlock Text="图层" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" />
+        <TextBlock x:Name="LayersSummary" Foreground="{DynamicResource Muted}" FontSize="10" Margin="7,0,0,0" VerticalAlignment="Center" />
+       </StackPanel>
+      </Button>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+       <Button x:Name="LayersAllOnButton" Content="全开" Style="{StaticResource TinyButton}" Click="OnLayersAllOn" ToolTip="开启当前地图的所有分类图层" />
+       <Button x:Name="LayersAllOffButton" Content="全关" Style="{StaticResource TinyButton}" Margin="4,0,0,0" Click="OnLayersAllOff" ToolTip="关闭当前地图的所有分类图层" />
+      </StackPanel>
+     </Grid>
+     <StackPanel x:Name="LayersSectionBody">
+      <ScrollViewer x:Name="LayersScroll" MaxHeight="360" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,2">
+       <StackPanel x:Name="LayersPanel" />
+      </ScrollViewer>
+     </StackPanel>
+
+     <!-- 路线（可整段折叠） -->
+     <Grid Margin="0,8,0,2">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+      <Button x:Name="RoutesSectionToggle" Style="{StaticResource GroupHeaderButton}" Padding="8,4" Margin="0" Tag="routes" Click="OnSectionToggleClick"
+              ToolTip="折叠或展开路线列表" AutomationProperties.Name="折叠或展开路线">
+       <StackPanel Orientation="Horizontal">
+        <TextBlock x:Name="RoutesSectionChevron" Text="▾" FontSize="10" Foreground="{DynamicResource Muted}" Width="12" VerticalAlignment="Center" />
+        <TextBlock Text="路线" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" />
+        <TextBlock x:Name="RoutesSummary" Foreground="{DynamicResource Muted}" FontSize="10" Margin="7,0,0,0" VerticalAlignment="Center" />
+       </StackPanel>
+      </Button>
+      <Button Grid.Column="1" Content="导入路线…" Click="OnImportRoute" Padding="8,2" FontSize="10.5" FontWeight="Normal"
+              ToolTip="导入 APbetterMap 的 .apbroute.json 路线文件" />
+     </Grid>
+     <StackPanel x:Name="RoutesSectionBody">
+      <TextBlock x:Name="RouteEmpty" Text="本图暂无路线，可用「导入路线…」导入 APbetterMap 路线。" Foreground="{DynamicResource Muted}" FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,4" Visibility="Collapsed" />
+      <StackPanel x:Name="RoutesPanel" Margin="0,0,0,4" />
+     </StackPanel>
+
+     <Border x:Name="SelectedCard" Visibility="Collapsed" Background="{DynamicResource CardBackground}" CornerRadius="7" Padding="10,8" Margin="0,10,0,0">
+      <StackPanel>
+       <StackPanel Orientation="Horizontal">
+        <Image x:Name="SelectedIcon" Width="20" Height="20" VerticalAlignment="Center" Margin="0,0,6,0" />
+        <TextBlock x:Name="SelectedName" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center" />
+       </StackPanel>
+       <TextBlock x:Name="SelectedDetail" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+       <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
+        <Button x:Name="TrackButton" Content="◎ 加入追踪" Click="OnToggleTrack" Padding="10,4" Margin="0,0,6,4"
+                ToolTip="加入/移出方向追踪队列（只指当前地图里最近的一个，到了换下一个；追踪单个开启时，手动移出会把别的地图上的同种点位一并清掉，加入不会）" />
+        <Button x:Name="DoneButton" Content="标记完成" Click="OnToggleDone" Padding="10,4" Margin="0,0,6,4" />
+        <Button x:Name="DeleteEggMarkButton" Content="删除标记" Click="OnDeleteEggMark" Padding="10,4" Margin="0,0,6,4" Visibility="Collapsed"
+                ToolTip="删除这个已标记的奇波蛋（同步移出追踪队列与完成记录）" />
+        <Button Content="居中" Click="OnCenterSelected" Padding="10,4" Margin="0,0,0,4" />
+       </WrapPanel>
+      </StackPanel>
+     </Border>
+    </StackPanel>
+   </ScrollViewer>
+  </Border>
+  <Border Grid.Column="2" CornerRadius="8" Background="#131D1E" ClipToBounds="True" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+   <Grid>
+    <ui:MapCanvas x:Name="Canvas" MouseWheel="OnCanvasWheel" MouseLeftButtonDown="OnCanvasDown" MouseMove="OnCanvasMove"
+                  MouseLeftButtonUp="OnCanvasUp" MouseRightButtonDown="OnCanvasRightDown" SizeChanged="OnCanvasSizeChanged" />
+    <Border Background="#B30C1416" CornerRadius="6" Padding="8,5" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8">
+     <TextBlock x:Name="PositionText" Foreground="White" FontSize="11" Text="未连接游戏画面" />
+    </Border>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8">
+     <Button x:Name="SidebarToggleButton" Content="◀ 侧栏" Click="OnToggleSidebar" Padding="8,3" Margin="0,0,8,0"
+             ToolTip="隐藏或显示左侧工具侧栏，隐藏后地图占满整页" AutomationProperties.Name="隐藏或显示侧栏" />
+     <CheckBox x:Name="FollowBox" Content="跟随" IsChecked="True" Foreground="White" VerticalAlignment="Center" Checked="OnFollowChanged" Unchecked="OnFollowChanged" />
+     <Button x:Name="ConnectButton" Content="连接画面" Click="OnConnectClick" Padding="9,3" Margin="10,0,0,0" />
+     <Button Content="回到位置" Click="OnRecenter" Padding="9,3" Margin="6,0,0,0" />
+     <Button Content="清空轨迹" Click="OnClearTrack" Padding="9,3" Margin="6,0,0,0" />
+    </StackPanel>
+    <TextBlock Text="滚轮缩放 · 拖动平移 · 点击点位查看 · 右键取消选中" Foreground="#99FFFFFF" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" />
+   </Grid>
+  </Border>
+ </Grid>
+</UserControl>
