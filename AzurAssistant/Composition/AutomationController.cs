@@ -37,7 +37,8 @@ public sealed class AutomationController(
     KiboAtlasStore? kiboAtlasStore = null,
     Func<AssistantSettings, IGameTask>? createBackgroundMill = null,
     KiboFarmProgressStore? kiboFarmProgressStore = null,
-    KiboFarmHistoryStore? kiboFarmHistoryStore = null)
+    KiboFarmHistoryStore? kiboFarmHistoryStore = null,
+    Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, int, RouteResumeState, IGameTask>? createResumedRoute = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -242,15 +243,32 @@ public sealed class AutomationController(
     public Task StopAsync() => runner.StopAsync();
 
     public bool StartRoute(RouteDefinition route, bool saveTrace = false, int retryCount = 0)
+        => StartRouteCore(route, saveTrace, retryCount, null);
+
+    internal bool StartRouteResume(RouteDefinition route, RouteResumeState resume, bool saveTrace = false, int retryCount = 0)
+        => StartRouteCore(route, saveTrace, retryCount, resume);
+
+    private bool StartRouteCore(RouteDefinition route, bool saveTrace, int retryCount, RouteResumeState? resume)
     {
         lock (_completionGate)
         {
             if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
-            if (createRoute is null && createTrackedRoute is null) return RejectStart("路线功能未装配。");
+            if (resume is null && createRoute is null && createTrackedRoute is null) return RejectStart("路线功能未装配。");
             if (ModeError("route") is { } modeError) return RejectStart(modeError);
+            if (resume is not null)
+            {
+                if (createResumedRoute is null) return RejectStart("路线续跑功能未装配。");
+                try
+                {
+                    route.Validate(NavigationMaps);
+                    route.RequireRunnable();
+                    if (!resume.Matches(route, NavigationMaps)) return RejectStart("断点已过期或坐标无效，请重新运行路线。");
+                }
+                catch (Exception ex) when (ex is InvalidDataException or ArgumentException) { return RejectStart(ex.Message); }
+            }
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在启动路线"));
-            var trace = saveTrace && createTrackedRoute is not null ? new RouteTraceRecording([route], 1) : null;
-            var started = Start(() => BuildRoute(route, trace, retryCount),
+            var trace = saveTrace && (resume is not null || createTrackedRoute is not null) ? new RouteTraceRecording([route], 1) : null;
+            var started = Start(() => BuildRoute(route, trace, retryCount, resume),
                 new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, RouteBudgetMinutes(route) + 1)) + (resumeBudget ?? TimeSpan.Zero), RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
             if (started && trace is not null) StartTraceExport(trace);
@@ -449,10 +467,12 @@ public sealed class AutomationController(
         }
     }
 
-    private IGameTask BuildRoute(RouteDefinition route, RouteTraceRecording? trace, int retryCount)
+    private IGameTask BuildRoute(RouteDefinition route, RouteTraceRecording? trace, int retryCount, RouteResumeState? resume = null)
     {
         void Report(NavigationStatus status) => Volatile.Write(ref _navigationStatus, status);
-        return createTrackedRoute is not null ? createTrackedRoute(route, Report, trace, Math.Clamp(retryCount, 0, 99)) : createRoute!(route, Report);
+        var retries = Math.Clamp(retryCount, 0, 99);
+        if (resume is not null) return createResumedRoute!(route, Report, trace, retries, resume);
+        return createTrackedRoute is not null ? createTrackedRoute(route, Report, trace, retries) : createRoute!(route, Report);
     }
 
     private int _traceExportVersion;

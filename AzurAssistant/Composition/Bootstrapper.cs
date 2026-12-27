@@ -98,7 +98,7 @@ public static class Bootstrapper
         Func<AssistantSettings, IGameTask> createDaily = snapshot => snapshot.CustomRoutes || snapshot.EnterGame || DailyFeatureOrder.Choices.Any(choice => choice.Selected(snapshot))
                 ? features.WithExtraRewards(features.CreateDaily(snapshot), snapshot, daily: true) : features.CreateDaily(snapshot);
         IGameTask CreateRoute(Features.Routes.RouteDefinition route, Action<Game.Navigation.NavigationStatus> report,
-            Features.Routes.RouteTraceRecording? trace, int retryCount)
+            Features.Routes.RouteTraceRecording? trace, int retryCount, Features.Routes.RouteResumeState? resume)
         {
             var snapshot = settings.Current;
             return cloudDaily is null ? Build(route) : cloudDaily.SuperviseRoute(route, Build, createDaily);
@@ -107,7 +107,7 @@ public static class Bootstrapper
             {
                 var task = features.CreateRoute(part, report, combatTemplateName: snapshot.CombatTemplateName,
                     markerSettings: snapshot, trace: trace, tracePointOffset: route.Points.Count - part.Points.Count,
-                    retryCount: retryCount);
+                    retryCount: retryCount, resume: resume is not null && Features.Routes.RouteRecoveryIdentity.Fingerprint(part) == resume.Fingerprint ? resume : null);
                 return route.AutoPickup == true ? features.WithExtraRewards(task) : task;
             }
         }
@@ -129,7 +129,8 @@ public static class Bootstrapper
             }, enableStartupActions: enableStartupActions, startupTaskGroup: startupTaskGroup,
             commissionSettings: commissionSettings, weeklyProgress: weekly,
             createNavigation: cloudDaily is null ? features.CreateNavigation : (request, report) => cloudDaily.SuperviseNavigation(features.CreateNavigation(request, report), createDaily),
-            createTrackedRoute: CreateRoute,
+            createTrackedRoute: (route, report, trace, retries) => CreateRoute(route, report, trace, retries, null),
+            createResumedRoute: CreateRoute,
             createRouteRecording: cloudDaily is null ? features.CreateRouteRecording : report => cloudDaily.CreateRouteRecording(() => features.CreateRouteRecording(report)),
             createKiboFarm: (snapshot, onBatchDone, onAtlasScanned) => features.CreateKiboFarm(snapshot, onBatchDone, kiboAtlasStore, kiboFarmHistoryStore, onAtlasScanned, kiboFarmProgressStore),
             superviseKiboFarm: cloudDaily is null ? null : (first, create) => cloudDaily.SuperviseFeature(first, create, createDaily),
