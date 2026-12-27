@@ -46,6 +46,7 @@ public sealed class BossFarmTask(
     public const double WalkHopDistance = 200;
     public static readonly TimeSpan ArrivalGuard = TimeSpan.FromSeconds(30);
 
+    private readonly BossArrivalGate arrivalGate = new(walkOnly);
     private TimeSpan lastLandingAt = TimeSpan.FromSeconds(-120);
     private const int BlockRetries = 1;
     /// <summary>离战位多近算走到了。</summary>
@@ -63,7 +64,7 @@ public sealed class BossFarmTask(
     internal BossFarmTask Restart()
     {
         journal.Interrupt("云端重连后重新确认点位");
-        return new BossFarmTask(recognizer, points, combat, report, ocr, walkOnly) { journal = this.journal };
+        return new BossFarmTask(recognizer, points, combat, report, ocr, walkOnly) { journal = this.journal, StopOnSpecialKibo = this.StopOnSpecialKibo };
     }
 
     public string Id => "boss-farm";
@@ -76,9 +77,51 @@ public sealed class BossFarmTask(
         finally { context.Input.ReleaseAll(); }
     }
 
+    internal bool StopOnSpecialKibo { get; init; }
+    internal const string SpecialKiboStopMessage = "发现特殊奇波，已停止本次每日 Boss 速刷";
+
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        if (points.Count == 0) return new(false, "没有勾选任何 Boss 点位。" );
+        if (points.Count == 0) return new(false, "没有勾选任何 Boss 点位。");
+        if (!StopOnSpecialKibo) return await RunFarmAsync(context, token);
+
+        using var session = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var current = session.Token;
+        var monitor = new SpecialKiboMonitor(context, recognizer.HasTravelHud, _ => Stop(SpecialKiboStopMessage));
+        context.Log("已开启特殊奇波检测，确认图标后停止全部 Boss 点位。");
+        var worker = Task.Run(async () =>
+        {
+            try { await monitor.RunAsync(current); }
+            catch (Exception ex)
+            {
+                if (!current.IsCancellationRequested) Stop("特殊奇波检测失败，已停止本次每日 Boss 速刷，" + ex.Message);
+            }
+        });
+        try
+        {
+            return await RunFarmAsync(context, current);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && journal.MonitorStopReason is not null)
+        {
+            return new(false, journal.MonitorStopReason) { Stopped = true, AllowPageRecovery = false };
+        }
+        finally
+        {
+            session.Cancel();
+            try { await worker; }
+            finally { context.Input.ReleaseAll(); }
+        }
+
+        void Stop(string reason)
+        {
+            if (current.IsCancellationRequested) return;
+            journal.MonitorStopReason = reason;
+            if (!context.RequestStop(reason)) session.Cancel();
+        }
+    }
+
+    private async Task<TaskResult> RunFarmAsync(TaskContext context, CancellationToken token)
+    {
         context.Log($"本次跑 {points.Count} 个点位：{string.Join("、", points.Take(6).Select(p => p.Name))}{(points.Count > 6 ? " …" : "")}");
         // 先报一次游戏画面尺寸：识别模板是按 1920×1080、前台世界画面采的，
         // 窗口被改成别的尺寸/比例、或者游戏被切到后台，都会表现成"卡在正在观察游戏画面"。
@@ -117,6 +160,7 @@ public sealed class BossFarmTask(
                     continue;
                 }
                 journal.Begin();
+                lastLandingAt = TimeSpan.FromSeconds(-120);
                 var row = journal.Rows[index];
                 var point = points[index];
                 context.Log($"Boss 点位 {index + 1}/{points.Count}：{point.Display}（{point.Color}）");
@@ -130,21 +174,41 @@ public sealed class BossFarmTask(
                 // 先不做放弃：同一点位出错就重来（最多 3 次），别因为一次异常把整只 Boss 跳过。
                 var outsideRetries = 0;
                 var blockRetries = 0;
+                var movementRetries = 0; // 前面绕路失败不能耗掉移动中断后的重跑机会。
                 for (var attempt = 1; ; attempt++)
                 {
                     try
                     {
+                        arrivalGate.BeginAttempt();
                         diagnostics.Begin(point.Display);
-                        var result = await RunPointAsync(index, point, fight, assets, token);
-                        while (result.Resume)
+                        PointResult result;
+                        bool movementInterrupted = false;
+                        try
                         {
-                            token.ThrowIfCancellationRequested();
-                            result = await RunPointAsync(index, point, fight, assets, token, result.Kills, result.Left);
+                            result = await RunPointAsync(index, point, fight, assets, token);
+                            while (result.Resume)
+                            {
+                                token.ThrowIfCancellationRequested();
+                                result = await RunPointAsync(index, point, fight, assets, token, result.Kills, result.Left);
+                            }
+                        }
+                        catch (BossStepRetry ex) when (!token.IsCancellationRequested)
+                        {
+                            movementInterrupted = true;
+                            if (ex.Defeat is { } defeat)
+                            {
+                                BossDiagnostics.Save(fight, "移动中战败，复苏前", defeat);
+                                row.Defeats++;
+                                await RecoverFromDefeatAsync(fight, token);
+                            }
+                            fight.Log($"{ex.Message}，停止走位，重新确认当前点位");
+                            result = new PointResult(row.Kills, ex.Message, Retry:true);
                         }
                         // **落地后被挡住、走不到战位**：先重新传送这个点位再跑一次（第一次被阻塞就重试），
                         // 第二次还是被挡住才认了、换下一个点位。所有 Boss 都走这条，不特殊对待。
-                        if (result.Retry && !result.Checked && blockRetries >= BlockRetries) BossDiagnostics.Save(fight,result.Message);
-                        if (result.Retry && blockRetries < BlockRetries)
+                        var retries = movementInterrupted ? movementRetries : blockRetries;
+                        if (result.Retry && !result.Checked && retries >= BlockRetries) BossDiagnostics.Save(fight,result.Message);
+                        if (result.Retry && retries < BlockRetries)
                         {
                             if (!result.Checked && await RetryInterruptedAsync(fight,diagnostics,result.Message,token))
                             {
@@ -154,10 +218,10 @@ public sealed class BossFarmTask(
                             }
                             row.Retries++;
                             row.Issue(result.Message);
-                            blockRetries++;
+                            retries = movementInterrupted ? ++movementRetries : ++blockRetries;
                             await HoldFailureVerdictAsync(fight, token);
-                            context.Log($"点位 {point.Display} {result.Message}→ 第 {blockRetries}/{BlockRetries} 次重新传送这个点位再来");
-                            Progress(index, point, result.Kills, $"{result.Message}，重传（{blockRetries}/{BlockRetries}）");
+                            context.Log($"点位 {point.Display} {result.Message}→ 第 {retries}/{BlockRetries} 次重新传送这个点位再来");
+                            Progress(index, point, result.Kills, $"{result.Message}，重传（{retries}/{BlockRetries}）");
                             await fight.Execution.DelayAsync(TimeSpan.FromSeconds(3), token);
                             continue;
                         }
@@ -174,7 +238,18 @@ public sealed class BossFarmTask(
                         {
                             row.Retries++;
                             row.Issue(ex.Message);
-                            if (await RetryInterruptedAsync(fight,diagnostics,ex.Message,token))
+                            bool interrupted;
+                            try { interrupted = await RetryInterruptedAsync(fight, diagnostics, ex.Message, token); }
+                            catch (ObservationInvalidatedException) when (!token.IsCancellationRequested)
+                            {
+                                // Still no fresh picture. Return to the bounded point loop without issuing input.
+                                fight.Input.ReleaseAll();
+                                fight.Log("重跑前画面仍不可用，停止输入，等待重新确认当前点位");
+                                await fight.Execution.DelayAsync(TimeSpan.FromSeconds(2), token);
+                                if (attempt >= PointRetries) { outsideRetries++; attempt = 0; }
+                                continue;
+                            }
+                            if (interrupted)
                             {
                                 if (walkOnly) { journal.Finish(true,"纯跑图见血条"); break; }
                                 await FinishExistingBattleAsync(fight,assets,token);
@@ -182,7 +257,8 @@ public sealed class BossFarmTask(
                             }
                         }
                         else BossDiagnostics.Save(fight,ex.Message);
-                        await HoldFailureVerdictAsync(fight, token);
+                        if (attempt < PointRetries || outsideRetries < OutsideRetries)
+                            await HoldFailureVerdictAsync(fight, token);
                         if (attempt < PointRetries)
                         {
                             context.Log($"点位 {point.Display} 第 {attempt} 次没走通（{ex.Message}），重来一遍");
@@ -287,6 +363,12 @@ public sealed class BossFarmTask(
     private async Task<bool> RetryInterruptedAsync(TaskContext fight, BossDiagnostics diagnostics, string reason,
         CancellationToken token)
     {
+        if (!arrivalGate.CanUseBar)
+        {
+            fight.Input.ReleaseAll();
+            fight.Log("本次走位还未确认起点，重试时不以血条判定到达");
+            return false;
+        }
         if (await BossBattleGate.ProbeAsync(fight,token)!=null ||
             await diagnostics.BeforeRetryAsync(fight,recognizer,reason,token) ||
             await BossBattleGate.ProbeAsync(fight,token)!=null)
@@ -550,7 +632,7 @@ public sealed class BossFarmTask(
         fight.Log("走位方式：飞行坐骑");
         fight.Log($"起飞爬升：{takeOff:0.#} 秒");
         var mover = new BossFlyMover(fight, recognizer, takeOff, ocr)
-        { ReportIssue = message => journal.Current?.Issue(message) };
+        { ReportIssue = message => journal.Current?.Issue(message), ArrivalGate = arrivalGate };
         try
         {
             var outcome = await mover.FlyRouteAsync(map.Id, route, token);

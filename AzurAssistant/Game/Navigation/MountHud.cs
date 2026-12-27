@@ -24,9 +24,12 @@ internal sealed class MountHud
         // 宠物状态栏的坐骑类型（翅膀=飞行、弧形=地面）是直接证据：命中其一就直接定类型，技能栏图标不能否决它。
         // 蝴蝶等飞行坐骑的 Space 键图标在「起飞」和「提升高度」时是同一图案，飞行中也会被 ground 模板命中
         // （真机 13:25 飞行帧：mount-wing 0.959、ground 0.978），再按旧逻辑叠加就会误判 Conflict。
-        var wing = _icons.Match(frame, "mount-wing") is not null;
-        var groundArc = _icons.Match(frame, "mount-ground-arc") is not null;
+        var wing = _icons.Match(frame, "mount-wing", out var wingScore) is not null;
+        var groundArc = _icons.Match(frame, "mount-ground-arc", out var arcScore) is not null;
         if (wing != groundArc) return wing ? State.Flying : State.Ground;
+        // 红色翅膀经过半透明状态栏时会压低图标得分。仅在骑乘标记同时存在且地面弧形明显不符时采信。
+        if (!wing && !groundArc && wingScore >= .75 && wingScore - arcScore >= .30
+            && _icons.Match(frame, "mount-utensils") is not null) return State.Flying;
         // 状态栏没给类型（或两者同时命中）时才用技能栏图标补足。
         var flight = wing || _icons.Match(frame, "flying") is not null
             || _icons.Match(frame, "flying", FlyingWithExtraSkill) is not null;
@@ -39,12 +42,26 @@ internal sealed class MountHud
         return HasFootHint(frame) ? State.OnFoot : State.Unknown;
     }
 
+    internal State TravelState(FrameSnapshot frame)
+    {
+        // The Space skill looks identical while climbing and taking off.
+        var wing = _icons.Match(frame, "mount-wing", out var score) is not null;
+        var arc = _icons.Match(frame, "mount-ground-arc", out var arcScore) is not null;
+        if (wing && !arc) return State.Flying;
+        if (arc && !wing && arcScore - score >= .15) return State.Ground;
+        if (wing || arc) return State.Conflict;
+        if (_icons.Match(frame, "mount-utensils") is not null || _icons.Match(frame, "leave-mount") is not null)
+            return State.Riding;
+        return HasFootHint(frame) ? State.OnFoot : State.Unknown;
+    }
+
     internal bool IsFlying(FrameSnapshot frame) => Read(frame) == State.Flying;
     internal bool IsGroundMount(FrameSnapshot frame) => Read(frame) == State.Ground;
     internal enum WheelTab { Unknown, Mount, Vehicle }
 
-    internal readonly record struct Wheel(ClientPoint? Center, WheelTab Tab, double Score)
+    internal readonly record struct Wheel(ClientPoint? Center, WheelTab Tab, double Score, int LeftText = 0, int RightText = 0, int Rechecked = 0)
     {
+        public string Diagnostic => $"圆心 {Score:F3}，坐骑深字 {LeftText}，载具白字 {RightText}，复核 {Rechecked}";
         public bool Open => Center is not null || Tab != WheelTab.Unknown;
 
         public ClientPoint? MountSlot(int slot)
@@ -62,40 +79,62 @@ internal sealed class MountHud
         ClientPoint? center = prompt is null ? null : new(prompt.Center.X, prompt.Center.Y - 20);
         var left = ReadTab(frame, 826);
         var right = ReadTab(frame, 1094);
-        var tab = (left, right) switch
+        var tab = (left.Selected, right.Selected) switch
         {
             (true, false) => WheelTab.Mount,
             (false, true) => WheelTab.Vehicle,
             _ => WheelTab.Unknown
         };
-        return new(center, tab, score);
+        int rechecked = 0;
+        if (center is not null && left.Selected == true && right.Selected is null && right.DarkBackground)
+        {
+            // 未选中页签的白字会因缩放变暗。只有两侧背景及左侧文字均已确认才局部复核。
+            int first = 0, second = 0;
+            for (var y = 158; y <= 178; y++)
+            {
+                var row = frame.Pixels.Span.Slice(y * frame.Stride);
+                int background = 0;
+                for (var x = 31; x <= 85; x++) background += Luma(row, 1094 - x) + Luma(row, 1094 + x);
+                var threshold = Math.Max(180, background / 110 + 90);
+                for (var x = -18; x <= 18; x++)
+                    if (Luma(row, 1094 + x) >= threshold)
+                    {
+                        if (x < 0) first++; else second++;
+                    }
+            }
+            rechecked = first + second;
+            if (first >= 20 && second >= 20 && rechecked >= 80) tab = WheelTab.Mount;
+        }
+        return new(center, tab, score, left.DarkText, right.LightText, rechecked);
     }
 
-    // 选中项为白底深字，未选中项为暗底白字。两侧背景和文字必须同时符合，过渡帧不选位。
-    private static bool? ReadTab(FrameSnapshot frame, int centerX)
+    private static int Luma(ReadOnlySpan<byte> row, int x) =>
+        (row[x * 4] + 2 * row[x * 4 + 1] + row[x * 4 + 2]) / 4;
+
+    private static (bool? Selected, bool DarkBackground, int DarkText, int LightText) ReadTab(FrameSnapshot frame, int centerX)
     {
         int bright = 0, dark = 0, lightText = 0, darkText = 0;
-        var pixels = frame.Pixels.Span;
         for (var y = 158; y <= 178; y++)
-        for (var x = -85; x <= 85; x++)
         {
-            var i = y * frame.Stride + (centerX + x) * 4;
-            var luma = (pixels[i] + 2 * pixels[i + 1] + pixels[i + 2]) / 4;
-            if (Math.Abs(x) > 30)
+            var row = frame.Pixels.Span.Slice(y * frame.Stride);
+            for (var x = -85; x <= 85; x++)
             {
-                if (luma >= 200) bright++;
-                if (luma < 154) dark++;
-            }
-            else if (Math.Abs(x) <= 18)
-            {
-                if (luma >= 200) lightText++;
-                if (luma < 135) darkText++;
+                var luma = Luma(row, centerX + x);
+                if (Math.Abs(x) > 30)
+                {
+                    if (luma >= 200) bright++;
+                    if (luma < 154) dark++;
+                }
+                else if (Math.Abs(x) <= 18)
+                {
+                    if (luma >= 200) lightText++;
+                    if (luma < 135) darkText++;
+                }
             }
         }
-        const int background = 2 * 55 * 21;
-        if (bright >= background * .9 && darkText >= 80) return true;
-        if (dark >= background * .9 && lightText >= 80) return false;
-        return null;
+        const int required = 2 * 55 * 21 * 9 / 10;
+        bool? selected = bright >= required && darkText >= 80 ? true : dark >= required && lightText >= 80 ? false : null;
+        return (selected, dark >= required, darkText, lightText);
     }
 
     internal bool IsWheelOpen(FrameSnapshot frame) => ReadWheel(frame).Open;

@@ -149,7 +149,8 @@ public sealed partial class MainViewModel
     {
         if (!point.HasCoordinates) return;
         var owner = point.Point.Map ?? _editing?.Route.Map;
-        var map = NavigationMaps.Single(m => m.Id == owner!.Id);
+        var map = RoutePreviewGeometry.Resolve(owner, NavigationMaps)
+            ?? throw new InvalidDataException("点位所属地图、楼层或坐标版本已失效。");
         point.ApplyCoordinates(map);
     }
 
@@ -233,6 +234,29 @@ public sealed partial class MainViewModel
     internal bool StopOnSpecialKibo => Settings.StopOnSpecialKibo;
     internal bool SaveSpecialKiboOptions(bool screenshot, bool stop)
         => SaveSettings(Settings with { ScreenshotOnSpecialKibo = screenshot, StopOnSpecialKibo = stop });
+    public bool RetryStandaloneRoute
+    {
+        get => Settings.RetryStandaloneRoute;
+        set => SaveSettings(Settings with { RetryStandaloneRoute = value });
+    }
+    private string? _invalidRetryCount;
+    public string StandaloneRouteRetryText
+    {
+        get => _invalidRetryCount ?? Settings.StandaloneRouteRetries.ToString();
+        set
+        {
+            if (!int.TryParse(value, out var count) || count is < 1 or > 99) { _invalidRetryCount = value ?? ""; return; }
+            _invalidRetryCount = null;
+            SaveSettings(Settings with { StandaloneRouteRetries = count });
+        }
+    }
+    private int RouteRetryCount => RetryStandaloneRoute ? Settings.StandaloneRouteRetries : 0;
+    private bool ValidRetryCount()
+    {
+        if (!RetryStandaloneRoute || _invalidRetryCount is null) return true;
+        SetRouteMessage("失败重试次数应为 1–99。");
+        return false;
+    }
     public bool LoopQueue
     {
         get => Settings.LoopQueue;
@@ -251,7 +275,7 @@ public sealed partial class MainViewModel
     }
     public void RunQueue()
     {
-        if (!CanBeginRoute || RouteQueue.Count == 0) return;
+        if (!CanBeginRoute || RouteQueue.Count == 0 || !ValidRetryCount()) return;
         if (LoopQueue && QueueRounds is < 2 or > 99) { SetRouteMessage("循环次数应为 2–99。"); return; }
         try
         {
@@ -261,30 +285,10 @@ public sealed partial class MainViewModel
             foreach (var route in routes) route.RequireRunnable();
             var traceRoutes = RouteQueue.Select((item, index) => (item.SavesTrace, Number: index + 1))
                 .Where(item => item.SavesTrace).Select(item => item.Number).ToHashSet();
-            if (automation?.StartRouteQueue(routes, LoopQueue ? QueueRounds : 1, SaveWholeQueueTrace, traceRoutes) == true)
+            if (automation?.StartRouteQueue(routes, LoopQueue ? QueueRounds : 1, SaveWholeQueueTrace, traceRoutes, RouteRetryCount) == true)
                 SetRouteMessage("正在按顺序执行路线。");
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException) { SetRouteMessage(ex.Message); }
-    }
-    public bool HasRouteResume => RouteResumeStore.ForCurrentUser().Read() is not null;
-    public string RouteResumeText => RouteResumeStore.ForCurrentUser().Read() is { } resume
-        ? $"上次中断：{resume.Route} 第 {resume.PointIndex + 1} 点 ({resume.X:F1}, {resume.Y:F1})" : "";
-    public void RunResume()
-    {
-        if (!CanBeginRoute) return;
-        var state = RouteResumeStore.ForCurrentUser().Read();
-        if (state is null) { SetRouteMessage("没有可继续的断点。"); return; }
-        try
-        {
-            var item = SavedRoutes.FirstOrDefault(row => row.Name == state.Route);
-            if (item is null) { SetRouteMessage("找不到断点所属路线，请恢复该路线后继续。"); return; }
-            var route = Routes.Read(item.Path);
-            if (!state.Matches(route, automation?.NavigationMaps ?? []))
-            { SetRouteMessage("路线内容已变化或断点坐标无效，请重新运行路线。"); return; }
-            if (automation?.StartRouteResume(route, state) == true) SetRouteMessage("正在前往上次中断位置并继续路线。");
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        { SetRouteMessage(ex.Message); }
     }
     public void AddAction(RouteAction action)
     {
@@ -716,6 +720,16 @@ public sealed partial class MainViewModel
         if (failures.Count > 0) message += $"有 {failures.Count} 个文件导入失败：" + string.Join("、", failures.Take(3));
         return (firstPath, message);
     }
+    internal RouteStore LibraryForImport => Routes;
+
+    internal void ImportOnlineRoute(RouteDefinition route)
+    {
+        if (!CanBeginRoute) throw new InvalidOperationException("当前正在执行任务或编辑路线，请稍后再试。");
+        route.RequireRunnable();
+        var path = Routes.Save(route);
+        SelectWrittenRoute(path, $"已导入路线「{route.Name}」。");
+    }
+
     private void SelectWrittenRoute(string path, string message)
     {
         LoadRoutes();
@@ -762,13 +776,41 @@ public sealed partial class MainViewModel
         LoadRoutes();
         SetRouteMessage($"已删除路线“{selected.Name}”。");
     }
+    private bool _resumeReady;
+    private RouteResumeState? _routeResume;
+    public bool HasRouteResume => CanBeginRoute && _routeResume is not null;
+    public string RouteResumeText => _routeResume is { } resume
+        ? $"上次中断：{resume.Route} 第 {resume.PointIndex + 1} 点 ({resume.X:F1}, {resume.Y:F1})" : "";
+    public void RunResume(Func<SavedRoute, bool>? confirmBuiltIn = null)
+    {
+        if (!CanBeginRoute || automation is null || !ValidRetryCount()) return;
+        var state = _routeResume = RouteResumeStore.ForCurrentUser().Read();
+        Notify(nameof(HasRouteResume)); Notify(nameof(RouteResumeText));
+        if (state is null) { SetRouteMessage("没有可继续的断点。"); return; }
+        try
+        {
+            var item = SavedRoutes.FirstOrDefault(row => row.Name == state.Route);
+            if (item is null) { SetRouteMessage("找不到断点所属路线，请恢复该路线后继续。"); return; }
+            var route = Routes.ForSaving(Routes.Read(item.Path));
+            if (!state.Matches(route, automation.NavigationMaps))
+            { SetRouteMessage("路线内容已变化或断点坐标无效，请重新运行路线。"); return; }
+            if (!CanRunRouteDefinition(route)) return;
+            if (item.IsBuiltIn && (confirmBuiltIn?.Invoke(item with { Route = route }) != true || !CanBeginRoute)) return;
+            if (automation.StartRouteResume(route, state, item.SavesTrace, RouteRetryCount))
+                SetRouteMessage("正在前往上次中断位置并继续路线。");
+            Refresh();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        { SetRouteMessage(ex.Message); }
+    }
     public void RunSelectedRoute(Func<SavedRoute, bool>? confirmBuiltIn = null)
     {
         if (!CanRunRoute || SelectedRoute is not { } selected) return;
         var run = Routes.ForSaving(selected.Route);
         if (!CanRunRouteDefinition(run)) return;
+        if (!ValidRetryCount()) return;
         if (selected.IsBuiltIn && (confirmBuiltIn?.Invoke(selected) != true || !CanRunRoute || SelectedRoute != selected)) return;
-        if (automation?.StartRoute(run, selected.SavesTrace) == true) SetRouteMessage("正在运行“" + selected.Name + "”，可随时暂停或停止。");
+        if (automation?.StartRoute(run, selected.SavesTrace, RouteRetryCount) == true) SetRouteMessage("正在运行“" + selected.Name + "”，可随时暂停或停止。");
         Refresh();
     }
     public async Task TestDraftAsync(Func<SavedRoute, bool>? confirmBuiltIn = null)
@@ -809,7 +851,13 @@ public sealed partial class MainViewModel
         Notify(nameof(CanEnableDraftSwitch));
         Notify(nameof(CanAddEnemySweep)); Notify(nameof(SaveRouteHint));
         Notify(nameof(RouteTraceStatus)); Notify(nameof(HasRouteTraceStatus));
-        Notify(nameof(HasRouteResume)); Notify(nameof(RouteResumeText));
+        if (_resumeReady != CanBeginRoute)
+        {
+            _resumeReady = CanBeginRoute;
+            _routeResume = _resumeReady ? RouteResumeStore.ForCurrentUser().Read() : null;
+            Notify(nameof(HasRouteResume)); Notify(nameof(RouteResumeText));
+        }
         Notify(nameof(AllRoutePointsEnabled)); Notify(nameof(CanSelectDraftPoints)); Notify(nameof(CanTestDraft));
+        Notify(nameof(CanLocateCurrentPoint)); Notify(nameof(LocateCurrentPointLabel));
     }
 }

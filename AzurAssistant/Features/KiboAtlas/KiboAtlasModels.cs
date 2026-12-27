@@ -58,6 +58,10 @@ public sealed record KiboAtlasEntry(
     KiboSurveyProgress? Survey = null,
     IReadOnlyList<KiboEcoTask>? EcoTasks = null)
 {
+    /// <summary>技能全文补全前观察到的截断标题，仅用作可验证的旧历史名称。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TruncatedName { get; init; }
+
     /// <summary>从统一生态记录列表中提取主动战斗技能任务，供上层速刷过滤等业务直接访问。</summary>
     [JsonIgnore]
     public KiboEcoTask? SkillTask => EcoTasks?.FirstOrDefault(t => t.Kind == "skill");

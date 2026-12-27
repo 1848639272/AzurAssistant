@@ -110,8 +110,12 @@ public sealed class KiboFarmScreenDriver(
         return null;
     }
 
-    private bool MatchesPageTemplate(FrameSnapshot frame, string key) =>
-        layout.TemplateVariants(key).Any(id => templates.Match(frame, id) is not null);
+    private bool MatchesPageTemplate(FrameSnapshot frame, string key)
+    {
+        var variants = layout.TemplateVariants(key);
+        return variants.Any(id => templates.Match(frame, id) is not null)
+            || (frame.IsJapaneseClient && variants.Any(id => templates.MatchesJapaneseVariant(frame, id)));
+    }
 
     /// <summary>开场横幅可交互时优先处理，暂停页覆盖时仍由暂停页接管。</summary>
     internal bool IsLevelIntroVisible(FrameSnapshot frame) =>

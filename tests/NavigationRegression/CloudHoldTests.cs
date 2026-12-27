@@ -24,6 +24,24 @@ public static class CloudHoldTests
             ("equal timestamps can renew the same hold", EqualTimestampAsync),
             ("local 800ms watchdog still releases an unobserved hold", LocalWatchdogAsync)
         };
+        foreach (var stalled in new[] { true, false })
+        {
+            var state = stalled ? "minimized stream stall" : "hidden host";
+            cases.Add(($"{state} releases W and preserves fault", async () =>
+            {
+                using var host = new CloudGameHost();
+                var input = new CloudGameInput(host);
+                using var hold = await input.BeginKeyHoldAsync(host.NewFrame(), GameKey.Forward, CancellationToken.None);
+                if (stalled) host.MinimizedStreamStalled = true;
+                else host.IsHostHidden = true;
+                await WaitUntilAsync(() => !host.IsDown("KeyW") && !host.NavigationKeyHeld, TimeSpan.FromMilliseconds(1500));
+                AssertReleased(host);
+                AssertNoWatchdogRelease(host);
+                var error = await CaptureAsync(() => hold.RefreshAsync(host.NewFrame(), CancellationToken.None));
+                Check(error.GetType() == (stalled ? typeof(ObservationInvalidatedException) : typeof(InputUnavailableException)),
+                    $"Unexpected {state} fault: {error.GetType().Name}");
+            }));
+        }
         foreach (var backpedal in new[] { false, true })
         {
             foreach (var invalid in new[] { "stale", "viewport", "cancel" })

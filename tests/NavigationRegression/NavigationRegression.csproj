@@ -10,6 +10,9 @@
     <Compile Include="../../AzurAssistant/CloudGame/CloudKeyHold.cs" Link="Source/CloudKeyHold.cs" />
     <Compile Include="../../AzurAssistant/Features/Routes/RouteDefinition.cs" Link="Source/RouteDefinition.cs" />
     <Compile Include="../../AzurAssistant/Features/Routes/RouteRecoveryStore.cs" Link="Source/RouteRecoveryStore.cs" />
+    <Compile Include="../../AzurAssistant/Custom/Flight/CruiseRejoin.cs" Link="Source/CruiseRejoin.cs" />
+    <Compile Include="../../AzurAssistant/Custom/Flight/CruiseTurnGuard.cs" Link="Source/CruiseTurnGuard.cs" />
+    <Compile Include="../../AzurAssistant/Custom/Flight/CruiseSteering.cs" Link="Source/CruiseSteering.cs" />
     <Compile Include="../../AzurAssistant/Game/Navigation/FlightNavigationPolicy.cs" Link="Source/FlightNavigationPolicy.cs" />
     <Compile Include="../../AzurAssistant/Game/Navigation/NavigationMapCatalog.cs" Link="Source/NavigationMapCatalog.cs" />
   </ItemGroup>

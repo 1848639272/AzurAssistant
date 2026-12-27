@@ -17,6 +17,10 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
     public string Name => "家园中枢";
     internal Func<TaskContext, HomeSeedShop>? CreateSeedShop { get; init; }
     internal IReadOnlyList<HomeSeed> SeedsToBuy { get; init; } = [];
+    /// <summary>孵化词条筛选条件（默认三类「概率增高」、只孵普通蛋）。</summary>
+    internal HatchEggFilterOptions? HatchEggFilter { get; init; }
+    /// <summary>右侧详情读取器；为空时回退旧的「优先靠前的蛋」逻辑。</summary>
+    internal HatcheryEggDetailReader? HatchEggReader { get; init; }
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
@@ -208,6 +212,8 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
             try
             {
                 Sub(collectHatched ? "孵化收取" : "孵化开始");
+                if (startHatching)
+                    context.Log("孵化词条筛选：" + (HatchEggFilter ?? HatchEggFilterOptions.Default).Describe());
                 buildings = await EnsureBuildingsAsync();
                 hatchery = new HatcheryWorkflow(navigator, buildingSession, collectHatched, startHatching, async current =>
                 {
@@ -215,7 +221,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                     if (!current.Ui.Has("buildings-claim-label"))
                         current = await navigator.WaitAsync("确认建筑收取入口", token, "buildings-claim-label", DailyPage.Buildings);
                     return await CollectAsync(current, "buildings-claim-label", "建筑", offsetY: 98);
-                });
+                }, HatchEggFilter, HatchEggReader);
                 buildings = await hatchery.RunAsync(buildings, token);
                 collectionOutcomes.Add(HatcheryOutcome(hatchery));
             }
@@ -382,7 +388,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                     "order-close", pages: [DailyPage.OrderBoard]);
                 context.Log("已进入订单看板，开始刷新/提交流程");
                 var host = new OrderBoardHost(context, navigator, orderBoardReader, orderBoardSettings);
-                var outcome = await new OrderBoardWorkflow(context, host, orderBoardSettings).RunAsync(token);
+                var outcome = await new OrderBoardWorkflow(context, host, orderBoardSettings, logDirectory).RunAsync(token);
                 orderOutcome = outcome.Summary;
                 if (!outcome.Completed) incomplete.Add("订单看板：" + outcome.EndReason);
                 center = await EnsureCenterAsync();
@@ -412,7 +418,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
                 Sub("闪亮奇珍");
                 center = await EnsureCenterAsync();
                 var host = new ShinyTreasureHost(context, navigator, shinyReader);
-                var outcome = await new ShinyTreasureWorkflow(context, host, shinySettings).RunAsync(token);
+                var outcome = await new ShinyTreasureWorkflow(context, host, shinySettings, logDirectory).RunAsync(token);
                 shinyOutcome = outcome.Summary;
                 if (!outcome.Completed) incomplete.Add("闪亮奇珍：" + outcome.EndReason);
                 center = await EnsureCenterAsync();
@@ -456,6 +462,7 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
     private static string HatcheryOutcome(HatcheryWorkflow hatchery)
     {
         var note = $"孵化桩已处理 {hatchery.Piles} 个，收取 {hatchery.Collected}，开始孵化 {hatchery.Started}";
+        if (hatchery.SiftSummary.Length > 0) note += $"；词条筛选：{hatchery.SiftSummary}";
         return note;
     }
 

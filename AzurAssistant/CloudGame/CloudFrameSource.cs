@@ -38,7 +38,7 @@ internal sealed class CloudFrameSource(CloudGameHost host) : IFrameSource
             cancellationToken.ThrowIfCancellationRequested();
             host.ThrowIfFatal();
             if (!host.IsInitialized) { stage = "云游戏面板尚未就绪"; await Task.Delay(200, cancellationToken); continue; }
-            if (host.IsHostMinimized) { stage = "云游戏窗口已最小化（云游戏模式下可以被遮挡，但不能最小化）"; await Task.Delay(150, cancellationToken); continue; }
+            if (host.IsHostHidden) { stage = "云游戏窗口已隐藏"; await Task.Delay(150, cancellationToken); continue; }
             if (host.Status.Stage == CloudPageStage.Reconnecting)
             {
                 if (reconnectSince < 0)

@@ -1,4 +1,5 @@
 using System.Globalization;
+using AzurAssistant.Contracts;
 using AzurAssistant.Features.KiboFarm;
 using AzurAssistant.Runtime;
 
@@ -82,6 +83,12 @@ public sealed partial class MainViewModel
 
     public string KiboMessage { get; private set; } = "从大世界开始：会自动走到塑流圆影 I 并逐组替换上阵。";
 
+    private Task<TaskResult>? _kiboCompletion;
+    private bool _kiboCompletionHandled;
+
+    /// <summary>最近一次速刷结束的判定结果（正常完成 / 找不到可刷奇波 / 手动停止 / 意外中断）。</summary>
+    public KiboFarmEndNotice? LastKiboFarmNotice { get; private set; }
+
     // 是否已在运行交给 StartKiboFarm 自己拒绝并给出提示，避免按钮状态因缺少通知而卡在禁用。
     public bool CanRunKiboFarm => automation is not null && !HasKiboInputError;
 
@@ -136,10 +143,36 @@ public sealed partial class MainViewModel
             SetKiboMessage("输入不合法，请先修正。" + KiboInputError);
             return;
         }
+        var resume = automation?.PendingKiboFarmProgress();
         var started = automation?.StartKiboFarm(snapshot => ApplyKiboAtlasSnapshot(snapshot, "星临图志扫描完成。")) == true;
+        if (started && automation is not null)
+        {
+            LastKiboFarmNotice = null;
+            _kiboCompletion = automation.Runner.Completion;
+            _kiboCompletionHandled = false;
+        }
+        string? resumeNote = resume is null
+            ? null
+            : (resume.GroupNames is { Count: > 0 }
+                ? $"继续上次的 {string.Join("、", resume.GroupNames)}" +
+                  (resume.CompletedRoundsInGroup > 0 ? $"（已打 {resume.CompletedRoundsInGroup} 轮）" : "")
+                : (resume.CompletedRoundsInGroup > 0 ? $"继续上次进度（已打 {resume.CompletedRoundsInGroup} 轮）" : "继续上次进度"));
         SetKiboMessage(started
-            ? "正在运行星临图志速刷。"
+            ? (resumeNote is null ? "正在运行星临图志速刷。" : $"正在运行星临图志速刷（{resumeNote}）。")
             : automation?.LastStartError ?? "无法启动速刷，请先停止其它任务。");
+    }
+
+    /// <summary>刷新时检查速刷是否已结束：立即把结束结论写回界面。</summary>
+    private void CheckKiboFarmCompletion()
+    {
+        if (_kiboCompletion is not { IsCompleted: true } completion || _kiboCompletionHandled) return;
+        _kiboCompletionHandled = true;
+        var result = completion.IsCompletedSuccessfully
+            ? completion.Result
+            : new TaskResult(false, $"功能停止：{completion.Exception?.GetBaseException().Message ?? "任务没有正常结束"}");
+        var notice = KiboFarmEndNotice.FromResult(result, automation?.PendingKiboFarmProgress() is not null);
+        LastKiboFarmNotice = notice;
+        SetKiboMessage(notice.UiMessage);
     }
 
     public void StopKiboFarm()

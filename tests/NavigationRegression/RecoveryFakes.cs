@@ -16,6 +16,21 @@ namespace AzurAssistant.Game.Navigation
     {
         public static string DirectoryPath => throw new InvalidOperationException("Tests never load game assets.");
     }
+    public enum NavigationPage { Unknown, World, LocalMap }
+    public sealed record NavigationObservation(Contracts.FrameSnapshot Frame, NavigationPage Page,
+        MapPosition? Position = null, string? DisplayedMapId = null, bool HasPendingPosition = false, bool IsAnchorRelative = false);
+
+    // Exercise the linked budget with a synthetic scale. TerrainRegression reruns it with the real mover.
+    public sealed partial class CoordinateMover
+    {
+        internal const double ObstacleAdvanceMeters = 60, SideSampleNoise = 3, WallDedupeMeters = 5;
+        internal const int FlightFixGapMilliseconds = 1200;
+        internal static double MetersPerPixel(MapPosition position) => .25;
+        internal static bool FlightDisplacementPlausible(double distance, double seconds) =>
+            seconds > 0 && distance <= 8 + 180 * seconds;
+        internal static bool ClearedCruiseObstacle(MapPosition blocked, MapPosition target, MapPosition fix, out bool passed)
+            => throw new NotSupportedException("Use TerrainRegression for real obstacle clearance.");
+    }
     internal static class HomeSceneReader { public const string MapId = "home"; }
 }
 namespace AzurAssistant.Runtime
@@ -28,5 +43,18 @@ namespace AzurAssistant.Runtime
 }
 namespace AzurAssistant.Features.Routes
 {
+    public sealed record TerrainFlightLeg;
+    public sealed record TerrainFlightSettings
+    {
+        internal void Validate() => throw new NotSupportedException("Terrain routes require the main assembly.");
+    }
+    internal static class RouteTerrainFlight
+    {
+        internal static void ValidateRoute(RouteDefinition route, IReadOnlyList<Game.Navigation.NavigationMap> maps)
+        {
+            if (route.TerrainFlight is not null || route.Points.Any(p => p.Terrain is not null))
+                throw new NotSupportedException("Terrain routes require the main assembly.");
+        }
+    }
     internal static class BuiltInRoutes { internal static bool IsBuiltIn(string path) => false; }
 }

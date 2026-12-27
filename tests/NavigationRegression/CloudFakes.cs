@@ -96,6 +96,8 @@ namespace AzurAssistant.CloudGame
         internal bool NetworkGuardActive { get; set; }
         internal bool NetworkPaused { get; set; }
         internal bool IsHostMinimized { get; set; }
+        internal bool IsHostHidden { get; set; }
+        internal bool MinimizedStreamStalled { get; set; }
         internal bool IsScaleSettling { get; set; }
         internal bool KeepAliveBusy { get; set; }
         internal bool CoexistMode { get; set; }

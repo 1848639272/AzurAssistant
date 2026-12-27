@@ -32,6 +32,10 @@ internal static partial class MillLayout
     public static PixelRegion StarPopupUseButtonRegion { get; } = new(1330, 725, 160, 46);
     public static ClientPoint StarPopupUsePoint { get; } = new(1408, 748);
     public static ClientPoint StarPopupClosePoint { get; } = new(1572, 287);
+    /// <summary>一条龙磨坊当前档不足时点击「优先低品质食材/优先高品质食材」切档的固定点。</summary>
+    public static ClientPoint TierSwitchPoint { get; } = new(1249, 532);
+    /// <summary>切档点击后等待约 0.6s 再重读配方名+比例+数量。</summary>
+    public static TimeSpan TierSwitchSettleDelay { get; } = TimeSpan.FromMilliseconds(600);
 
     public readonly record struct StarCardStock(int CenterX, int Stock, bool Approximate = false);
 

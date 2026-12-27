@@ -315,6 +315,17 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>纯跑图模式：只走位不战斗（改这个开关就能恢复战斗）。</summary>
+    public bool BossFarmStopOnSpecialKibo
+    {
+        get => Settings.BossFarmStopOnSpecialKibo;
+        set
+        {
+            if (Settings.BossFarmStopOnSpecialKibo == value || !CanConfigure) return;
+            if (SaveSettings(Settings with { BossFarmStopOnSpecialKibo = value }))
+                Notify(nameof(BossFarmStopOnSpecialKibo));
+        }
+    }
+
     public bool BossFarmWalkOnly
     {
         get => Settings.BossFarmWalkOnly;

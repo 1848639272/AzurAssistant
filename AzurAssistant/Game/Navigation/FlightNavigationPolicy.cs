@@ -1,17 +1,88 @@
 namespace AzurAssistant.Game.Navigation;
 
-/// <summary>飞行高度预算：只按「累计按住跳跃上升的秒数」计，不引入未知的爬升速度。
-/// 整条线路范围累计：路线上升动作与每次受阻抬升都加在内（下降不扣，用户口径「整个线路的累计上升时长」）；
-/// 累计上升超过 <see cref="ResetLiftSeconds"/>（3 次 5 秒抬升，用户粗估约 80 米）时，
-/// 下一次卡墙脱离确认才交上层下坐骑落地重置高度并清零；没到阈值就继续飞，免得刚抬 1~2 次就落在树林里被遮挡起飞不了。</summary>
+/// <summary>按完整避障动作计数，时间仍单独累计供高度估算。</summary>
 public sealed class FlightHeightBudget
 {
-    /// <summary>累计上升多少秒后需要重置高度：3 次 5 秒受阻抬升（用户口径；爬升速度未知，只按时长计）。</summary>
-    public const double ResetLiftSeconds = 15;
+    public int ObstacleLifts { get; private set; }
+    internal void CompletedLift() => ObstacleLifts++;
     public double ClimbSeconds { get; private set; }
-    public bool ShouldReset => ClimbSeconds >= ResetLiftSeconds;
+    public bool ShouldReset => ObstacleLifts >= 1;
     public void AddClimb(TimeSpan duration) => ClimbSeconds += Math.Max(0, duration.TotalSeconds);
-    public void Reset() => ClimbSeconds = 0;
+    private MapPosition? _obstacleTarget, _legTarget, _frontier, _last;
+    private TimeSpan _stamp;
+    private double _ux, _uy;
+    public bool PendingReset => _obstacleTarget is not null;
+    internal double AdvanceMeters { get; private set; }
+
+    public void Reset()
+    {
+        ClimbSeconds = 0;
+        ObstacleLifts = 0;
+        _obstacleTarget = _legTarget = _frontier = _last = null;
+        AdvanceMeters = 0;
+    }
+
+    internal void BeginObstacle(NavigationObservation blocked, MapPosition target)
+    {
+        _obstacleTarget = target;
+        _legTarget = _frontier = _last = null;
+        AdvanceMeters = 0;
+        Observe(blocked, target);
+    }
+
+    // 失锁、切代或大图重定位后，保留里程和前沿，禁止跨空白段补算位移。
+    internal void BreakTrack() => _last = null;
+
+    private void BeginLeg(MapPosition start, MapPosition target)
+    {
+        _legTarget = target;
+        _frontier = start;
+        var length = start.DistanceTo(target);
+        _ux = length > .001 ? (target.X - start.X) / length : 0;
+        _uy = length > .001 ? (target.Y - start.Y) / length : 0;
+    }
+
+    internal bool Observe(NavigationObservation sample, MapPosition target)
+    {
+        if (_obstacleTarget is null) return false;
+        if (sample.Page != NavigationPage.World || sample.IsAnchorRelative || sample.HasPendingPosition
+            || sample.Position is not { } fix || !fix.SameMap(target) || !fix.SameMap(_obstacleTarget)
+            || sample.DisplayedMapId is { } map && map != fix.MapId
+            || !double.IsFinite(fix.X) || !double.IsFinite(fix.Y))
+        {
+            BreakTrack();
+            return false;
+        }
+        var stamp = sample.Frame.SystemTimestamp;
+        var previous = _last;
+        if (previous is not null && stamp <= _stamp) return false;
+        var seconds = stamp.TotalSeconds - _stamp.TotalSeconds;
+        var continuous = previous is not null && seconds * 1000 <= CoordinateMover.FlightFixGapMilliseconds;
+        if (continuous && !CoordinateMover.FlightDisplacementPlausible(previous!.DistanceTo(fix), seconds))
+        {
+            BreakTrack();
+            return false;
+        }
+        _last = fix;
+        _stamp = stamp;
+        if (target != _legTarget) BeginLeg(continuous ? previous! : fix, target);
+
+        // 每段方向固定。只记超过历史最远投影的增量，退回再飞、横移和原地振荡均不累加。
+        var frontier = _frontier!;
+        var forward = (fix.X - frontier.X) * _ux + (fix.Y - frontier.Y) * _uy;
+        if (!continuous)
+        {
+            if (forward > 0) _frontier = fix;
+            return false;
+        }
+        var meters = forward * CoordinateMover.MetersPerPixel(fix);
+        if (forward >= CoordinateMover.SideSampleNoise || forward > 0 && AdvanceMeters + meters >= CoordinateMover.ObstacleAdvanceMeters - 1e-8)
+        {
+            AdvanceMeters += meters;
+            _frontier = fix;
+        }
+        return AdvanceMeters >= CoordinateMover.ObstacleAdvanceMeters - 1e-8;
+    }
 }
 
 /// <summary>卡墙进度记忆（点位级）：由路线任务持有，跨 RunPointAsync 重入 / mover 重建（3 分钟超时恢复、
@@ -22,15 +93,56 @@ public sealed class FlightObstacleMemo
     private string? _key;
     public MapPosition? Target { get; private set; }
     public MapPosition? BlockedAt { get; private set; }
-    /// <summary>下一步受阻动作步号（从 0 起，0–2 对应逐步延长的后退时长）；-1 = 还没有进度。</summary>
+    /// <summary>下一步受阻动作步号（从 0 起，0–3 抬升、4 起侧偏）；-1 = 还没有进度。</summary>
     public int Step { get; private set; } = -1;
     public MapPosition? EscapeFrom { get; private set; }
     public double? EscapeDistance { get; private set; }
+    /// <summary>抬升累计到阈值触发了「下坐骑落地重置高度」：抬升已确认没用，重飞后不能又朝目标直飞撞同一堵墙，
+    /// 必须接着上次的方向继续侧偏（卡墙状态跨落地保留）。</summary>
+    public bool PendingSide { get; private set; }
+    /// <summary>落地后要接着偏的方向：+1 右（D）、-1 左（A）。</summary>
+    public int PendingSideDirection { get; private set; }
     /// <summary>本次卡墙事件内连续后退+抬升次数（跨 mover 重建保留）：到 ObstacleAttempts.FlightLiftAttempts 判卡墙。
     /// 换点位 / 确认脱离 / 落地重置时清零，不跨卡墙事件累计（用户口径「计数不能一直累计」）。</summary>
     public int LiftAttempts { get; private set; }
     public void NoteLift() => LiftAttempts++;
     public void ResetFlightLift() => LiftAttempts = 0;
+
+    private (MapPosition Origin, int Step, TimeSpan Stamp)? _pendingCruise;
+
+    internal void CancelPendingCruise() => _pendingCruise = null;
+
+    internal void AwaitCruiseProgress(MapPosition origin, int step, TimeSpan stamp)
+        => _pendingCruise = (origin, step, stamp);
+
+    internal int? ConfirmCruiseProgress(NavigationObservation sample, MapPosition target)
+    {
+        if (_pendingCruise is not { } pending || target != Target || sample.Frame.SystemTimestamp <= pending.Stamp
+            || sample is not { Page: NavigationPage.World, IsAnchorRelative:false, HasPendingPosition:false, Position:{ } fix }
+            || sample.DisplayedMapId is { } id && id != target.MapId
+            || !CoordinateMover.ClearedCruiseObstacle(pending.Origin,target,fix,out _)) return null;
+        _pendingCruise = null;
+        ResetFlightLift();
+        ClearEscape();
+        ResetStep(0);
+        return pending.Step;
+    }
+
+    private readonly List<MapPosition> _walls = new();
+    /// <summary>轨迹判墙：卡墙时坐标不动的位置（受阻点）与侧偏途中卡住的位置，按地图累计记下来。
+    /// 不随点位切换/到达清空：本次路线运行内一直有效，用来判断「当前位置→目标」直线会不会穿过墙。</summary>
+    public void RecordWall(MapPosition at)
+    {
+        var mpp = CoordinateMover.MetersPerPixel(at);
+        lock (_walls)
+        {
+            foreach (var wall in _walls)
+                if (wall.SameMap(at) && wall.DistanceTo(at) * mpp <= CoordinateMover.WallDedupeMeters) return;
+            if (_walls.Count >= 200) _walls.RemoveAt(0);
+            _walls.Add(at);
+        }
+    }
+    public MapPosition[] WallSnapshot() { lock (_walls) return _walls.ToArray(); }
 
     /// <summary>绑定本次移动的点位（路线名 + 点位下标）：换了点位就清空旧进度；同一点位跨 mover 重建沿用。</summary>
     public void Bind(string key, MapPosition target)
@@ -38,19 +150,34 @@ public sealed class FlightObstacleMemo
         Target = target;
         if (_key == key) return;
         _key = key;
+        _pendingCruise = null;
         BlockedAt = null; Step = -1; EscapeFrom = null; EscapeDistance = null;
+        PendingSide = false; PendingSideDirection = 0;
         LiftAttempts = 0;
     }
     public void RecordBlocked(MapPosition at, int step)
     {
+        _pendingCruise = null;
         BlockedAt = at; Step = step;
+        PendingSide = false; PendingSideDirection = 0;
     }
     public void ResetStep(int step) => Step = step;
     public void RecordEscape(MapPosition at, double distance) { EscapeFrom = at; EscapeDistance = distance; }
     public void ClearEscape() { EscapeFrom = null; EscapeDistance = null; }
+    /// <summary>记下「落地重置高度后要接着侧偏」：方向与受阻点，同时保证步号至少是侧偏步（4），重飞后不再回抬升步。</summary>
+    public void SetPendingSide(int side, MapPosition blockedAt)
+    {
+        BlockedAt = blockedAt;
+        Step = Math.Max(Step, 4);
+        PendingSide = true;
+        PendingSideDirection = side >= 0 ? 1 : -1;
+    }
+    public void ClearPendingSide() { PendingSide = false; PendingSideDirection = 0; }
     public void Clear()
     {
+        _pendingCruise = null;
         _key = null; Target = null; BlockedAt = null; Step = -1; EscapeFrom = null; EscapeDistance = null;
+        PendingSide = false; PendingSideDirection = 0;
         LiftAttempts = 0;
     }
 }
@@ -98,11 +225,14 @@ public sealed partial class CoordinateMover
         private int _lastStep = -1;
         /// <summary>上一次受阻时的坐标：连续两次受阻都在同一处（±15px）说明上一步动作（抬升）完全没让角色离开原地。</summary>
         private MapPosition? _lastBlockedAt;
+        /// <summary>路线在本点的曲折方向：+1 / -1 为转弯侧（与侧向偏离 Side 同一符号），0 = 直线或无法判断。</summary>
+        private readonly int _bendSide;
 
         /// <summary>startStep 由调用方按 max(自动修正步, 卡墙进度记忆步) 算好，初始化时直接生效，
         /// 不再依赖首次 NextIsDouble 的「换目标」分支赋值（之前 Restore 预置 _target 导致首次受阻把计数清零，自动修正失效）。</summary>
         public ObstacleAttempts(int bendSide = 0, int preferredStep = -1, int startStep = -1, FlightObstacleMemo? memo = null)
         {
+            _bendSide = bendSide;
             _memo = memo;
             _preferredStep = preferredStep is >= 0 and < 12 ? preferredStep : 0;
             _count = startStep is >= 0 and < 12 ? Math.Max(startStep, _preferredStep) : _preferredStep;
@@ -123,6 +253,7 @@ public sealed partial class CoordinateMover
             {
                 EscapeFrom = escaped;
                 EscapeDistance = memo.EscapeDistance;
+                if (memo.Step > 0) _lastStep = memo.Step - 1;
             }
         }
 
@@ -174,12 +305,19 @@ public sealed partial class CoordinateMover
             // 旧逻辑「同点 ±15px 就跳到侧偏步 4」已删（用户明确去掉确认卡墙后用来救的偏移）。
             if (flying && LiftAttempts >= FlightLiftAttempts)
                 throw new WallStuckException(
-                    $"同一处受阻连续 {FlightLiftAttempts} 次后退+抬升后仍在原地，判定卡墙，停在此处记断点（不再侧偏）。");
+                    $"同一处连续 {FlightLiftAttempts} 次避障仍未脱困，停在此处记断点。");
             _lastBlockedAt = position;
             if (_count >= 2 && !flying)
                 throw new NavigationException("同一障碍连续两次越障后仍未接近目标，建议在通行处补录点位。");
             return !flying && _count == 1;
         }
+
+        /// <summary>侧偏方向：一律按路线拐弯方向走（路线下一个转角右拐就右偏、左拐就左偏，直线段由上层向后找下一个转角）；
+        /// 只有整条路线找不到任何转角（纯直线 / 无法判断）才按受阻次数奇偶左右交替。</summary>
+        private int BendSide() => _bendSide != 0 ? _bendSide : (_count % 2 == 0 ? +1 : -1);
+
+        /// <summary>抬升步（0–3）触发落地重置后要接着走的方向：与第 5 步（_count=4）侧偏会用到的方向一致（直线无转角时偶数为右）。</summary>
+        public int PlannedSide => _bendSide != 0 ? _bendSide : +1;
 
         /// <summary>飞行受阻动作：一律先松开 W 按 S 后退退出拐角（真机在拐角原地侧移/抬升都被顶住），
         /// 然后保持 W 长按跳跃抬升 5 秒。用户口径（2026-12-21）：卡墙只做「后退+抬升」重试，
@@ -195,9 +333,9 @@ public sealed partial class CoordinateMover
             _lastStep = _count;
             var back = TimeSpan.FromSeconds(_count switch
             {
-                0 => 1.2,
-                1 => 1.5,
-                _ => 2.0,
+                0 => 2.4,
+                1 => 3.0,
+                _ => 3.6,
             });
             return new(back, TimeSpan.FromSeconds(5), 0, TimeSpan.Zero);
         }
@@ -211,8 +349,8 @@ public sealed partial class CoordinateMover
 
         public void Record(MapPosition takeoff) => _count++;
     }
-
 }
+
 
 // A window covers one continuous hold in one movement mode, using validated minimap positions only.
 internal sealed class ForwardProgress(TimeSpan start, double initialDistance, double? measuredSpeed = null)

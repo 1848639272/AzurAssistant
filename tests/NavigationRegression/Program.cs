@@ -23,10 +23,19 @@ try
     Check("cruise stall requires full two-second window", () => Assert(!CoordinateMover.FlightCruiseStalled(TimeSpan.FromSeconds(1.99), 0) && CoordinateMover.FlightCruiseStalled(TimeSpan.FromSeconds(2), 5.99)));
     Check("cruise real movement resets stall", () => Assert(!CoordinateMover.FlightCruiseStalled(TimeSpan.FromSeconds(3), 6)));
     Check("cruise steering packets bounded both directions", () => Assert(CoordinateMover.FlightCruisePacket(900) == 192 && CoordinateMover.FlightCruisePacket(-900) == -192 && CoordinateMover.FlightCruisePacket(100) == 100));
-    Check("height budget requires fifteen seconds and resets", () =>
+    CruiseTests.Run(Check);
+    FlightBudgetTests.Run(Check, map, .25);
+    Check("height budget counts completed lifts independently of elapsed time", () =>
     {
-        var height = new FlightHeightBudget(); height.AddClimb(TimeSpan.FromSeconds(14.9)); Assert(!height.ShouldReset);
-        height.AddClimb(TimeSpan.FromSeconds(.1)); Assert(height.ShouldReset); height.Reset(); Assert(height.ClimbSeconds == 0 && !height.ShouldReset);
+        var height = new FlightHeightBudget();
+        height.AddClimb(TimeSpan.FromSeconds(15));
+        Assert(height.ClimbSeconds == 15 && !height.ShouldReset);
+        height.Reset();
+        height.AddClimb(TimeSpan.FromSeconds(5));
+        height.CompletedLift();
+        Assert(height.ShouldReset && height.ObstacleLifts == 1 && height.ClimbSeconds == 5);
+        height.Reset();
+        Assert(!height.ShouldReset && height.ObstacleLifts == 0 && height.ClimbSeconds == 0);
     });
     Check("height ignores negative duration", () => { var height = new FlightHeightBudget(); height.AddClimb(TimeSpan.FromSeconds(-3)); Assert(height.ClimbSeconds == 0); });
     Check("flight recovery stops after three lifts across mover rebuild", () =>
@@ -37,7 +46,9 @@ try
         {
             var attempt = new CoordinateMover.ObstacleAttempts(startStep: memo.Step, memo: memo); attempt.Restore(memo);
             attempt.NextIsDouble(at, target, true);
-            var action = attempt.NextFlightManeuver(); Assert(action.Backpedal.TotalSeconds == new[] { 1.2, 1.5, 2.0 }[i] && action.Lift.TotalSeconds == 5 && action.Side == 0);
+            var action = attempt.NextFlightManeuver();
+            Assert(action.Backpedal.TotalSeconds == new[] { 2.4, 3.0, 3.6 }[i] && action.Lift.TotalSeconds == 5);
+            Assert(action.Side == 0 && action.SideSeconds == TimeSpan.Zero && attempt.LastStep == i);
             attempt.Record(at); attempt.NoteLift(); memo.RecordBlocked(at, attempt.NextStep);
         }
         var rebuilt = new CoordinateMover.ObstacleAttempts(startStep: memo.Step, memo: memo); rebuilt.Restore(memo);
@@ -52,7 +63,7 @@ try
     {
         var target = map.Position(300, 100); var at = map.Position(100, 100); var memo = new FlightObstacleMemo(); memo.Bind("1", target);
         var attempt = new CoordinateMover.ObstacleAttempts(preferredStep: 2, memo: memo); attempt.Restore(memo);
-        attempt.NextIsDouble(at, target, true); Assert(attempt.NextFlightManeuver().Backpedal.TotalSeconds == 2);
+        attempt.NextIsDouble(at, target, true); Assert(attempt.NextFlightManeuver().Backpedal.TotalSeconds == 3.6 && attempt.LastStep == 2);
     });
     Check("two second stationary flight triggers blockage", () =>
     {

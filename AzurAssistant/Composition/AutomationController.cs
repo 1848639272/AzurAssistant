@@ -24,7 +24,6 @@ public sealed class AutomationController(
     Func<TaskResult, Task>? dailyCompleted = null,
     Func<NavigationTestRequest, Action<NavigationStatus>, IGameTask>? createNavigation = null,
     Func<RouteDefinition, Action<NavigationStatus>, IGameTask>? createRoute = null,
-    Func<RouteDefinition, RouteResumeState, Action<NavigationStatus>, IGameTask>? createResumedRoute = null,
     Func<Action<NavigationStatus>, IRouteRecordingTask>? createRouteRecording = null,
     Func<AssistantSettings, Action<int, int>?, Action<KiboAtlasSnapshot>?, IGameTask>? createKiboFarm = null,
     Func<IGameTask, Func<IGameTask>, IGameTask>? superviseKiboFarm = null,
@@ -33,10 +32,13 @@ public sealed class AutomationController(
     Func<string?, IGameTask>? createBossRecorder = null,
     IReadOnlyList<NavigationMap>? navigationMaps = null, LauncherPreparation? launcherPreparation = null,
     Func<string, AssistantSettings, string?>? validateStart = null, TimeSpan? launchGameBudget = null, TimeSpan? resumeBudget = null, string? startupTaskGroup = null,
-    Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, IGameTask>? createTrackedRoute = null,
+    Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, int, IGameTask>? createTrackedRoute = null,
     Func<Action<KiboAtlasSnapshot>?, Action<string>?, IGameTask>? createKiboAtlasScan = null,
     KiboAtlasStore? kiboAtlasStore = null,
-    Func<AssistantSettings, IGameTask>? createBackgroundMill = null)
+    Func<AssistantSettings, IGameTask>? createBackgroundMill = null,
+    KiboFarmProgressStore? kiboFarmProgressStore = null,
+    KiboFarmHistoryStore? kiboFarmHistoryStore = null,
+    Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, int, RouteResumeState, IGameTask>? createResumedRoute = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -240,16 +242,33 @@ public sealed class AutomationController(
 
     public Task StopAsync() => runner.StopAsync();
 
-    public bool StartRoute(RouteDefinition route, bool saveTrace = false)
+    public bool StartRoute(RouteDefinition route, bool saveTrace = false, int retryCount = 0)
+        => StartRouteCore(route, saveTrace, retryCount, null);
+
+    internal bool StartRouteResume(RouteDefinition route, RouteResumeState resume, bool saveTrace = false, int retryCount = 0)
+        => StartRouteCore(route, saveTrace, retryCount, resume);
+
+    private bool StartRouteCore(RouteDefinition route, bool saveTrace, int retryCount, RouteResumeState? resume)
     {
         lock (_completionGate)
         {
             if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
-            if (createRoute is null && createTrackedRoute is null) return RejectStart("路线功能未装配。");
+            if (resume is null && createRoute is null && createTrackedRoute is null) return RejectStart("路线功能未装配。");
             if (ModeError("route") is { } modeError) return RejectStart(modeError);
+            if (resume is not null)
+            {
+                if (createResumedRoute is null) return RejectStart("路线续跑功能未装配。");
+                try
+                {
+                    route.Validate(NavigationMaps);
+                    route.RequireRunnable();
+                    if (!resume.Matches(route, NavigationMaps)) return RejectStart("断点已过期或坐标无效，请重新运行路线。");
+                }
+                catch (Exception ex) when (ex is InvalidDataException or ArgumentException) { return RejectStart(ex.Message); }
+            }
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在启动路线"));
-            var trace = saveTrace && createTrackedRoute is not null ? new RouteTraceRecording([route], 1) : null;
-            var started = Start(() => BuildRoute(route, trace),
+            var trace = saveTrace && (resume is not null || createTrackedRoute is not null) ? new RouteTraceRecording([route], 1) : null;
+            var started = Start(() => BuildRoute(route, trace, retryCount, resume),
                 new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, RouteBudgetMinutes(route) + 1)) + (resumeBudget ?? TimeSpan.Zero), RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
             if (started && trace is not null) StartTraceExport(trace);
@@ -261,22 +280,38 @@ public sealed class AutomationController(
     internal static double RouteBudgetMinutes(RouteDefinition route) => route.Points.Sum(point =>
         (point.TeleportId is null ? 3 : 5) + (point.Action is { Kind: "wait", Seconds: { } seconds } ? seconds / 60 : 0));
 
-    /// <summary>速刷总预算上限：12 小时，够跑完一整片小屋区间。</summary>
+    /// <summary>速刷总预算上限：12 小时。</summary>
     public const double KiboFarmBudgetCeilingMinutes = 12 * 60;
 
     /// <summary>
-    /// 星临图志速刷的运行预算。每组预留进出关卡与替换上阵的开销，每轮按实测约 12 秒估算
-    /// ——早先按「每轮一分钟」估，虚高约六倍，长区间会跑到一半就被预算掐断。
+    /// 普通模式按固定组数估算；过滤模式可能反复分段直到刷满，按图志上限预留总轮次，
+    /// 每次换下已满奇波或刷完配置轮次都可能产生一段进出关卡开销。
     /// </summary>
-    internal static double KiboFarmBudgetMinutes(AssistantSettings settings)
+    internal static double KiboFarmBudgetMinutes(AssistantSettings settings,
+        int skillMaxCount = KiboAtlasSnapshot.DefaultSkillMaxCount)
     {
         var slots = KiboFarmPlan.Range(settings.KiboStartPage, settings.KiboStartSlot,
             settings.KiboEndPage, settings.KiboEndSlot).Count;
-        var groups = (slots + KiboFarmPlan.GroupSize - 1) / KiboFarmPlan.GroupSize;
-        return Math.Min(KiboFarmBudgetCeilingMinutes, 5 + groups * (2 + settings.KiboRounds * 0.2));
+        if (!settings.KiboAtlasFilterEnabled)
+        {
+            var groups = (slots + KiboFarmPlan.GroupSize - 1) / KiboFarmPlan.GroupSize;
+            return Math.Min(KiboFarmBudgetCeilingMinutes, 5 + groups * (2 + settings.KiboRounds * 0.2));
+        }
+        var casts = skillMaxCount > 0 ? skillMaxCount : KiboAtlasSnapshot.DefaultSkillMaxCount;
+        var totalRounds = (double)slots * casts;
+        var segments = slots + Math.Ceiling(totalRounds / Math.Max(1, settings.KiboRounds));
+        return Math.Min(KiboFarmBudgetCeilingMinutes, 5 + segments * 2 + totalRounds * 0.2);
     }
 
 
+
+    public KiboFarmProgress? PendingKiboFarmProgress()
+    {
+        var snapshot = Settings;
+        var progress = kiboFarmProgressStore?.Load();
+        return progress?.Matches(snapshot.KiboStartPage, snapshot.KiboStartSlot, snapshot.KiboEndPage,
+            snapshot.KiboEndSlot, snapshot.KiboRounds, snapshot.KiboAtlasFilterEnabled) == true ? progress : null;
+    }
 
     public bool StartKiboFarm(Action<KiboAtlasSnapshot>? onAtlasScanned = null)
     {
@@ -286,7 +321,8 @@ public sealed class AutomationController(
             if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
             if (createKiboFarm is null) return RejectStart("星临图志速刷未装配。");
             var snapshot = Settings;
-            var atlasMissing = snapshot.KiboAtlasFilterEnabled && kiboAtlasStore?.Load() is null;
+            var atlas = snapshot.KiboAtlasFilterEnabled ? kiboAtlasStore?.Load() : null;
+            var atlasMissing = snapshot.KiboAtlasFilterEnabled && atlas is null;
             if (atlasMissing && snapshot.IsCloudMode)
                 return RejectStart("云游戏暂不支持自动扫描星临图志，请先在本地完成扫描或取消勾选「图鉴过滤模式」。");
             if (ModeError("kibo-farm") is { } modeError) return RejectStart(modeError);
@@ -301,6 +337,8 @@ public sealed class AutomationController(
             {
                 lock (_completionGate)
                 {
+                    if (kiboFarmProgressStore is not null)
+                        return createKiboFarm(snapshot, null, onAtlasScanned);
                     var page = resumePage;
                     var slot = resumeSlot;
                     return createKiboFarm(
@@ -311,7 +349,8 @@ public sealed class AutomationController(
             }
             var first = Create();
             var task = superviseKiboFarm is null ? first : superviseKiboFarm(first, Create);
-            var budgetMinutes = KiboFarmBudgetMinutes(snapshot) + (atlasMissing ? 20 : 0);
+            var budgetMinutes = KiboFarmBudgetMinutes(snapshot, atlas?.SkillMaxCount ?? KiboAtlasSnapshot.DefaultSkillMaxCount)
+                + (atlasMissing ? 20 : 0);
             return Start(() => task,
                 new TaskRunOptions(TimeSpan.FromMinutes(budgetMinutes) + (resumeBudget ?? TimeSpan.Zero),
                     RecoverForeground: true,
@@ -320,6 +359,7 @@ public sealed class AutomationController(
     }
 
     public KiboAtlasStore? KiboAtlasStore => kiboAtlasStore;
+    public KiboFarmHistoryStore? KiboFarmHistoryStore => kiboFarmHistoryStore;
 
     public bool StartKiboAtlasScan(Action<KiboAtlasSnapshot>? onCompleted = null, Action<string>? reportProgress = null)
     {
@@ -412,7 +452,7 @@ public sealed class AutomationController(
         }
     }
 
-    public bool StartRouteQueue(IReadOnlyList<RouteDefinition> routes, int rounds, bool saveTrace = false, IReadOnlySet<int>? traceRoutes = null)
+    public bool StartRouteQueue(IReadOnlyList<RouteDefinition> routes, int rounds, bool saveTrace = false, IReadOnlySet<int>? traceRoutes = null, int retryCount = 0)
     {
         lock (_completionGate)
         {
@@ -420,37 +460,19 @@ public sealed class AutomationController(
             var trace = createTrackedRoute is not null && (saveTrace || traceRoutes is { Count: > 0 })
                 ? new RouteTraceRecording(routes, rounds, saveTrace ? null : traceRoutes) : null;
             var started = Start(() => new RouteQueueTask(routes.Select((route, index) =>
-                BuildRoute(route, trace?.IncludesRoute(index + 1) == true ? trace : null)).ToArray(), rounds, trace),
+                BuildRoute(route, trace?.IncludesRoute(index + 1) == true ? trace : null, retryCount)).ToArray(), rounds, trace),
                 new TaskRunOptions(null, RecoverForeground: true, ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
             if (started && trace is not null) StartTraceExport(trace);
             return started;
         }
     }
 
-    internal bool StartRouteResume(RouteDefinition route, RouteResumeState resume)
-    {
-        lock (_completionGate)
-        {
-            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
-            if (createResumedRoute is null) return RejectStart("路线续跑功能未装配。");
-            if (ModeError("route") is { } modeError) return RejectStart(modeError);
-            try
-            {
-                route.Validate(NavigationMaps);
-                route.RequireRunnable();
-                if (!resume.Matches(route, NavigationMaps)) return RejectStart("断点已过期或坐标无效，请重新运行路线。");
-                return Start(() => createResumedRoute(route, resume, status => Volatile.Write(ref _navigationStatus, status)),
-                    new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, RouteBudgetMinutes(route) + 1)) + (resumeBudget ?? TimeSpan.Zero),
-                        RecoverForeground: true, ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
-            }
-            catch (Exception ex) when (ex is InvalidDataException or ArgumentException) { return RejectStart(ex.Message); }
-        }
-    }
-
-    private IGameTask BuildRoute(RouteDefinition route, RouteTraceRecording? trace)
+    private IGameTask BuildRoute(RouteDefinition route, RouteTraceRecording? trace, int retryCount, RouteResumeState? resume = null)
     {
         void Report(NavigationStatus status) => Volatile.Write(ref _navigationStatus, status);
-        return createTrackedRoute is not null ? createTrackedRoute(route, Report, trace) : createRoute!(route, Report);
+        var retries = Math.Clamp(retryCount, 0, 99);
+        if (resume is not null) return createResumedRoute!(route, Report, trace, retries, resume);
+        return createTrackedRoute is not null ? createTrackedRoute(route, Report, trace, retries) : createRoute!(route, Report);
     }
 
     private int _traceExportVersion;
@@ -513,14 +535,17 @@ public sealed class AutomationController(
         }
     }
 
-    public async Task<RouteRecordingResult> RecordPointAsync(string? mapId = null, string? teleportId = null)
+    public Task<RouteRecordingResult> RecordPointAsync(string? mapId = null, string? teleportId = null)
+        => RecordPointAsync(mapId, teleportId, CancellationToken.None);
+
+    public async Task<RouteRecordingResult> RecordPointAsync(string? mapId, string? teleportId, CancellationToken cancellationToken)
     {
         Task<RouteRecordingResult> request;
         Task<TaskResult> completion;
         lock (_completionGate)
         {
             if (!IsRecording || _recorder is null) return new(null, "录制会话已结束。");
-            request = _recorder.RequestPointAsync(mapId, teleportId);
+            request = _recorder.RequestPointAsync(mapId, teleportId, cancellationToken);
             completion = _recordingCompletion!;
         }
         await Task.WhenAny(request, completion);

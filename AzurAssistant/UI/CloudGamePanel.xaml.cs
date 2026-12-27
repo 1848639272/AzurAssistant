@@ -87,11 +87,8 @@ public partial class CloudGamePanel : UserControl
     private void UpdateHostVisibility()
     {
         if (_host is null || _window is null) return;
-        var hidden = _window.WindowState == WindowState.Minimized || !_window.IsVisible;
-        if (hidden == _host.IsHostMinimized) return;
-        _host.IsHostMinimized = hidden;
-        if (hidden) ShowBanner("云游戏窗口已最小化：云游戏画面会暂停，任务无法继续。云游戏模式下窗口可以被其他窗口遮挡，但请不要最小化。", error: true);
-        else if (_errorShown && _host.FatalReason is null) HideBanner();
+        _host.IsHostHidden = !_window.IsVisible;
+        _host.IsHostMinimized = _window.WindowState == WindowState.Minimized;
     }
 
     private void RefreshStatus()

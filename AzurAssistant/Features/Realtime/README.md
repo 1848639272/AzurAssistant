@@ -1,5 +1,9 @@
 # 实时辅助
 
+## 地图重叠选项
+
+`RealtimeRecognizer.cs` 复用导航的列表识别。`TeleportListSelection.cs` 核对连续两帧的行名和位置，限制一次代选并检查后续详情。`RealtimeTask.cs` 仅在自动点击传送和多选时优先传送都开启时执行代选。
+
 ## 剧情跳过
 
 `RealtimeRecognizer.cs` 区分普通确认框、无选项的剧情梗概和带「本次登录不再提示」的剧情梗概。`RealtimeTask.cs` 负责单击空圈、在新画面确认勾选状态和复核跳过按钮。

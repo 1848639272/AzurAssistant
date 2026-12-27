@@ -86,13 +86,20 @@ internal sealed partial class CloudGameInput
             await TapJumpAsync(observation, cancellation);
         }
 
-        private async Task<long> TapJumpAsync(FrameSnapshot observation, CancellationToken cancellation)
+        public Task TapAsync(FrameSnapshot observation, GameKey key, CancellationToken cancellation, TimeSpan? hold = null)
+            => TapKeyAsync(observation, key, hold ?? TimeSpan.FromMilliseconds(120), cancellation);
+
+        private Task<long> TapJumpAsync(FrameSnapshot observation, CancellationToken cancellation)
+            => TapKeyAsync(observation, GameKey.Jump, JumpPress, cancellation);
+
+        private async Task<long> TapKeyAsync(FrameSnapshot observation, GameKey tapKey, TimeSpan duration, CancellationToken cancellation)
         {
+            if (duration < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(duration));
             cancellation.ThrowIfCancellationRequested();
             token.ThrowIfCancellationRequested();
             if (!Current || !_frame.SameViewport(observation)) throw new ObservationInvalidatedException();
             owner.ValidateHoldFrame(observation);
-            var space = CloudKeyMap.For(GameKey.Jump);
+            var mapped = CloudKeyMap.For(tapKey);
             var registered = false;
             long pressedAt;
             // No keyboard re-focus here: the input layer was focused when W went down and must keep W held.
@@ -103,22 +110,22 @@ internal sealed partial class CloudGameInput
                 {
                     cancellation.ThrowIfCancellationRequested();
                     token.ThrowIfCancellationRequested();
-                    if (_stopped || owner._continuous != this || owner._heldKeys.Contains(GameKey.Jump))
-                        throw new InvalidOperationException("云游戏拒绝向前跳跃：长按已结束或空格仍未松开。");
-                    registered = owner._heldKeys.Add(GameKey.Jump);
-                    press = owner.Host.KeyAsync("keyDown", space);
+                    if (_stopped || owner._continuous != this || owner._heldKeys.Contains(tapKey))
+                        throw new InvalidOperationException($"云游戏拒绝补按 {mapped.Code}：长按已结束或按键仍未松开。");
+                    registered = owner._heldKeys.Add(tapKey);
+                    press = owner.Host.KeyAsync("keyDown", mapped);
                 }
                 await press;
                 pressedAt = System.Diagnostics.Stopwatch.GetTimestamp();
                 owner.Host.NoteInput();
-                await Task.Delay(JumpPress, cancellation);
+                await Task.Delay(duration, cancellation);
             }
             finally
             {
                 bool release;
-                lock (owner._gate) release = registered && owner._continuous == this && owner._heldKeys.Remove(GameKey.Jump);
+                lock (owner._gate) release = registered && owner._continuous == this && owner._heldKeys.Remove(tapKey);
                 // After ReleaseAll the key-up was already posted together with W.
-                if (release) await owner.Host.KeyAsync("keyUp", space);
+                if (release) await owner.Host.KeyAsync("keyUp", mapped);
             }
             return pressedAt;
         }
@@ -176,7 +183,6 @@ internal sealed partial class CloudGameInput
         {
             var forward = CloudKeyMap.For(GameKey.Forward);
             var backward = CloudKeyMap.For(GameKey.Backward);
-            var pressed = false;
             try
             {
                 cancellation.ThrowIfCancellationRequested();
@@ -194,7 +200,6 @@ internal sealed partial class CloudGameInput
                         throw new InvalidOperationException("云游戏拒绝后退脱离：长按已结束或按键状态异常。");
                     owner._heldKeys.Remove(GameKey.Forward);
                     owner._heldKeys.Add(GameKey.Backward);
-                    pressed = true;
                     release = owner.Host.KeyAsync("keyUp", forward);
                     press = owner.Host.KeyAsync("keyDown", backward);
                 }
@@ -211,24 +216,24 @@ internal sealed partial class CloudGameInput
                     current = await renew(current, cancellation);
                     await RefreshAsync(current, cancellation);
                 }
-            }
-            catch { owner.ReleaseAll(); throw; }
-            finally
-            {
-                bool releaseBack, pressForward;
+                cancellation.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                if (!Current) throw new ObservationInvalidatedException();
+                await owner.Host.KeyAsync("keyUp", backward);
+                // Recheck ownership after awaiting S-up. A pause or cancellation may have released the hold.
                 lock (owner._gate)
                 {
-                    releaseBack = pressed && owner._continuous == this && owner._heldKeys.Remove(GameKey.Backward);
-                    pressForward = pressed && !_stopped && owner._continuous == this && owner._heldKeys.Add(GameKey.Forward);
-                }
-                // After ReleaseAll the key-ups were already posted together with W.
-                if (releaseBack) await owner.Host.KeyAsync("keyUp", backward);
-                if (pressForward)
-                {
+                    cancellation.ThrowIfCancellationRequested();
+                    token.ThrowIfCancellationRequested();
+                    if (_stopped || owner._continuous != this || !owner._heldKeys.Remove(GameKey.Backward))
+                        throw new ObservationInvalidatedException();
+                    owner._heldKeys.Add(GameKey.Forward);
                     _ = owner.Host.ArmKeyWatchdogAsync(forward, PageHoldWatchdog);
-                    await owner.Host.KeyAsync("keyDown", forward);
+                    press = owner.Host.KeyAsync("keyDown", forward);
                 }
+                await press;
             }
+            catch { if (Current) owner.ReleaseAll(); throw; }
         }
 
         public Task RefreshAsync(FrameSnapshot observation, CancellationToken cancellation)
@@ -272,7 +277,8 @@ internal sealed partial class CloudGameInput
                     if (owner.Host.FatalReason is { } fatal) throw new InputUnavailableException("云游戏已中断：" + fatal);
                     if (owner.Host.Status.Stage == CloudPageStage.Reconnecting) throw new InputUnavailableException("云游戏网络重连中，已自动松开按键。");
                     if (owner.Host.NetworkGuardActive && owner.Host.NetworkPaused) throw new ObservationInvalidatedException();
-                    if (owner.Host.IsHostMinimized || _frame.ViewportVersion != owner.Host.ViewportVersion)
+                    if (owner.Host.MinimizedStreamStalled) throw new ObservationInvalidatedException();
+                    if (owner.Host.IsHostHidden || _frame.ViewportVersion != owner.Host.ViewportVersion)
                         throw new InputUnavailableException("云游戏画面区域已失效，已自动松开按键。");
                     if (CloudWatchdogReleased || Now - _frame.SystemTimestamp > (_cruising ? TimeSpan.FromMilliseconds(1100) : HoldWatchdog))
                         throw new MovementFrameTimeoutException();

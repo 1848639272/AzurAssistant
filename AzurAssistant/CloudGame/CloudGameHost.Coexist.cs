@@ -22,11 +22,11 @@ public sealed partial class CloudGameHost
     private volatile bool _pageComposing;
 
     /// <summary>The main window's foreground state (not minimized and active), set on activation changes and every tick.</summary>
-    internal void SetWindowActive(bool active) => _windowActive = active && !IsHostMinimized;
+    internal void SetWindowActive(bool active) => _windowActive = active && !IsHostMinimized && !IsHostHidden;
 
     /// <summary>The assistant window is in the foreground and the page has the keyboard. Like the local client, where the
     /// real-time assist waits while the game window is in the background.</summary>
-    internal bool UserAtGame => UserAtGameOverride ?? (_windowActive && !IsHostMinimized && _pageFocused);
+    internal bool UserAtGame => UserAtGameOverride ?? (_windowActive && !IsHostMinimized && !IsHostHidden && _pageFocused);
 
     /// <summary>Self-test only: replaces the window / page state and the physical keys with simulated ones.</summary>
     internal bool? UserAtGameOverride { get; set; }

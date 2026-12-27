@@ -10,6 +10,8 @@ namespace AzurAssistant.Features.BossFarm;
 // 一次启动对应一份记录，重传、跨区、补跑及云端重连均沿用。
 internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool walkOnly)
 {
+    internal string? MonitorStopReason { get; set; }
+
     internal sealed class Row(BossFarmPoint point)
     {
         public string Id => point.Id;
@@ -148,8 +150,8 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
             }
             catch (OperationCanceledException)
             {
-                reason = context.Execution.Elapsed >= Composition.AutomationController.BossFarmBudget
-                    ? "达到 12 小时运行时限" : "任务取消或中断，请核对当天日志";
+                reason = journal.MonitorStopReason ?? (context.Execution.Elapsed >= Composition.AutomationController.BossFarmBudget
+                    ? "达到 12 小时运行时限" : "任务取消或中断，请核对当天日志");
                 throw;
             }
             catch (Exception ex) { reason = "异常中止，" + ex.Message; throw; }

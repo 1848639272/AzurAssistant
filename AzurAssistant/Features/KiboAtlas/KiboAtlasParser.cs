@@ -37,6 +37,36 @@ public static partial class KiboAtlasParser
     [GeneratedRegex(@"(?:还可获取|還可獲取|可获取|可獲取)\s*([0-9OoIl|]+)\s*(?:次数|次數|次)", RegexOptions.CultureInvariant)]
     private static partial Regex StarBondRemainingRegex();
 
+    [GeneratedRegex(@"累计释放\s*(.+?)\s*主动战斗技能", RegexOptions.CultureInvariant)]
+    private static partial Regex SkillOwnerRegex();
+
+    /// <summary>从主动技任务文本「累计释放XXX主动战斗技能N次」中提取奇波全名；读不到返回 null。</summary>
+    public static string? ExtractSkillPetName(string? rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText)) return null;
+        var match = SkillOwnerRegex().Match(ToHalfWidth(rawText).Trim());
+        if (!match.Success) return null;
+        var name = match.Groups[1].Value.Trim();
+        // 名字过短（只读出 1 个字）或过长都不是正常奇波名，宁可不采用。
+        return name.Length is >= 2 and <= 12 ? name : null;
+    }
+
+    /// <summary>
+    /// 标题里的名字被 OCR 截断（例如「怯影之翼」读成「怯」）时，用技能文本里的全名补全；
+    /// 仅当技能文本里的名字更长且以标题名为前缀时替换，其余情况保留原样，避免误改不同形态的名称。
+    /// </summary>
+    public static KiboAtlasEntry WithFullSkillName(KiboAtlasEntry entry)
+    {
+        if (!entry.Unlocked) return entry;
+        var recorded = entry.Name?.Trim();
+        var full = ExtractSkillPetName(entry.SkillTask?.RawText);
+        if (full is null) return entry;
+        if (string.IsNullOrEmpty(recorded)) return entry with { Name = full };
+        if (full.Length > recorded.Length && full.StartsWith(recorded, StringComparison.Ordinal))
+            return entry with { Name = full, TruncatedName = recorded };
+        return entry;
+    }
+
     /// <summary>把全角 ASCII 字符（数字、字母、常见符号）转为半角。</summary>
     public static string ToHalfWidth(string? text)
     {
