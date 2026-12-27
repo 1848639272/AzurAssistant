@@ -140,7 +140,12 @@ internal sealed partial class CloudGameInput
                 _frame = observation;
                 _renewals++;
                 // Renew the page's own watchdog too (fire and forget; a stalled UI thread is exactly what it guards).
-                _ = owner.Host.ArmKeyWatchdogAsync(CloudKeyMap.For(Key), PageHoldWatchdog);
+                lock (owner._gate)
+                {
+                    if (_stopped || owner._continuous != this) throw new ObservationInvalidatedException();
+                    foreach (var heldKey in owner._heldKeys)
+                        _ = owner.Host.ArmKeyWatchdogAsync(CloudKeyMap.For(heldKey), PageHoldWatchdog);
+                }
                 return Task.CompletedTask;
             }
             catch { if (Current) owner.ReleaseAll(); throw; }
