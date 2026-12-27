@@ -873,6 +873,8 @@ public partial class MainWindow : Window
         _refresh.Stop();
         _gameStatus?.Dispose();
         DisposeTray();
+        MapView.Shutdown();
+        await ViewModel.StopMapNavigationAsync();
         if (_routeImportOperation is { IsCompleted: false } import) await import;
         if (_updateOperation is { IsCompleted: false } operation) await operation;
         await ViewModel.StopAsync();

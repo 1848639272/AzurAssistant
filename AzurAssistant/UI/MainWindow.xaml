@@ -433,6 +433,9 @@
      <RadioButton x:Name="RouteEditorNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="route-editor" Checked="OnNavigate" IsChecked="{Binding IsRouteEditorPage, Mode=OneWay}" AutomationProperties.Name="路线编辑">
       <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE70F;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="路线编辑" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
      </RadioButton>
+     <RadioButton x:Name="MapNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="map" Checked="OnNavigate" IsChecked="{Binding IsMapPage, Mode=OneWay}" AutomationProperties.Name="地图">
+      <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE707;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="地图" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
+     </RadioButton>
      <RadioButton x:Name="CloudNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="cloud" Checked="OnNavigate" IsChecked="{Binding IsCloudPage, Mode=OneWay}" AutomationProperties.Name="云游戏">
       <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE753;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="云游戏" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
      </RadioButton>
@@ -943,6 +946,7 @@
        </StackPanel>
       </Grid>
      </ScrollViewer>
+     <ui:MapPage x:Name="MapView" Visibility="{Binding IsMapPage, Converter={StaticResource BoolVisibility}}" />
      <Grid x:Name="RoutesPage" Visibility="{Binding IsRoutesPage, Converter={StaticResource BoolVisibility}}">
       <Grid.Resources>
        <Style x:Key="RouteAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
