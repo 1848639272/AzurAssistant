@@ -75,9 +75,37 @@ internal sealed class CruiseSteering
         var target = points[index];
         var distance = fix.DistanceTo(target);
         var lookahead = Math.Clamp(pixelsPerSecond * 6, 150, 255);
-        if (distance >= lookahead || distance <= ArrivalRadius) return target;
-        var line = index > 0 && points[index - 1].SameMap(target) && points[index - 1].DistanceTo(target) > 1
-            ? CameraSteering.Bearing(points[index - 1], target) : CameraSteering.Bearing(fix, target);
+        if (distance <= ArrivalRadius) return target;
+        var hasIncoming = index > 0 && points[index - 1].SameMap(target) && points[index - 1].DistanceTo(target) > 1;
+        var line = hasIncoming ? CameraSteering.Bearing(points[index - 1], target) : CameraSteering.Bearing(fix, target);
+        var lead = Math.Clamp(pixelsPerSecond * 1.8, 45, 75);
+        if (index + 1 < points.Count && fix.SameMap(target) && target.SameMap(points[index + 1]))
+        {
+            var next = points[index + 1];
+            var length = target.DistanceTo(next);
+            var exit = CameraSteering.Bearing(target, next);
+            var bend = hasIncoming ? Math.Abs(CameraSteering.Difference(exit, line)) : 0;
+            if (hasIncoming && distance < lead && length > ArrivalRadius && bend is >= 55 and <= 125)
+            {
+                // Lead the turn without advancing the waypoint or cutting a hairpin.
+                var fraction = Math.Min(.5, (lead - distance) * .85 / length);
+                return target with { X = target.X + (next.X - target.X) * fraction, Y = target.Y + (next.Y - target.Y) * fraction };
+            }
+            if (length > 1 && bend <= 12 && (hasIncoming || StraightExit(points)))
+            {
+                var ux = (next.X - target.X) / length;
+                var uy = (next.Y - target.Y) / length;
+                var along = (fix.X - target.X) * ux + (fix.Y - target.Y) * uy;
+                var cross = Math.Abs((fix.X - target.X) * uy - (fix.Y - target.Y) * ux);
+                if (along > 0 && along <= 650 && cross <= 200)
+                {
+                    // Aim ahead of the projection for a 25-degree intercept on a long straight.
+                    var ahead = Math.Max(Math.Clamp(pixelsPerSecond * 4, 90, 190), cross / .466307658);
+                    return AlongStraight(points, index, along + ahead, exit);
+                }
+            }
+        }
+        if (distance >= lookahead) return target;
         // A resumed slice has no incoming leg. Use the outgoing line if its next two legs agree.
         if (index == 0 && points.Count > 2 && distance < 55 && target.SameMap(points[1]) && target.SameMap(points[2]))
         {
@@ -85,8 +113,13 @@ internal sealed class CruiseSteering
             if (StraightExit(points))
                 line = exit;
         }
+        return AlongStraight(points, index, lookahead - distance, line);
+    }
+
+    private static MapPosition AlongStraight(IReadOnlyList<MapPosition> points, int index, double remaining, double line)
+    {
+        var target = points[index];
         var aim = target;
-        var remaining = lookahead - distance;
         for (var i = index + 1; i < points.Count && remaining > 0; i++)
         {
             var next = points[i];

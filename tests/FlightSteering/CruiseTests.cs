@@ -74,6 +74,68 @@ internal static class CruiseTests
             Assert(CruiseSteering.Aim(line, 1, P(170), 30) == P(200));
             Assert(CruiseSteering.Aim(line, 0, P(100, 140), 30) == P(240));
         });
+        check("rejoin aims 25 degrees ahead of the projection beyond normal lookahead", () =>
+        {
+            MapPosition[] route = [P(100), P(200), P(300), P(400), P(900)];
+            foreach (var y in new[] { 0, 200 })
+            {
+                var aim = CruiseSteering.Aim(route, 1, P(500, y), 30);
+                Assert(aim.Y == 100 && aim.X > 500);
+                Assert(Math.Abs(Math.Atan2(100, aim.X - 500) * 180 / Math.PI - 25) < 1e-6);
+            }
+        });
+        check("resumed straight respects projection bounds and speed clamps", () =>
+        {
+            MapPosition[] route = [P(100), P(200), P(1400)];
+            Assert(CruiseSteering.Aim(route, 0, P(750), 10) == P(840));
+            Assert(CruiseSteering.Aim(route, 0, P(750), 60) == P(940));
+            Assert(CruiseSteering.Aim(route, 0, P(750, 300), 30).X > 750);
+            Assert(CruiseSteering.Aim(route, 0, P(751), 30) == route[0]);
+            Assert(CruiseSteering.Aim(route, 0, P(750, 301), 30) == route[0]);
+            Assert(CruiseSteering.Aim(route, 0, P(130), 30) == route[0]);
+        });
+        check("projected aim stops at bends and map boundaries", () =>
+        {
+            MapPosition[] route = [P(100), P(200), P(500), P(500, 400)];
+            Assert(CruiseSteering.Aim(route, 1, P(450, 180), 30) == route[2]);
+            Assert(CruiseSteering.Aim(route, 2, P(500, 320), 30) == route[2]);
+            route[3] = P(900) with { Floor = 1 };
+            Assert(CruiseSteering.Aim(route, 1, P(450, 180), 30) == route[2]);
+        });
+        check("corner lead respects direction, arrival, speed and leg length", () =>
+        {
+            foreach (var sign in new[] { -1, 1 })
+            {
+                MapPosition[] corner = [P(100), P(200), P(200, 100 + sign * 100)];
+                Assert(CruiseSteering.Aim(corner, 1, P(150), 40) == P(200, 100 + sign * 18.7));
+                Assert(CruiseSteering.Aim(corner, 1, P(150), 20) == corner[1]);
+                Assert(CruiseSteering.Aim(corner, 1, P(170), 40) == corner[1]);
+                corner[2] = P(200, 100 + sign * 40);
+                Assert(CruiseSteering.Aim(corner, 1, P(165), 60) == P(200, 100 + sign * 20));
+                corner[2] = corner[2] with { Floor = 1 };
+                Assert(CruiseSteering.Aim(corner, 1, P(165), 60) == corner[1]);
+            }
+        });
+        check("leg recovery requires new forward progress and over four pixels of convergence", () =>
+        {
+            var guard = new CruiseTurnGuard();
+            Assert(!guard.ObserveLeg(line, 1, P(300, 160)));
+            guard.Sent(180);
+            Assert(guard.ObserveLeg(line, 1, P(300, 155)));
+            Assert(guard.ObserveLeg(line, 1, P(320, 156)));
+            Assert(!guard.ObserveLeg(line, 1, P(340, 155)));
+            Assert(!guard.ObserveLeg(line, 1, P(340, 155)));
+            Assert(!guard.ObserveLeg(line, 2, P(350, 180)));
+            guard.Sent(180);
+            Assert(!guard.ObserveLeg(line, 2, P(380, 170)));
+        });
+        check("leg recovery preserves orbit exhaustion", () =>
+        {
+            var guard = new CruiseTurnGuard();
+            foreach (var fix in new[] { P(200, 200), P(100), P(200, 0) })
+                Assert(!guard.ObserveLeg(line, 1, fix));
+            Assert(guard.ObserveLeg(line, 1, P(300)));
+        });
         check("steering respects packet limit, cooldown, feedback and reset", () =>
         {
             var steering = new CruiseSteering();
