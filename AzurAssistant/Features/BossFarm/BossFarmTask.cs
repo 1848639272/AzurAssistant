@@ -392,7 +392,7 @@ public sealed class BossFarmTask(
         fight.Log("先完成当前 Boss 战斗，结束后重新读取目标面板，不直接计入目标次数");
         var switches = new SwitchMonitor();
         var outcome=await FightAsync(current,fight,assets,BlueFightLimit,token,switches);
-        if (outcome == FightOutcome.Killed) journal.UnassignedKills++;
+        if (outcome == FightOutcome.Killed) journal.RecordTakeover();
         if (outcome == FightOutcome.Killed && switches.UnavailableSlot > 0)
             await RecoverTeamAsync(fight, assets, token);
         if (outcome==FightOutcome.Timeout)
@@ -465,9 +465,18 @@ public sealed class BossFarmTask(
                 }
             }
         }
-        catch (BossPanelChanged ex) { BossDiagnostics.Save(fight,ex.Message); return new PointResult(0,"跳过："+ex.Message, Incomplete:true); }
+        catch (BossPanelChanged ex)
+        {
+            journal.Current?.RecordPanel(null);
+            BossDiagnostics.Save(fight,ex.Message);
+            return new PointResult(0,"跳过："+ex.Message, Incomplete:true);
+        }
+        if (!walkOnly && journal.Current is { } row)
+        {
+            int missing = row.RecordPanel(remaining);
+            if (missing > 0) fight.Log($"面板扣次但未确认本点击杀 {missing} 次，仅记录差额");
+        }
         if (!walkOnly && remaining==null) return new PointResult(0,"次数不可信，跳过", Incomplete:true);
-        if (remaining is { } read) journal.Current?.PanelReads.Add(read);
         fight.Log(walkOnly ? "纯走位，面板操作已确认" : $"面板确认剩余 {remaining}/5");
         // 剩余次数 <= StopRemaining（正式版 = 0）就跳过这个点位。
         if (priorLeft.HasValue && remaining == 0)
