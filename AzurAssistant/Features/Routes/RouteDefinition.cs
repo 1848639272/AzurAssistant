@@ -37,7 +37,8 @@ public sealed record RoutePoint([property: JsonRequired] string Name,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? FacingDegrees = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TeleportId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteLanding? Landing = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteAction? Action = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteAction? Action = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TerrainFlightLeg? Terrain = null)
 {
     /// <summary>仅在紧接下骑的飞行坐标点收紧落脚范围，普通途径点沿用巡航容差。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -77,7 +78,7 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
             if (point.TeleportId is not null)
             {
                 map = (point.Landing?.Map ?? point.Map ?? Map).Id;
-                if (map == "200000") mount = null;
+                if (TerrainFlight is not null || map == "200000") mount = null;
                 continue;
             }
             if (point.Action is not { } action) continue;
@@ -103,7 +104,8 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
                 SweepAction => null,
                 "mount" when map == "200000" => "夏露露村无法骑乘",
                 "mount" when mount is not null => "请先结束当前骑乘",
-                "mount" when action.MountType is not ("ground" or "flying") || action.Slot is not (>= 1 and <= 8) => "骑乘类型或栏位无效",
+                "mount" when action.MountType is not ("ground" or "flying") || action.Slot is < 1 or > 8 ||
+                    (action.Slot is null && action.MountType != "flying") => "骑乘类型或栏位无效",
                 "dismount" when mount is null => "当前没有骑乘",
                 "ascend" or "descend" when mount != "flying" => "此步骤需要飞行坐骑",
                 "ascend" or "descend" when action.Seconds is not (> 0 and <= 180) => "升降时长须在 0 至 180 秒之间",
@@ -126,6 +128,9 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
     public const int LandingSchema = 3;
     public const int CurrentSchema = 4;
     public const int CharacterSwitchSchema = 5;
+    public const int TerrainFlightSchema = 6;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TerrainFlightSettings? TerrainFlight { get; init; }
     public const int MaxCharacterSwitchSeconds = 3600;
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -134,7 +139,10 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
     public bool? CharacterSwitchEnabled { get; init; }
     public NavigationMap Validate(IReadOnlyList<NavigationMap> maps)
     {
-        if (SchemaVersion is < 1 or > CharacterSwitchSchema) throw new InvalidDataException("不支持的路线文件版本，请使用蔚蓝助手路线 JSON。");
+        if (SchemaVersion is < 1 or > TerrainFlightSchema) throw new InvalidDataException("不支持的路线文件版本，请使用蔚蓝助手路线 JSON。");
+        if (SchemaVersion < TerrainFlightSchema && (TerrainFlight is not null || Points?.Any(p => p?.Terrain is not null) == true))
+            throw new InvalidDataException("地形飞行需要使用 schema 6 路线。");
+        TerrainFlight?.Validate();
         if (SchemaVersion < CharacterSwitchSchema && (CharacterSwitchEnabled.HasValue || CharacterSwitchSeconds.HasValue)
             || CharacterSwitchSeconds is < 1 or > MaxCharacterSwitchSeconds
             || CharacterSwitchEnabled == true && CharacterSwitchSeconds is null)
@@ -195,6 +203,7 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
             try { map.Position(x, y); }
             catch (ArgumentOutOfRangeException ex) { throw new InvalidDataException("点位“" + point.Name + "”的" + ex.Message, ex); }
         }
+        RouteTerrainFlight.ValidateRoute(this, maps);
         return first;
     }
 }
