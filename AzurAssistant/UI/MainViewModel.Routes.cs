@@ -277,7 +277,7 @@ public sealed partial class MainViewModel
     private bool _resumeLoaded;
     public bool HasRouteResume => _savedResume is not null;
     public string RouteResumeText => _savedResume is { } state
-        ? $"继续“{state.Route}”第 {state.PointIndex + 1} 步，保存于 {state.SavedAt.LocalDateTime:MM-dd HH:mm}"
+        ? $"继续“{state.Route}”第 {state.PointIndex + 1} 步，断点坐标 X {state.X:F1}、Y {state.Y:F1}，保存于 {state.SavedAt.LocalDateTime:MM-dd HH:mm}"
         : "单独运行已保存的路线时，中断后可从上次确认的位置继续。队列和编辑试跑不记录断点。";
 
     // Only read the file when the route library opens or a run ends, not on every preview tick.
