@@ -24,6 +24,7 @@ internal static class CloudKeyMap
         GameKey.Backward => new("s", "KeyS", 83),
         GameKey.Right => new("d", "KeyD", 68),
         GameKey.Mount => new("t", "KeyT", 84),
+        GameKey.Sprint => new("Shift", "ShiftLeft", 16, Location: 1, Modifiers: 8),
         GameKey.HomePortal => new("h", "KeyH", 72),
         GameKey.MovementMode => new("Control", "ControlLeft", 17, Location: 1, Modifiers: 2),
         GameKey.Jump => new(" ", "Space", 32),
