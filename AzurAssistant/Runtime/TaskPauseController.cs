@@ -40,9 +40,12 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
             _frameInterrupted = active;
             if (!active) _generation++;
             PulseLocked();
-            return true;
         }
+        if (active) ObservationInterrupted?.Invoke();
+        return true;
     }
+
+    internal event Action? ObservationInterrupted;
 
     internal async Task ReleaseForInterruptionAsync(Action releaseInput, CancellationToken token)
     {
@@ -172,6 +175,7 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
                         if (_ended || _finishing) return PauseToggleResult.None;
                         _paused = true;
                     }
+                    ObservationInterrupted?.Invoke();
                     return PauseToggleResult.Paused;
                 }
                 await activateOnResume(token).ConfigureAwait(false);
