@@ -12,17 +12,24 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     internal const double GroundArrivalRadius = 5;
     internal const double FlightArrivalRadius = 15;
     internal double WalkingArrivalRadius { get; init; } = GroundArrivalRadius;
+    internal Features.Routes.CruiseAltitude? Altitude { get; set; }
     internal bool PreciseFlightLanding { get; set; }
+    internal double? FlightAcceptancePixels { get; set; }
     private const double PreciseLandingRadius = 7;
     internal double ArrivalRadius => Flying
-        ? (PreciseFlightLanding ? PreciseLandingRadius : FlightArrivalRadius)
+        ? FlightAcceptancePixels ?? (PreciseFlightLanding ? PreciseLandingRadius : FlightArrivalRadius)
         : Mounted ? GroundArrivalRadius : WalkingArrivalRadius;
+    internal double ArrivalRadiusFor(MapPosition target) => ArrivalRadius;
     internal bool Mounted { get; private set; }
     internal bool Flying { get; private set; }
     internal string? RouteStep { get; set; }
+    internal Func<double>? CruiseSpeed { get; init; }
     internal FlightTurnCalibration? FlightCalibration { get; init; }
     internal Task<NavigationObservation> WorldPageReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveWorldPageAsync(frame, token);
     internal Func<CancellationToken, ValueTask<IDisposable>>? SuspendAmbientInput { get; init; }
+    /// <summary>临时暂停环境输入（路线的定时切换角色等后台动作），抬升/召唤坐骑这类长按期间不能被切换键打断。</summary>
+    internal async ValueTask<IDisposable?> SuspendAmbientAsync(CancellationToken token)
+        => SuspendAmbientInput is { } suspend ? await suspend(token) : null;
     internal Task<NavigationObservation> FlightHudReader(FrameSnapshot frame, CancellationToken token) => recognizer.ObserveFlightHudAsync(frame, token);
     private readonly TerrainShadow? _terrainShadow = TerrainShadow.Create(context, recognizer);
     private TerrainComparison? _terrain;
@@ -291,15 +298,14 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     public async Task<NavigationObservation> LocateMinimapAsync(string step, CancellationToken token, double stableMilliseconds = 0,
         bool observationOnly = false, bool requestFreshFrame = false)
     {
-        var sawUsableFrame = false;
         try
         {
-            return await WaitAsync(o => { sawUsableFrame = true; return o.Position is not null; }, step, token, 5, stableMilliseconds, NavigationStability.Stationary,
+            return await WaitAsync(o => o.Position is not null, step, token, 5, stableMilliseconds, NavigationStability.Stationary,
                 minimapOnly: true, observationOnly: observationOnly, requestFreshFrame: requestFreshFrame);
         }
-        // When an input check expires, even a stream of slow matches can leave the
-        // predicate uncalled. Recovery obtains its own fresh HUD before opening the map.
-        catch (NavigationWaitTimeoutException ex) when (sawUsableFrame || requestFreshFrame)
+        // Slow registration can expire every frame before the predicate runs.
+        // Map recovery must obtain its own fresh HUD before dispatching any input.
+        catch (NavigationWaitTimeoutException ex)
         { throw new MinimapUnavailableException(ex.Message); }
     }
 
@@ -317,7 +323,6 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         _after = Now;
         var radius = releaseRadius ?? TravelRecoveryRadius(last, speed);
         if (!double.IsFinite(radius) || radius is <= 0 or > 90) throw new NavigationException("行进重定位的可达范围无效。");
-        var sawUsableFrame = false;
         var passage = Flying && flightTarget is not null ? new FlightRecoveryPassage(last, flightTarget) : null;
         NavigationObservation? overrun = null;
         var epoch = context.Execution.Generation;
@@ -348,7 +353,6 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         }
         bool Nearby(NavigationObservation o)
         {
-            sawUsableFrame = true;
             if (o.Position is not { } p || passage?.Collecting == true || overrun is not null) return false;
             if (Flying && p.SameMap(origin) && p.DistanceTo(origin) > radius)
                 throw new FlightRecoveryRadiusException();
@@ -367,13 +371,12 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             catch (NavigationWaitTimeoutException) { context.Log("原地未确认连续候选，按最后可信坐标重新搜索"); }
         }
         BeginLocalization(origin);
-        sawUsableFrame = false;
         try
         {
             return await WaitAsync(Nearby, "松开W后原地核对同图邻近坐标", token, 5, 350,
                 NavigationStability.Position, minimapOnly: true, observationOnly: true, acceptImmediately: Recovered);
         }
-        catch (NavigationWaitTimeoutException ex) when (sawUsableFrame) { throw new MinimapUnavailableException(ex.Message); }
+        catch (NavigationWaitTimeoutException ex) { throw new MinimapUnavailableException(ex.Message); }
         finally { recognizer.FinishLanding(); }
     }
 
@@ -575,7 +578,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
 
     public async Task ConfirmArrivalAsync(MapPosition target, CancellationToken token)
     {
-        var confirmed = await WaitAsync(o => o.Page == NavigationPage.World && o.Position is { } p && p.SameMap(target) && p.DistanceTo(target) <= ArrivalRadius,
+        var confirmed = await WaitAsync(o => o.Page == NavigationPage.World && o.Position is { } p && p.SameMap(target) && p.DistanceTo(target) <= ArrivalRadiusFor(target),
             "路线结束：确认世界画面和到达坐标", token, 5, 650, NavigationStability.Stationary, observationOnly: true);
         context.Log($"已到达 ({confirmed.Position!.X:F1}, {confirmed.Position.Y:F1})；目标 ({target.X:F1}, {target.Y:F1})");
     }

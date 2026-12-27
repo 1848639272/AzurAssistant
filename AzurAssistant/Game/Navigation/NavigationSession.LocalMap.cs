@@ -16,14 +16,12 @@ public sealed partial class NavigationSession
         CheckMapEpoch(anchor.MapFrame, generation, anchor.World.Frame);
         if (!Fresh(anchor.MapFrame, 30000) || !context.Execution.IsObservationCurrent(anchor.World.Frame))
             throw new NavigationException("大图锚点已失效，请重新定位。");
-        var sawUsableFrame = false;
         BeginLocalization(anchor.Position);
         try
         {
             return await WaitAsync(o =>
             {
                 CheckMapEpoch(anchor.MapFrame, generation, o.Frame);
-                sawUsableFrame = true;
                 if (o.Page != NavigationPage.World || o.Position is not { } p) return false;
                 if (!p.SameMap(anchor.Position) || p.DistanceTo(anchor.Position) > (Flying ? FlightArrivalRadius : 8))
                     throw new NavigationException("新小地图位置与大图角色位置不符，停止移动。");
@@ -32,7 +30,7 @@ public sealed partial class NavigationSession
             }, "大图定位后复核附近的小地图", token, 3, 350, NavigationStability.Position,
                 minimapOnly: true, observationOnly: true);
         }
-        catch (NavigationWaitTimeoutException ex) when (sawUsableFrame) { throw new MinimapUnavailableException(ex.Message); }
+        catch (NavigationWaitTimeoutException ex) { throw new MinimapUnavailableException(ex.Message); }
         finally { recognizer.FinishLanding(); }
     }
 

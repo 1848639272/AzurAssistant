@@ -6,7 +6,7 @@ namespace AzurAssistant.Game.Navigation;
 internal sealed class MapAssistedTravel(TaskContext context, NavigationSession session)
 {
     internal const double ArrivalRadius = NavigationSession.GroundArrivalRadius;
-    internal double ArrivalTolerance => session.ArrivalRadius;
+    internal double ArrivalToleranceFor(MapPosition target) => session.ArrivalRadiusFor(target);
     public async Task<(LocalMapAnchor Anchor, NavigationObservation? Tracking)> RecoverAsync(
         MapPosition origin, FrameSnapshot reference, double radius, MapPosition target, double maximumDistance,
         double? turnGain, CancellationToken token, int? referenceGeneration = null, bool requireMapStep = false,
@@ -38,7 +38,7 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
             {
                 var distance = anchor.Position.DistanceTo(target);
                 verifiedDistance?.Invoke(distance);
-                if (distance <= ArrivalTolerance) return (anchor, null);
+                if (distance <= ArrivalToleranceFor(target)) return (anchor, null);
                 // A fix which repeatedly disappears at the same place must not send the mover back into the same loop.
                 // Verify one bounded step with independent map readings before handing off to the minimap again.
                 var confirmedFlightHeading = session.Flying && anchor.HasConfirmedHeading;
@@ -104,7 +104,7 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                 }
                 else if (session.Flying && turn == 0)
                 {
-                    var budget = FlightSegmentBudget(distance, flightSpeed);
+                    var budget = FlightSegmentBudget(distance, flightSpeed, ArrivalToleranceFor(target));
                     // The independent map check includes room for inertial drift after W is released.
                     reachable = 90;
                     var segment = await FlyStraightAsync(anchor, world, target, bearing, budget, token);
@@ -154,7 +154,7 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                     var measured = anchor.Position.DistanceTo(next.Position) / heldSeconds;
                     if (measured is >= 4 and <= 180) flightSpeed = measured;
                 }
-                if (remaining <= ArrivalTolerance) return (next, null);
+                if (remaining <= ArrivalToleranceFor(target)) return (next, null);
                 if (turn != 0)
                 {
                     if (next.FacingDegrees is not { } after)
@@ -173,7 +173,7 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                     }
                     calibrationMisses = 0;
                     var nextError = CameraSteering.Difference(CameraSteering.Bearing(next.Position, target), after - 90);
-                    if (turnGain.HasValue && Math.Abs(nextError) >= Math.Abs(error) && remaining > ArrivalTolerance
+                    if (turnGain.HasValue && Math.Abs(nextError) >= Math.Abs(error) && remaining > ArrivalToleranceFor(target)
                         && distance - remaining < 1)
                     {
                         if (++poorTurns >= 3) throw new NavigationException("重新校准后多次转向仍未接近目标，已停止。");
@@ -228,11 +228,11 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
         }
     }
 
-    internal static TimeSpan FlightSegmentBudget(double distance, double? measuredSpeed)
+    internal static TimeSpan FlightSegmentBudget(double distance, double? measuredSpeed, double arrivalRadius = NavigationSession.FlightArrivalRadius)
     {
         // Start with a short speed measurement if this mount has no recent travel samples.
         var speed = measuredSpeed is >= 4 and <= 180 ? measuredSpeed.Value : 180;
-        var advance = Math.Clamp(distance - NavigationSession.FlightArrivalRadius * .75, 0, 56);
+        var advance = Math.Clamp(distance - arrivalRadius * .75, 0, 56);
         return TimeSpan.FromSeconds(Math.Min(measuredSpeed is >= 4 and <= 180 ? 2 : .30, advance / speed));
     }
 
@@ -280,7 +280,7 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                             || Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(anchor.Position, point), bearing)) <= 30))
                         {
                             tracking = sample;
-                            if (point.DistanceTo(target) <= ArrivalTolerance) break;
+                            if (point.DistanceTo(target) <= ArrivalToleranceFor(target)) break;
                         }
                     }
                 }
