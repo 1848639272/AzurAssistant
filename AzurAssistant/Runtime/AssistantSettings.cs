@@ -172,12 +172,14 @@ public sealed record AssistantSettings : DailyTaskSettings
     public string ProtectedMirrorKey { get; init; } = "";
     public bool AutoRunDaily { get; init; }
     public bool RandomInteractionDelay { get; init; }
+    public bool SaveLogsInProgramDirectory { get; init; }
     public bool LowPerformanceMode { get; init; }
     public bool ShowPreview { get; init; } = true;
     public bool ShowGameStatusBorder { get; init; } = true;
     public bool ShowGameStatusLog { get; init; }
     public int GameStatusLogScalePercent { get; init; } = 100;
     public bool CloseToTray { get; init; }
+    public bool MinimizeToTray { get; init; }
     public bool DarkMode { get; init; }
     public string PauseHotkey { get; init; } = "F9";
     public string StopHotkey { get; init; } = "F10";
@@ -233,6 +235,8 @@ public sealed record AssistantSettings : DailyTaskSettings
     public int KiboDuelMaxAttempts { get; init; } = 1;
     /// <summary>自动奇波对决：完成后点击「退出挑战」并返回大世界。</summary>
     public bool KiboDuelExitToWorld { get; init; } = true;
+    /// <summary>允许自动填充、调整并保存当前对决阵容。</summary>
+    public bool KiboDuelAllowLineupEdits { get; init; }
     /// <summary>自动奇波对决：保存诊断帧与决策轨迹日志。</summary>
     public bool KiboDuelSaveDiagnostics { get; init; }
     /// <summary>自动奇波对决：仅观察不操作（Dry-Run 调试模式）。</summary>

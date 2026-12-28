@@ -383,6 +383,8 @@ public partial class MainWindow : Window
     private void OnEditRoute(object sender, RoutedEventArgs e) => ViewModel.EditSelectedRoute();
     private void OnAddQueue(object sender, RoutedEventArgs e) { if (ViewModel.SelectedRoute is { } item) ViewModel.RouteQueue.Add(item); }
     private void OnRemoveQueue(object sender, RoutedEventArgs e) { if (QueueList.SelectedIndex is var i && i >= 0) ViewModel.RouteQueue.RemoveAt(i); }
+    private void OnResumeRoute(object sender, RoutedEventArgs e) => ViewModel.RunResume(route =>
+        new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private void OnRunQueue(object sender, RoutedEventArgs e) => ViewModel.RunQueue();
     private void OnRouteMountChoiceClosed(object? sender, EventArgs e)
     {
@@ -445,7 +447,7 @@ public partial class MainWindow : Window
     }
 
     private bool ConfirmBossStart() => ViewModel.BossFarmWalkOnly ||
-        MessageBox.Show(this, "将自动传送并战斗，可能消耗当日挑战次数。确认开始吗？", "每日 Boss 速刷（测试）",
+        MessageBox.Show(this, "将自动传送并战斗，可能消耗当日挑战次数。确认开始吗？", "每日 Boss 速刷",
             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
 
     private void OnRunBossFarm(object sender, RoutedEventArgs e)
@@ -659,6 +661,13 @@ public partial class MainWindow : Window
     }
 
     private void OnOpenLogs(object sender, RoutedEventArgs e) => ViewModel.OpenLogs();
+    private async void OnLogLocationClick(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.SelectLogLocationAsync(sender == ProgramLogOption);
+        // RadioButton 在触发 Click 前已改变选中状态，写入失败时按实际偏好复原。
+        UserLogOption.GetBindingExpression(RadioButton.IsCheckedProperty)?.UpdateTarget();
+        ProgramLogOption.GetBindingExpression(RadioButton.IsCheckedProperty)?.UpdateTarget();
+    }
     private void OnRestartElevated(object sender, RoutedEventArgs e) => ViewModel.RestartElevated();
 
     /// <summary>

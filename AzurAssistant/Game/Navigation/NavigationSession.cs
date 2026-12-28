@@ -36,7 +36,13 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         }
     }
 
-    internal Task<NavigationObservation> MinimapReader(FrameSnapshot frame, CancellationToken token)
+    internal Task<NavigationObservation> MinimapReader(FrameSnapshot frame, CancellationToken token) =>
+        ReadMinimapAsync(frame, token, false);
+
+    internal Task<NavigationObservation> WalkingFacingReader(FrameSnapshot frame, CancellationToken token) =>
+        ReadMinimapAsync(frame, token, !Mounted && !Flying);
+
+    private Task<NavigationObservation> ReadMinimapAsync(FrameSnapshot frame, CancellationToken token, bool confirmWalkingFacing)
     {
         if (_terrainShadow is not null)
             return _terrainShadow.ReadAsync(recognizer, frame, RouteStep, token);
@@ -46,8 +52,20 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             _terrain = null;
             return recognizer.ObserveMinimapAsync(frame, token);
         }
-        return recognizer.ObserveMovingAsync(frame, _terrain ??= new(recognizer.Layout.MinimapCenter, recognizer.Maps),
-            goal, ArrivalRadius, context.Diagnostic, RouteStep, token);
+        var terrain = _terrain ??= new(recognizer.Layout.MinimapCenter, recognizer.Maps);
+        return confirmWalkingFacing && goal.MapId != HomeSceneReader.MapId
+            ? recognizer.ObserveWalkingFacingAsync(frame, terrain, goal, ArrivalRadius, context.Diagnostic, RouteStep, token)
+            : recognizer.ObserveMovingAsync(frame, terrain, goal, ArrivalRadius, context.Diagnostic, RouteStep, token);
+    }
+
+    internal Task<NavigationObservation> ConfirmObstacleFacingAsync(Func<NavigationObservation, bool> nearObstacle,
+        CancellationToken token)
+    {
+        bool Ready(NavigationObservation o) => nearObstacle(o) && o.FacingDegrees is not null;
+        // A recovered silhouette must agree across fresh frames before the approach can start.
+        return WaitAsync(Ready, "越障按键前复核坐标和朝向", token, 2, 200, NavigationStability.Facing,
+            minimapOnly: true, requestFreshFrame: true, observe: WalkingFacingReader,
+            acceptImmediately: o => !o.RecoveredWalkingFacing && Ready(o));
     }
 
     private void ResetTerrain()
@@ -137,6 +155,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 CheckMovementGeneration();
                 if (!AcceptFrame(frame))
                 { previous = null; await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
+                if (observe is not null) diagnostic = $"已收到第 {frame.Id} 帧，识别尚未完成，取帧时帧龄 {Age(frame).TotalMilliseconds:F0}ms";
                 ObserveFrame?.Invoke(frame);
                 var observation = observe is not null ? await observe(frame, deadline.Token)
                     : minimapOnly ? await MinimapReader(frame, deadline.Token)

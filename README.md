@@ -4,15 +4,18 @@
 
 # 蔚蓝助手
 
-蓝色星原：旅谣自动化辅助 · v1.0.8
+蓝色星原：旅谣自动化辅助
 
-[项目官网](https://azurassistant.com/) · [使用说明](https://azurassistant.com/manual/)
+[项目官网](https://azurassistant.com/) · [使用说明](https://azurassistant.com/manual/) · [路线仓库](https://github.com/1848639272/AzurAssistant-Routes)
 
 蔚蓝助手（AzurAssistant）是一款基于计算机视觉的《蓝色星原：旅谣》自动化辅助，通过图像识别、OCR 与模拟键鼠操作，处理日常领奖、副本挑战、剧情与采集交互，并提供地图定位和路线管理。
 
-**交流1群：1129014322（已满）**<br>
-**交流2群：1136083581（已满）**<br>
-**交流3群：1136869209**
+> 如果你对蔚蓝助手感兴趣，欢迎点击右上角的 **⭐ Star**，支持项目持续更新！
+
+**交流1群：1129014322**<br>
+**交流2群：1136083581**<br>
+**交流3群：1136869209**<br>
+**交流4群：571525436**
 
 ## 安装与使用
 
@@ -80,10 +83,10 @@ dotnet build AzurAssistant.sln -c Release
 完整发布使用 PowerShell 7：
 
 ```powershell
-pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe -OutputDirectory D:/Releases/AzurAssistant/v1.0.8
+pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRedistPath C:/Tools/vc_redist.x64.exe
 ```
 
-Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用；完整安装包内置 .NET 和 VC++ 依赖。`OutputDirectory` 需为新的空目录，省略时默认 `out/v1.0.8`；仅输出 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
+Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用。完整安装包内置 .NET 和 VC++ 依赖。脚本默认按 `AzurAssistant/release.json` 中的产品版本在 `out/` 下创建对应的 `v` 前缀子目录，也可用 `-OutputDirectory` 指定新的空目录。输出内容包括 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
 
 ### 更新源
 
@@ -119,6 +122,7 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 | `AzurAssistant/Features/KiboFarm/KiboFarmProgress.cs` | 保存未完成组的位置、轮次与模式，恢复前核对配置 |
 | `AzurAssistant/Features/KiboFarm/KiboFarmEndNotice.cs` | 汇总速刷结束原因和进度提示 |
 | `AzurAssistant/assets/routes/【内置】新芽山谷-每日随机宝箱（31个点位）-7a08b1e8.json` | 每日随机宝箱 45 点路线，保留旧文件名以兼容已有队列 |
+| `AzurAssistant/assets/routes/【内置】弗利斯城邦-每日随机宝箱-5ce55d87.json` | 弗利斯城邦每日随机宝箱路线，共 274 步 |
 | `AzurAssistant/Features/Routes/RouteRecordingTask.cs` | 在录制会话中持续定位，处理记录点及前往传送点的请求 |
 | `AzurAssistant/UI/RouteTeleportWindow.xaml`、`RouteTeleportWindow.xaml.cs` | 显示录制用地图与节点选择框并接收确认 |
 | `AzurAssistant/assets/navigation/world-map-title-compact.png`、`adventure-title-wide.png` | 分别识别紧凑版世界地图标题和宽布局冒险地图标题 |
@@ -171,7 +175,7 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 | `AzurAssistant/assets/routes/【内置】夏露露村-采集测试-816f2d3b.json` | 夏露露村采集路线，共 62 步 |
 | `AzurAssistant/assets/routes/【内置】新芽山谷-特殊奇波扫图测试-c3509736.json` | 新芽山谷特殊奇波扫图路线，共 113 步 |
 | `AzurAssistant/assets/routes/【内置】弗利斯城邦-特殊奇波扫图测试-7412284e.json` | 弗利斯城邦特殊奇波扫图路线，共 153 步 |
-| `AzurAssistant/assets/routes/【内置】弗利斯城邦-采蛋测试-3f28f8e9.json` | 弗利斯城邦采蛋测试路线，共 329 步。请将蝴蝶放在飞行坐骑 1 号位 |
+| `AzurAssistant/assets/routes/【内置】弗利斯城邦-采蛋测试-3f28f8e9.json` | 弗利斯城邦采蛋路线，共 329 步。请将蝴蝶放在飞行坐骑 1 号位 |
 | `AzurAssistant/Runtime/AssistantPaths.cs` | 解析安装版和源码版目录，按用户迁移旧数据 |
 | `AzurAssistant/Platform/LoginStartup.cs` | 登录开关、旧启动项清理和普通或兼容入口选择 |
 | `AzurAssistant/Platform/WindowsLoginTasks.cs` | 当前账户交互登录任务的创建、读取、验证与撤销 |
@@ -216,6 +220,13 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 
 ### 路线执行模块
 
+- `Features/Routes/RouteRecoveryStore.cs` 保存单条路线断点和已验证的脱困方式，按路线内容与点位核对。
+- `Game/Navigation/FlightNavigationPolicy.cs` 管理飞行受阻后的退让、抬升与侧向移动。`CruiseTurnGuard.cs` 记录同一目标的连续转向和位移进展。
+- `Game/Ui/ChallengeSignals.cs` 识别挑战失败与复苏按钮，`Game/Ui/WorldRecoveryTask.cs` 负责中断及复苏后的大世界确认，详见 [通用画面](AzurAssistant/Game/Ui/README.md)。
+- `Contracts/WindowFrameRead.cs` 记录窗口取帧各阶段信息，`Platform/WindowPixelBuffer.cs` 复用窗口像素缓冲，`Runtime/WindowCaptureStatistics.cs` 汇总取帧统计。
+- `Composition/LogLocation.cs` 检查日志目录的可用性并处理切换。`UI/MainViewModel.KiboDuel.cs` 管理对决参数和运行状态。单人对决实现见 [奇波对决](AzurAssistant/Features/KiboDuel/README.md)。
+
+
 - `Features/Routes/RouteQueueTask.cs` 按顺序和循环次数运行选定路线。
 - `Features/Routes/RouteMount.cs` 执行骑乘、结束骑乘和飞行升降。
 - `Vision/WorldMarkerReader.cs` 识别并计数大世界中的特殊奇波和蛋标记。
@@ -237,10 +248,16 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 
 ## 实用工具与路线试跑
 
+- 在「实用工具」中选择「自动奇波对决」。请先手动进入单人对决大厅并核对对手。默认沿用当前阵容，开启允许补阵后才会尝试补齐或调整阵容并保存。可选仅观察、打完当前一场、获胜后停止或按设置次数连续挑战。仅用于单人挑战。
+- 单独运行路线时，若中断后留下可用断点，可在路线运行页选择「继续上次跑图」。路线内容、位置或进度无法核实时，请重新开始。内置路线需另存副本后编辑。
+- 弗利斯城邦与新芽山谷的每日随机宝箱路线默认开启采集和特殊奇波截图，默认关闭自动战斗。请先把蝴蝶放在坐骑 1 号栏。宝箱随机刷新，部分点位当天可能没有宝箱。
+- 任务开始时若确认战败，助手会点击一次复苏，确认回到大世界后再开始。一般任务中途复苏后会停止，请确认位置再重启任务。每日 Boss 速刷沿用独立的战败处理。
+- 设置中可选择日志保存位置，并开启最小化收至托盘。云游戏任务运行时可收起游戏窗口。两窗都收起时可按 Ctrl+Shift+F11 找回助手。
+
 - 在「实用工具」中展开「自动磨坊」，勾选配方并设置检查间隔（5 至 600 秒）。助手会自动领取成品，按星级从低到高选择原料，并使用 MAX 设置每批生产数量。请在启动前确认所选配方的原料可以消耗。
 - 在「实用工具」展开星临图志速刷卡片，可设置起止奇波小屋、栏位和轮数。启动前请核对塑流圜影Ⅰ的队伍并确认提示。进度保存在本机。范围、轮次和图鉴过滤设置一致时，可从未完成的进度继续。
 - 在本地客户端或云游戏运行「星临图志扫描」并保存结果后，速刷时可勾选「图鉴过滤模式」。助手会跳过已完成的奇波，并按剩余进度缩减轮数。切换账号后请重新扫描。
-- 「每日 Boss 速刷（测试）」可勾选目标，默认只跑图。建议先确认飞行坐骑和地图点位。关闭纯走位并确认后会自动战斗，可能消耗挑战次数。可单独勾选「发现特殊奇波时停止」，在纯跑图或战斗中确认图标后结束本次刷取。
+- 「每日 Boss 速刷」可勾选目标，默认只跑图。建议先确认飞行坐骑和地图点位。关闭纯走位并确认后会自动战斗，可能消耗挑战次数。可单独勾选「发现特殊奇波时停止」，在纯跑图或战斗中确认图标后结束本次刷取。
 - 「订单看板」和「闪亮奇珍」可以分别开启。前者可刷新并提交符合条件的订单，后者按限购周期、折扣和购买前余额筛选，按最大数量购买。余额阈值不保证购买后仍保留该金额。
 - 编辑既有路线时可勾选点位并试跑当前草稿。路线编辑支持 Q、E、R 技能和原地等待步骤。路线运行页可查看特殊奇波标记，点击缩略图会用系统默认应用打开原图。
 
@@ -285,10 +302,10 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 - **kiloveice** 贡献星临图志扫描、图鉴过滤及速刷进度记录。[#47](https://github.com/1848639272/AzurAssistant/pull/47)
 - **kiloveice** 贡献自动磨坊的定时领取和多品级原料选择功能。[#51](https://github.com/1848639272/AzurAssistant/pull/51)
 - **CCND214** 贡献孵化词条筛选和订单、闪亮奇珍、制作及买种改进。[#64](https://github.com/1848639272/AzurAssistant/pull/64)
-- **guluoshen** 贡献星临图志续刷和路线地图预览，连续飞行与转向补偿也采用了其部分实现。[#65](https://github.com/1848639272/AzurAssistant/pull/65) [#67](https://github.com/1848639272/AzurAssistant/pull/67) [#69](https://github.com/1848639272/AzurAssistant/pull/69)
+- **guluoshen** 贡献星临图志续刷、路线地图预览，并参与飞行转向、按键续期、断点续跑、脱困记忆和绕圈保护。[#65](https://github.com/1848639272/AzurAssistant/pull/65) [#67](https://github.com/1848639272/AzurAssistant/pull/67) [#69](https://github.com/1848639272/AzurAssistant/pull/69) [#81](https://github.com/1848639272/AzurAssistant/pull/81) [#82](https://github.com/1848639272/AzurAssistant/pull/82) [#83](https://github.com/1848639272/AzurAssistant/pull/83)
 - **Nero12-hs** 改进每日 Boss 速刷的飞行、拖图和移动恢复。[#71](https://github.com/1848639272/AzurAssistant/pull/71)
-- **kiloveice** 改进祖赞卡之梯的识别与投放预测。[#77](https://github.com/1848639272/AzurAssistant/pull/77)
-- **jiahexy** 提供新芽山谷每日随机宝箱路线。[路线 #1](https://github.com/1848639272/AzurAssistant-Routes/pull/1) [路线 #3](https://github.com/1848639272/AzurAssistant-Routes/pull/3)
+- **kiloveice** 改进祖赞卡之梯的识别与投放预测，贡献自动奇波对决。[#77](https://github.com/1848639272/AzurAssistant/pull/77) [#80](https://github.com/1848639272/AzurAssistant/pull/80)
+- **jiahexy** 提供新芽山谷每日随机宝箱路线，并贡献弗利斯城邦宝箱路线的多个路段和点位。[路线 #1](https://github.com/1848639272/AzurAssistant-Routes/pull/1) [路线 #3](https://github.com/1848639272/AzurAssistant-Routes/pull/3) [路线 #4](https://github.com/1848639272/AzurAssistant-Routes/pull/4)
 - **qhuwa** 补充邮件附件已全部领取时的提示识别。[#49](https://github.com/1848639272/AzurAssistant/pull/49)
 
 ## 许可

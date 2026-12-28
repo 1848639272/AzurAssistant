@@ -12,8 +12,8 @@ public sealed class SequentialBoxLineupStrategy(KiboDuelLayout layout) : ILineup
             var lobby = state.Lobby;
             if (lobby is null) return new LineupDecision(LineupActionKind.Wait, Reason: "等待大厅识别");
             if (lobby.CanStartDirectly && request.LineupMode != DuelLineupMode.AlwaysOptimize)
-                return new LineupDecision(LineupActionKind.StartDirectly, lobby.StartDuelButton, Reason: "阵容已满 8 只，直接开始对决");
-            return new LineupDecision(LineupActionKind.OpenEditor, lobby.EditLineupButton, Reason: "阵容未满 8 只，进入阵容编辑");
+                return new LineupDecision(LineupActionKind.StartDirectly, lobby.StartDuelButton, Reason: "阵容可用，直接开始对决");
+            return new LineupDecision(LineupActionKind.OpenEditor, lobby.EditLineupButton, Reason: "阵容未就绪，进入阵容编辑");
         }
 
         if (state.Page == DuelPage.LineupEditor)
@@ -89,7 +89,8 @@ public sealed class LevelPriorityBattleStrategy : IBattleStrategy
         // 2) 正在半场投放态：立刻点击安全投放区。
         if (state.Page == DuelPage.BattlePlacing)
         {
-            var zone = state.PendingDeployZone ?? ChooseZone(state.PendingDeployCard);
+            if (state.InActionCooldown || state.PendingDeployZone is not { } zone)
+                return new BattleDecision(BattleActionKind.Wait, Reason: "等待本次召唤进入可投放状态");
             return new BattleDecision(BattleActionKind.ClickDeployPoint, Zone: zone, Card: state.PendingDeployCard,
                 Reason: $"完成投放 → {(zone == DuelDeployZone.Frontline ? "前排" : "后排")}");
         }
@@ -249,7 +250,7 @@ public sealed class DefaultPostMatchStrategy : IPostMatchStrategy
 
         if (state.InActionCooldown) return new PostMatchDecision(PostMatchActionKind.Wait, Reason: "结算动作冷却中");
         var result = state.Result;
-        if (result is null) return new PostMatchDecision(PostMatchActionKind.Wait, Reason: "等待结算按钮识别");
+        if (result?.IsVictory is null) return new PostMatchDecision(PostMatchActionKind.Wait, Reason: "等待结算按钮识别");
 
         var maxAttempts = Math.Clamp(request.MaxAttempts, 1, 99);
         var needMore = request.GoalKind switch
@@ -260,6 +261,10 @@ public sealed class DefaultPostMatchStrategy : IPostMatchStrategy
             _ => false
         };
 
+        if (needMore && !result.RematchVisible)
+            return new PostMatchDecision(PostMatchActionKind.Wait, Reason: "等待再次挑战按钮");
+        if (!needMore && request.ExitToWorldWhenDone && !result.ExitVisible)
+            return new PostMatchDecision(PostMatchActionKind.Wait, Reason: "等待退出挑战按钮");
         if (needMore)
             return new PostMatchDecision(PostMatchActionKind.Rematch, result.RematchButton,
                 Reason: $"目标未完成（已打 {state.MatchesPlayed}/{maxAttempts}，胜 {state.Victories}），点击再次挑战");

@@ -17,7 +17,7 @@ public sealed class KiboDuelDiagnostics : IKiboDuelDiagnostics
     public const int MaxSnapshots = 80;
 
     private readonly string _directory;
-    private readonly StreamWriter _writer;
+    private StreamWriter? _writer;
     private DuelPage _lastPage = DuelPage.Unknown;
     private int _snapshots;
     private long _lastSnapshotFrame = -100;
@@ -28,13 +28,17 @@ public sealed class KiboDuelDiagnostics : IKiboDuelDiagnostics
     public KiboDuelDiagnostics(string? rootDirectory = null)
     {
         var baseDir = rootDirectory ?? Path.Combine(AssistantPaths.Current.UserDirectory, "logs");
-        _directory = Path.Combine(baseDir, "kibo-duel-" + DateTime.Now.ToString("MMdd-HHmmss", CultureInfo.InvariantCulture));
-        Directory.CreateDirectory(_directory);
-        _writer = new StreamWriter(Path.Combine(_directory, "duel-trace.jsonl"), append: false, System.Text.Encoding.UTF8);
+        _directory = Path.Combine(baseDir, "kibo-duel-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture));
     }
 
     public void Record(FrameSnapshot frame, RawDuelObservation raw, DuelState state, string decisionSummary, ActionReceipt? receipt = null)
     {
+        if (_flushed) return;
+        if (_writer is null)
+        {
+            Directory.CreateDirectory(_directory);
+            _writer = new StreamWriter(Path.Combine(_directory, "duel-trace.jsonl"), append: false, System.Text.Encoding.UTF8);
+        }
         var entry = new
         {
             frame = raw.FrameId,
@@ -100,8 +104,7 @@ public sealed class KiboDuelDiagnostics : IKiboDuelDiagnostics
     {
         if (_flushed) return;
         _flushed = true;
-        _writer.Flush();
-        _writer.Dispose();
+        _writer?.Dispose();
     }
 
     private void SaveFrame(FrameSnapshot frame, string fileName)

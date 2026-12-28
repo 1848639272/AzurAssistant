@@ -9,8 +9,10 @@ namespace AzurAssistant.Features.BossFarm;
 internal enum CentreResult { Arrived, BossVisible, Hold }
 internal readonly record struct CentreStep(GameKey Key, int Milliseconds);
 
-internal sealed class CentrePlan(MapPosition target, double radius)
+internal sealed class CentrePlan(MapPosition target, double radius, int stepLimitMs = CentrePlan.LocalLimitMs)
 {
+    internal const int LocalLimitMs = 500;
+    internal const int CloudLimitMs = 850;
     private MapPosition? last;
     private double forward, offset;
     private double speed = .03;
@@ -78,9 +80,10 @@ internal sealed class CentrePlan(MapPosition target, double radius)
         if (Closing && minimapMisses >= 2 && distance > 15)
         {
             var along = distance * Math.Cos((desired - forward - offset) * Math.PI / 180);
-            cap = Math.Clamp((int)((along - radius * .5) / Math.Max(.025, speed)), 450, 850);
+            cap = Math.Clamp((int)((along - radius * .5) / Math.Max(.025, speed)), 450, CloudLimitMs);
         }
-        duration = (int)Math.Clamp((distance - radius * .55) * .82 / speed, 85, cap);
+        // 先按输入环境限幅，保留实际计划时长供下一帧估速。剩余距离重新定位后再规划。
+        duration = (int)Math.Clamp((distance - radius * .55) * .82 / speed, 85, Math.Min(cap, stepLimitMs));
         last = here;
         steps++;
         return (new(key, duration), default, $"第 {steps} 步，距离 {distance:F1}，{key} {duration}ms");
@@ -98,7 +101,7 @@ internal static class BossCentreReturn
         _ => false
     };
     public static async Task<CentreResult> RunAsync(TaskContext fight, INavigationRecognizer recognizer,
-        MapPosition target, double radius, CancellationToken token)
+        MapPosition target, double radius, int stepLimitMs, CancellationToken token)
     {
         var session = new NavigationSession(fight, recognizer)
         {
@@ -165,7 +168,7 @@ internal static class BossCentreReturn
             {
                 if (EnemyHealthBars.BossFrameOnly(anchor.World.Frame)) return CentreResult.BossVisible;
                 if (anchor.Position.DistanceTo(target)<=radius) return CentreResult.Arrived;
-                var plan = new CentrePlan(target,radius);
+                var plan = new CentrePlan(target, radius, stepLimitMs);
                 var pose = anchor.World with { Position=anchor.Position,
                     FacingDegrees=anchor.World.FacingDegrees ?? anchor.FacingDegrees };
                 while (true)
@@ -195,7 +198,7 @@ internal static class BossCentreReturn
                     {
                         // The actual step duration is unknown. Discard the speed and bearing estimate too.
                         anchor = await LocateAsync();
-                        plan = new CentrePlan(target, radius);
+                        plan = new CentrePlan(target, radius, stepLimitMs);
                         pose = anchor.World with { Position = anchor.Position,
                             FacingDegrees = anchor.World.FacingDegrees ?? anchor.FacingDegrees };
                         continue;

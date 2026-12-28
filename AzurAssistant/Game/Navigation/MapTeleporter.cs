@@ -276,7 +276,7 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
                 current = await Read(Prompt, "确认进入家园弹窗");
             }
             if (!Prompt(current)) throw new NavigationException("未确认进入家园提示，停止家园传送。");
-            await session.ActAsync(current, Prompt, (o, ct) => context.Input.ClickAsync(o.Frame, o.TeleportButton!.Value, ct),
+            await session.ActAsync(current, Prompt, (o, ct) => context.Input.ClickMenuAsync(o.Frame, o.TeleportButton!.Value, ct, FrameSnapshot.NavigationInputMaxAge),
                 "确认进入家园", token, observeForInput: recognizer.ObserveHomePortalAsync);
             issued?.Invoke();
             await context.Execution.DelayAsync(timing.ActionSettle, token);

@@ -57,7 +57,6 @@ public sealed class DuelStateTracker(KiboDuelTiming timing)
     private DuelCardDescriptor? _pendingDeployCard;
     private DuelDeployZone? _pendingDeployZone;
     private DuelCardDescriptor? _lastDeployCard;
-    private DuelDeployZone? _lastDeployZone;
     private TimeSpan _lastDeployAt = TimeSpan.MinValue;
     private bool _lastDeploySpeculativeEnergySpent;
 
@@ -122,7 +121,6 @@ public sealed class DuelStateTracker(KiboDuelTiming timing)
                 if (_pendingDeployCard is null && _lastDeployCard is not null && (now - _lastDeployAt) <= TimeSpan.FromSeconds(5))
                 {
                     _pendingDeployCard = _lastDeployCard;
-                    _pendingDeployZone = _lastDeployZone;
                     _deployPendingUntil = now + _timing.ReplaceConfirmTimeout;
                     if (_lastDeploySpeculativeEnergySpent)
                     {
@@ -447,7 +445,6 @@ public sealed class DuelStateTracker(KiboDuelTiming timing)
             _pendingDeployCard = null;
             _pendingDeployZone = null;
             _lastDeployCard = null;
-            _lastDeployZone = null;
             _lastDeploySpeculativeEnergySpent = false;
             _replaceEmptyStreak = 0;
         }
@@ -464,7 +461,6 @@ public sealed class DuelStateTracker(KiboDuelTiming timing)
             if (receipt.ActionTag is "deploy-card" or "click-deploy")
             {
                 _lastDeployCard = receipt.DeployedCard;
-                _lastDeployZone = receipt.DeployedZone;
                 _lastDeployAt = now;
                 _lastDeploySpeculativeEnergySpent = !receipt.TriggeredReplace;
                 if (!receipt.TriggeredReplace)
@@ -489,12 +485,12 @@ public sealed class DuelStateTracker(KiboDuelTiming timing)
             if (receipt.ActionTag is "deploy-card" or "click-deploy")
             {
                 _lastDeployCard = receipt.DeployedCard;
-                _lastDeployZone = receipt.DeployedZone;
                 _lastDeployAt = now;
                 _lastDeploySpeculativeEnergySpent = false;
             }
             _pendingDeployCard = receipt.DeployedCard;
-            _pendingDeployZone = receipt.DeployedZone;
+            // 场地已经点击，保留待替换卡牌，但残留的投放提示不能再次触发点击。
+            _pendingDeployZone = null;
             _deployPendingUntil = now + _timing.ReplaceConfirmTimeout;
         }
         else if (receipt.ActionTag is "cancel-replace")
@@ -504,7 +500,6 @@ public sealed class DuelStateTracker(KiboDuelTiming timing)
             _pendingDeployCard = null;
             _pendingDeployZone = null;
             _lastDeployCard = null;
-            _lastDeployZone = null;
             _lastDeploySpeculativeEnergySpent = false;
         }
         else if (receipt.ActionTag == "dismiss-levelup")
@@ -513,7 +508,7 @@ public sealed class DuelStateTracker(KiboDuelTiming timing)
         }
         else if (receipt.ClickedRematch)
         {
-            _currentResultCounted = false;
+            // 点击后仍可能收到上一局结算画面。只有识别到下一局首发或战斗才重置计数。
             _selectedStarterCard = null;
             ResetBattleTransients();
             _cooldownUntil = now + TimeSpan.FromMilliseconds(1200);
@@ -936,7 +931,6 @@ public sealed class DuelStateTracker(KiboDuelTiming timing)
         _pendingDeployCard = null;
         _pendingDeployZone = null;
         _lastDeployCard = null;
-        _lastDeployZone = null;
         _lastDeployAt = TimeSpan.MinValue;
         _lastDeploySpeculativeEnergySpent = false;
     }

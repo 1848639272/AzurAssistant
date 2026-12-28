@@ -105,6 +105,9 @@ public sealed class FeatureCatalog : IDisposable
     public bool IsSpecialDungeonNoticeVisible(FrameSnapshot frame) => _specialDungeonNotice.Value.IsVisible(frame);
     public System.Drawing.Rectangle? LocateSpecialDungeonNotice(FrameSnapshot frame) => _specialDungeonNotice.Value.Locate(frame);
 
+    public IGameTask WithWorldRecovery(IGameTask task, bool watch = true) =>
+        new WorldRecoveryTask(task, frame => _realtimeAssets.Value.HasWorldHud(frame), watch);
+
     public IGameTask WithExtraRewards(IGameTask task, AssistantSettings? settings = null, bool daily = false)
     {
         if (settings is null) return new ExtraRewardTask(task, _dailyTemplates.Value);
@@ -305,7 +308,8 @@ public sealed class FeatureCatalog : IDisposable
     public IGameTask CreateNavigation(NavigationTestRequest request, Action<NavigationStatus> report)
         => new NavigationTestTask(Navigation, request, report);
     public IGameTask CreateRoute(RouteDefinition route, Action<NavigationStatus> report, Func<PickupPreferences>? preferences = null,
-        string? combatTemplateName = null, AssistantSettings? markerSettings = null, RouteTraceRecording? trace = null, int tracePointOffset = 0, int retryCount = 0)
+        string? combatTemplateName = null, AssistantSettings? markerSettings = null, RouteTraceRecording? trace = null, int tracePointOffset = 0, int retryCount = 0,
+        RouteDefinition? checkpointRoute = null, RouteResumeState? resume = null)
         => new RouteTask(Navigation, route, report,
             route.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, route.AutoPickup == true, retryCount: retryCount, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
             combat: route.AutoCombat == true ? CombatTemplates.Load(route.CombatTemplateName ?? combatTemplateName ?? CombatTemplates.Default.Name) : null)
@@ -314,7 +318,9 @@ public sealed class FeatureCatalog : IDisposable
             ScreenshotOnSpecialKibo = markerSettings?.ScreenshotOnSpecialKibo ?? true,
             StopOnSpecialKibo = markerSettings?.StopOnSpecialKibo ?? false,
             Trace = trace,
-            TracePointOffset = tracePointOffset
+            TracePointOffset = tracePointOffset,
+            CheckpointRoute = checkpointRoute,
+            Resume = resume
         };
     public RouteRecordingTask CreateRouteRecording(Action<NavigationStatus> report) => new(Navigation, report);
 
@@ -366,7 +372,7 @@ public sealed class FeatureCatalog : IDisposable
                 : null;
 
         return new KiboFarmTask(
-            context => new KiboFarmScreenDriver(context, templates, layout, _ocr),
+            context => new KiboFarmScreenDriver(context, templates, layout, _ocr, _logDirectory),
             settings.KiboStartPage, settings.KiboStartSlot, settings.KiboEndPage, settings.KiboEndSlot,
             settings.KiboRounds, onBatchDone, pageCount: layout.PageCount, prepareAtlasFilter: prepareAtlasFilter,
             progressStore: progressStore, prepareHistory: prepareHistory);
@@ -407,7 +413,7 @@ public sealed class FeatureCatalog : IDisposable
         var observeOnly = observeOnlyOverride ?? settings.KiboDuelObserveOnly;
         IKiboDuelExecutor executor = observeOnly
             ? new DryRunKiboDuelExecutor()
-            : new KiboDuelScreenExecutor(layout, timing);
+            : new KiboDuelScreenExecutor(layout, timing, recognizer);
         var saveDiag = saveDiagnosticsOverride ?? settings.KiboDuelSaveDiagnostics;
         var diagnostics = saveDiag ? new KiboDuelDiagnostics(_logDirectory) : null;
         return new KiboDuelRunner(recognizer, executor, strategies ?? KiboDuelStrategySet.CreateDefault(layout), timing, diagnostics);
@@ -423,11 +429,12 @@ public sealed class FeatureCatalog : IDisposable
         };
         var request = new KiboDuelRequest(
             GoalKind: goal,
-            MaxAttempts: Math.Clamp(settings.KiboDuelMaxAttempts, 1, 99),
+            MaxAttempts: goal == DuelMatchGoalKind.SingleMatch ? 1 : Math.Clamp(settings.KiboDuelMaxAttempts, 1, 99),
             LineupMode: DuelLineupMode.KeepIfReady,
             ExitToWorldWhenDone: settings.KiboDuelExitToWorld,
             SaveDiagnostics: settings.KiboDuelSaveDiagnostics,
-            ObserveOnly: settings.KiboDuelObserveOnly);
+            ObserveOnly: settings.KiboDuelObserveOnly,
+            AllowLineupEdits: settings.KiboDuelAllowLineupEdits);
         return new KiboDuelTask(CreateKiboDuelService(settings), request);
     }
 
@@ -442,7 +449,7 @@ public sealed class FeatureCatalog : IDisposable
         if (layout.MissingTemplates(templates) is { Count: > 0 } missing)
             throw new InvalidDataException($"星临图志素材缺失：{string.Join("、", missing)}。");
         return new KiboAtlasScanTask(
-            context => new KiboAtlasScreenDriver(context, templates, layout, _ocr),
+            context => new KiboAtlasScreenDriver(context, templates, layout, _ocr, _logDirectory),
             store,
             layout.SkillMaxCount,
             onCompleted,
@@ -479,8 +486,9 @@ public sealed class FeatureCatalog : IDisposable
             ? CombatTemplates.Default
             : CombatTemplates.Load(settings.BossCombatTemplate!);
         points = ApplyRunSpec(points, settings.BossRunSpec);
-        return new BossFarmTask(Navigation, points, combat, null, _ocr, settings.BossFarmWalkOnly)
+        return new BossFarmTask(Navigation, points, combat, null, _ocr, settings.BossFarmWalkOnly, _logDirectory)
         {
+            CentreStepLimitMs = _cloud is null ? CentrePlan.LocalLimitMs : CentrePlan.CloudLimitMs,
             StopOnSpecialKibo = settings.BossFarmStopOnSpecialKibo
         };
     }

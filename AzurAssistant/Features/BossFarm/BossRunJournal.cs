@@ -107,7 +107,7 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
         try
         {
             var end = DateTimeOffset.Now;
-            string dir = directory ?? Path.Combine(AssistantPaths.Current.UserDirectory,"logs","BossFarm","Reports");
+            string dir = directory ?? Path.Combine(AssistantPaths.Current.DefaultLogDirectory, "BossFarm", "Reports");
             Directory.CreateDirectory(dir);
             string file = Path.Combine(dir, $"BossFarm-{started:yyyyMMdd-HHmmss}-{key}");
             string mode = walkOnly ? "纯跑图" : "速刷";
@@ -135,7 +135,7 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
         catch (Exception ex) { log("Boss 统计保存失败，任务结果不变。"+ex.Message); }
     }
 
-    internal sealed class ReportingTask(IGameTask inner, BossRunJournal journal) : IGameTask
+    internal sealed class ReportingTask(IGameTask inner, BossRunJournal journal, string? logDirectory = null) : IGameTask
     {
         public string Id => inner.Id;
         public string Name => inner.Name;
@@ -158,7 +158,7 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
             finally
             {
                 journal.Interrupt(reason);
-                journal.Save(context.Log,reason);
+                journal.Save(context.Log, reason, logDirectory is null ? null : Path.Combine(logDirectory, "BossFarm", "Reports"));
             }
         }
     }

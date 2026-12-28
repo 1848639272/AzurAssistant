@@ -38,8 +38,8 @@ public sealed class AutomationController(
     Func<AssistantSettings, IGameTask>? createBackgroundMill = null,
     KiboFarmProgressStore? kiboFarmProgressStore = null,
     KiboFarmHistoryStore? kiboFarmHistoryStore = null,
-    Func<AssistantSettings, IGameTask>? createKiboDuel = null,
-    Func<IGameTask, Func<IGameTask>, IGameTask>? superviseKiboDuel = null)
+    Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, int, RouteResumeState?, IGameTask>? createStandaloneRoute = null,
+    Func<AssistantSettings, IGameTask>? createKiboDuel = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -76,6 +76,8 @@ public sealed class AutomationController(
         catch (Exception ex) { log.Write("周本记录重置失败：" + ex.Message); return false; }
     }
     public string? SettingsError => settings.Error ?? _orderError ?? ValidateOrder(Settings);
+    internal string? SaveLogLocation(bool program) => SettingsError ?? settings.SaveLogLocation(program);
+
     public bool SaveSettings(AssistantSettings value)
     {
         _orderError = ValidateOrder(value);
@@ -170,7 +172,6 @@ public sealed class AutomationController(
         _dailyCompletionPending = true;
         var started = Start(() => createDaily(snapshot), new TaskRunOptions(timeout,
             RequiresGameInput: requiresGameInput, ResponseTiming: response, RecoverForeground: requiresGameInput,
-            RandomInteractionDelay: snapshot.RandomInteractionDelay,
             MinimumClickInterval: response.Scale(DailyUiTiming.MinimumClickInterval),
             PrepareWithExecutionAsync: snapshot.LaunchGame ? (execution, input, token) => launchGame is not null
                 ? launchGame(snapshot.GameExecutablePath, log.Write, token)
@@ -237,22 +238,44 @@ public sealed class AutomationController(
     private bool Start(Func<IGameTask> create, TaskRunOptions options)
     {
         if (SettingsError is { } error) return RejectStart(error);
-        try { return runner.Start(create(), options); }
+        // 所有入口共用启动时的设置快照，具体交互由输入调用方标记。
+        var configured = options with { RandomInteractionDelay = Settings.RandomInteractionDelay };
+        try { return runner.Start(create(), configured); }
         catch (Exception ex) { return RejectStart($"无法启动功能：{ex.Message}"); }
     }
 
     public Task StopAsync() => runner.StopAsync();
 
-    public bool StartRoute(RouteDefinition route, bool saveTrace = false, int retryCount = 0)
+    public bool StartRoute(RouteDefinition route, bool saveTrace = false, int retryCount = 0, bool checkpoint = true)
+        => StartRouteCore(route, saveTrace, retryCount, checkpoint, null);
+
+    internal bool StartRouteResume(RouteDefinition route, RouteResumeState resume, bool saveTrace = false, int retryCount = 0)
+        => StartRouteCore(route, saveTrace, retryCount, true, resume);
+
+    private bool StartRouteCore(RouteDefinition route, bool saveTrace, int retryCount, bool checkpoint, RouteResumeState? resume)
     {
         lock (_completionGate)
         {
             if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
-            if (createRoute is null && createTrackedRoute is null) return RejectStart("路线功能未装配。");
+            var standalone = checkpoint ? createStandaloneRoute : null;
+            if (standalone is null && createRoute is null && createTrackedRoute is null) return RejectStart("路线功能未装配。");
+            if (resume is not null)
+            {
+                if (standalone is null) return RejectStart("路线续跑功能未装配。");
+                try
+                {
+                    route.Validate(NavigationMaps);
+                    route.RequireRunnable();
+                    if (!resume.Matches(route, NavigationMaps) || RouteResumeStore.ForCurrentUser().Read() != resume)
+                        return RejectStart("路线或断点已变化，请重新检查路线。");
+                }
+                catch (Exception ex) when (ex is InvalidDataException or ArgumentException) { return RejectStart(ex.Message); }
+            }
             if (ModeError("route") is { } modeError) return RejectStart(modeError);
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在启动路线"));
-            var trace = saveTrace && createTrackedRoute is not null ? new RouteTraceRecording([route], 1) : null;
-            var started = Start(() => BuildRoute(route, trace, retryCount),
+            var trace = saveTrace && (standalone is not null || createTrackedRoute is not null) ? new RouteTraceRecording([route], 1) : null;
+            var started = Start(() => standalone is null ? BuildRoute(route, trace, retryCount)
+                : standalone(route, status => Volatile.Write(ref _navigationStatus, status), trace, Math.Clamp(retryCount, 0, 99), resume),
                 new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, RouteBudgetMinutes(route) + 1)) + (resumeBudget ?? TimeSpan.Zero), RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
             if (started && trace is not null) StartTraceExport(trace);
@@ -381,7 +404,7 @@ public sealed class AutomationController(
             _startError = null;
             if (!Start(() => createBackgroundMill(snapshot),
                 new TaskRunOptions(null, RequiresGameInput: true, ResponseTiming: response,
-                    RecoverForeground: true, RandomInteractionDelay: snapshot.RandomInteractionDelay,
+                    RecoverForeground: true,
                     MinimumClickInterval: response.Scale(DailyUiTiming.MinimumClickInterval)))) return false;
             _millRun = runner.Completion;
             return true;
@@ -407,16 +430,23 @@ public sealed class AutomationController(
             if (createKiboDuel is null) return RejectStart("自动奇波对决未装配。");
             var snapshot = Settings;
             if (SettingsError is { } readError) return RejectStart(readError);
+            if (snapshot.KiboDuelGoalMode is not ("single" or "until-victory" or "repeat")) return RejectStart("奇波对决目标无效，请重新选择。");
             if (snapshot.KiboDuelMaxAttempts is < 1 or > 99) return RejectStart("最大尝试次数应在 1–99 之间。");
             if (ModeError("kibo-duel") is { } modeError) return RejectStart(modeError);
             var response = ResponseTiming.FromLowPerformanceMode(snapshot.LowPerformanceMode);
             _startError = null;
-            IGameTask Create() => createKiboDuel(snapshot);
-            var first = Create();
-            var task = superviseKiboDuel is null ? first : superviseKiboDuel(first, Create);
-            var budget = TimeSpan.FromMinutes(Math.Clamp(snapshot.KiboDuelMaxAttempts, 1, 99) * 8 + 10) + (resumeBudget ?? TimeSpan.Zero);
+            // 断线后无法确认结算是否生效，不用新任务从零场重新开始。
+            IGameTask task;
+            try { task = createKiboDuel(snapshot); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
+            {
+                return RejectStart("自动奇波对决初始化失败：" + ex.Message);
+            }
+            var attempts = snapshot.KiboDuelGoalMode == "single" ? 1 : snapshot.KiboDuelMaxAttempts;
+            var budget = TimeSpan.FromMinutes(attempts * 8 + 10);
             if (!Start(() => task,
-                new TaskRunOptions(budget, RequiresGameInput: !snapshot.KiboDuelObserveOnly, ResponseTiming: response,
+                new TaskRunOptions(budget, RequiresGameInput: true, ResponseTiming: response,
                     RecoverForeground: !snapshot.KiboDuelObserveOnly, RandomInteractionDelay: snapshot.RandomInteractionDelay,
                     MinimumClickInterval: response.Scale(TimeSpan.FromMilliseconds(80))))) return false;
             _kiboDuelRun = runner.Completion;

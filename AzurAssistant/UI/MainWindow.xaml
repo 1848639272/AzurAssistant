@@ -443,7 +443,7 @@
     <StackPanel Grid.Row="3" Margin="5,0,0,0">
      <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,0,0,16" />
      <TextBlock Text="AZUR ASSISTANT" Foreground="{DynamicResource Subtle}" FontSize="10" FontWeight="SemiBold" />
-     <TextBlock Text="v1.0.10" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
+     <TextBlock Text="v1.0.11" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
     </StackPanel>
    </Grid>
   </Border>
@@ -453,12 +453,16 @@
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
     <TextBlock Text="{Binding PageTitle}" FontSize="28" FontWeight="SemiBold" />
     <TextBlock x:Name="SettingsHint" Grid.Column="1" Text="设置自动保存，任务参数在下次运行时生效" Visibility="{Binding IsSettingsPage, Converter={StaticResource BoolVisibility}}" Foreground="{DynamicResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="18,0,16,0" TextTrimming="CharacterEllipsis" />
-    <Border Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="16" Padding="12,7">
+    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+     <Button x:Name="ToggleCloudGameButton" Content="隐藏云游戏" Click="OnToggleCloudGame" Padding="12,7" Margin="0,0,12,0"
+      Visibility="{Binding IsCloudRunning, Converter={StaticResource BoolVisibility}}" ToolTip="从这里或系统托盘恢复云游戏。两窗同时收起后，按 Ctrl+Shift+F11 找回助手。" />
+     <Border VerticalAlignment="Center" Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="16" Padding="12,7">
      <StackPanel Orientation="Horizontal">
       <Ellipse Width="7" Height="7" Margin="0,0,7,0"><Ellipse.Style><Style TargetType="Ellipse"><Setter Property="Fill" Value="{DynamicResource InactiveInk}" /><Style.Triggers><DataTrigger Binding="{Binding IsLive}" Value="True"><Setter Property="Fill" Value="{DynamicResource SuccessInk}" /></DataTrigger><DataTrigger Binding="{Binding IsFaulted}" Value="True"><Setter Property="Fill" Value="{DynamicResource WarningInk}" /></DataTrigger></Style.Triggers></Style></Ellipse.Style></Ellipse>
       <TextBlock Text="{Binding StateText}" FontSize="12" />
      </StackPanel>
-    </Border>
+     </Border>
+    </StackPanel>
    </Grid>
    <Border Grid.Row="1" Style="{StaticResource Card}" Padding="20,16" Margin="0,0,0,16" Visibility="{Binding IsHomePage, Converter={StaticResource BoolVisibility}}">
     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="48" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -704,7 +708,7 @@
             <ToggleButton x:Name="BossFarmSettingsToggle" Style="{StaticResource TaskSettingsToggleStyle}" Margin="8,0,0,0" ToolTip="展开或收起 Boss 速刷参数" AutomationProperties.Name="展开或收起Boss速刷参数" />
            </StackPanel>
            <StackPanel>
-            <TextBlock Text="每日 Boss 速刷（测试）" FontWeight="SemiBold" />
+            <TextBlock Text="每日 Boss 速刷" FontWeight="SemiBold" />
             <TextBlock Text="{Binding BossMessage}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
            </StackPanel>
           </DockPanel>
@@ -865,18 +869,19 @@
            <WrapPanel VerticalAlignment="Center" Margin="0,0,0,8">
             <TextBlock Text="运行目标" VerticalAlignment="Center" FontSize="12" Margin="0,0,8,0" />
             <ComboBox ItemsSource="{Binding KiboDuelGoalChoices}" SelectedValuePath="Id" DisplayMemberPath="Label" SelectedValue="{Binding KiboDuelGoalMode}" Width="190" AutomationProperties.Name="奇波对决运行目标" />
-            <StackPanel Orientation="Horizontal" Margin="16,0,0,0" IsEnabled="{Binding IsKiboDuelAttemptsEnabled}">
+            <StackPanel Orientation="Horizontal" Margin="16,0,0,0" Visibility="{Binding IsKiboDuelAttemptsEnabled, Converter={StaticResource BoolVisibility}}">
              <TextBlock Text="{Binding KiboDuelMaxAttemptsLabel}" VerticalAlignment="Center" FontSize="12" Margin="0,0,6,0" />
              <TextBox Text="{Binding KiboDuelMaxAttemptsText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource CompactTextBox}" Width="52" Height="28" Padding="4,2" MaxLength="2" TextAlignment="Center" AutomationProperties.Name="奇波对决最大尝试次数" />
              <TextBlock Text="场（1–99）" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource Muted}" Margin="6,0,0,0" />
             </StackPanel>
            </WrapPanel>
            <WrapPanel Margin="0,2,0,2">
+            <CheckBox Content="允许调整并保存阵容" IsChecked="{Binding KiboDuelAllowLineupEdits}" Style="{StaticResource FeatureOption}" Margin="0,0,18,6" />
             <CheckBox Content="完成后自动退出回大世界" IsChecked="{Binding KiboDuelExitToWorld}" Style="{StaticResource FeatureOption}" Margin="0,0,18,6" />
             <CheckBox Content="保存诊断帧与决策日志" IsChecked="{Binding KiboDuelSaveDiagnostics}" Style="{StaticResource FeatureOption}" Margin="0,0,18,6" />
             <CheckBox Content="仅观察不操作（调试）" IsChecked="{Binding KiboDuelObserveOnly}" Style="{StaticResource FeatureOption}" Margin="0,0,0,6" />
            </WrapPanel>
-           <TextBlock Text="大厅满 8 只直接开打；未满则进编辑页从默认「01 奇波小屋」按顺序补齐（禁同名、守费用上限、跳过固定试用奇波）。战斗纯 2D HUD 驱动，优先上高战力卡，满 3 只时遇明显优势/残血触发替换，异常按 ESC 取消。" FontSize="11" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0" />
+           <TextBlock Text="仅用于单人对决。请手动进入大厅，不会在大世界交互。默认使用现有阵容。允许调整后，助手会尝试补满 8 只，必要时替换高费奇波并保存。仅观察时不操作。" FontSize="11" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,4,0,0" />
           </StackPanel>
           <TextBlock Text="{Binding KiboDuelInputError}" Foreground="#E5484D" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
                      Visibility="{Binding HasKiboDuelInputError, Converter={StaticResource BoolVisibility}}" />
@@ -900,8 +905,30 @@
         <CheckBox x:Name="AutoConnectOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoConnect}" Content="启动助手后自动连接游戏画面" Margin="0,0,0,18" />
         <CheckBox x:Name="AutoRunDailyOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoRunDaily}" Content="启动助手后自动运行一条龙" Margin="0,0,0,18" />
         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,4,0,20" />
+        <TextBlock Text="日志保存位置" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
+        <WrapPanel IsEnabled="{Binding CanChangeLogLocation}">
+         <RadioButton x:Name="UserLogOption" GroupName="LogLocation" Content="用户数据目录（默认）" Margin="0,0,16,8"
+                      IsChecked="{Binding UseUserLogs, Mode=OneWay}" Click="OnLogLocationClick" />
+         <RadioButton x:Name="ProgramLogOption" GroupName="LogLocation" Content="程序安装目录（第三方托管工具）" Margin="0,0,0,8"
+                      ToolTip="日志和截图可能对其他 Windows 用户可见"
+                      IsChecked="{Binding UseProgramLogs, Mode=OneWay}" Click="OnLogLocationClick" />
+        </WrapPanel>
+        <Grid Margin="0,0,0,4">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+         <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+          <TextBlock Text="当前写入目录" Foreground="{DynamicResource Muted}" FontSize="11" />
+          <TextBlock Text="{Binding ActiveLogPath}" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap" ToolTip="{Binding ActiveLogPath}" />
+         </StackPanel>
+         <Button Grid.Column="1" Content="打开文件夹" Click="OnOpenLogs" VerticalAlignment="Center" Padding="12,7" />
+        </Grid>
+        <TextBlock Text="{Binding LogLocationHint}" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,12">
+         <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers>
+          <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+         </Style.Triggers></Style></TextBlock.Style>
+        </TextBlock>
+        <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,10,0,20" />
         <CheckBox x:Name="RandomInteractionDelayOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding RandomInteractionDelay}" Margin="0,0,0,18">
-         <StackPanel><TextBlock Text="随机延迟" FontWeight="SemiBold"/><TextBlock Text="一条龙每次交互前额外等待 0–100 毫秒" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0"/></StackPanel>
+         <StackPanel><TextBlock Text="随机延迟" FontWeight="SemiBold"/><TextBlock Text="菜单交互前随机等待 0–100 毫秒，导航、战斗及精准操作除外" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0"/></StackPanel>
         </CheckBox>
         <CheckBox x:Name="LowPerformanceModeOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding LowPerformanceMode}" Margin="0,0,0,18">
          <StackPanel><TextBlock Text="低配模式" FontWeight="SemiBold" /><TextBlock Text="低配设备可开启，降低任务执行速度" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" /></StackPanel>
@@ -925,6 +952,9 @@
                  IsSnapToTickEnabled="True" Value="{Binding GameStatusLogScalePercent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="悬浮状态栏缩放百分比" />
          <TextBlock Text="{Binding GameStatusLogScalePercent, StringFormat={}{0}%}" VerticalAlignment="Center" />
         </StackPanel>
+        <CheckBox x:Name="MinimizeToTrayOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding MinimizeToTray}" Margin="0,0,0,14">
+         <StackPanel><TextBlock Text="最小化助手时收至系统托盘" FontWeight="SemiBold"/><TextBlock Text="点击托盘图标恢复助手。两窗同时收起时，也可按 Ctrl+Shift+F11 找回助手。" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0"/></StackPanel>
+        </CheckBox>
         <CheckBox x:Name="CloseToTrayOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding CloseToTray}" Margin="0,0,0,14">
          <StackPanel><TextBlock Text="关闭窗口时收至系统托盘" FontWeight="SemiBold"/><TextBlock Text="关闭此项时，点击右上角 × 会退出助手" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0"/></StackPanel>
         </CheckBox>
@@ -1051,9 +1081,13 @@
         <WrapPanel>
          <Button Content="运行所选路线" Style="{StaticResource RouteAction}" Click="OnRunRoute"/>
          <Button Content="运行路线队列" Style="{StaticResource RoutePrimary}" Click="OnRunQueue" Margin="8,0,0,0"/>
+         <Button x:Name="RouteResumeButton" Content="继续上次跑图" Style="{StaticResource RouteAction}" Click="OnResumeRoute" Margin="8,0,0,0"
+                 IsEnabled="{Binding HasRouteResume}" ToolTip="{Binding RouteResumeText}" ToolTipService.ShowOnDisabled="True"/>
         </WrapPanel>
        </StackPanel>
        <StackPanel Grid.Row="4" Margin="0,10,0,0">
+        <TextBlock Text="{Binding RouteResumeText}" ToolTip="{Binding RouteResumeText}" Foreground="{DynamicResource Muted}"
+                   TextTrimming="CharacterEllipsis" Visibility="{Binding HasRouteResume, Converter={StaticResource BoolVisibility}}"/>
         <TextBlock Text="{Binding RouteMessage}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
         <TextBlock Text="{Binding RouteTraceStatus}" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"
                    Visibility="{Binding HasRouteTraceStatus, Converter={StaticResource BoolVisibility}}"/>

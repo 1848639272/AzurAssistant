@@ -23,7 +23,8 @@ public sealed class BossFarmTask(
     CombatTemplate? combat = null,
     Action<BossFarmStatus>? report = null,
     PpOcrReader? ocr = null,
-    bool walkOnly = false) : IGameTask
+    bool walkOnly = false,
+    string? logDirectory = null) : IGameTask
 {
     /// <summary>单场战斗上限；超过按「判负」处理（不点复苏，直接回战位）。</summary>
     public static readonly TimeSpan FightLimit = TimeSpan.FromMinutes(5);
@@ -59,12 +60,16 @@ public sealed class BossFarmTask(
     internal IGameTask WithReport(IGameTask task, bool cloud)
     {
         journal.EnvironmentName = cloud ? "云游戏" : "本地游戏";
-        return new BossRunJournal.ReportingTask(task, journal);
+        return new BossRunJournal.ReportingTask(task, journal, logDirectory);
     }
     internal BossFarmTask Restart()
     {
         journal.Interrupt("云端重连后重新确认点位");
-        return new BossFarmTask(recognizer, points, combat, report, ocr, walkOnly) { journal = this.journal, StopOnSpecialKibo = this.StopOnSpecialKibo };
+        return new BossFarmTask(recognizer, points, combat, report, ocr, walkOnly, logDirectory)
+        {
+            journal = this.journal, StopOnSpecialKibo = this.StopOnSpecialKibo,
+            CentreStepLimitMs = this.CentreStepLimitMs
+        };
     }
 
     public string Id => "boss-farm";
@@ -77,6 +82,7 @@ public sealed class BossFarmTask(
         finally { context.Input.ReleaseAll(); }
     }
 
+    internal int CentreStepLimitMs { get; init; } = CentrePlan.LocalLimitMs;
     internal bool StopOnSpecialKibo { get; init; }
     internal const string SpecialKiboStopMessage = "发现特殊奇波，已停止本次每日 Boss 速刷";
 
@@ -137,7 +143,7 @@ public sealed class BossFarmTask(
         // 走位期间只观察目标。进入战斗后用归一化画面确认血条和出战栏位。
         var watch = new RouteCombat(context, combat ?? CombatTemplates.Default,
             frame => recognizer.HasTravelHud(frame) || EnemyHealthBars.Visible(frame) || CombatHud.BreakPrompt(frame));
-        var diagnostics = new BossDiagnostics(watch);
+        var diagnostics = new BossDiagnostics(watch, logDirectory: logDirectory);
         context.Log(diagnostics.Enabled ? "Boss 诊断截图已开启，战斗满 60 秒后每 15 秒采样" : "Boss 诊断截图已关闭");
         var fight = context with { Frames = diagnostics };
         var assets = new BossFarmAssets(BossFarmPoints.DirectoryPath);
@@ -589,7 +595,7 @@ public sealed class BossFarmTask(
                     if (!progress.NeedsCentreReturn)
                         return new PointResult(total,$"已击杀 {total} 次，次数用尽，直接结束点位");
                     fight.Log($"已击杀 {total}/{priorKills + progress.Target} 次，开地区地图确认位置并回中心");
-                    var centre = await BossCentreReturn.RunAsync(fight,recognizer,target,CentreRadius,token);
+                    var centre = await BossCentreReturn.RunAsync(fight, recognizer, target, CentreRadius, CentreStepLimitMs, token);
                     token.ThrowIfCancellationRequested();
                     if (centre == CentreResult.Hold)
                     {

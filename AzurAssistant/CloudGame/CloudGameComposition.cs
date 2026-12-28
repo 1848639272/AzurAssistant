@@ -177,7 +177,14 @@ internal sealed class CloudGameComposition
             case "kibo-farm" or "kibo-atlas":
                 return ValidateFixedDisplayTool(kind == "kibo-atlas" ? "星临图志扫描" : "星临图志速刷");
             case "kibo-duel":
-                return ValidateFixedDisplayTool("自动奇波对决");
+                if (!settings.KiboDuelObserveOnly) return ValidateFixedDisplayTool("自动奇波对决");
+                if (!_host.IsInitialized) return "云游戏面板尚未就绪，请稍候再观察奇波对决。";
+                try { _host.EnsureInputReady(); }
+                catch (InvalidOperationException ex) { return ex.Message; }
+                _host.NextRunMode = CloudControlMode.Coexist;
+                _host.NavigationRun = false;
+                Log("奇波对决仅观察模式：可以手动游玩，助手不操作。");
+                return null;
         }
         _lastRun = null;
         _host.NextRunMode = CloudControlMode.Automation;

@@ -138,6 +138,8 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                     var stableFor = frame.SystemTimestamp - stableSince;
                     if (stableFor < pace.StableDuration || (observed is { Page: JourneyPage.LoginReward, ClaimPoint: not null }
                         && stableFor < GiftClaimStableDuration)) continue;
+                    if (observed.Page == JourneyPage.HardwareWarning)
+                        return new(false, "检测到游戏的“硬件兼容性提示”，请手动查看并处理提示后重新运行。") { AllowPageRecovery = false };
                     if (observed.Page is JourneyPage.UpdatePrompt or JourneyPage.Updating or JourneyPage.RestartPrompt)
                     {
                         if (entering || restartConfirmed) continue;
@@ -211,7 +213,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                             {
                                 if (!menuDismissed)
                                 {
-                                    await context.Input.PressKeyAsync(frame, GameKey.Escape, deadline.Token);
+                                    await context.Input.PressMenuKeyAsync(frame, GameKey.Escape, deadline.Token);
                                     menuDismissed = true;
                                     after = Now;
                                     previous = null;
@@ -309,7 +311,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                         if (!Fresh(frame)) throw new InputUnavailableException("识别帧已过期，未发送点击。");
                         if (point.X < 0 || point.Y < 0 || point.X >= frame.Width || point.Y >= frame.Height)
                             throw new InvalidOperationException("进入游戏识别目标超出客户区，未发送点击。");
-                        await context.Input.ClickAsync(frame, point, deadline.Token);
+                        await context.Input.ClickMenuAsync(frame, point, deadline.Token);
                         context.Log(action);
                         deadline.Token.ThrowIfCancellationRequested();
                         after = Now;

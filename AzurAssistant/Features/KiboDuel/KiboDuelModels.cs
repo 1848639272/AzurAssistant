@@ -190,7 +190,9 @@ public sealed record RawResultInfo(
     bool? IsVictory,
     string? TitleText,
     ClientPoint RematchButton,
-    ClientPoint ExitButton);
+    ClientPoint ExitButton,
+    bool RematchVisible = true,
+    bool ExitVisible = true);
 
 /// <summary>画面识别层单帧输出，无状态、无输入副作用。</summary>
 public sealed record RawDuelObservation(
@@ -376,7 +378,8 @@ public sealed record KiboDuelRequest(
     bool ObserveOnly = false,
     int MaxEditorScrollsPerBox = 6,
     int MaxEditorBoxTurns = 4,
-    TimeSpan? MaxTotalDuration = null);
+    TimeSpan? MaxTotalDuration = null,
+    bool AllowLineupEdits = false);
 
 /// <summary>对外返回的结构化结果。</summary>
 public sealed record KiboDuelOutcome(
@@ -389,7 +392,7 @@ public sealed record KiboDuelOutcome(
     DuelPage FinalPage,
     string Message)
 {
-    public bool Success => Kind is DuelOutcomeKind.Victory || (Kind == DuelOutcomeKind.Stopped && MatchesPlayed >= 0);
+    public bool Success => Kind == DuelOutcomeKind.Victory;
 }
 
 /// <summary>本地客户端与云游戏共用一套架构，仅通过此时间参数对象区分容差。</summary>

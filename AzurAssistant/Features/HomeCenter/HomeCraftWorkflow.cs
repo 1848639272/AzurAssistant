@@ -1025,7 +1025,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
                 throw new UiStepException($"磨坊{step}：当前页面为 {fresh.Ui.Page}，不是制作页");
             try
             {
-                await context.Input.ClickAsync(fresh.Frame, point, token);
+                await context.Input.ClickMenuAsync(fresh.Frame, point, token);
                 log($"{step}：点击坐标=({point.X},{point.Y})（第 {attempt}/3 次）");
                 return fresh;
             }

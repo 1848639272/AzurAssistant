@@ -30,7 +30,7 @@ public static class JourneyAssets
             _ => JourneyPage.Unknown
         };
         return new StartJourneyRecognizer(Load("age-rating.png"), settings, ReadGamePage,
-            new JourneyRewardRecognizer(directory), new JourneyUpdateRecognizer(new TemplateCatalog(directory, "update.json")));
+            new JourneyRewardRecognizer(directory), new JourneyUpdateRecognizer(new TemplateCatalog(directory, "update.json"), ocr), ocr);
     }
     public static ImageTemplate Load(string name)
     {

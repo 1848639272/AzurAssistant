@@ -101,10 +101,15 @@ public enum GameKey { Escape = 0x1B, Interact = 0x46, AutoBattle = 0x70, Slot1 =
     /// <summary>左 Shift：长按跑步。游戏里 Ctrl 只是切走路，Shift 才是真的加速。</summary>
     Sprint = 0x10 }
 
+/// <summary>前进长按期间的互斥按键状态。抬升同时保持前进，后退和侧移时释放前进。</summary>
+public enum FlightMotion { Forward, Backward, Climb, StrafeLeft, StrafeRight }
+
 /// <summary>A single held movement key that expires without fresh observations; pause, cancellation and disposal release it.</summary>
 public interface IContinuousKeyHold : IDisposable
 {
     // Only an already active forward hold can enter sustained flight.
+    Task SetFlightMotionAsync(FrameSnapshot observation, FlightMotion motion, CancellationToken token) =>
+        throw new NotSupportedException("当前输入不支持飞行脱困。");
     void BeginFlightCruise() { }
     bool CloudWatchdogReleased => false;
     Task RefreshAsync(FrameSnapshot observation, CancellationToken token);
@@ -151,6 +156,23 @@ public interface IGameInput
     Task<bool> TryActivateWindowAsync(nint window, int processId, CancellationToken token)
         => throw new NotSupportedException("当前输入后端不支持指定窗口的置前确认。");
     Task PrepareForObservationAsync(CancellationToken token) => ActivateAsync(token);
+    // 只有明确标记的静态界面交互允许随机等待。原始输入保持即时，适用于移动、战斗和连续手势。
+    internal Task ClickMenuAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token, TimeSpan? maxAge = null)
+        => ClickAsync(frame, point, token);
+    // 同一按钮重新识别后的补点仍受原时效约束，仅首次点击采样交互延迟。
+    internal Task ClickMenuAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token, TimeSpan maxAge, bool retry)
+        => retry ? ClickAsync(frame, point, token) : ClickMenuAsync(frame, point, token, maxAge);
+    internal Task PressMenuKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
+        => PressKeyAsync(frame, key, token);
+    internal Task DragMenuAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, CancellationToken token, TimeSpan? maxAge = null)
+        => DragAsync(frame, from, to, token);
+    internal Task ScrollMenuAsync(FrameSnapshot frame, int notches, CancellationToken token)
+        => ScrollAsync(frame, notches, token);
+    internal Task MoveMenuPointerAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+        => MovePointerAsync(frame, point, token);
+    internal Task MoveMenuPointerToAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+        => MovePointerToAsync(frame, point, token);
+
     Task ClickAsync(FrameSnapshot observation, ClientPoint point, CancellationToken token);
     /// <summary>Moves the pointer to a client-area point without pressing any mouse button.</summary>
     Task MovePointerToAsync(FrameSnapshot observation, ClientPoint point, CancellationToken token)

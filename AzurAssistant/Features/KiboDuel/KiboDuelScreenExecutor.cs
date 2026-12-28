@@ -10,16 +10,13 @@ namespace AzurAssistant.Features.KiboDuel;
 /// </summary>
 public sealed class KiboDuelScreenExecutor(
     KiboDuelLayout layout,
-    KiboDuelTiming timing) : IKiboDuelExecutor
+    KiboDuelTiming timing,
+    KiboDuelRecognizer recognizer) : IKiboDuelExecutor
 {
     private int _deployPointCounter;
 
-    public async Task<ActionReceipt> EnterFromWorldAsync(FrameSnapshot frame, TaskContext context, CancellationToken token)
-    {
-        await context.Input.PressKeyAsync(frame, GameKey.Interact, token).ConfigureAwait(false);
-        await context.Execution.DelayAsync(timing.ClickSettle, token).ConfigureAwait(false);
-        return new ActionReceipt(true, "enter-world-prompt", frame.SystemTimestamp, Message: "已按 F 尝试进入奇波对决");
-    }
+    public Task<ActionReceipt> EnterFromWorldAsync(FrameSnapshot frame, TaskContext context, CancellationToken token)
+        => Task.FromResult(new ActionReceipt(false, "world", frame.SystemTimestamp, Message: "请手动进入单人对决大厅"));
 
     public async Task<ActionReceipt> ExecuteLineupAsync(FrameSnapshot frame, LineupDecision decision, DuelState state, TaskContext context, CancellationToken token)
     {
@@ -97,19 +94,22 @@ public sealed class KiboDuelScreenExecutor(
 
         await context.Input.ClickAsync(frame, pt, token).ConfigureAwait(false);
         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(220), token).ConfigureAwait(false);
-        await context.Input.ClickAsync(frame, layout.Starter.ConfirmButton.ToClientPoint(), token).ConfigureAwait(false);
-        await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(180), token).ConfigureAwait(false);
+        FrameSnapshot? next;
         try
         {
-            var parkFrame = await context.Frames.ReadAfterAsync(frame.SystemTimestamp, token).ConfigureAwait(false);
-            await context.Input.ClickAsync(parkFrame, layout.Battle.EffectiveNeutralParkPoint.ToClientPoint(), token).ConfigureAwait(false);
+            next = await context.Frames.ReadForInputCheckAsync(frame.SystemTimestamp, token).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is TimeoutException or InputUnavailableException or ObservationInvalidatedException)
-        {
-            // 战斗开局仍有能量悬浮窗检测兜底，停靠失败不影响首发确认回执。
-        }
+        catch (TimeoutException) { next = null; }
+        token.ThrowIfCancellationRequested();
+        if (next is null || next.SystemTimestamp <= frame.SystemTimestamp || next.ViewportVersion != frame.ViewportVersion
+            || next.WindowHandle != frame.WindowHandle || next.ProcessId != frame.ProcessId
+            || !context.Execution.IsObservationCurrent(frame) || !context.Execution.IsObservationCurrent(next)
+            || !recognizer.IsStarterPage(next))
+            return new ActionReceipt(false, "starter-unconfirmed", frame.SystemTimestamp, Message: "首发页已变化，等待重新识别");
+
+        await context.Input.ClickAsync(next, layout.Starter.ConfirmButton.ToClientPoint(), token).ConfigureAwait(false);
         await context.Execution.DelayAsync(timing.ClickSettle, token).ConfigureAwait(false);
-        return new ActionReceipt(true, "select-starter", frame.SystemTimestamp,
+        return new ActionReceipt(true, "select-starter", next.SystemTimestamp,
             DeployedCard: decision.Card, Message: decision.Reason);
     }
 
@@ -122,30 +122,16 @@ public sealed class KiboDuelScreenExecutor(
                 if (decision.HandPoint is not { } handPt)
                     return new ActionReceipt(false, "deploy-card", frame.SystemTimestamp, Message: "缺少手牌点击坐标");
                 await context.Input.ClickAsync(frame, handPt, token).ConfigureAwait(false);
-                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token).ConfigureAwait(false);
-                var deployFrame = frame;
-                try
-                {
-                    using var readCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    readCts.CancelAfter(TimeSpan.FromMilliseconds(500));
-                    deployFrame = await context.Frames.ReadAfterAsync(frame.SystemTimestamp, readCts.Token).ConfigureAwait(false);
-                }
-                catch (TimeoutException) { }
-                catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
-                var deployPt = layout.DeployPoint(decision.Zone, _deployPointCounter++).ToClientPoint();
-                await context.Input.ClickAsync(deployFrame, deployPt, token).ConfigureAwait(false);
-                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(320), token).ConfigureAwait(false);
-                var likelyFull = state.ActiveAllies.Count >= KiboDuelLayout.MaxActiveOnField;
-                return new ActionReceipt(true, "deploy-card", frame.SystemTimestamp,
-                    ConsumedEnergy: !likelyFull,
-                    TriggeredReplace: likelyFull,
-                    DeployedCard: decision.Card,
-                    DeployedZone: decision.Zone,
-                    Message: $"已部署手牌 {decision.HandIndex + 1} → ({deployPt.X},{deployPt.Y})");
+                // 交回主循环，用新画面的取消提示或蓝色半场确认投放态后再点击场地。
+                return new ActionReceipt(true, "deploy-start", frame.SystemTimestamp,
+                    DeployedCard: decision.Card, DeployedZone: decision.Zone, Message: "等待确认投放界面");
             }
 
             case BattleActionKind.ClickDeployPoint:
             {
+                if (state.FrameId != frame.Id || state.Timestamp != frame.SystemTimestamp
+                    || state.Page != DuelPage.BattlePlacing || state.RawPage != state.Page || state.PendingDeployZone != decision.Zone)
+                    return new ActionReceipt(false, "deploy-unconfirmed", frame.SystemTimestamp, Message: "缺少本帧投放确认");
                 var pt = layout.DeployPoint(decision.Zone, _deployPointCounter++).ToClientPoint();
                 await context.Input.ClickAsync(frame, pt, token).ConfigureAwait(false);
                 await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(320), token).ConfigureAwait(false);
@@ -218,12 +204,12 @@ public sealed class KiboDuelScreenExecutor(
                 return new ActionReceipt(true, "dismiss-levelup", frame.SystemTimestamp, Message: "已点击空白处关闭等级提升界面");
 
             case PostMatchActionKind.Rematch:
-                await context.Input.ClickAsync(frame, decision.TargetPoint ?? new ClientPoint(1460, 1018), token).ConfigureAwait(false);
+                await context.Input.ClickAsync(frame, decision.TargetPoint ?? throw new InvalidOperationException("未定位再次挑战按钮"), token).ConfigureAwait(false);
                 await context.Execution.DelayAsync(timing.ClickSettle, token).ConfigureAwait(false);
                 return new ActionReceipt(true, "rematch", frame.SystemTimestamp, ClickedRematch: true, Message: "已点击再次挑战");
 
             case PostMatchActionKind.ExitToWorld:
-                await context.Input.ClickAsync(frame, decision.TargetPoint ?? new ClientPoint(1702, 1018), token).ConfigureAwait(false);
+                await context.Input.ClickAsync(frame, decision.TargetPoint ?? throw new InvalidOperationException("未定位退出挑战按钮"), token).ConfigureAwait(false);
                 await context.Execution.DelayAsync(timing.ClickSettle, token).ConfigureAwait(false);
                 return new ActionReceipt(true, "exit-duel", frame.SystemTimestamp, ClickedExit: true, Message: "已点击退出挑战");
 

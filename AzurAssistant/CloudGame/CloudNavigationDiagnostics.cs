@@ -267,6 +267,8 @@ internal sealed class CloudNavigationDiagnostics(CloudGameHost host, Func<bool> 
         public IReadOnlyList<NavigationMap> Maps => inner.Maps;
         public void SelectTeleport(string mapId, string teleportId) => inner.SelectTeleport(mapId, teleportId);
         public bool HasTravelHud(FrameSnapshot frame) => inner.HasTravelHud(frame);
+        public MapPosition? MatchObscuredMinimap(FrameSnapshot frame, MapPosition origin, double maxTravel, CancellationToken token) =>
+            inner.MatchObscuredMinimap(frame, origin, maxTravel, token);
         public string? ProbeAnchorTerrain(FrameSnapshot frame, MapPosition anchor, CancellationToken token) =>
             inner.ProbeAnchorTerrain(frame, anchor, token);
         public void BeginLocalization(MapPosition? landingHint = null) => inner.BeginLocalization(landingHint);
@@ -287,6 +289,11 @@ internal sealed class CloudNavigationDiagnostics(CloudGameHost host, Func<bool> 
             var o = await inner.ObserveMinimapAsync(frame, token);
             return owner.WithCloudFacing(o, Center, "minimap", watch.Elapsed.TotalMilliseconds);
         }
+
+        // Compressed HUD arrows use the stream-specific colour template even during walking calibration.
+        public Task<NavigationObservation> ObserveWalkingFacingAsync(FrameSnapshot frame, TerrainComparison terrain,
+            MapPosition goal, double arrivalRadius, Action<string>? diagnostic, string? step, CancellationToken token) =>
+            ObserveMovingAsync(frame, terrain, goal, arrivalRadius, diagnostic, step, token);
 
         public async Task<NavigationObservation> ObserveMovingAsync(FrameSnapshot frame, TerrainComparison terrain,
             MapPosition goal, double arrivalRadius, Action<string>? diagnostic, string? step, CancellationToken token)

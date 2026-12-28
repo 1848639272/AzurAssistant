@@ -50,6 +50,11 @@ internal sealed class AncestralWarSongRecognizer(ICommissionRecognizer common, T
         var evidence = new List<string>();
         CommissionObservation Page(CommissionPage page) => new(page, targets) { Diagnostic = string.Join(", ", evidence) };
         TemplateMatch? Match(string key) => templates.Match(frame, key);
+        bool Visible(string key, TemplateMatch match)
+        {
+            var area = templates.GetMatchBounds(key, match);
+            return !frame.DeferIfObscured(area.X, area.Y, area.Width, area.Height);
+        }
         TemplateMatch? Event(string key) => Match("ancestral-" + key);
         PixelRegion Area(string key) => layout.Regions["ancestral-" + key];
         async Task<IReadOnlyList<TextRegion>> Text(string key, int scale)
@@ -130,8 +135,39 @@ internal sealed class AncestralWarSongRecognizer(ICommissionRecognizer common, T
             var closed = Event("multiplier-closed");
             var selector = await Text("chest-multiplier", 3);
             var multiplier = selector is [var word] ? ParseMultiplier(word) : null;
-            var stamina = await Number("chest-power", true);
-            var value = free || paid ? await Number("chest-cost-digits", false) : null;
+            var power = Area("chest-power");
+            var powerWords = await Text("chest-power", 3);
+            var stamina = ChestPower(powerWords, power);
+            if (powerWords.Count > 1 && stamina is null) evidence.Add("体力行存在多候选或缺字");
+            var selectorKnown = multiplier is not null && (open is null) != (closed is null);
+            var digits = Area("chest-cost-digits");
+            var amounts = free || paid || selectorKnown ? await Text("chest-cost-digits", 3) : [];
+            var value = amounts is [var amount] ? ParseNumber(amount, false) : null;
+
+            // Only this chest has a stable full-line layout. Keep the original digit reading as a veto.
+            if (!free && selectorKnown && (!paid || value is null))
+            {
+                var line = new PixelRegion(digits.X - 245, digits.Y - 19, 305, 70);
+                if (!frame.DeferIfObscured(line.X, line.Y, line.Width, line.Height))
+                {
+                    var words = await ocr.ReadAsync(frame, token, line, 3);
+                    var verified = ChestLine(words, line, digits);
+                    evidence.Add("开箱整行=" + verified.Reason);
+                    if (verified.Value is { } price)
+                    {
+                        if (ChestAmountConflict(amounts, price))
+                        {
+                            evidence.Add("金额冲突");
+                            value = null;
+                        }
+                        else
+                        {
+                            paid = true;
+                            value = price;
+                        }
+                    }
+                }
+            }
             var rule = Billing(free, paid, value);
             if (free && (open is not null || closed is not null || selector.Count != 0)) rule = RewardResource.Unknown;
             int? cost = null;
@@ -141,6 +177,7 @@ internal sealed class AncestralWarSongRecognizer(ICommissionRecognizer common, T
                     layout.Regions["reward-cost-number"], token);
                 evidence.Add(costReading.Diagnostic);
                 if (!costReading.Conflict && (costReading.Value is null || costReading.Value == value)) cost = value;
+                else evidence.Add("金额冲突");
             }
             evidence.Add($"free={free},paid={paid},open={open is not null},closed={closed is not null}");
             // Only the right button is a target. An open or ambiguous selector never exposes a claim.
@@ -197,7 +234,7 @@ internal sealed class AncestralWarSongRecognizer(ICommissionRecognizer common, T
             if (Event("activity-entry") is { } activity) targets["activity"] = activity.Center;
             return Page(CommissionPage.Menu);
         }
-        if (shared.Page == CommissionPage.Battle && Match("dungeon-exit-icon") is not null)
+        if (shared.Page == CommissionPage.Battle && Match("dungeon-exit-icon") is { } exit)
         {
             if (shared.AutoRunning) return Page(CommissionPage.Battle) with { AutoRunning = true };
             if (Event("battle-reward-objective") is not null) return Page(CommissionPage.Unknown);
@@ -206,12 +243,89 @@ internal sealed class AncestralWarSongRecognizer(ICommissionRecognizer common, T
             // Re-read the entire keycap with a margin when the tight OCR box is clipped.
             var key = layout.Regions["auto-key"];
             var wider = new PixelRegion(key.X - 4, key.Y - 4, key.Width + 8, key.Height + 8);
-            if (Match("auto-icon") is not null && !frame.DeferIfObscured(wider.X, wider.Y, wider.Width, wider.Height)
-                && CommissionRecognizer.IsAutoBattleShortcut(await ocr.ReadAsync(frame, token, wider, 3), wider))
-                return Page(CommissionPage.Battle);
+            if (Match("auto-icon") is { } icon && !frame.DeferIfObscured(wider.X, wider.Y, wider.Width, wider.Height))
+            {
+                var words = await ocr.ReadAsync(frame, token, wider, 3);
+                if (CommissionRecognizer.IsAutoBattleShortcut(words, wider)) return Page(CommissionPage.Battle);
+
+                // Busy scenery behind a translucent keycap can hide the entire text block.
+                // Isolate white glyphs only when the original read was empty and all dungeon cues are visible.
+                if (words.Count == 0 && Match("dungeon-goal-story") is { } goal
+                    && Visible("dungeon-goal-story", goal) && Visible("auto-icon", icon) && Visible("dungeon-exit-icon", exit)
+                    && WhiteShortcut(await ocr.ReadAsync(frame, token, wider, 3, OcrPreprocessing.WhiteText), key))
+                {
+                    evidence.Add("auto-key-white=F1");
+                    return Page(CommissionPage.Battle);
+                }
+            }
             return Page(CommissionPage.Investigation);
         }
         return Page(shared.Page == CommissionPage.Investigation ? CommissionPage.Investigation : CommissionPage.Unknown);
+    }
+
+    internal static bool WhiteShortcut(IReadOnlyList<TextRegion> words, PixelRegion key) =>
+        CommissionRecognizer.IsAutoBattleShortcut(words, key)
+        && words[0] is { Text: "F1", Confidence: >= .90, CharacterConfidences: [>= .85f and <= 1, >= .85f and <= 1] } word
+        && Math.Abs(word.X + word.Width / 2 - (key.X + key.Width / 2.0)) <= 4
+        && Math.Abs(word.Y + word.Height / 2 - (key.Y + key.Height / 2.0)) <= 4;
+
+    internal static int? ChestPower(IReadOnlyList<TextRegion> words, PixelRegion area)
+    {
+        if (words is [var single]) return ParseNumber(single, true);
+        int? result = null;
+        var center = area.Y + area.Height / 2d;
+        foreach (var word in words)
+        {
+            if (!double.IsFinite(word.X + word.Y + word.Width + word.Height) || word.Width <= 0 || word.Height <= 0)
+                return null;
+            // Performance overlays above the stamina row are unrelated. Never combine OCR blocks.
+            if (word.Y + word.Height <= center - 11 && !word.Text.Contains('/') && !word.Text.Contains('／')) continue;
+            if (result is not null || Math.Abs(word.Y + word.Height / 2 - center) > 7 ||
+                word.X < area.X || word.X + word.Width >= area.X + area.Width - 1 ||
+                word.Y < area.Y || word.Y + word.Height >= area.Y + area.Height - 1 ||
+                ParseNumber(word, true) is not int current) return null;
+            result = current;
+        }
+        return result;
+    }
+
+    internal static bool ChestAmountConflict(IReadOnlyList<TextRegion> words, int price)
+    {
+        if (words.Count == 0) return false;
+        if (words is not [var word]) return true;
+        // The tight crop can leave a digit and part of the next glyph (such as 3C).
+        // Only the full line can supply a price. Keep numbers surrounded by punctuation or units as vetoes.
+        var text = word.Text.Normalize(System.Text.NormalizationForm.FormKC);
+        var numbers = Regex.Matches(text, @"\d+");
+        if (numbers.Count != 1) return numbers.Count > 1;
+        var digits = numbers[0].Value;
+        if (digits.Length == 1 && Regex.IsMatch(text, @"^\s*\(?\s*(?:[0-9][a-zA-Z]|[a-zA-Z][0-9])\s*\)?\s*$"))
+            return false;
+        return digits != price.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    internal static RewardCostCandidate ChestLine(IReadOnlyList<TextRegion> words, PixelRegion area, PixelRegion digits)
+    {
+        const string source = "ancestral-line";
+        const string caption = "获取宝箱需要消耗";
+        RewardCostCandidate Reject(string reason) => new(source, null, reason, "");
+        if (words.OrderBy(w => w.X).ToArray() is not [var label, var amount]) return Reject("文案或金额不唯一");
+        var match = Regex.Match(label.Text, @"^\s*下?[（(]?(获取宝箱需要消耗)\s*$");
+        if (!match.Success || label.Confidence is not (>= .80 and <= 1) ||
+            label.CharacterConfidences is not { } scores || scores.Count != label.Text.Length ||
+            scores.Skip(match.Groups[1].Index).Take(caption.Length).Any(s => s is not (>= .80f and <= 1f)))
+            return Reject("收费文案未确认");
+        var center = digits.Y + digits.Height / 2d;
+        if (!double.IsFinite(label.X + label.Y + label.Width + label.Height) ||
+            label.Width <= 0 || label.Height <= 0 || label.X < area.X || label.Y < area.Y ||
+            label.Y + label.Height >= area.Y + area.Height - 1 || label.X + label.Width > digits.X - 16 ||
+            Math.Abs(label.Y + label.Height / 2 - center) > 10 ||
+            Math.Abs(amount.Y + amount.Height / 2 - center) > 10 ||
+            Math.Abs(label.Y + label.Height / 2 - amount.Y - amount.Height / 2) > 10 ||
+            Math.Abs(amount.X + amount.Width / 2 - digits.X - digits.Width / 2d) > digits.Width / 2d ||
+            amount.X < digits.X - 12 || amount.X + amount.Width > digits.X + digits.Width + 18)
+            return Reject("文案或金额位置不符");
+        return RewardCostReader.Evaluate([amount], area, digits, false, source);
     }
 
     internal static RewardResource Billing(bool free, bool paid, int? amount = null) => (free, paid) switch

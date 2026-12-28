@@ -129,7 +129,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 {
                     try
                     {
-                        await context.Input.ClickAsync(frame, choice.Point, token);
+                        await context.Input.ClickMenuAsync(frame, choice.Point, token);
                         selection.Selected(choice, context.Execution.Elapsed);
                         context.Log($"多选列表已选择{choice.Node!.Name}，等待核对详情");
                         after = Now;
@@ -224,7 +224,8 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 {
                     if (observation.Page == RealtimePage.Dialogue && skipDialogue && observation.SkipPoint is { } point)
                     {
-                        await context.Input.ClickAsync(frame, point, token);
+                        if (retryDialogue) await context.Input.ClickAsync(frame, point, token);
+                        else await context.Input.ClickMenuAsync(frame, point, token);
                         if (!retryDialogue) context.Log(observation.Action switch
                         {
                             DialogueAction.CheckLoginReminder => "已点击「本次登录不再提示」，等待勾选生效",
@@ -250,7 +251,8 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                     }
                     else if (autoTeleport && observation.Page == RealtimePage.TeleportDetail && observation.TeleportButton is { } teleport)
                     {
-                        await context.Input.ClickAsync(frame, teleport, token);
+                        if (retryTeleport) await context.Input.ClickAsync(frame, teleport, token);
+                        else await context.Input.ClickMenuAsync(frame, teleport, token);
                         if (teleportTarget == "tracked-go") trackedConfirmUntil = context.Execution.Elapsed + TimeSpan.FromSeconds(5);
                         teleportAttempts = retryTeleport ? teleportAttempts + 1 : 1;
                         if (!retryTeleport) pendingTeleportTarget = teleportTarget;

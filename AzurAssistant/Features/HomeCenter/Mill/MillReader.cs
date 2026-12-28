@@ -92,21 +92,19 @@ internal sealed class MillReader(PpOcrReader ocr) : IMillReader
     private async Task<IReadOnlyList<MillLayout.StarCardStock>> ReadSmallStocksAsync(FrameSnapshot frame, CancellationToken token)
     {
         var strip = MillLayout.StarPopupCardsCountStrip;
-        var groups = new List<(int Left, int Right)>();
-        for (var x = strip.X; x < strip.X + strip.Width; x++)
+        var band = strip;
+        var groups = GroupDigits(frame, band, darkBackground: false);
+        if (!ValidGroups(groups))
         {
-            var count = 0;
-            for (var y = strip.Y; y < strip.Y + strip.Height; y++)
-            {
-                var k = y * frame.Stride + x * 4;
-                if (frame.Pixels.Span[k] >= 190 && frame.Pixels.Span[k+1] >= 190 && frame.Pixels.Span[k+2] >= 190)
-                    count++;
-            }
-            if (count < 2) continue;
-            if (groups.Count == 0 || x - groups[^1].Right > 12) groups.Add((x, x));
-            else groups[^1] = (groups[^1].Left, x);
+            // 浅色卡片间隙有时和白字连成一片。复查中间六成高度，要求白字同列还留有深色底。
+            var margin = (int)Math.Round(strip.Height * .2);
+            band = new PixelRegion(strip.X, strip.Y + margin, strip.Width, strip.Height - 2 * margin);
+            groups = GroupDigits(frame, band, darkBackground: true);
+            if (!ValidGroups(groups)) return [];
         }
-        if (groups.Count != 5 || groups.Any(g => g.Right - g.Left is < 3 or > 105)) return [];
+
+        static bool ValidGroups(List<(int Left, int Right)> groups) =>
+            groups.Count == 5 && groups.All(g => g.Right - g.Left is >= 3 and <= 105);
 
         const int width = 360, pitch = 56;
         var pixels = new byte[width * pitch * groups.Count * 4];
@@ -115,10 +113,10 @@ internal sealed class MillReader(PpOcrReader ocr) : IMillReader
             var (left, right) = groups[i];
             var w = right - left + 1;
             for (var j = 0; j < 3; j++)
-            for (var y = 0; y < strip.Height; y++)
+            for (var y = 0; y < band.Height; y++)
             {
-                var source = (strip.Y + y) * frame.Stride + left * 4;
-                var target = ((i * pitch + y + 9) * width + 12 + (w + 3) * j) * 4;
+                var source = (band.Y + y) * frame.Stride + left * 4;
+                var target = ((i * pitch + y + (pitch - band.Height) / 2) * width + 12 + (w + 3) * j) * 4;
                 frame.Pixels.Span.Slice(source, w * 4).CopyTo(pixels.AsSpan(target));
             }
         }
@@ -136,6 +134,27 @@ internal sealed class MillReader(PpOcrReader ocr) : IMillReader
             results.Add(new((groups[i].Left + groups[i].Right) / 2, stock, s.EndsWith('万')));
         }
         return MillLayout.CompleteRow(results) ? results : [];
+    }
+
+    private static List<(int Left, int Right)> GroupDigits(FrameSnapshot frame, PixelRegion band, bool darkBackground)
+    {
+        var groups = new List<(int Left, int Right)>();
+        var pixels = frame.Pixels.Span;
+        for (var x = band.X; x < band.X + band.Width; x++)
+        {
+            int white = 0, dark = 0;
+            for (var y = band.Y; y < band.Y + band.Height; y++)
+            {
+                var k = y * frame.Stride + x * 4;
+                if (pixels[k] >= 190 && pixels[k+1] >= 190 && pixels[k+2] >= 190) white++;
+                else if (pixels[k] < 150 && pixels[k+1] < 150 && pixels[k+2] < 150) dark++;
+            }
+            if (white < 2 || (darkBackground && dark < 3)) continue;
+            if (groups.Count == 0 || x - groups[^1].Right > 12) groups.Add((x, x));
+            else groups[^1] = (groups[^1].Left, x);
+        }
+        if (darkBackground) groups.RemoveAll(g => g.Right - g.Left < 3);
+        return groups;
     }
 
     public async Task<bool> RunningAsync(FrameSnapshot frame, int slot, CancellationToken token)

@@ -17,7 +17,8 @@ public sealed class KiboFarmScreenDriver(
     TaskContext context,
     TemplateCatalog templates,
     KiboFarmLayout layout,
-    PpOcrReader ocr) : IKiboFarmDriver
+    PpOcrReader ocr,
+    string? logDirectory = null) : IKiboFarmDriver
 {
     /// <summary>单个页面等待上限。</summary>
     public static readonly TimeSpan PageTimeout = TimeSpan.FromSeconds(12);
@@ -135,7 +136,7 @@ public sealed class KiboFarmScreenDriver(
         if (_dumped >= MaxDumps) return;
         try
         {
-            _dumpDirectory ??= Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs",
+            _dumpDirectory ??= Path.Combine(logDirectory ?? AzurAssistant.Runtime.AssistantPaths.Current.DefaultLogDirectory,
                 "kibo-" + DateTime.Now.ToString("MMdd-HHmmss", CultureInfo.InvariantCulture));
             Directory.CreateDirectory(_dumpDirectory);
             _dumped++;
@@ -467,7 +468,7 @@ public sealed class KiboFarmScreenDriver(
         await ActAsync($"点击 ({point.X}, {point.Y})", async frame =>
         {
             RequirePage(frame, expected);
-            await context.Input.ClickAsync(frame, point, token);
+            await context.Input.ClickMenuAsync(frame, point, token);
             await context.Execution.DelayAsync(ActionSettle, token);
         }, token);
     }
@@ -544,7 +545,7 @@ public sealed class KiboFarmScreenDriver(
         if (page == KiboFarmPage.KiboReplace)
         {
             // 替换页退回详情页：ESC 一次即可回到上层的关卡详情。
-            await PressAsync(GameKey.Escape, token);
+            await ActAsync("退出替换页", current => context.Input.PressMenuKeyAsync(current, GameKey.Escape, token), token);
             await context.Execution.DelayAsync(ActionSettle, token);
             return;
         }
@@ -691,7 +692,7 @@ public sealed class KiboFarmScreenDriver(
                 try
                 {
                     context.Log($"向右拖动关卡列表以露出左侧关卡（{++drags}/{maxDrags}）");
-                    await context.Input.DragAsync(frame, new ClientPoint(layout.SwipeFrom.X, layout.SwipeFrom.Y),
+                    await context.Input.DragMenuAsync(frame, new ClientPoint(layout.SwipeFrom.X, layout.SwipeFrom.Y),
                         new ClientPoint(layout.SwipeTo.X, layout.SwipeTo.Y), token);
                     await context.Execution.DelayAsync(ActionSettle, token);
                     continue;
@@ -763,7 +764,7 @@ public sealed class KiboFarmScreenDriver(
         var to = new ClientPoint(anchor.X, Math.Clamp(anchor.Y - distance, 10, KiboFarmLayout.ReferenceHeight - 10));
         await ActAsync("在奇波列表内下滑一次，显示下方奇波", async frame =>
         {
-            await context.Input.DragAsync(frame, new ClientPoint(anchor.X, anchor.Y), to, token);
+            await context.Input.DragMenuAsync(frame, new ClientPoint(anchor.X, anchor.Y), to, token);
             await context.Execution.DelayAsync(ScrollSettle, token);
         }, token);
     }
@@ -933,7 +934,7 @@ public sealed class KiboFarmScreenDriver(
                     {
                         if (!IsTeamIncomplete(current)) return;
                         var point = layout.TeamIncompleteConfirm;
-                        await context.Input.ClickAsync(current, new ClientPoint(point.X, point.Y), deadline.Token);
+                        await context.Input.ClickMenuAsync(current, new ClientPoint(point.X, point.Y), deadline.Token);
                         await context.Execution.DelayAsync(ActionSettle, deadline.Token);
                     }, deadline.Token);
                     continue;

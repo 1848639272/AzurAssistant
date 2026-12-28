@@ -25,6 +25,7 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
         private readonly SemaphoreSlim _clickGate = new(1, 1);
         private TaskPauseController? _clickControl;
 
+        private static readonly TimeSpan MenuFrameAgeLimit = TimeSpan.FromSeconds(1);
         private Func<int>? _interactionDelay;
         internal void SetInteractionDelay(Func<int> milliseconds) => _interactionDelay = milliseconds;
 
@@ -68,9 +69,15 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
         internal Task PrepareForResumeAsync(CancellationToken token)
         { ObjectDisposedException.ThrowIf(_disposed, this); token.ThrowIfCancellationRequested(); return _focus?.PrepareForObservationAsync(token) ?? backend.ActivateAsync(token); }
         public Task ClickAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+            => ClickAsync(frame, point, token, null);
+        public Task ClickMenuAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token, TimeSpan? maxAge = null)
+            => ClickAsync(frame, point, token, maxAge ?? MenuFrameAgeLimit);
+        public Task ClickMenuAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token, TimeSpan maxAge, bool retry)
+            => ClickAsync(frame, point, token, maxAge, retry);
+        private Task ClickAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token, TimeSpan? menuFrameAgeLimit, bool menuRetry = false)
             => frame.DeferIfObscured(point.X, point.Y, 1, 1)
                 ? Task.FromException(new ObservationInvalidatedException())
-                : ClickWhenReadyAsync(frame, () => backend.ClickAsync(frame, point, token), token);
+                : ClickWhenReadyAsync(frame, () => backend.ClickAsync(frame, point, token), token, menuFrameAgeLimit, menuRetry);
         public Task MovePointerToAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
             => ActAsync(frame, () => backend.MovePointerToAsync(frame, point, token), token);
         public Task HoldCurrentMouseAsync(FrameSnapshot frame, TimeSpan duration, CancellationToken token)
@@ -92,9 +99,9 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
         public Task ClickCurrentAsync(FrameSnapshot frame, CancellationToken token)
             => ClickWhenReadyAsync(frame, () => backend.ClickCurrentAsync(frame, token), token);
 
-        private async Task ClickWhenReadyAsync(FrameSnapshot frame, Func<Task> click, CancellationToken token)
+        private async Task ClickWhenReadyAsync(FrameSnapshot frame, Func<Task> click, CancellationToken token, TimeSpan? menuFrameAgeLimit = null, bool menuRetry = false)
         {
-            if (_clickControl is null) { await ActAsync(frame, click, token); return; }
+            if (_clickControl is null) { await ActAsync(frame, click, token, menuFrameAgeLimit, menuRetry: menuRetry); return; }
             await _clickGate.WaitAsync(token);
             try
             {
@@ -110,13 +117,17 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
                     var started = _execution.Elapsed;
                     await click();
                     _nextClickAt = started + _clickInterval;
-                }, token);
+                }, token, menuFrameAgeLimit, menuRetry: menuRetry);
             }
             finally { _clickGate.Release(); }
         }
         public Task DragAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, CancellationToken token)
             => DragAsync(frame, from, to, DragPace.Standard, token);
         public Task DragAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, DragPace pace, CancellationToken token)
+            => DragAsync(frame, from, to, pace, token, null);
+        public Task DragMenuAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, CancellationToken token, TimeSpan? maxAge = null)
+            => DragAsync(frame, from, to, DragPace.Standard, token, maxAge ?? MenuFrameAgeLimit);
+        private Task DragAsync(FrameSnapshot frame, ClientPoint from, ClientPoint to, DragPace pace, CancellationToken token, TimeSpan? menuFrameAgeLimit)
             => frame.DeferIfObscured(from.X, from.Y, 1, 1) ? Task.FromException(new ObservationInvalidatedException())
             : ActAsync(frame, async () =>
             {
@@ -126,13 +137,22 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
                     // The mouse was already down. Let the caller observe the resulting list without replaying the gesture.
                     if (!await _focus.ReobserveIfChangedAsync(frame, token, error.InnerException is ForegroundLostException)) throw;
                 }
-            }, token);
+            }, token, menuFrameAgeLimit);
+        public Task PressMenuKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
+            => ActAsync(frame, () => backend.PressKeyAsync(frame, key, token), token, MenuFrameAgeLimit);
+        public Task ScrollMenuAsync(FrameSnapshot frame, int notches, CancellationToken token)
+            => ActAsync(frame, () => backend.ScrollAsync(frame, notches, token), token, MenuFrameAgeLimit);
+        public Task MoveMenuPointerToAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+            => ActAsync(frame, () => backend.MovePointerToAsync(frame, point, token), token, MenuFrameAgeLimit);
+        public Task MoveMenuPointerAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+            => frame.DeferIfObscured(point.X, point.Y, 1, 1) ? Task.FromException(new ObservationInvalidatedException())
+                : ActAsync(frame, () => backend.MovePointerAsync(frame, point, token), token, MenuFrameAgeLimit);
         public Task PressKeyAsync(FrameSnapshot frame, GameKey key, CancellationToken token)
             => ActAsync(frame, () => backend.PressKeyAsync(frame, key, token), token);
         public Task PressKeysAsync(FrameSnapshot frame, IReadOnlyList<GameKey> keys, CancellationToken token)
             => ActAsync(frame, () => backend.PressKeysAsync(frame, keys, token), token);
         public Task TapSlotKeyAsync(FrameSnapshot frame, int slot, CancellationToken token)
-            => ActAsync(frame, () => backend.TapSlotKeyAsync(frame, slot, token), token, newInteraction: false);
+            => ActAsync(frame, () => backend.TapSlotKeyAsync(frame, slot, token), token);
         public Task HoldKeyAsync(FrameSnapshot frame, GameKey key, TimeSpan duration, CancellationToken token)
             => ActAsync(frame, () => backend.HoldKeyAsync(frame, key, duration, token), token);
         public Task ScrollAsync(FrameSnapshot frame, int notches, CancellationToken token)
@@ -162,8 +182,7 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             public Task RefreshAsync(FrameSnapshot frame, CancellationToken token)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                return owner.ActAsync(frame, () => backendHold.RefreshAsync(frame, token), token,
-                    newInteraction: false, holdGeneration: generation);
+                return owner.ActAsync(frame, () => backendHold.RefreshAsync(frame, token), token, holdGeneration: generation);
             }
             public async Task ReleaseAsync(FrameSnapshot frame, CancellationToken token)
             {
@@ -183,6 +202,11 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
         private sealed class ContinuousLease(Lease owner, IContinuousKeyHold backendHold, int generation) : IContinuousKeyHold
         {
             private bool _disposed;
+            public Task SetFlightMotionAsync(FrameSnapshot frame, FlightMotion motion, CancellationToken token)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                return owner.ActAsync(frame, () => backendHold.SetFlightMotionAsync(frame, motion, token), token, holdGeneration: generation);
+            }
             public void BeginFlightCruise() => backendHold.BeginFlightCruise();
             public bool CloudWatchdogReleased => backendHold.CloudWatchdogReleased;
             public Task JumpAsync(FrameSnapshot frame, CancellationToken token, bool doubleJump = false)
@@ -194,26 +218,21 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             public Task TapAsync(FrameSnapshot frame, GameKey key, CancellationToken token, TimeSpan? hold = null)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                return owner.ActAsync(frame, () => backendHold.TapAsync(frame, key, token, hold), token,
-                    newInteraction: false, holdGeneration: generation);
+                return owner.ActAsync(frame, () => backendHold.TapAsync(frame, key, token, hold), token, holdGeneration: generation);
             }
             public Task RefreshAsync(FrameSnapshot frame, CancellationToken token)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                return owner.ActAsync(frame, () => backendHold.RefreshAsync(frame, token), token, newInteraction: false, holdGeneration: generation);
+                return owner.ActAsync(frame, () => backendHold.RefreshAsync(frame, token), token, holdGeneration: generation);
             }
             public void Dispose() { if (_disposed) return; _disposed = true; backendHold.Dispose(); }
         }
-        private async Task ActAsync(FrameSnapshot frame, Func<Task> action, CancellationToken token, bool newInteraction = true, int? holdGeneration = null)
+        private async Task ActAsync(FrameSnapshot frame, Func<Task> action, CancellationToken token, TimeSpan? menuFrameAgeLimit = null, int? holdGeneration = null, bool menuRetry = false)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             var generation = holdGeneration ?? _execution.Generation;
-            if (newInteraction && _interactionDelay is not null)
-            {
-                await _execution.DelayAsync(TimeSpan.FromMilliseconds(_interactionDelay()), token);
-                var age = System.Diagnostics.Stopwatch.GetElapsedTime(0) - frame.SystemTimestamp;
-                if (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1)) throw new ObservationInvalidatedException();
-            }
+            if (!menuRetry && menuFrameAgeLimit.HasValue && _interactionDelay is { } sample)
+                await _execution.DelayAsync(TimeSpan.FromMilliseconds(sample()), token);
             using var entered = await _execution.EnterActionAsync(token);
             ObjectDisposedException.ThrowIf(_disposed, this);
             token.ThrowIfCancellationRequested();
@@ -221,6 +240,12 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
                 throw new ObservationInvalidatedException();
             if (_focus is not null && await _focus.ReobserveIfChangedAsync(frame, token)) throw new ObservationInvalidatedException();
             if (!_execution.IsObservationCurrent(frame)) throw new ObservationInvalidatedException();
+            // 等待、排队或恢复焦点都可能耗尽原画面的有效期。在实际发送前按调用方的时限复核。
+            if (menuFrameAgeLimit is { } maxAge && (menuRetry || _interactionDelay is not null))
+            {
+                var age = System.Diagnostics.Stopwatch.GetElapsedTime(0) - frame.SystemTimestamp;
+                if (age < TimeSpan.Zero || age > maxAge) throw new ObservationInvalidatedException(expiredBeforeInput: true);
+            }
             try { await action(); _focus?.InputCompleted(); }
             catch (InputUnavailableException error) when (_focus is not null && error is not UserContentionException)
             {

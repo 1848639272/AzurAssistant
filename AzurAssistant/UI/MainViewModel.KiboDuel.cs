@@ -25,6 +25,12 @@ public sealed partial class MainViewModel
         {
             if (Settings.KiboDuelGoalMode == value) return;
             _kiboDuelCompletion = null;
+            if (value == "single" && HasKiboDuelInputError)
+            {
+                _kiboDuelMaxAttemptsText = null;
+                KiboDuelInputError = "";
+                Notify(nameof(KiboDuelMaxAttemptsText));
+            }
             SaveSettings(Settings with { KiboDuelGoalMode = value });
             Notify(nameof(KiboDuelGoalMode));
             Notify(nameof(KiboDuelMaxAttemptsLabel));
@@ -34,7 +40,7 @@ public sealed partial class MainViewModel
     }
 
     public bool IsKiboDuelAttemptsEnabled => KiboDuelGoalMode != "single";
-    public string KiboDuelMaxAttemptsLabel => KiboDuelGoalMode == "repeat" ? "挑战场次" : "最大重试次数";
+    public string KiboDuelMaxAttemptsLabel => KiboDuelGoalMode == "repeat" ? "挑战场次" : "最多挑战次数";
 
     public string KiboDuelMaxAttemptsText
     {
@@ -70,6 +76,17 @@ public sealed partial class MainViewModel
             if (Settings.KiboDuelExitToWorld == value) return;
             SaveSettings(Settings with { KiboDuelExitToWorld = value });
             Notify(nameof(KiboDuelExitToWorld));
+        }
+    }
+
+    public bool KiboDuelAllowLineupEdits
+    {
+        get => Settings.KiboDuelAllowLineupEdits;
+        set
+        {
+            if (Settings.KiboDuelAllowLineupEdits == value) return;
+            SaveSettings(Settings with { KiboDuelAllowLineupEdits = value });
+            Notify(nameof(KiboDuelAllowLineupEdits));
         }
     }
 
@@ -126,7 +143,7 @@ public sealed partial class MainViewModel
                 _ => $"直到胜利（最多 {Settings.KiboDuelMaxAttempts} 场）"
             };
             var dry = Settings.KiboDuelObserveOnly ? " · 仅观察不操作" : "";
-            return $"可从大厅/编队/首发/战斗/结算任一界面启动 · {mode}{dry}";
+            return $"请先手动进入单人对决大厅或对局 · {mode}{dry}";
         }
     }
 

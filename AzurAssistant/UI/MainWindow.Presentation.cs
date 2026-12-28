@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using AzurAssistant.Platform;
+using AzurAssistant.Runtime;
 using Forms = System.Windows.Forms;
 
 namespace AzurAssistant.UI;
@@ -14,6 +15,37 @@ public partial class MainWindow
     private Forms.NotifyIcon? _tray;
     private System.Drawing.Icon? _trayIcon;
     private WindowState _restoreState;
+    private const int RestoreConsoleId = 0x4163;
+    private const string RestoreConsoleKey = "Ctrl+Shift+F11";
+    private nint _restoreConsoleHandle;
+
+    // NotifyIcon.Visible is a request, not an acknowledgement from Explorer.
+    // Reserve a second way back only while both taskbar entries are absent.
+    private bool TryReserveConsoleShortcut()
+    {
+        if (_restoreConsoleHandle != 0) return true;
+        var handle = new WindowInteropHelper(this).Handle;
+        var keys = ViewModel.CloudHotkeys;
+        string[] assigned = [keys.Collapse.Text, keys.Fullscreen.Text, keys.RecordPoint.Text,
+            ViewModel.EffectivePauseHotkey, ViewModel.EffectiveStopHotkey];
+        if (handle != 0 && HotkeyBinding.TryParse(RestoreConsoleKey, out var key, out _)
+            && !assigned.Any(text => HotkeyBinding.TryParse(text, out var other, out _)
+                && other.Modifiers == key.Modifiers && other.VirtualKey == key.VirtualKey)
+            && CloudNative.RegisterHotKey(handle, RestoreConsoleId, key.Modifiers | 0x4000, key.VirtualKey))
+        {
+            _restoreConsoleHandle = handle;
+            return true;
+        }
+        ViewModel.Report($"无法注册找回快捷键 {RestoreConsoleKey}，请从任务栏恢复窗口。");
+        return false;
+    }
+
+    private void ReleaseConsoleShortcut()
+    {
+        if (_restoreConsoleHandle == 0) return;
+        CloudNative.UnregisterHotKey(_restoreConsoleHandle, RestoreConsoleId);
+        _restoreConsoleHandle = 0;
+    }
 
     internal void AttachGamePresentation(Func<GameWindow?> findGame, bool interactive)
     {
@@ -53,10 +85,32 @@ public partial class MainWindow
         HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(TitleBarCommand);
     }
 
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        if (WindowState != WindowState.Minimized) _restoreState = WindowState;
+        else if (!_closing && IsVisible && ViewModel.MinimizeToTray)
+        {
+            // Wait until WPF finishes processing WM_SIZE before changing the console's visibility.
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (!_closing && WindowState == WindowState.Minimized && IsVisible && ViewModel.MinimizeToTray)
+                    HideInTray();
+            });
+        }
+    }
+
     // Only a user close command goes to the tray. Installer handoff, application shutdown and Close() retain their exit semantics.
     private nint TitleBarCommand(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        // Cloud mode never hides to the tray: a hidden browser stops painting the game.
+        if (message == CloudNative.WmHotkey && wParam == RestoreConsoleId && hwnd == _restoreConsoleHandle
+            && _cloudGameParked && _cloudCollapsed && !IsVisible && !_closing)
+        {
+            handled = true;
+            RestoreFromTray();
+            return 0;
+        }
+        // Closing either cloud window still goes through the shared shutdown path.
         if (message == 0x0112 && (wParam.ToInt64() & 0xFFF0) == 0xF060 && !_closing && ViewModel.CloseToTray && !IsCloudMode)
         {
             handled = true;
@@ -74,10 +128,12 @@ public partial class MainWindow
             : (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone();
         _tray = new Forms.NotifyIcon { Icon = _trayIcon, Text = "蔚蓝助手", ContextMenuStrip = new Forms.ContextMenuStrip() };
         _tray.ContextMenuStrip.Items.Add("打开蔚蓝助手", null, (_, _) => RestoreFromTray());
+        if (IsCloudMode)
+            _tray.ContextMenuStrip.Items.Add("显示云游戏", null, (_, _) => RestoreCloudGame());
         _tray.ContextMenuStrip.Items.Add("退出", null, (_, _) => Dispatcher.BeginInvoke(Close));
         _tray.MouseClick += (_, args) => { if (args.Button == Forms.MouseButtons.Left) RestoreFromTray(); };
         _tray.BalloonTipClicked += (_, _) => { RestoreFromTray(); OpenUpdateSettings(); };
-        _tray.BalloonTipClosed += (_, _) => { if (IsVisible && _tray is not null) _tray.Visible = false; };
+        _tray.BalloonTipClosed += (_, _) => { RemoveUnusedTrayIcon(); };
         return _tray;
     }
 
@@ -95,34 +151,57 @@ public partial class MainWindow
         }
     }
 
-    internal bool HideInTray()
+    private bool TryShowTrayIcon()
     {
         try
         {
-            EnsureTrayIcon().Visible = true;
-            _restoreState = WindowState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
-            Hide();
-            return true;
+            if (!CloudNative.TrayAvailable()) throw new InvalidOperationException("系统通知区域尚未就绪");
+            var tray = EnsureTrayIcon();
+            tray.Visible = true;
+            if (tray.Visible && tray.Icon is not null) return true;
+            throw new InvalidOperationException("无法显示托盘图标");
         }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception or System.IO.IOException)
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception
+            or System.IO.IOException or UnauthorizedAccessException or ExternalException)
         {
             DisposeTray();
-            ViewModel.Report($"系统托盘不可用：{ex.Message}");
+            ViewModel.Report($"系统托盘不可用，保留普通最小化：{ex.Message}");
             return false;
         }
+    }
+
+    private void RemoveUnusedTrayIcon()
+    {
+        if (_tray is not null && IsVisible && !_cloudGameParked)
+            _tray.Visible = false;
+    }
+
+    internal bool HideInTray()
+    {
+        if (_closing || !TryShowTrayIcon()) return false;
+        if (WindowState != WindowState.Minimized) _restoreState = WindowState;
+        if (IsCloudMode) SetCloudCollapsed(true, save: false);
+        else Hide();
+        return !IsVisible;
     }
 
     internal void RestoreFromTray()
     {
         if (_closing) return;
+        if (IsCloudMode && _cloudCollapsed)
+        {
+            SetCloudCollapsed(false, save: ViewModel.CloudSidebarCollapsedSetting);
+            return;
+        }
         if (!IsVisible) { Show(); WindowState = _restoreState; }
-        else if (WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(this);
+        else if (WindowState == WindowState.Minimized) WindowState = _restoreState;
         Activate();
-        if (_tray is not null) _tray.Visible = false;
+        RemoveUnusedTrayIcon();
     }
 
     private void DisposeTray()
     {
+        if (_closing) ReleaseConsoleShortcut();
         if (_tray is not null)
         {
             _tray.Visible = false;

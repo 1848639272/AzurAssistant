@@ -861,6 +861,12 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         ValidateObservation(frame);
         var scan = checked((ushort)MapVirtualKey((uint)key, 0));
         if (scan == 0) throw new InvalidOperationException("无法映射移动按键。");
+        // A short movement pulse must not release a direction already held outside this lease.
+        if (GetAsyncKeyState((int)GameKey.Forward) < 0 || GetAsyncKeyState((int)GameKey.Backward) < 0 ||
+            GetAsyncKeyState((int)GameKey.Left) < 0 || GetAsyncKeyState((int)GameKey.Right) < 0)
+            throw new UserContentionException("检测到移动方向键仍被按住，未发送移动按键。");
+        RequireForeground(_target!);
+        token.ThrowIfCancellationRequested();
         try
         {
             if (SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
@@ -1021,6 +1027,61 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                         owner._heldScans.Remove(scan);
                     }
                 }
+            }
+        }
+
+        private FlightMotion _motion;
+        public Task SetFlightMotionAsync(FrameSnapshot observation, FlightMotion motion, CancellationToken cancellation)
+        {
+            lock (owner._holdGate)
+            {
+                if (_stopped || owner._continuous != this) throw new ObservationInvalidatedException();
+                try
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    token.ThrowIfCancellationRequested();
+                    if (key != GameKey.Forward || !_frame.SameViewport(observation) ||
+                        observation.SystemTimestamp < _frame.SystemTimestamp) throw new ObservationInvalidatedException();
+                    owner.ValidateHoldFrame(observation);
+                    void Change(GameKey changed, bool release)
+                    {
+                        var scan = checked((ushort)MapVirtualKey((uint)changed, 0));
+                        if (scan == 0 || owner._heldScans.Contains(scan) != release ||
+                            SendInput(1, [KeyboardEvent(scan, release)], Marshal.SizeOf<Input>()) != 1)
+                            throw new InputUnavailableException($"无法切换飞行按键 {changed}。");
+                        if (release) owner._heldScans.Remove(scan);
+                        else owner._heldScans.Add(scan);
+                    }
+                    switch (_motion, motion)
+                    {
+                        case (FlightMotion.Forward, FlightMotion.Backward):
+                            Change(GameKey.Forward, true);
+                            Change(GameKey.Backward, false);
+                            break;
+                        case (FlightMotion.Backward, FlightMotion.StrafeLeft or FlightMotion.StrafeRight):
+                            Change(GameKey.Backward, true);
+                            Change(motion == FlightMotion.StrafeLeft ? GameKey.Left : GameKey.Right, false);
+                            break;
+                        case (FlightMotion.StrafeLeft or FlightMotion.StrafeRight, FlightMotion.Forward):
+                            Change(_motion == FlightMotion.StrafeLeft ? GameKey.Left : GameKey.Right, true);
+                            Change(GameKey.Forward, false);
+                            break;
+                        case (FlightMotion.Backward, FlightMotion.Forward):
+                            Change(GameKey.Backward, true);
+                            Change(GameKey.Forward, false);
+                            break;
+                        case (FlightMotion.Forward, FlightMotion.Climb):
+                            Change(GameKey.Jump, false);
+                            break;
+                        case (FlightMotion.Climb, FlightMotion.Forward):
+                            Change(GameKey.Jump, true);
+                            break;
+                        default: throw new InvalidOperationException("飞行脱困按键顺序无效。");
+                    }
+                    _motion = motion;
+                    return Task.CompletedTask;
+                }
+                catch { owner.ReleaseAll(); throw; }
             }
         }
 

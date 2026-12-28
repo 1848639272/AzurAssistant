@@ -80,6 +80,39 @@ public sealed partial class KiboDuelRecognizer(
         };
     }
 
+    // 点击手牌会出现蓝色半场，只有拖拽时才可能出现“取消召唤”。
+    // 须同时见到对决 HUD、左右两侧蓝场和右侧分界线的上下反差，避免把蓝色技能特效当作投放态。
+    internal static bool HasDeploymentField(FrameSnapshot frame, RawDuelObservation observation)
+    {
+        if (observation.Page != DuelPage.Battle || observation.Battle is null
+            || observation.FrameId != frame.Id || observation.Timestamp != frame.SystemTimestamp
+            || frame.Width != 1920 || frame.Height != 1080 || frame.Pixels.Length < frame.Height * frame.Stride)
+            return false;
+
+        return BlueRatio(30, 730, 360, 900) >= 0.65
+            && BlueRatio(1500, 690, 1650, 900) >= 0.65
+            && BlueRatio(1230, 620, 1560, 725) >= 0.60
+            && BlueRatio(1230, 410, 1560, 515) <= 0.25;
+
+        double BlueRatio(int left, int top, int right, int bottom)
+        {
+            var pixels = frame.Pixels.Span;
+            int count = 0, blue = 0;
+            for (int y = top; y < bottom; y += 10)
+            for (int x = left; x < right; x += 10)
+            {
+                int offset = y * frame.Stride + x * 4;
+                int b = pixels[offset], g = pixels[offset + 1], r = pixels[offset + 2];
+                count++;
+                if (b >= 130 && b - r >= 36 && b - g >= 18) blue++;
+            }
+            return (double)blue / count;
+        }
+    }
+
+    internal bool IsStarterPage(FrameSnapshot frame) =>
+        KiboDuelLayout.SizeMatches(frame, layout) && ClassifyPage(frame, []).Page == DuelPage.StarterSelect;
+
     private (DuelPage Page, Dictionary<string, ClientPoint> Points) ClassifyPage(FrameSnapshot frame, List<string> scores)
     {
         var points = new Dictionary<string, ClientPoint>(StringComparer.Ordinal);
@@ -849,7 +882,8 @@ public sealed partial class KiboDuelRecognizer(
             catch (OperationCanceledException) { throw; }
             catch { }
             if (string.IsNullOrWhiteSpace(defeatTitle)) defeatTitle = "DUEL DEFEAT";
-            return new RawResultInfo(IsVictory: false, defeatTitle, defeatRematch, defeatExit);
+            return new RawResultInfo(IsVictory: false, defeatTitle, defeatRematch, defeatExit,
+                matchedPoints.ContainsKey("resultDefeatRematch"), matchedPoints.ContainsKey("resultDefeatExit"));
         }
 
         var rematch = matchedPoints.TryGetValue("resultRematch", out var rm) ? rm : new ClientPoint(1460, 1018);
@@ -880,10 +914,11 @@ public sealed partial class KiboDuelRecognizer(
             // Dual-band strict warm-gold fallback covering both first-clear (y=50..160) and repeat-clear (y=115..225).
             var topGold = WarmGoldRatio(frame, new KiboDuelRegion(1310, 50, 520, 110));
             var lowGold = WarmGoldRatio(frame, new KiboDuelRegion(1310, 115, 520, 110));
-            isVictory = Math.Max(topGold, lowGold) >= 0.020;
+            if (Math.Max(topGold, lowGold) >= 0.020) isVictory = true;
         }
 
-        return new RawResultInfo(isVictory, title, rematch, exit);
+        return new RawResultInfo(isVictory, title, rematch, exit,
+            matchedPoints.ContainsKey("resultRematch"), matchedPoints.ContainsKey("resultExit"));
     }
 
     private static bool? ParseResultVictory(string? title)
