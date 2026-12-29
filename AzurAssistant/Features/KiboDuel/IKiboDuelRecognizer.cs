@@ -6,4 +6,8 @@ namespace AzurAssistant.Features.KiboDuel;
 public interface IKiboDuelRecognizer
 {
     Task<RawDuelObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token);
+
+    // 顺序补阵可只读取前几张未选卡，未支持分批识别的实现仍返回完整观测。
+    Task<RawDuelObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, int candidateLimit)
+        => ObserveAsync(frame, token);
 }

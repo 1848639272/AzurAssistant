@@ -30,7 +30,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        var combat = combatTemplate is null ? null : new FieldCombat(combatTemplate);
+        var combat = combatTemplate is null ? null : new FieldCombat(combatTemplate, combatTemplate.Strategy != null ? _ => true : null);
         using var miniGameHub = new RealtimeMiniGameHub(miniGames ?? []);
         if (!skipDialogue && !autoPickup && !autoMining && !autoLogging && !autoTeleport && combat is null && !miniGameHub.HasGames)
             return new(false, "请至少选择一项实时辅助功能");
@@ -170,8 +170,16 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 DialogueAction.ConfirmPrompt => reminderRetryAfter is null || observation.LoginReminderChecked,
                 _ => true
             };
-            if (combat is not null && observation.Page == RealtimePage.World && ((observation.Pickup is null && !observation.PickupBlocked) || Vision.CombatHud.BreakPrompt(frame))
-                && await combat.ObserveAsync(frame, context, token)) continue;
+            if (combat != null)
+            {
+                if (observation.Page != RealtimePage.World) combat.SuspendStrategy();
+                else
+                {
+                    bool pickupPending = observation.Pickup != null || observation.PickupBlocked;
+                    if ((combatTemplate!.Strategy != null || !pickupPending || Vision.CombatHud.BreakPrompt(frame))
+                        && await combat.ObserveAsync(frame, context, token, pickupPending)) continue;
+                }
+            }
             var pickup = SelectedPickup(observation);
             var key = ActionKey(observation, pickup);
             if (observation.Page is RealtimePage.World or RealtimePage.Map or RealtimePage.Dialogue)

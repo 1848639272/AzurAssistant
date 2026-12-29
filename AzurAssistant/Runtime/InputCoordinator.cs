@@ -209,6 +209,12 @@ public sealed class InputCoordinator(IGameInput backend, Action<ResponseTiming>?
             }
             public void BeginFlightCruise() => backendHold.BeginFlightCruise();
             public bool CloudWatchdogReleased => backendHold.CloudWatchdogReleased;
+            public void VerifyActive()
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                if (owner._execution.Generation != generation) throw new ObservationInvalidatedException();
+                backendHold.VerifyActive();
+            }
             public Task JumpAsync(FrameSnapshot frame, CancellationToken token, bool doubleJump = false)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);

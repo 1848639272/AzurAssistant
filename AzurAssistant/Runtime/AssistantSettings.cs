@@ -157,10 +157,14 @@ public record DailyTaskSettings
     };
 }
 
-public sealed record DailyTaskGroup(string Name, DailyTaskSettings Tasks);
+public sealed record DailyTaskGroup(string Name, DailyTaskSettings Tasks)
+{
+    public string? Id { get; init; }
+}
 public sealed record AssistantSettings : DailyTaskSettings
 {
     public const string DefaultTaskGroup = "默认任务组";
+    public string? ActiveTaskGroupId { get; init; }
     public string ActiveTaskGroup { get; init; } = DefaultTaskGroup;
     public DailyTaskGroup[] InactiveTaskGroups { get; init; } = [];
 
@@ -249,6 +253,7 @@ public sealed record AssistantSettings : DailyTaskSettings
     /// </summary>
     public bool BossFarmWalkOnly { get; init; } = true;
     public bool BossFarmStopOnSpecialKibo { get; init; }
+    public bool BossFarmCounterMobs { get; init; } = true;
     /// <summary>
     /// 兼容旧版的文字名单。勾选新名单后清除此字段。
     /// 「指定位置：菜鸡」= 从菜鸡开始往后跑；「指定boss：菜鸡,森境鹿;」= 只跑这几只。排除boss：菜鸡,森境鹿 可反选。

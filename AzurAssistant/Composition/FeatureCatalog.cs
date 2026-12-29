@@ -157,7 +157,8 @@ public sealed class FeatureCatalog : IDisposable
             : new CommissionOptions();
         if (settings.EnterGame) tasks.Add(new StartJourneyTask(_journey.Value,
             recognitionTimeout: response.Scale(StartJourneyTask.InitialPageTimeout), entryTimeout: response.Scale(_cloud?.EnterGameTimeout ?? TimeSpan.FromSeconds(60)),
-            timing: timing, updateTimeout: StartJourneyTask.UpdateTimeout, reconnect: _reconnect?.Invoke(settings), windowClosed: WindowClosed));
+            timing: timing, updateTimeout: StartJourneyTask.UpdateTimeout, reconnect: _reconnect?.Invoke(settings), windowClosed: WindowClosed)
+            { LocalLoading = _cloud is null && !settings.IsCloudMode });
         var menuTasks = DailyFeatureOrder.Resolve(settings.DailyTaskOrder).Where(c => c.Selected(settings))
             .SelectMany(c => c.Id == "daily-commissions"
                 ? commissionOptions.DailyEntries.Select((entry, index) => (Id: c.Id, Entry: (DailyCommissionEntry?)entry, Index: index))
@@ -208,7 +209,7 @@ public sealed class FeatureCatalog : IDisposable
                 tasks.Add(new RouteTask(Navigation, definition, _ => { },
                     definition.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist)) : null,
                     definition.AutoPickup == true, settings.RetryDailyRoute ? Math.Clamp(settings.DailyRouteRetries, 1, 99) : 0, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
-                    combat: definition.AutoCombat == true ? CombatTemplates.Load(definition.CombatTemplateName ?? settings.CombatTemplateName) : null)
+                    combat: CombatTemplateSelection.Route(definition.AutoCombat, definition.CombatTemplateName, settings.CombatTemplateName))
                 { FlightCalibration = _flightCalibration, ScreenshotOnSpecialKibo = settings.ScreenshotOnSpecialKibo, StopOnSpecialKibo = settings.StopOnSpecialKibo });
             }
         }
@@ -257,7 +258,7 @@ public sealed class FeatureCatalog : IDisposable
         }
         return new RealtimeTask(recognizer, settings.AutoSkipDialogue, settings.AutoPickup, timing,
             autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport, preferTeleportInList: settings.PreferTeleportInList,
-            combatTemplate: settings.AutoCombat ? CombatTemplates.Load(settings.CombatTemplateName) : null, miniGames: miniGames);
+            combatTemplate: CombatTemplateSelection.Realtime(settings.AutoCombat, settings.CombatTemplateName), miniGames: miniGames);
     }
 
     private HomeCenterTask CreateHomeCenter(AssistantSettings settings, DailyUiTiming timing, bool keepMenuOpen, CombatMenuRecovery combat)
@@ -312,7 +313,7 @@ public sealed class FeatureCatalog : IDisposable
         RouteDefinition? checkpointRoute = null, RouteResumeState? resume = null)
         => new RouteTask(Navigation, route, report,
             route.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, route.AutoPickup == true, retryCount: retryCount, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
-            combat: route.AutoCombat == true ? CombatTemplates.Load(route.CombatTemplateName ?? combatTemplateName ?? CombatTemplates.Default.Name) : null)
+            combat: CombatTemplateSelection.Route(route.AutoCombat, route.CombatTemplateName, combatTemplateName))
         {
             FlightCalibration = _flightCalibration,
             ScreenshotOnSpecialKibo = markerSettings?.ScreenshotOnSpecialKibo ?? true,
@@ -372,7 +373,8 @@ public sealed class FeatureCatalog : IDisposable
                 : null;
 
         return new KiboFarmTask(
-            context => new KiboFarmScreenDriver(context, templates, layout, _ocr, _logDirectory),
+            context => new KiboFarmScreenDriver(context, templates, layout, _ocr, _logDirectory,
+                localMode: _cloud is null && !settings.IsCloudMode),
             settings.KiboStartPage, settings.KiboStartSlot, settings.KiboEndPage, settings.KiboEndSlot,
             settings.KiboRounds, onBatchDone, pageCount: layout.PageCount, prepareAtlasFilter: prepareAtlasFilter,
             progressStore: progressStore, prepareHistory: prepareHistory);
@@ -482,13 +484,13 @@ public sealed class FeatureCatalog : IDisposable
     public IGameTask CreateBossFarm(AssistantSettings settings)
     {
         var points = BossFarmPoints.Select(BossFarmPoints.Load(), Navigation.Maps, settings.BossPointIds);
-        var combat = string.IsNullOrWhiteSpace(settings.BossCombatTemplate)
-            ? CombatTemplates.Default
-            : CombatTemplates.Load(settings.BossCombatTemplate!);
+        var combat = CombatTemplateSelection.Boss(settings.BossFarmWalkOnly, settings.BossCombatTemplate);
         points = ApplyRunSpec(points, settings.BossRunSpec);
         return new BossFarmTask(Navigation, points, combat, null, _ocr, settings.BossFarmWalkOnly, _logDirectory)
         {
+            ExtendedProbeMs = _cloud is null ? FlightCourse.LocalProbeMs : FlightCourse.CloudProbeMs,
             CentreStepLimitMs = _cloud is null ? CentrePlan.LocalLimitMs : CentrePlan.CloudLimitMs,
+            CounterMobs = !settings.BossFarmWalkOnly && settings.BossFarmCounterMobs,
             StopOnSpecialKibo = settings.BossFarmStopOnSpecialKibo
         };
     }

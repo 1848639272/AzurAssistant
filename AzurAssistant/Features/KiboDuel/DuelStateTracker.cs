@@ -45,6 +45,7 @@ public sealed class DuelStateTracker(KiboDuelTiming timing)
     private List<TrackedReplaceSlot> _replaceSlots = [];
     private int _replaceEmptyStreak;
     private bool _energyTooltipOccluded;
+    private bool _handRecheckPending;
     private int _allyDropStreak;
     private int _enemyDropStreak;
 
@@ -341,7 +342,9 @@ public sealed class DuelStateTracker(KiboDuelTiming timing)
             EnemyRoster: _enemyRoster.ToArray(),
             ActiveEnemies: _activeEnemies.ToArray(),
             EnemyWaitingCount: _enemyWaiting,
-            EnemyDeadCount: _enemyDead);
+            EnemyDeadCount: _enemyDead,
+            HandTooltipVisible: obs.Battle?.HandTooltipVisible == true,
+            HandRecheckPending: _handRecheckPending);
     }
 
     private int? _lastRemovedEditorSlot;
@@ -450,6 +453,11 @@ public sealed class DuelStateTracker(KiboDuelTiming timing)
         }
         else if (receipt.ActionTag == "dismiss-abandon")
         {
+            _cooldownUntil = now + TimeSpan.FromMilliseconds(600);
+        }
+        else if (receipt.ActionTag == "park-hand")
+        {
+            _handRecheckPending = true;
             _cooldownUntil = now + TimeSpan.FromMilliseconds(600);
         }
         else if (receipt.ActionTag == "dismiss-tooltip")
@@ -837,6 +845,8 @@ public sealed class DuelStateTracker(KiboDuelTiming timing)
                 hand.Add(new TrackedHandCard(rawCard.HandIndex, rawCard.Center, rawCard.IsRecommended, matched, rawCard.PortraitSignature));
             }
             _handCards = hand;
+            if (!hud.HandTooltipVisible && (hand.Count == 1 || hand.Any(c => c.Card is not null)))
+                _handRecheckPending = false;
         }
 
         // Map replace slots (live! reflects mid-replace deaths immediately; prefer active-slot identity over circular patch).
@@ -920,6 +930,7 @@ public sealed class DuelStateTracker(KiboDuelTiming timing)
         _replaceSlots = [];
         _replaceEmptyStreak = 0;
         _energyTooltipOccluded = false;
+        _handRecheckPending = false;
         _allyDropStreak = 0;
         _enemyDropStreak = 0;
         _cooldownUntil = TimeSpan.MinValue;

@@ -514,7 +514,17 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                     sawDialog=true;
                     if (++hits<2 || clicks>=2 || clicks>0 && until.Elapsed-lastClick<TimeSpan.FromSeconds(2)) continue;
                     Guard();
-                    await context.Input.ClickMenuAsync(shot, confirm, token, FrameSnapshot.NavigationInputMaxAge, retry: clicks > 0);
+                    try
+                    {
+                        await context.Input.ClickMenuAsync(shot, confirm, token, FrameSnapshot.NavigationInputMaxAge, retry: clicks > 0);
+                    }
+                    catch (ObservationInvalidatedException) when (!token.IsCancellationRequested && _generation == context.Execution.Generation)
+                    {
+                        // 点击间隔可能使确认帧失效。保留原弹窗的超时和点击上限，只接受两张新的有效帧。
+                        hits=gone=unchanged=0;
+                        context.Log("传送确认画面已失效，重新核对弹窗，不重复追踪");
+                        continue;
+                    }
                     context.Log($"确认传送：地图面板和双按钮已连续识别，点击 ({confirm.X},{confirm.Y})");
                     lastClick=until.Elapsed;
                     hits=0;

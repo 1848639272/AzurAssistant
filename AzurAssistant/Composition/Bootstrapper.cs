@@ -36,13 +36,13 @@ public static class Bootstrapper
 
     public static MainWindow CreateWindow(bool runDailyFromCommandLine = false, bool enableStartupActions = true, string? settingsPath = null,
         bool exitAfterDaily = false, DailyLogStore? startupLog = null, bool enableGlobalHotkeys = true, string? startupTaskGroup = null,
-        SettingsStore? startupSettings = null)
+        SettingsStore? startupSettings = null, ManagedDailySession? managed = null, string? startupBossOnce = null)
     {
         var dataDirectory = settingsPath is null ? DataRoot() : Path.GetDirectoryName(Path.GetFullPath(settingsPath))!;
         var paths = AssistantPaths.Current with { UserDirectory = dataDirectory };
         var (settings, log) = startupSettings is not null && startupLog is not null
             ? (startupSettings, startupLog) : OpenStores(paths, settingsPath, startupLog);
-        log.Write("蔚蓝助手 v1.0.11 已就绪");
+        log.Write("蔚蓝助手 v1.0.12 已就绪");
         // The game mode is fixed at start-up; the local client path is unchanged.
         var cloud = settings.Current.IsCloudMode ? new CloudGameHost(dataDirectory, log.Write) : null;
         if (cloud is not null) log.Write("运行模式：云游戏（官方网页）");
@@ -145,7 +145,7 @@ public static class Bootstrapper
                 // Cloud mode draws the UID mask inside the page; there is no game window to follow.
                 if (cloudDaily is not null) return cloudDaily.CreateRealtime(snapshot, actions);
                 return snapshot.HideUid ? new UidOverlayTask(actions, preview, System.Windows.Application.Current.Dispatcher) : actions!;
-            }, enableStartupActions: enableStartupActions, startupTaskGroup: startupTaskGroup,
+            }, enableStartupActions: enableStartupActions, startupTaskGroup: startupTaskGroup, startupBossOnce: startupBossOnce,
             commissionSettings: commissionSettings, weeklyProgress: weekly,
             createNavigation: (request, report) =>
             {
@@ -176,7 +176,20 @@ public static class Bootstrapper
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>
             {
-                if (cloudDaily is not null) result = await cloudDaily.OnDailyCompletedAsync(result);
+                if (managed != null && window is { } hosted)
+                {
+                    string? error = runner.LastResult == null ? "start_rejected" : null;
+                    try
+                    {
+                        if (cloudDaily != null && runner.LastResult != null)
+                            result = await cloudDaily.OnDailyCompletedAsync(result);
+                    }
+                    catch (Exception) { error = "cloud_cleanup_failed"; }
+                    await hosted.Dispatcher.InvokeAsync(() =>
+                        managed.FinishAsync(hosted, runner.LastResult is null ? null : result, error,
+                            cleanupComplete: error != "cloud_cleanup_failed")).Task.Unwrap();
+                    return;
+                }
                 var activeWindow = window;
                 if (activeWindow is null) return;
                 await activeWindow.Dispatcher.InvokeAsync(() => CompleteAutomaticExitAsync(Task.FromResult<TaskResult?>(result),
@@ -185,7 +198,11 @@ public static class Bootstrapper
                     onlyIfRequested: !commandLineExit)).Task.Unwrap();
             }, validateStart: cloudDaily is null ? null : cloudDaily.ValidateStart,
             launchGame: cloudDaily is null ? null : cloudDaily.LaunchAsync, launchGameBudget: cloudDaily is null ? null : CloudGameComposition.LaunchBudget,
-            resumeBudget: cloudDaily is null ? null : CloudGameComposition.ResumeBudget);
+            resumeBudget: cloudDaily is null ? null : CloudGameComposition.ResumeBudget)
+        {
+            DailyReportRoot = managed is null ? dataDirectory : null,
+            FinishDailySession = managed is null && cloudDaily is not null ? cloudDaily.OnDailyCompletedAsync : null
+        };
         TaskHotkeys? hotkeys = null;
         window = new MainWindow(new MainViewModel(preview, log, runner, null, () =>
         {
@@ -193,14 +210,16 @@ public static class Bootstrapper
         }, automation, runDailyFromCommandLine, applyHotkeys: (pause, stop) => hotkeys?.TryRebind(pause, stop), routesDirectory: routesDirectory)
         {
             LogPaths = new LogLocation(paths),
-            InitialProgramLogs = settings.Current.SaveLogsInProgramDirectory
+            InitialProgramLogs = settings.Current.SaveLogsInProgramDirectory,
+            DailyReportRoot = dataDirectory
         });
-        if (settingsPath is null && LoginStartup.IsAssistant(Environment.ProcessPath))
+        managed?.Attach(window, runner);
+        if (managed is null && settingsPath is null && LoginStartup.IsAssistant(Environment.ProcessPath))
             window.ViewModel.AttachLoginStartup(LoginStartup.ForCurrentUser(refreshHost: !enableStartupActions));
         window.AttachGamePresentation(cloud is null ? () => GameWindow.FindGameIfPresent() : () => null,
             enableStartupActions && !runDailyFromCommandLine);
         window.AttachCloudGame(cloud, log.DirectoryPath, log.Write, preview);
-        try
+        if (managed is null) try
         {
             var source = JsonSerializer.Deserialize<UpdateSource>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "update-source.json")))!;
             var release = JsonSerializer.Deserialize<AssistantRelease>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "release.json")))!;
@@ -224,6 +243,7 @@ public static class Bootstrapper
         void ReportHotkeyFailure(string message)
         {
             log.Write(message);
+            if (managed != null) return;
             // Cloud mode registers the keys at every task start; report each failure once.
             if (cloud is not null && !reportedHotkeyErrors.Add(message)) return;
             if (!window.IsLoaded) { pendingHotkeyErrors.Add(message); return; }

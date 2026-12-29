@@ -348,8 +348,8 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             frame = await CenterLandingAsync(site.Target, site.Radius, site.Ground, frame, token);
         await context.Input.PressKeyAsync(frame, GameKey.Mount, token);
         await context.Execution.DelayAsync(TransitionDelay, token);
-        await session.WaitAsync(o => o.Page == NavigationPage.World && OnFoot(o.Frame),
-            "确认结束骑乘", token, 7, 200, NavigationStability.Page, observationOnly: true);
+        await session.WaitAsync(o => o.Page == NavigationPage.World && _hud.ConfirmDismount(o.Frame),
+            "确认结束骑乘", token, 7, 200, NavigationStability.Page, observationOnly: true, requestFreshFrame: true);
         session.SetMount(false);
     }
 

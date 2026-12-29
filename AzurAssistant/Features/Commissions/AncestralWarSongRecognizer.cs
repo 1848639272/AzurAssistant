@@ -144,7 +144,8 @@ internal sealed class AncestralWarSongRecognizer(ICommissionRecognizer common, T
             var amounts = free || paid || selectorKnown ? await Text("chest-cost-digits", 3) : [];
             var value = amounts is [var amount] ? ParseNumber(amount, false) : null;
 
-            // Only this chest has a stable full-line layout. Keep the original digit reading as a veto.
+            // Only this chest has a stable full-line layout. A line read still needs independent evidence.
+            int? linePrice = null;
             if (!free && selectorKnown && (!paid || value is null))
             {
                 var line = new PixelRegion(digits.X - 245, digits.Y - 19, 305, 70);
@@ -153,32 +154,28 @@ internal sealed class AncestralWarSongRecognizer(ICommissionRecognizer common, T
                     var words = await ocr.ReadAsync(frame, token, line, 3);
                     var verified = ChestLine(words, line, digits);
                     evidence.Add("开箱整行=" + verified.Reason);
-                    if (verified.Value is { } price)
-                    {
-                        if (ChestAmountConflict(amounts, price))
-                        {
-                            evidence.Add("金额冲突");
-                            value = null;
-                        }
-                        else
-                        {
-                            paid = true;
-                            value = price;
-                        }
-                    }
+                    linePrice = verified.Value;
                 }
             }
-            var rule = Billing(free, paid, value);
-            if (free && (open is not null || closed is not null || selector.Count != 0)) rule = RewardResource.Unknown;
             int? cost = null;
-            if (paid && !free)
+            if (!free && (paid || linePrice is not null))
             {
                 var costReading = await RewardCostReader.ReadAsync(ocr, frame, layout.Regions["reward-cost"],
                     layout.Regions["reward-cost-number"], token);
                 evidence.Add(costReading.Diagnostic);
-                if (!costReading.Conflict && (costReading.Value is null || costReading.Value == value)) cost = value;
+                if (linePrice is int price)
+                {
+                    var checkedLine = VerifyChestAmount(amounts, digits, price, costReading);
+                    evidence.Add("开箱复核=" + checkedLine.Reason);
+                    cost = value = checkedLine.Value;
+                    paid |= cost is not null;
+                }
+                else if (!costReading.Conflict && (costReading.Value is null || costReading.Value == value)) cost = value;
                 else evidence.Add("金额冲突");
             }
+            var rule = Billing(free, paid, value);
+            if (free && (open is not null || closed is not null || selector.Count != 0 ||
+                amounts.Any(w => w.Text.Any(char.IsDigit)))) rule = RewardResource.Unknown;
             evidence.Add($"free={free},paid={paid},open={open is not null},closed={closed is not null}");
             // Only the right button is a target. An open or ambiguous selector never exposes a claim.
             if (skip is not null && claim is not null && claim.Center.X > skip.Center.X)
@@ -292,6 +289,7 @@ internal sealed class AncestralWarSongRecognizer(ICommissionRecognizer common, T
     internal static bool ChestAmountConflict(IReadOnlyList<TextRegion> words, int price)
     {
         if (words.Count == 0) return false;
+        if (words.Count == 2 && AdjacentClosing(words[0], words[1])) words = [words[0]];
         if (words is not [var word]) return true;
         // The tight crop can leave a digit and part of the next glyph (such as 3C).
         // Only the full line can supply a price. Keep numbers surrounded by punctuation or units as vetoes.
@@ -304,18 +302,50 @@ internal sealed class AncestralWarSongRecognizer(ICommissionRecognizer common, T
         return digits != price.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    private static bool AdjacentClosing(TextRegion amount, TextRegion suffix) =>
+        suffix.Text.Trim() is ")" or "）" && Regex.IsMatch(amount.Text, @"^\s*[1-9][0-9]{0,2}\s*$")
+        && suffix.X - amount.X - amount.Width is >= -2 and <= 10
+        && Math.Abs(suffix.Y + suffix.Height / 2 - amount.Y - amount.Height / 2) <= 8;
+
+    internal static RewardCostCandidate VerifyChestAmount(IReadOnlyList<TextRegion> amounts, PixelRegion digits,
+        int price, RewardCostReading independent)
+    {
+        const string source = "ancestral-check";
+        var tight = amounts.OrderBy(w => w.X).ToArray();
+        if (independent.Conflict || independent.Value is int other && other != price || ChestAmountConflict(tight, price))
+            return new(source, null, "金额冲突", "");
+        if (independent.Value == price) return new(source, price, "独立金额一致", "");
+        // The tight crop can end on the closing parenthesis. Its presence after the last
+        // digit proves the suffix was not cut off. Retain every digit and its score index.
+        var completeSuffix = tight is [var word] && word.CharacterConfidences is not null &&
+            word.Width > 0 && word.Height > 0 && word.X >= digits.X && word.X + word.Width <= digits.X + digits.Width &&
+            word.Y >= digits.Y && word.Y + word.Height <= digits.Y + digits.Height &&
+            word.Text.TrimEnd() is [.., ')' or '）'] &&
+            ParseNumber(word with { Text = Regex.Replace(word.Text, @"[)）](?=\s*$)", " ") }, false) == price;
+        if (completeSuffix || RewardCostReader.Evaluate(tight, digits, digits, false, source).Value == price)
+            return new(source, price, "小框金额一致", "");
+        return new(source, null, "缺少独立金额佐证", "");
+    }
+
     internal static RewardCostCandidate ChestLine(IReadOnlyList<TextRegion> words, PixelRegion area, PixelRegion digits)
     {
         const string source = "ancestral-line";
         const string caption = "获取宝箱需要消耗";
         RewardCostCandidate Reject(string reason) => new(source, null, reason, "");
-        if (words.OrderBy(w => w.X).ToArray() is not [var label, var amount]) return Reject("文案或金额不唯一");
+        var blocks = words.OrderBy(w => w.X).ToArray();
+        if (blocks.Length is not (2 or 3)) return Reject("文案或金额不唯一");
+        var label = blocks[0];
+        var amount = blocks[1];
+        if (blocks.Length == 3 && !AdjacentClosing(amount, blocks[2])) return Reject("金额分块不明确");
         var match = Regex.Match(label.Text, @"^\s*下?[（(]?(获取宝箱需要消耗)\s*$");
         if (!match.Success || label.Confidence is not (>= .80 and <= 1) ||
             label.CharacterConfidences is not { } scores || scores.Count != label.Text.Length ||
             scores.Skip(match.Groups[1].Index).Take(caption.Length).Any(s => s is not (>= .80f and <= 1f)))
             return Reject("收费文案未确认");
         var center = digits.Y + digits.Height / 2d;
+        // The amount box can include padding before the first digit. Keep its center and most
+        // of the narrower width in the digit field, independent of the trailing punctuation.
+        var overlap = Math.Min(amount.X + amount.Width, digits.X + digits.Width) - Math.Max(amount.X, digits.X);
         if (!double.IsFinite(label.X + label.Y + label.Width + label.Height) ||
             label.Width <= 0 || label.Height <= 0 || label.X < area.X || label.Y < area.Y ||
             label.Y + label.Height >= area.Y + area.Height - 1 || label.X + label.Width > digits.X - 16 ||
@@ -323,9 +353,10 @@ internal sealed class AncestralWarSongRecognizer(ICommissionRecognizer common, T
             Math.Abs(amount.Y + amount.Height / 2 - center) > 10 ||
             Math.Abs(label.Y + label.Height / 2 - amount.Y - amount.Height / 2) > 10 ||
             Math.Abs(amount.X + amount.Width / 2 - digits.X - digits.Width / 2d) > digits.Width / 2d ||
-            amount.X < digits.X - 12 || amount.X + amount.Width > digits.X + digits.Width + 18)
+            amount.X < label.X + label.Width || overlap < Math.Min(amount.Width, digits.Width) * .6 ||
+            amount.X < digits.X - digits.Width * .6 || amount.X + amount.Width > digits.X + digits.Width + 18)
             return Reject("文案或金额位置不符");
-        return RewardCostReader.Evaluate([amount], area, digits, false, source);
+        return RewardCostReader.Evaluate(blocks.Skip(1), area, digits, false, source);
     }
 
     internal static RewardResource Billing(bool free, bool paid, int? amount = null) => (free, paid) switch

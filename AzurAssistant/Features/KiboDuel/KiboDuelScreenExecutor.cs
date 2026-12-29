@@ -185,6 +185,12 @@ public sealed class KiboDuelScreenExecutor(
                 return new ActionReceipt(true, "dismiss-abandon", frame.SystemTimestamp, Message: "已点击取消关闭放弃对决弹窗");
 
             case BattleActionKind.DismissHoverTooltip:
+                if (decision.ParkHandOnly)
+                {
+                    await context.Input.MovePointerToAsync(frame, layout.Battle.EffectiveNeutralParkPoint.ToClientPoint(), token).ConfigureAwait(false);
+                    await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(240), token).ConfigureAwait(false);
+                    return new ActionReceipt(true, "park-hand", frame.SystemTimestamp, Message: "已移开鼠标，等待手牌恢复");
+                }
                 await context.Input.ClickAsync(frame, layout.Battle.EffectiveNeutralParkPoint.ToClientPoint(), token).ConfigureAwait(false);
                 await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(240), token).ConfigureAwait(false);
                 return new ActionReceipt(true, "dismiss-tooltip", frame.SystemTimestamp, Message: "已点击安全空地消除手牌悬浮窗");

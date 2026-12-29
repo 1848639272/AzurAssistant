@@ -65,6 +65,12 @@
 
 第一条运行「默认任务组」。第二条运行你在一条龙页面保存的「采集路线」组，并在结束后退出助手。组名含空格时请保留引号。指定的组只用于本次运行。名称不存在时会记录错误并停止启动任务。
 
+一条龙结束后，点击任务列表上方的「执行报告」可查看中文结果、耗时与失败原因。每次运行的结构化报告写入数据目录的 `reports/daily/<运行编号>.json`，中文报告在同目录的「中文报告」文件夹中。因体力不足等条件跳过的步骤单独列出。
+
+外部调度程序应在同一 Windows 用户会话中以管理员身份运行。先用 `--list-task-groups` 查询任务组，再用 `--run-daily --unattended --task-group-id <组标识>` 启动一次托管。按标准输出中的 `AZAS_RUN` 和 `AZAS_RESULT` 核对本轮运行编号及结果，需要停止时调用 `--stop-run <运行编号>`。若未确认清理完成或领取结果，请先核对游戏状态。
+
+单场首领可使用 `--run-daily --task-group "登录" --boss-once <点位ID> --exit-after-daily`。其中「登录」为仅含启动和进入游戏的已保存任务组。请先在每日 Boss 速刷关闭纯跑图，只勾选对应点位并清空临时名单。该入口与无人值守模式互斥。
+
 <details>
 <summary>从源码构建和打包</summary>
 
@@ -234,6 +240,12 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 - `Game/Navigation/MountHud.cs` 使用 `assets/route-actions/mount-wing.png` 和 `mount-ground-arc.png` 区分飞行和地面坐骑，`mount-utensils.png` 辅助确认骑乘。
 
 ### 导航、战斗与家园源码索引
+
+- `Composition/DailyCommands.cs` 解析任务组和停止信号，`Composition/ManagedDailySession.cs` 负责托管启动、停止与结果发布，`Runtime/DailyRunReport.cs` 汇总普通与托管一条龙的逐项结果。
+- `Composition/CombatTemplateSelection.cs` 统一选择各战斗入口的模板。`Runtime/CombatLibrary.cs` 统一管理模板与策略，`CombatStrategy.cs` 定义策略，`CombatStrategyFiles.cs` 负责策略文件读写，`CombatStrategyValidator.cs` 校验配置。
+- `Game/Combat/CombatObserver.cs` 读取战斗画面，`FieldTargetTracker.cs` 跟踪目标，`CombatEvaluation.cs` 评估可用动作，`CombatScheduling.cs` 定义调度数据，`CombatScheduler.cs` 选择下一步，`CombatActionExecutor.cs` 执行动作。
+- `Game/Combat/FieldCombat.Strategy.cs` 对接野外战斗，`CombatStrategySession.cs` 管理单次策略运行，`CombatSimulation.cs` 提供离线模拟。
+- `UI/CombatStrategyWindow.cs` 提供高级策略编辑器，`CombatStrategyWindow.Fields.cs` 编辑条件与动作，`CombatStrategyWindow.Simulation.cs` 展示模拟结果。
 
 - `Features/Routes/RouteCombat.cs` 负责路线遇敌与战后恢复，`Game/Combat/FieldCombat.cs` 执行模板，`Vision/EnemyHealthBars.cs` 识别敌方血条，`assets/preview-actions/` 存放连击提示识别资源。
 - `Runtime/CombatTemplates.cs` 管理模板文件，`UI/CombatTemplateWindow.cs` 提供模板编辑器。

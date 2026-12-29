@@ -12,6 +12,10 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
 {
     internal string? MonitorStopReason { get; set; }
 
+    // 同一次启动的重连副本共用这份记录。断线时战斗结果可能未知，不能重新发起挑战。
+    private int singleBattleClaimed;
+    internal bool TryClaimSingleBattle() => Interlocked.Exchange(ref singleBattleClaimed, 1) == 0;
+
     internal sealed class Row(BossFarmPoint point)
     {
         public string Id => point.Id;

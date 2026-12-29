@@ -78,6 +78,8 @@ public interface INavigationRecognizer
     Task<NavigationObservation> ObserveMapAnchorAsync(FrameSnapshot frame, CancellationToken token) =>
         Task.FromResult(new NavigationObservation(frame, NavigationPage.Unknown, Diagnostic: "缺少地区地图角色定位读取器"));
     Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
+    internal Task<NavigationObservation> ObserveLandingAsync(FrameSnapshot frame, CancellationToken token) =>
+        ObserveTeleportAsync(frame, token);
     internal Task<NavigationObservation> ObserveCoveredTeleportAsync(FrameSnapshot frame, CancellationToken token) =>
         ObserveTeleportAsync(frame, token);
     Task<NavigationObservation> ObserveWorldPageAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);

@@ -100,7 +100,11 @@ public sealed record RawLobbyInfo(
     ClientPoint CloseButton,
     string? OpponentName,
     IReadOnlyList<RawLobbySlot> PlayerSlots,
-    IReadOnlyList<DuelCardDescriptor>? EnemyCards = null);
+    IReadOnlyList<DuelCardDescriptor>? EnemyCards = null)
+{
+    public bool ReadyToStart => CanStartDirectly && PlayerSlots.Count == KiboDuelLayout.DeckSize
+        && PlayerSlots.All(slot => slot.Occupied);
+}
 
 public sealed record RawEditorRightSlot(
     int SlotIndex,
@@ -133,7 +137,10 @@ public sealed record RawEditorInfo(
     bool CannotModifyToastVisible,
     IReadOnlyList<RawEditorRightSlot> RightSlots,
     IReadOnlyList<RawEditorLeftCard> VisibleLeftCards,
-    bool IsCostOverLimit = false);
+    bool IsCostOverLimit = false)
+{
+    public bool HasUnreadCandidates { get; init; }
+}
 
 public sealed record RawStarterCard(
     int SlotIndex,
@@ -184,7 +191,8 @@ public sealed record RawBattleHud(
     IReadOnlyList<RawReplaceSlot> ReplaceSlots,
     bool EnergyTooltipOccluded = false,
     IReadOnlyList<RawActiveUnit>? EnemyActiveUnits = null,
-    int? EnemyDeadDiamonds = null);
+    int? EnemyDeadDiamonds = null,
+    bool HandTooltipVisible = false);
 
 public sealed record RawResultInfo(
     bool? IsVictory,
@@ -272,7 +280,9 @@ public sealed record DuelState(
     IReadOnlyList<DuelCardDescriptor>? EnemyRoster = null,
     IReadOnlyList<TrackedActiveUnit>? ActiveEnemies = null,
     int EnemyWaitingCount = 0,
-    int EnemyDeadCount = 0);
+    int EnemyDeadCount = 0,
+    bool HandTooltipVisible = false,
+    bool HandRecheckPending = false);
 
 // ---- 决策对象 ----
 
@@ -329,7 +339,8 @@ public sealed record BattleDecision(
     int ReplaceSlotNumber = -1,
     ClientPoint? ReplacePoint = null,
     DuelCardDescriptor? Card = null,
-    string Reason = "");
+    string Reason = "",
+    bool ParkHandOnly = false);
 
 public enum PostMatchActionKind
 {

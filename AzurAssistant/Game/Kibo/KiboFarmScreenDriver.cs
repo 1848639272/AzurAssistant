@@ -18,7 +18,8 @@ public sealed class KiboFarmScreenDriver(
     TemplateCatalog templates,
     KiboFarmLayout layout,
     PpOcrReader ocr,
-    string? logDirectory = null) : IKiboFarmDriver
+    string? logDirectory = null,
+    bool localMode = false) : IKiboFarmDriver
 {
     /// <summary>单个页面等待上限。</summary>
     public static readonly TimeSpan PageTimeout = TimeSpan.FromSeconds(12);
@@ -913,11 +914,62 @@ public sealed class KiboFarmScreenDriver(
         return builder.ToString();
     }
 
+    // 仅首进、重开的本地读盘过程可交给关闭步骤一次，不能影响其他页面的横幅判定。
+    private sealed record PendingIntro(FrameSnapshot Frame, int Generation, TimeSpan Expires);
+    private PendingIntro? _pendingIntro;
+
+    private bool ReadEntryIntro(FrameSnapshot frame, out bool near)
+    {
+        near = false;
+        if (!localMode || frame.IsJapaneseClient) return IsLevelIntroVisible(frame);
+        foreach (var id in layout.TemplateVariants("levelIntro"))
+        {
+            // 与常规 Match 共用一次匹配，未达标时仅保留底部预期位置附近的候选。
+            if (templates.MatchWithCandidate(frame, id, out var best) is not null) return !IsPaused(frame);
+            var centerX = id == layout.TemplateId("levelIntro") ? 990 : 960;
+            near |= best.Score >= 0.81 && Math.Abs(best.Center.X - centerX) <= 12 && Math.Abs(best.Center.Y - 1039) <= 9;
+        }
+        return false;
+    }
+
+    private bool HasIntroPanel(FrameSnapshot frame)
+    {
+        if (frame.Width != 1920 || frame.Height != 1080 || frame.DeferIfObscured(120, 395, 1680, 290)
+            || frame.DeferIfObscured(820, 1000, 340, 70) || IsDefeated(frame) || IsReturnConfirmation(frame)) return false;
+
+        // 暗标题栏、浅色渐变正文、下沿明暗突变横贯屏幕。只检查图标和文案的对比度，不固定内容。
+        int Luma(int x, int y)
+        {
+            var i = (y * frame.Width + x) * 4;
+            var p = frame.Pixels.Span;
+            return (p[i] * 114 + p[i + 1] * 587 + p[i + 2] * 299) / 1000;
+        }
+        var bands = 0;
+        foreach (var x in (ReadOnlySpan<int>)[160, 320, 730, 810, 1140, 1350, 1590, 1760])
+        {
+            var bottom = Luma(x, 656);
+            if (Luma(x, 422) < 95 && bottom > 200 && bottom - Luma(x, 488) > 45
+                && bottom - Luma(x, 690) > 55) bands++;
+        }
+        return bands >= 7 && RegionMetrics(frame, new(860, 408, 220, 38)).Deviation >= 22
+            && RegionMetrics(frame, new(481, 455, 154, 167)).Deviation >= 20
+            && RegionMetrics(frame, new(854, 529, 420, 55)).Deviation >= 16;
+    }
+
     public async Task TapStartChallengeAsync(CancellationToken token)
     {
         _defeatRecovered = false;
+        _pendingIntro = null;
         await ClickAsync(layout.StartChallenge, IsTeamPage, token);
-        // 号位上阵的奇波不满时会弹「当前编队未满，是否开始挑战？」，点确认继续，避免卡住。
+        await WaitForEntryAsync(confirmTeam: true, token);
+    }
+
+    private async Task WaitForEntryAsync(bool confirmTeam, CancellationToken token)
+    {
+        var expires = context.Execution.Elapsed + LoadTimeout;
+        FrameSnapshot? previous = null;
+        var generation = context.Execution.Generation;
+        var confirmations = 0;
         using var deadline = context.Execution.CreateDeadline(token);
         deadline.CancelAfter(LoadTimeout);
         try
@@ -925,9 +977,12 @@ public sealed class KiboFarmScreenDriver(
             while (true)
             {
                 var frame = await FrameAsync(deadline.Token);
-                if (IsLevelIntroVisible(frame) || DetectPage(frame) == KiboFarmPage.LevelInside) return;
-                if (IsTeamIncomplete(frame))
+                if (ReadEntryIntro(frame, out var near)) return;
+                var page = DetectPage(frame);
+                if (page == KiboFarmPage.LevelInside) return;
+                if (confirmTeam && IsTeamIncomplete(frame))
                 {
+                    previous = null;
                     await DumpAsync("team-incomplete", frame);
                     context.Log("编队未满，点确认继续开始挑战");
                     await ActAsync("确认当前编队", async current =>
@@ -939,12 +994,34 @@ public sealed class KiboFarmScreenDriver(
                     }, deadline.Token);
                     continue;
                 }
+                // 未识别且底部提示接近阈值才启动；再要求同一视口的两张新帧都有横幅。
+                if (page is null && near && (confirmTeam || !IsTeamIncomplete(frame))
+                    && context.Input.HasObservationFocus(frame) != false && frame.IsFreshForNavigation(Now))
+                {
+                    if (previous is null || generation != context.Execution.Generation || !previous.SameViewport(frame))
+                        confirmations = 0;
+                    else if (HasIntroPanel(frame))
+                    {
+                        if (++confirmations == 2)
+                        {
+                            deadline.Token.ThrowIfCancellationRequested();
+                            _pendingIntro = new(frame, generation, expires);
+                            return;
+                        }
+                    }
+                    else confirmations = 0;
+                    previous = frame;
+                    generation = context.Execution.Generation;
+                }
+                else previous = null;
                 await context.Execution.DelayAsync(PollInterval, deadline.Token);
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new InputUnavailableException($"点了开始挑战后 {LoadTimeout.TotalSeconds:0} 秒内没有进入局内。");
+            throw new InputUnavailableException(confirmTeam
+                ? $"点了开始挑战后 {LoadTimeout.TotalSeconds:0} 秒内没有进入局内。"
+                : $"等待重开进入局内：等待 {LoadTimeout.TotalSeconds:0} 秒仍未出现。");
         }
     }
 
@@ -954,6 +1031,12 @@ public sealed class KiboFarmScreenDriver(
 
     public async Task DismissLevelIntroAsync(CancellationToken token)
     {
+        if (_pendingIntro is { } pending)
+        {
+            _pendingIntro = null;
+            await DismissConfirmedIntroAsync(pending, token);
+            return;
+        }
         var arrivalStarted = context.Execution.Elapsed;
         while (!IsLevelIntroVisible(await FrameAsync(token)))
         {
@@ -982,14 +1065,49 @@ public sealed class KiboFarmScreenDriver(
         throw new InputUnavailableException($"尝试关闭开场横幅 {IntroDismissAttempts} 次后仍未关闭。");
     }
 
+    private async Task DismissConfirmedIntroAsync(PendingIntro pending, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var remaining = pending.Expires - context.Execution.Elapsed;
+        if (remaining <= TimeSpan.Zero) throw new InputUnavailableException("开场横幅确认已超时。");
+        using var deadline = context.Execution.CreateDeadline(token);
+        deadline.CancelAfter(remaining);
+        try
+        {
+            var frame = await FrameAsync(deadline.Token);
+            var visible = ReadEntryIntro(frame, out var near);
+            var page = DetectPage(frame);
+            if (!visible && !near && page == KiboFarmPage.LevelInside) return;
+            if (pending.Generation == context.Execution.Generation && pending.Frame.SameViewport(frame)
+                && (visible || near) && page is null && !IsTeamIncomplete(frame) && HasIntroPanel(frame)
+                && context.Execution.IsObservationCurrent(frame) && context.Input.HasObservationFocus(frame) != false
+                && frame.IsFreshForNavigation(Now))
+            {
+                context.Log("已连续确认开场横幅，关闭后等待进入局内");
+                var point = layout.IntroDismiss;
+                await context.Input.ClickAsync(frame, new ClientPoint(point.X, point.Y), deadline.Token);
+                await context.Execution.DelayAsync(ActionSettle, deadline.Token);
+            }
+            while (true)
+            {
+                frame = await FrameAsync(deadline.Token);
+                if (DetectPage(frame) == KiboFarmPage.LevelInside && !ReadEntryIntro(frame, out near) && !near) return;
+                await context.Execution.DelayAsync(PollInterval, deadline.Token);
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new InputUnavailableException($"开场横幅复核后未在 {LoadTimeout.TotalSeconds:0} 秒内确认进入局内。");
+        }
+    }
+
     public async Task TapRestartAsync(CancellationToken token)
     {
         _defeatRecovered = false;
+        _pendingIntro = null;
         await ClickAsync(layout.Restart, IsPaused, token);
         // 重新挑战本间没有二次确认，直接回到局内开场横幅。
-        await WaitUntilAsync("等待重开进入局内",
-            frame => IsLevelIntroVisible(frame) || DetectPage(frame) == KiboFarmPage.LevelInside,
-            LoadTimeout, token);
+        await WaitForEntryAsync(confirmTeam: false, token);
     }
 
     /// <summary>
@@ -1097,16 +1215,59 @@ public sealed class KiboFarmScreenDriver(
         {
             var clock = Stopwatch.StartNew();
             IContinuousKeyHold? hold = null;
+            CancellationTokenSource? deadline = null;
+            var pressedAt = 0L;
+            var advanced = 0;
+            var maxAge = TimeSpan.Zero;
             try
             {
                 var frame = await FrameAsync(token);
                 hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Forward, token);
+                if (localMode) pressedAt = Stopwatch.GetTimestamp();
                 while (clock.Elapsed < remaining)
                 {
-                    var wait = remaining - clock.Elapsed;
-                    await context.Execution.DelayAsync(wait < HoldRefreshInterval ? wait : HoldRefreshInterval, token);
-                    var fresh = await FrameAsync(token);
-                    await hold.RefreshAsync(fresh, token);
+                    var left = remaining - clock.Elapsed;
+                    if (left <= TimeSpan.Zero) break;
+                    var wait = left < HoldRefreshInterval ? left : HoldRefreshInterval;
+                    if (localMode)
+                    {
+                        var age = Stopwatch.GetElapsedTime(0) - frame.SystemTimestamp;
+                        if (age > maxAge) maxAge = age;
+                        // 上次续期仍以采集时间计算有效期。只在接近 800 ms 保护时给调度预留 30 ms。
+                        var budget = TimeSpan.FromMilliseconds(770) - age;
+                        if (wait > budget)
+                        {
+                            wait = budget > TimeSpan.Zero ? budget : TimeSpan.Zero;
+                            advanced++;
+                            if (deadline is null)
+                            {
+                                deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                                deadline.CancelAfter(TimeSpan.FromMilliseconds(Math.Ceiling(left.TotalMilliseconds)));
+                            }
+                        }
+                    }
+                    var readToken = deadline?.Token ?? token;
+                    try
+                    {
+                        await context.Execution.DelayAsync(wait, readToken);
+                        if (deadline is not null && clock.Elapsed >= remaining) break;
+                        var fresh = await FrameAsync(readToken);
+                        if (deadline is not null && clock.Elapsed >= remaining) break;
+                        await hold.RefreshAsync(fresh, token);
+                        frame = fresh;
+                    }
+                    catch (OperationCanceledException) when (deadline?.IsCancellationRequested == true && !token.IsCancellationRequested)
+                    {
+                        // 仅提前取帧时以原结束时间截断末帧等待。到时不续期，也不补走。
+                        break;
+                    }
+                }
+                if (deadline is not null)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var tail = remaining - clock.Elapsed;
+                    if (tail > TimeSpan.Zero) await context.Execution.DelayAsync(tail, token);
+                    hold.VerifyActive();
                 }
                 return;
             }
@@ -1119,14 +1280,20 @@ public sealed class KiboFarmScreenDriver(
             catch (ObservationInvalidatedException) when (attempt < InputAttempts && !token.IsCancellationRequested)
             {
                 var spent = clock.Elapsed < remaining ? clock.Elapsed : remaining;
+                if (deadline is not null && spent >= remaining) throw;
                 remaining -= spent;
                 context.Log($"前进被打断，剩 {remaining.TotalMilliseconds:0} 毫秒，重试（{attempt}/{InputAttempts}）");
-                await context.Execution.DelayAsync(PollInterval, token);
+                if (!localMode) await context.Execution.DelayAsync(PollInterval, token);
             }
             finally
             {
                 hold?.Dispose();
+                deadline?.Dispose();
+                if (localMode && hold is not null)
+                    context.Log($"前进按键已释放，按住约 {Stopwatch.GetElapsedTime(pressedAt).TotalMilliseconds:0} 毫秒，最大帧龄 {maxAge.TotalMilliseconds:0} 毫秒，提前取帧 {advanced} 次");
             }
+            // 只有画面失效的可重试分支会走到这里，先松键再等待。
+            if (localMode) await context.Execution.DelayAsync(PollInterval, token);
         }
     }
 

@@ -336,9 +336,14 @@ internal sealed class CloudNavigationDiagnostics(CloudGameHost host, Func<bool> 
         Task<NavigationObservation> INavigationRecognizer.ObserveCoveredTeleportAsync(FrameSnapshot frame, CancellationToken token) =>
             inner.ObserveCoveredTeleportAsync(frame, token);
 
-        public async Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token)
+        public async Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token) =>
+            RecordTeleport(await inner.ObserveTeleportAsync(frame, token));
+
+        async Task<NavigationObservation> INavigationRecognizer.ObserveLandingAsync(FrameSnapshot frame, CancellationToken token) =>
+            RecordTeleport(await inner.ObserveLandingAsync(frame, token));
+
+        private NavigationObservation RecordTeleport(NavigationObservation o)
         {
-            var o = await inner.ObserveTeleportAsync(frame, token);
             if (o.Page == NavigationPage.World) return owner.WithCloudFacing(o, Center, "teleport", 0);
             owner.CountTeleport(o);
             return o;

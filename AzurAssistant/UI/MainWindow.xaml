@@ -381,7 +381,7 @@
  </Window.Resources>
  <Grid x:Name="DailyDragSurface" AllowDrop="True" PreviewDragEnter="OnDailyPreviewDragOver" PreviewDragOver="OnDailyPreviewDragOver" PreviewDragLeave="OnDailyPreviewDragLeave" PreviewDrop="OnDailyPreviewDrop" DragEnter="OnDailyDragOutside" DragOver="OnDailyDragOutside" Drop="OnDailyDragOutside" QueryContinueDrag="OnDailyQueryContinueDrag">
   <Grid.ColumnDefinitions><ColumnDefinition Width="206" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-  <Border Background="{DynamicResource SidebarBackground}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
+  <Border x:Name="NavigationRail" Background="{DynamicResource SidebarBackground}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
    <Grid Margin="18,30,18,22">
     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
     <StackPanel>
@@ -443,7 +443,7 @@
     <StackPanel Grid.Row="3" Margin="5,0,0,0">
      <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,0,0,16" />
      <TextBlock Text="AZUR ASSISTANT" Foreground="{DynamicResource Subtle}" FontSize="10" FontWeight="SemiBold" />
-     <TextBlock Text="v1.0.11" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
+     <TextBlock Text="v1.0.12" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
     </StackPanel>
    </Grid>
   </Border>
@@ -468,7 +468,7 @@
     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="48" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
      <Border Width="38" Height="38" CornerRadius="10" Background="{DynamicResource SelectedBackground}" VerticalAlignment="Top"><TextBlock Text="&#xE7F4;" FontFamily="Segoe Fluent Icons" FontSize="20" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
      <StackPanel Grid.Column="1" Margin="8,0,15,0"><TextBlock Text="{Binding TargetLabel}" FontWeight="SemiBold" FontSize="15" /><TextBlock Text="{Binding Message}" Foreground="{DynamicResource Muted}" Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap" /></StackPanel>
-     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+     <StackPanel x:Name="ConnectionActions" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
       <Button Content="停止预览" Click="OnStop" IsEnabled="{Binding CanStop}" Padding="14,10" Margin="0,0,8,0" />
       <Button Content="{Binding ConnectLabel}" Click="OnConnect" IsEnabled="{Binding CanConnect}" Style="{StaticResource PrimaryAction}" Padding="18,10" />
      </StackPanel>
@@ -477,7 +477,7 @@
    <Border x:Name="FeatureCard" Grid.Row="2" Style="{StaticResource Card}" Margin="0,0,0,16" Padding="22,18">
     <Grid>
      <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,6,0">
+     <ScrollViewer x:Name="FeaturePages" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,6,0">
       <Grid>
        <StackPanel x:Name="HomePage" Visibility="{Binding IsHomePage, Converter={StaticResource BoolVisibility}}">
         <TextBlock Text="功能" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,16" />
@@ -514,7 +514,11 @@
          <CheckBox x:Name="LaunchGameOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding LaunchGame}" AutomationProperties.Name="启动游戏"><StackPanel><TextBlock Text="启动游戏" FontWeight="SemiBold" /><TextBlock Text="{Binding LaunchPathHint}" Foreground="{DynamicResource Muted}" FontSize="10" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding LaunchPathHint}" /></StackPanel></CheckBox>
         </Border>
         <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,11" Margin="0,0,0,7"><CheckBox x:Name="EnterGameOption" Content="进入游戏" Style="{StaticResource FeatureOption}" IsChecked="{Binding EnterGame}" /></Border>
-        <TextBlock Text="拖动右侧手柄调整执行顺序" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,10" />
+        <DockPanel Margin="0,0,0,7">
+         <Button DockPanel.Dock="Right" Content="执行报告" Click="OnOpenDailyReports" Padding="10,4" FontSize="11"
+                 ToolTip="打开一条龙报告文件夹，查看每次运行的耗时、逐项结果和失败原因。"/>
+         <TextBlock Text="拖动右侧手柄调整执行顺序" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" FontSize="11" />
+        </DockPanel>
         <ItemsControl x:Name="DailyTaskList" ItemsSource="{Binding OrderedDailyTasks}">
          <ItemsControl.ItemTemplate><DataTemplate>
           <Border x:Name="DailyDropZone" Margin="0,5" Background="Transparent" AllowDrop="True" DragEnter="OnDailyDragOver" DragOver="OnDailyDragOver" DragLeave="OnDailyDragLeave" Drop="OnDailyDrop">
@@ -608,6 +612,7 @@
           <CheckBox IsChecked="{Binding AutoCombat}" Style="{StaticResource FeatureOption}"><StackPanel><TextBlock Text="自动战斗" FontWeight="SemiBold"/><TextBlock Text="选择与管理战斗方案" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0"/></StackPanel></CheckBox></DockPanel>
           <WrapPanel Margin="32,10,0,0" Visibility="{Binding IsChecked, ElementName=CombatToggle, Converter={StaticResource BoolVisibility}}"><ComboBox x:Name="CombatTemplateBox" Loaded="OnCombatListLoaded" MinWidth="140" DropDownOpened="OnCombatListOpened" SelectionChanged="OnCombatSelection"/>
           <Button Content="创建" Click="OnCombatCreate" Margin="6,0"/><Button Content="编辑" Click="OnCombatEdit"/>
+          <Button Content="高级策略" Click="OnCombatAdvanced" Margin="6,0,0,0" ToolTip="新建、编辑或模拟条件战斗策略"/>
           <Button Content="导入" Click="OnCombatImport" Margin="6,0"/><Button Content="导出" Click="OnCombatExport"/>
           <Button x:Name="CombatDeleteButton" Content="删除" Click="OnCombatDelete" Margin="6,0,0,0" AutomationProperties.Name="删除自定义战斗模板"/>
          </WrapPanel>
@@ -720,6 +725,10 @@
             <CheckBox x:Name="BossWalkOnlyOption" Content="纯跑图模式" Margin="20,0,0,0" VerticalAlignment="Center"
                       Style="{StaticResource FeatureOption}" IsChecked="{Binding BossFarmWalkOnly}"
                       ToolTip="只传送和走位，识别到 Boss 血条后换点，不主动战斗。"/>
+            <CheckBox x:Name="BossCounterMobsOption" Content="自动处理小怪" Margin="20,0,0,0" VerticalAlignment="Center"
+                      Style="{StaticResource FeatureOption}" IsChecked="{Binding BossFarmCounterMobs}"
+                      IsEnabled="{Binding BossFarmCombatEnabled}"
+                      ToolTip="仅在击杀 Boss 后回位或等待刷新时，连续看到小怪血条才反击。Boss 刷新后优先打 Boss，清怪不计次数。"/>
             <CheckBox x:Name="BossSpecialKiboOption" Content="发现特殊奇波时停止" Margin="20,0,0,0" VerticalAlignment="Center"
                       Style="{StaticResource FeatureOption}" IsChecked="{Binding BossFarmStopOnSpecialKibo}"
                       IsEnabled="{Binding CanConfigure}"
@@ -1390,7 +1399,7 @@
           </Style.Triggers>
          </Style>
         </StackPanel.Resources>
-        <Button Content="以管理员重启" Click="OnRestartElevated" Visibility="{Binding RequiresElevation, Converter={StaticResource BoolVisibility}}" Padding="12,7" Margin="0,0,8,0" />
+        <Button x:Name="ElevateButton" Content="以管理员重启" Click="OnRestartElevated" Visibility="{Binding RequiresElevation, Converter={StaticResource BoolVisibility}}" Padding="12,7" Margin="0,0,8,0" />
         <Button x:Name="CancelTaskButton" Content="停止任务" Click="OnCancelTask" IsEnabled="{Binding CanStopTask}" Padding="14,7" ToolTip="{Binding StopTaskTooltip}" />
        </StackPanel>
       </Grid>
@@ -1405,7 +1414,7 @@
     <Border x:Name="LogPanel" Style="{StaticResource Card}" Padding="20,18">
      <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
       <Grid Margin="0,0,0,12"><TextBlock Text="日志" FontSize="15" FontWeight="SemiBold" /><StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-       <Button Content="问题诊断" Click="OnExportDiagnostics" FontSize="10" Padding="8,4" Margin="0,0,6,0"/>
+       <Button x:Name="ExportDiagnosticsButton" Content="问题诊断" Click="OnExportDiagnostics" FontSize="10" Padding="8,4" Margin="0,0,6,0"/>
        <Button Content="打开文件夹" Click="OnOpenLogs" FontSize="10" Padding="8,4" />
       </StackPanel></Grid>
       <Grid Grid.Row="1"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>

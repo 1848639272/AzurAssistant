@@ -11,7 +11,7 @@ public sealed class SequentialBoxLineupStrategy(KiboDuelLayout layout) : ILineup
         {
             var lobby = state.Lobby;
             if (lobby is null) return new LineupDecision(LineupActionKind.Wait, Reason: "等待大厅识别");
-            if (lobby.CanStartDirectly && request.LineupMode != DuelLineupMode.AlwaysOptimize)
+            if (lobby.ReadyToStart && request.LineupMode != DuelLineupMode.AlwaysOptimize)
                 return new LineupDecision(LineupActionKind.StartDirectly, lobby.StartDuelButton, Reason: "阵容可用，直接开始对决");
             return new LineupDecision(LineupActionKind.OpenEditor, lobby.EditLineupButton, Reason: "阵容未就绪，进入阵容编辑");
         }
@@ -100,6 +100,16 @@ public sealed class LevelPriorityBattleStrategy : IBattleStrategy
 
         if (state.InActionCooldown || state.PendingDeployInProgress)
             return new BattleDecision(BattleActionKind.Wait, Reason: "动作冷却或部署动画中");
+
+        // 放大的手牌会挤开整排头像。只移开一次指针，等后续画面恢复后重新按等级排序。
+        var unreadable = state.HandCards.Count > 1 && state.HandCards.All(c => c.Card is null)
+            && state.DeckRoster.Any(c => c.PortraitSignature is not null);
+        if (state.HandTooltipVisible || unreadable || state.HandRecheckPending)
+        {
+            if (state.HandRecheckPending || state.LeftHudOccluded)
+                return new BattleDecision(BattleActionKind.Wait, Reason: "等待手牌恢复并重新识别");
+            return new BattleDecision(BattleActionKind.DismissHoverTooltip, Reason: "手牌放大或整排未识别，移开鼠标重新确认", ParkHandOnly: true);
+        }
 
         if (state.EnergyTooltipOccluded)
             return new BattleDecision(BattleActionKind.DismissHoverTooltip, Reason: "手牌悬浮窗遮挡能量区，移开鼠标至安全区");

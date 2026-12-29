@@ -111,7 +111,7 @@ public partial class MainWindow
             return 0;
         }
         // Closing either cloud window still goes through the shared shutdown path.
-        if (message == 0x0112 && (wParam.ToInt64() & 0xFFF0) == 0xF060 && !_closing && ViewModel.CloseToTray && !IsCloudMode)
+        if (message == 0x0112 && (wParam.ToInt64() & 0xFFF0) == 0xF060 && !_closing && ManagedClose == null && ViewModel.CloseToTray && !IsCloudMode)
         {
             handled = true;
             HideInTray();

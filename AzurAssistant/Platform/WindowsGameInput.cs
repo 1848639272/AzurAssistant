@@ -977,6 +977,20 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         public bool AllowsMountSelection => key == GameKey.Mount;
         private volatile bool _cruising;
         public void BeginFlightCruise() => _cruising = key == GameKey.Forward;
+        public void VerifyActive()
+        {
+            lock (owner._holdGate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (_fault is MovementFrameTimeoutException) throw new MovementFrameTimeoutException();
+                if (_fault is not null) throw new InputUnavailableException(_fault.Message);
+                if (_stopped || owner._continuous != this) throw new ObservationInvalidatedException();
+                if (WindowsGraphicsFrameSource.SystemNow - _frame.SystemTimestamp > FrameTimeout)
+                    throw new MovementFrameTimeoutException();
+                owner.ValidateObservation(_frame);
+            }
+        }
+        private TimeSpan FrameTimeout => TimeSpan.FromMilliseconds(_cruising ? 1000 : 800);
         private FrameSnapshot _frame = frame;
         private bool _stopped;
         private Exception? _fault;
@@ -1152,7 +1166,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                     try
                     {
                         token.ThrowIfCancellationRequested();
-                        if (WindowsGraphicsFrameSource.SystemNow - _frame.SystemTimestamp > TimeSpan.FromMilliseconds(_cruising ? 1000 : 800))
+                        if (WindowsGraphicsFrameSource.SystemNow - _frame.SystemTimestamp > FrameTimeout)
                             throw new MovementFrameTimeoutException();
                         owner.ValidateObservation(_frame);
                     }

@@ -27,19 +27,28 @@ public sealed partial class KiboDuelRecognizer(
     private readonly double _thresholdOffset = cloud is not null ? Math.Min(thresholdOffset, -0.05) : thresholdOffset;
     private readonly DuelElementClassifier? _elementClassifier = DuelElementClassifier.TryLoad(layout.AssetDirectory);
     private float[]? _cachedEnemyRowSig;
+    private sealed record StarterRead(FrameSnapshot Source, RawStarterInfo Info);
+    private StarterRead? _starterRead;
     private IReadOnlyList<DuelCardDescriptor>? _cachedEnemyCards;
 
-    public async Task<RawDuelObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
+    public Task<RawDuelObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token)
+        => ObserveAsync(frame, token, int.MaxValue);
+
+    public async Task<RawDuelObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, int candidateLimit)
     {
         token.ThrowIfCancellationRequested();
         if (!KiboDuelLayout.SizeMatches(frame, layout))
             throw new InvalidOperationException($"自动奇波对决当前仅支持 {layout.ReferenceWidth}×{layout.ReferenceHeight} 参考客户区（当前 {frame.Width}×{frame.Height}）。");
 
         if (IsMostlyBlack(frame))
+        {
+            _starterRead = null;
             return new RawDuelObservation(frame.Id, frame.SystemTimestamp, DuelPage.Loading, "black-loading");
+        }
 
         var scores = new List<string>(10);
         var (page, matchedPoints) = ClassifyPage(frame, scores);
+        if (page != DuelPage.StarterSelect) _starterRead = null;
 
         if (page == DuelPage.Unknown)
         {
@@ -66,7 +75,7 @@ public sealed partial class KiboDuelRecognizer(
             DuelPage.Lobby => new RawDuelObservation(frame.Id, frame.SystemTimestamp, page, diag,
                 Lobby: await ReadLobbyAsync(frame, token).ConfigureAwait(false)),
             DuelPage.LineupEditor => new RawDuelObservation(frame.Id, frame.SystemTimestamp, page, diag,
-                Editor: await ReadEditorAsync(frame, token).ConfigureAwait(false)),
+                Editor: await ReadEditorAsync(frame, token, candidateLimit).ConfigureAwait(false)),
             DuelPage.StarterSelect => new RawDuelObservation(frame.Id, frame.SystemTimestamp, page, diag,
                 Starter: await ReadStarterAsync(frame, token).ConfigureAwait(false)),
             DuelPage.Battle or DuelPage.BattlePlacing or DuelPage.BattleReplace => new RawDuelObservation(
@@ -288,7 +297,7 @@ public sealed partial class KiboDuelRecognizer(
     }
 
     // ---- Lineup Editor ----
-    private async Task<RawEditorInfo> ReadEditorAsync(FrameSnapshot frame, CancellationToken token)
+    private async Task<RawEditorInfo> ReadEditorAsync(FrameSnapshot frame, CancellationToken token, int candidateLimit)
     {
         int? usedCost = null, maxCost = null, boxPage = null;
         var toastVisible = false;
@@ -429,6 +438,15 @@ public sealed partial class KiboDuelRecognizer(
                 IsFocused: isFocused);
         }
 
+        var occupiedCount = rightSlots.Count(s => s.Occupied);
+        var isCostOverLimit = isRedCost
+            || (usedCost is { } u && maxCost is { } maxC && u > maxC)
+            || (occupiedCount >= KiboDuelLayout.DeckSize && isSaveDisabled);
+
+        // 满阵时保存和超费移除都只依赖右侧。独立全图识别仍可查看所有候选卡。
+        if (candidateLimit != int.MaxValue && occupiedCount == KiboDuelLayout.DeckSize)
+            return new RawEditorInfo(usedCost, maxCost, boxPage, toastVisible, rightSlots, [], isCostOverLimit);
+
         // 5) Left-side scrollable 4-col grid: detect full visible rows and settled/sliding columns dynamically
         var visibleRows = DetectEditorLeftCardRows(frame, layout.Editor.LeftPanelBounds);
         var colCenters = DetectEditorLeftCardCols(frame, visibleRows, layout.Editor.LeftColCenters);
@@ -459,6 +477,10 @@ public sealed partial class KiboDuelRecognizer(
                 IReadOnlyList<DuelElement>? elements = null;
                 if (!alreadySelected)
                 {
+                    if (candidateLimit <= 0)
+                        return new RawEditorInfo(usedCost, maxCost, boxPage, toastVisible, rightSlots, leftCards, isCostOverLimit)
+                            { HasUnreadCandidates = true };
+                    candidateLimit--;
                     elements = _elementClassifier?.ClassifyCardElements(
                         frame, cardRect.Right - 19, cardRect.Y + 23, 15, 4, 4, 34, 13);
                     try
@@ -556,12 +578,7 @@ public sealed partial class KiboDuelRecognizer(
             }
         }
 
-        var occupiedCount = rightSlots.Count(s => s.Occupied);
-        var isCostOverLimit = isRedCost
-            || (usedCost is { } u && maxCost is { } maxC && u > maxC)
-            || (occupiedCount >= KiboDuelLayout.DeckSize && isSaveDisabled);
-
-        return new RawEditorInfo(usedCost, maxCost, boxPage, toastVisible, rightSlots, leftCards, IsCostOverLimit: isCostOverLimit);
+        return new RawEditorInfo(usedCost, maxCost, boxPage, toastVisible, rightSlots, leftCards, isCostOverLimit);
     }
 
     // ---- Starter Select ----
@@ -577,27 +594,49 @@ public sealed partial class KiboDuelRecognizer(
         catch (OperationCanceledException) { throw; }
         catch { }
 
+        // 首发页逐槽核对新帧，只复用短期内未变的卡片文字。倒计时、坐标、头像及属性仍取当前帧。
+        var saved = _starterRead;
+        bool reused = false;
+        if (saved is not null && (frame.Id <= saved.Source.Id || !frame.SameViewport(saved.Source)
+            || frame.SystemTimestamp <= saved.Source.SystemTimestamp
+            || frame.SystemTimestamp - saved.Source.SystemTimestamp > TimeSpan.FromSeconds(4)))
+            saved = null;
+
         var cards = new List<RawStarterCard>(KiboDuelLayout.DeckSize);
         for (var i = 0; i < KiboDuelLayout.DeckSize; i++)
         {
             var cardRect = layout.Starter.CardRegion(i);
             var portrait = layout.Starter.CardPortraitRegion(i);
             var meta = layout.Starter.CardMetaRegion(i);
+            var signature = DuelDeckFingerprinter.Compute(frame, portrait);
             string? name = null;
             int? level = null;
             var isTrial = false;
             var role = DuelRoleTag.Unknown;
-            try
+            if (saved is not null && saved.Info.Cards[i].Card is { Name.Length: > 0, Level: not null } last
+                && DuelDeckFingerprinter.CosineSimilarity(signature, last.PortraitSignature) >= .97
+                && SameStarterText(frame, saved.Source, meta))
             {
-                var texts = await ocr.ReadAsync(frame, token, ToPixelRegion(meta), scale: 2).ConfigureAwait(false);
-                var joined = string.Join(" ", texts.Select(t => t.Text));
-                isTrial = joined.Contains("试用", StringComparison.Ordinal);
-                level = ParseLevel(joined);
-                role = ParseRole(joined);
-                name = PickCardName(texts);
+                reused = true;
+                name = last.Name;
+                level = last.Level;
+                isTrial = last.IsTrial;
+                role = last.Role;
             }
-            catch (OperationCanceledException) { throw; }
-            catch { }
+            else
+            {
+                try
+                {
+                    var texts = await ocr.ReadAsync(frame, token, ToPixelRegion(meta), scale: 2).ConfigureAwait(false);
+                    var joined = string.Join(" ", texts.Select(t => t.Text));
+                    isTrial = joined.Contains("试用", StringComparison.Ordinal);
+                    level = ParseLevel(joined);
+                    role = ParseRole(joined);
+                    name = PickCardName(texts);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { }
+            }
 
             var elements = _elementClassifier?.ClassifyCardElements(
                 frame, 498 + i * 149, 733, 14, 26, 12, 29, 10);
@@ -606,13 +645,38 @@ public sealed partial class KiboDuelRecognizer(
                 SlotIndex: i,
                 Center: cardRect.Center.ToClientPoint(),
                 Card: new DuelCardDescriptor(name, level, null, IsTrial: isTrial, Role: role,
-                    PortraitSignature: DuelDeckFingerprinter.Compute(frame, portrait),
+                    PortraitSignature: signature,
                     RosterIndex: i,
                     Elements: elements,
                     PaletteSignature: DuelDeckFingerprinter.ComputePalette(frame, portrait, PaletteMaskMode.Card))));
         }
 
-        return new RawStarterInfo(layout.Starter.ConfirmButton.ToClientPoint(), countdown, cards);
+        var result = new RawStarterInfo(layout.Starter.ConfirmButton.ToClientPoint(), countdown, cards);
+        // 复读不能续期，始终与完整识别过的同一组卡片比较。
+        if (!reused) _starterRead = new(frame, result);
+        return result;
+    }
+
+    private static bool SameStarterText(FrameSnapshot frame, FrameSnapshot source, KiboDuelRegion area)
+    {
+        if (!area.IsInside(frame.Width, frame.Height)) return false;
+        var current = frame.Pixels.Span;
+        var prior = source.Pixels.Span;
+        // 逐小块核对，避免一个等级数字的变化被整张卡面的平均值稀释。
+        for (int top = area.Y; top < area.Bottom; top += 12)
+        for (int left = area.X; left < area.Right; left += 12)
+        {
+            var changes = 0;
+            for (int y = top; y < Math.Min(top + 12, area.Bottom); y++)
+            for (int x = left; x < Math.Min(left + 12, area.Right); x++)
+            {
+                int p = y * frame.Stride + x * 4;
+                if (Math.Abs(current[p] - prior[p]) + Math.Abs(current[p + 1] - prior[p + 1])
+                    + Math.Abs(current[p + 2] - prior[p + 2]) > 120 && ++changes >= 12)
+                    return false;
+            }
+        }
+        return true;
     }
 
     // ---- Battle HUD (ZERO OCR per frame!) ----
@@ -761,7 +825,8 @@ public sealed partial class KiboDuelRecognizer(
             ReplaceSlots: replaceSlots,
             EnergyTooltipOccluded: energyTooltipOccluded,
             EnemyActiveUnits: enemyUnits,
-            EnemyDeadDiamonds: enemyDead);
+            EnemyDeadDiamonds: enemyDead,
+            HandTooltipVisible: page == DuelPage.Battle && handCount > 1 && HasHandTooltip(frame));
     }
 
     private (int? Energy, double Confidence, int LitCards) ReadEnergy(FrameSnapshot frame)
@@ -1705,6 +1770,31 @@ public sealed partial class KiboDuelRecognizer(
             }
         }
         return total > 0 && (double)yellow / total >= 0.14;
+    }
+
+    // 手牌技能浮层的细亮分隔线，两侧均为深灰底。浮层可能没有挡住能量条。
+    private static bool HasHandTooltip(FrameSnapshot frame)
+    {
+        if (frame.Width != 1920 || frame.Height != 1080) return false;
+        var pixels = frame.Pixels.Span;
+        int step = frame.Stride * 3;
+        for (int y = 505; y <= 735; y++)
+        {
+            int run = 0;
+            for (int x = 280; x < 1640; x += 5)
+            {
+                int p = y * frame.Stride + x * 4;
+                int mid = pixels[p + 1], above = pixels[p - step + 1], below = pixels[p + step + 1];
+                if (mid >= 135 && above < 110 && below < 110 && mid - Math.Max(above, below) >= 45
+                    && Math.Abs(pixels[p - step] - pixels[p - step + 2]) < 35
+                    && Math.Abs(pixels[p + step] - pixels[p + step + 2]) < 35)
+                {
+                    if (++run >= 48) return true;
+                }
+                else run = 0;
+            }
+        }
+        return false;
     }
 
     private static bool IsEnergyTooltipOccluded(FrameSnapshot frame)

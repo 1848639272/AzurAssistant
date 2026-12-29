@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using AzurAssistant.Contracts;
+using AzurAssistant.Game.Ui;
 
 namespace AzurAssistant.Game.Navigation;
 
@@ -124,7 +125,22 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
 
     internal bool HasTravelHud(FrameSnapshot frame) => recognizer.HasTravelHud(frame);
 
-    public async Task<NavigationObservation> WaitAsync(Func<NavigationObservation, bool> accept, string step,
+    public Task<NavigationObservation> WaitAsync(Func<NavigationObservation, bool> accept, string step,
+        CancellationToken token, double timeoutSeconds = 12, double stableMilliseconds = 300,
+        NavigationStability stability = NavigationStability.Position, bool minimapOnly = false, bool teleportOnly = false,
+        bool observationOnly = false, bool requestFreshFrame = false,
+        Func<FrameSnapshot, CancellationToken, Task<NavigationObservation>>? observe = null, TimeSpan? capturedAfter = null,
+        Func<NavigationObservation, bool>? acceptImmediately = null, string? markerMapId = null)
+        => WaitCoreAsync(null, accept, step, token, timeoutSeconds, stableMilliseconds, stability, minimapOnly,
+            teleportOnly, observationOnly, requestFreshFrame, observe, capturedAfter, acceptImmediately, markerMapId);
+
+    internal Task<NavigationObservation> WaitForLandingAsync(Func<NavigationObservation, bool> accept, TimeSpan? timeout,
+        LoadingScreenWait? loading, CancellationToken token) =>
+        WaitCoreAsync(loading, accept, "验证传送后地图与落点", token, timeout?.TotalSeconds ?? 60, 700,
+            NavigationStability.Stationary, teleportOnly: true, observationOnly: true, observe: recognizer.ObserveLandingAsync);
+
+    private async Task<NavigationObservation> WaitCoreAsync(LoadingScreenWait? loading,
+        Func<NavigationObservation, bool> accept, string step,
         CancellationToken token, double timeoutSeconds = 12, double stableMilliseconds = 300,
         NavigationStability stability = NavigationStability.Position, bool minimapOnly = false, bool teleportOnly = false,
         bool observationOnly = false, bool requestFreshFrame = false,
@@ -134,7 +150,8 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         if (!_started) { BeginLocalization(); _started = true; }
         if (!minimapOnly || teleportOnly) ResetTerrain();
         using var deadline = context.Execution.CreateDeadline(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+        loading?.ResetEvidence();
+        deadline.CancelAfter(loading?.Remaining ?? TimeSpan.FromSeconds(timeoutSeconds));
         NavigationObservation? previous = null;
         var stableAt = TimeSpan.Zero;
         var generation = context.Execution.Generation;
@@ -146,15 +163,15 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 await context.Execution.WaitAsync(deadline.Token);
                 CheckMovementGeneration();
                 if (generation != context.Execution.Generation)
-                { LocalizationInterrupted?.Invoke(); previous = null; _after = Now; generation = context.Execution.Generation; }
+                { LocalizationInterrupted?.Invoke(); previous = null; loading?.ResetEvidence(); _after = Now; generation = context.Execution.Generation; }
                 var frame = requestFreshFrame
                     ? await context.Frames.ReadForInputCheckAsync(capturedAfter is { } boundary && boundary < _after ? _after : capturedAfter ?? Now, deadline.Token)
                     : await context.Frames.ReadAfterAsync(_after, deadline.Token);
                 if (frame is null)
-                { previous = null; await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
+                { previous = null; loading?.ResetEvidence(); await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
                 CheckMovementGeneration();
                 if (!AcceptFrame(frame))
-                { previous = null; await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
+                { previous = null; loading?.ResetEvidence(); await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
                 if (observe is not null) diagnostic = $"已收到第 {frame.Id} 帧，识别尚未完成，取帧时帧龄 {Age(frame).TotalMilliseconds:F0}ms";
                 ObserveFrame?.Invoke(frame);
                 var observation = observe is not null ? await observe(frame, deadline.Token)
@@ -164,7 +181,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 await context.Execution.WaitAsync(deadline.Token);
                 CheckMovementGeneration();
                 if (generation != context.Execution.Generation || !context.Execution.IsObservationCurrent(frame))
-                { diagnostic = "识别期间任务或视口已变化"; previous = null; continue; }
+                { diagnostic = "识别期间任务或视口已变化"; previous = null; loading?.ResetEvidence(); continue; }
                 // Only stationary, read-only marker map observations can outlive the normal observation window.
                 if (!(observationOnly ? Fresh(frame, 2000) : Fresh(frame)) &&
                     !(markerMapId is not null && observationOnly && stability == NavigationStability.MapPlayer &&
@@ -173,7 +190,16 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 {
                     diagnostic = $"识别后画面过期，帧龄 {Age(frame).TotalMilliseconds:F0}ms；{observation.Diagnostic}；位置{(observation.Position is null ? "未知" : "有效")}";
                     previous = null;
+                    loading?.ResetEvidence();
                     continue;
+                }
+                if (loading is not null)
+                {
+                    loading.CheckDeadline();
+                    if (observation.Page == NavigationPage.World) loading.SawWorld();
+                    if (observation.Page == NavigationPage.Unknown && Fresh(frame, 1000))
+                        loading.Observe(frame, deadline, context.Log, step);
+                    else loading.ResetEvidence();
                 }
                 if (observation.Page == NavigationPage.World && observation.Position is not null) ObserveRouteWorld?.Invoke(observation);
                 report?.Invoke(observation);
@@ -190,6 +216,11 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         {
             ResetTerrain();
             LocalizationInterrupted?.Invoke();
+            if (loading is not null)
+            {
+                timeoutSeconds = loading.Budget.TotalSeconds;
+                context.Log($"验证传送落点超时，{loading.Timing}");
+            }
             throw new NavigationWaitTimeoutException($"{step}：{timeoutSeconds:0.#} 秒内未确认（{diagnostic}）");
         }
 

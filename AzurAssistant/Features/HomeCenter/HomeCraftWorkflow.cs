@@ -840,7 +840,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
     }
 
     /// <summary>
-    /// 一条龙磨坊单配方「能造就一直造」循环（只磨坊走这里；其它建筑仍走 TryStartRecipeAsync，自动磨坊不碰）。
+    /// W993：一条龙磨坊单配方「能造就一直造」循环（只磨坊走这里；其它建筑仍走 TryStartRecipeAsync，自动磨坊不碰）。
     /// 返回的 page 供后续配方/关闭使用；任何单配方异常都在引擎内收口为该配方结束，不吞掉致命页面异常以外的流程。
     /// </summary>
     private async Task<(ObservedUi Page, MillRecipeOutcome Outcome)> ProcessMillRecipeAsync(ObservedUi production, HomeBuilding building,
@@ -1014,7 +1014,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
         return (page, outcome);
     }
 
-    /// <summary>点选固定坐标（制作页）— 取新鲜帧、发出点击、失效重试；不沿用旧帧坐标。</summary>
+    /// <summary>W993：点选固定坐标（制作页）— 取新鲜帧、发出点击、失效重试；不沿用旧帧坐标。</summary>
     private async Task<ObservedUi> ClickMillPointAsync(ClientPoint point, string step, Action<string> log, CancellationToken token)
     {
         for (var attempt = 1; attempt <= 3; attempt++)
@@ -1042,7 +1042,7 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
         throw new UiStepException($"磨坊{step}：连续 3 次未能在有效画面上点击");
     }
 
-    /// <summary>磨坊单次状态读取（标题+比例 X/Y+数量 Q+产物拥有数量+4 槽队列）；失败返回 null 并写清 OCR 原文与原因。</summary>
+    /// <summary>W993：磨坊单次状态读取（标题+比例 X/Y+数量 Q+产物拥有数量+4 槽队列）；失败返回 null 并写清 OCR 原文与原因。</summary>
     private async Task<MillCraftReading?> ReadMillReadingAsync(ObservedUi page, string recipe, Action<string> log, CancellationToken token)
     {
         var title = await ReadMillTitleAsync(page, log, token);
@@ -1154,15 +1154,16 @@ internal sealed class HomeCraftWorkflow(UiNavigator navigator, HomeBuildingSessi
             found ??= (parsed.Value, raw, conf);
         }
         if (found is not null) return found;
-        var center = MillLayout.CenterQuantityRegion;
-        var centerBlocks = await ocr.ReadAsync(page.Frame, token, center, 3);
-        var centerRaw = string.Concat(centerBlocks.OrderBy(b => b.Y).ThenBy(b => b.X).Select(b => b.Text));
-        var centerConf = centerBlocks.Count == 0 ? 0 : centerBlocks.Min(b => b.Confidence);
-        var centerParsed = centerBlocks.Count == 0 ? null : HomeCraftCatalog.ParseCraftQuantity(centerRaw);
-        if (centerParsed is <= 0) centerParsed = null;
-        log($"OCR 数量（中心兜底）：区域({center.X},{center.Y},{center.Width},{center.Height}) scale=3 原文=[{centerRaw}] 置信={centerConf:F2} "
-            + $"解析={(centerParsed is int cq ? $"Q={cq}" : "失败")}");
-        return centerParsed is int value && centerConf >= 0.80 ? (value, centerRaw, centerConf) : null;
+        foreach (var (center, scale) in MillLayout.QuantityFallbacks)
+        {
+            var blocks = await ocr.ReadAsync(page.Frame, token, center, scale);
+            var raw = string.Concat(blocks.OrderBy(b => b.Y).ThenBy(b => b.X).Select(b => b.Text));
+            var conf = blocks.Count == 0 ? 0 : blocks.Min(b => b.Confidence);
+            var parsed = blocks.Count == 0 ? null : HomeCraftCatalog.ParseCraftQuantity(raw);
+            log($"OCR 数量（中心复读）：区域({center.X},{center.Y},{center.Width},{center.Height}) scale={scale} 原文=[{raw}] 置信={conf:F2}");
+            if (parsed is > 0 && conf >= 0.80) return (parsed.Value, raw, conf);
+        }
+        return null;
     }
 
     /// <summary>两帧在指定区域内是否有明显像素变化（用于「开始生产」后队列数/比例/拥有数量是否动的判定）。</summary>

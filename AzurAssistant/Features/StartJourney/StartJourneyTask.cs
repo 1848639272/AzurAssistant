@@ -14,6 +14,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
     public static readonly TimeSpan RestartTimeout = TimeSpan.FromMinutes(2);
     public TimeSpan EntryWorldStableDuration { get; init; } = TimeSpan.FromSeconds(5);
     internal TimeSpan GiftClaimStableDuration { get; init; } = TimeSpan.FromSeconds(1);
+    internal bool LocalLoading { get; init; } = true;
     public string Id => "start-journey";
     public string Name => "进入游戏";
 
@@ -40,6 +41,8 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
         ClientPoint actionPoint = default;
         var actionName = "";
         var entering = false;
+        LoadingScreenWait? loading = null;
+        var awaitingLoad = false;
         var waitingUpdate = false;
         var updateClicks = 0;
         var updateViewport = (Frame: (FrameSnapshot?)null, Generation: 0);
@@ -88,11 +91,12 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                     var frame = await context.Frames.ReadAfterAsync(after, deadline.Token);
                     await context.Execution.WaitAsync(deadline.Token);
                     if (generation != context.Execution.Generation)
-                    { generation = context.Execution.Generation; previous = null; canRetry = false; }
+                    { generation = context.Execution.Generation; previous = null; canRetry = false; loading?.ResetEvidence(); }
                     if (frame.SystemTimestamp <= after || frame.Id <= lastId || !Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
                     {
                         previous = null;
                         canRetry = false;
+                        loading?.ResetEvidence();
                         await context.Execution.DelayAsync(pace.InvalidFrameDelay, deadline.Token);
                         continue;
                     }
@@ -130,7 +134,17 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                     if (observed.InitialPageScore is { } score)
                         bestInitialScore = Math.Max(bestInitialScore ?? 0, score);
                     if (actionSource is not null && !SameObservation(actionSource, observed)) canRetry = false;
-                    if (!Fresh(frame) || !context.Execution.IsObservationCurrent(frame)) { previous = null; canRetry = false; continue; }
+                    if (!Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
+                    { previous = null; canRetry = false; loading?.ResetEvidence(); continue; }
+                    if (loading is not null && startClicked)
+                    {
+                        loading.CheckDeadline();
+                        if (observed.Page == JourneyPage.InGame) loading.SawWorld();
+                        if (observed.Page is not (JourneyPage.Start or JourneyPage.Unknown)) awaitingLoad = false;
+                        if (awaitingLoad && observed.Page == JourneyPage.Unknown)
+                            loading.Observe(frame, deadline, context.Log, "进入游戏");
+                        else loading.ResetEvidence();
+                    }
                     if (observed.Page == JourneyPage.Unknown || context.Execution.Elapsed < readyAt) { previous = null; continue; }
                     var stable = previous is not null && SameObservation(previous, observed);
                     previous = observed;
@@ -184,6 +198,8 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                     {
                         entering = true;
                         waitingUpdate = false;
+                        if (LocalLoading && entryBudget.TotalSeconds is 60 or 90)
+                            loading = new(context.Execution, entryBudget);
                         deadline.CancelAfter(entryBudget);
                     }
     
@@ -223,12 +239,18 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                                 continue;
                             }
                             if (frame.SystemTimestamp - stableSince < EntryWorldStableDuration) continue;
+                            if (startClicked && loading is not null) context.Log($"进入游戏完成，{loading.Timing}");
                             return new(true, $"大世界已连续稳定 {EntryWorldStableDuration.TotalSeconds:0.##} 秒，进入游戏完成");
                         case JourneyPage.Start:
                             if (startClicked || selectedCard is not null || loginClosed || monthlyObserved || rewardClosed) break;
                             if (observed.StartPoint is not { } startPoint) break;
                             await ClickAsync(startPoint, "开始旅程");
                             startClicked = true;
+                            if (loading is not null)
+                            {
+                                awaitingLoad = true;
+                                canRetry = false;
+                            }
                             context.Log("已点击开始旅程，等待游戏加载");
                             break;
                         case JourneyPage.LoginReward:
@@ -324,7 +346,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                         canRetry = !retry;
                     }
                 }
-                catch (ObservationInvalidatedException) { previous = null; canRetry = false; }
+                catch (ObservationInvalidatedException) { previous = null; canRetry = false; loading?.ResetEvidence(); }
                 catch (InvalidOperationException) when ((waitingUpdate || updateClicks > 0 && !entering) && !restartConfirmed && viewport is not null
                     && reconnect is not null && windowClosed?.Invoke(viewport) == true)
                 {
@@ -346,7 +368,8 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                 : monthlyObserved && !monthlyRewardObserved ? "未确认月卡奖励到账"
                 : !entering ? "未稳定识别到初始页、登录奖励或游戏界面，未发送点击"
                 : "未确认进入游戏，任务已停止";
-            var budget = waitingUpdate ? (restartConfirmed ? RestartTimeout : updateBudget) : entering ? entryBudget : recognitionBudget;
+            if (startClicked && loading is not null) context.Log($"进入游戏超时，{loading.Timing}");
+            var budget = waitingUpdate ? (restartConfirmed ? RestartTimeout : updateBudget) : entering ? loading?.Budget ?? entryBudget : recognitionBudget;
             return new(false, updateClicks > 0 && !entering && !waitingUpdate ? reason : $"{budget.TotalSeconds:0.#} 秒等待超时；{reason}")
                 { AllowPageRecovery = false };
         }

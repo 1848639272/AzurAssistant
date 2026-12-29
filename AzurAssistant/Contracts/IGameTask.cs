@@ -7,9 +7,13 @@ public interface IGameTask
     Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token);
 }
 
+// 仅传递任务主动提供的展示说明，不从日志、异常或原始返回消息抽取。
+internal sealed record TaskReportDetail(string Text, bool Skipped = false);
+
 /// <summary>Reports task outcome; application exit is a host intent consumed only after run cleanup has completed.</summary>
 public sealed record TaskResult(bool Success, string Message, bool FailureReported = false, bool RequestApplicationExit = false)
 {
+    internal TaskReportDetail? ReportDetail { get; init; }
     public bool AllowPageRecovery { get; init; } = true;
     public bool Stopped { get; init; }
 }
@@ -112,6 +116,8 @@ public interface IContinuousKeyHold : IDisposable
         throw new NotSupportedException("当前输入不支持飞行脱困。");
     void BeginFlightCruise() { }
     bool CloudWatchdogReleased => false;
+    /// <summary>在限时长按结束前检查后台是否已经中断，不延长按键有效期。</summary>
+    void VerifyActive() { }
     Task RefreshAsync(FrameSnapshot observation, CancellationToken token);
     /// <summary>Taps Space once during the forward hold, or twice 50 ms apart for a confirmed retry.</summary>
     Task JumpAsync(FrameSnapshot observation, CancellationToken token, bool doubleJump = false) => throw new NotSupportedException("当前输入不支持向前跳跃。");

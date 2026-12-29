@@ -87,20 +87,30 @@ internal sealed class LandingStepRecovery
               before.DistanceTo(observed) <= 3 && before.DistanceTo(position) <= 3 &&
               observed.DistanceTo(position) <= 1.5)) return null;
 
+        var bearing = CameraSteering.Bearing(position, target);
+        double Error(double angle) => CameraSteering.Difference(bearing, angle - 90);
         if (mapOnly)
         {
-            // 连续靠近后仅允许边界附近的小幅回摆，两次独立开图的位置必须相符。
-            if (!(gains >= 2 && baseline is not null && baseline.SameMap(target) &&
-                  baseline.DistanceTo(position) >= 3 && distance <= 58 && distance <= start + 1 &&
-                  observed.DistanceTo(target) <= start + 1 && observed.DistanceTo(position) <= 1 &&
-                  before.DistanceTo(position) <= 2 && before.DistanceTo(observed) <= 2)) return null;
+            // 两次独立开图必须相符。连续靠近后允许边界内小幅回摆。
+            var measured = observed.DistanceTo(target);
+            if (!(observed.DistanceTo(position) <= 1 && before.DistanceTo(position) <= 2 &&
+                  before.DistanceTo(observed) <= 2)) return null;
+            if (gains == 1 && baseline is null)
+            {
+                // 第二步虽短，但两次地图结果均证实继续靠近。须同时确认大图和当前视野朝向。
+                if (!(start <= BossFlyMover.DismountDistance && start - measured is >= .25 and <= 1 &&
+                      start - distance is >= .25 and <= 1 && previous.DistanceTo(target) - Math.Max(measured, distance) >= 3 &&
+                      verified.HasConfirmedHeading && verified.World.FacingDegrees is double current &&
+                      Math.Abs(Error(heading)) <= 20 && Math.Abs(Error(current)) <= 20)) return null;
+            }
+            else if (!(gains >= 2 && baseline is not null && baseline.SameMap(target) &&
+                       baseline.DistanceTo(position) >= 3 && distance <= 58 && distance <= start + 1 &&
+                       measured <= start + 1)) return null;
         }
         else if (!(gains == 1 && baseline is null && previous.DistanceTo(position) >= 3 &&
                    start - observed.DistanceTo(target) is >= .25 and <= 1 && start - distance > 1))
             return null;
 
-        var bearing = CameraSteering.Bearing(position, target);
-        double Error(double angle) => CameraSteering.Difference(bearing, angle - 90);
         bool Aligned(double angle) => angle is >= 0 and <= 360 && Math.Abs(Error(angle)) <= (mapOnly ? 35 : 30);
         if (!Aligned(heading) || verified.World.FacingDegrees is double hud &&
             (!verified.HasConfirmedHeading || !Aligned(hud))) return null;
@@ -269,6 +279,19 @@ public sealed partial class BossFlyMover
             return sample.Page == NavigationPage.World && sample.Position is not null && !sample.HasPendingPosition;
         }
 
+        async Task<NavigationObservation> ReadNormal(FrameSnapshot frame, CancellationToken ct)
+        {
+            // 遮挡复核失败后回到常规搜索，同样给下一帧留出复核预算。
+            using var primary = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            primary.CancelAfter(TimeSpan.FromMilliseconds(170));
+            try { return await session.MinimapReader(frame, primary.Token); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && primary.IsCancellationRequested)
+            {
+                context.Diagnostic?.Invoke($"{stage}常规定位 #{frame.Id} 超出单帧预算，等待新画面");
+                return new(frame, NavigationPage.Unknown, Diagnostic: "常规定位超出短步预算");
+            }
+        }
+
         async Task<NavigationObservation> Read(FrameSnapshot frame, CancellationToken ct)
         {
             context.Diagnostic?.Invoke($"{stage}定位帧 #{frame.Id} 帧龄 {NavigationSession.Age(frame).TotalMilliseconds:F0}ms，已用 {(context.Execution.Elapsed - started).TotalMilliseconds:F0}ms，优先遮挡={preferMasked}");
@@ -288,15 +311,7 @@ public sealed partial class BossFlyMover
             if (candidate is null && !preferMasked)
             {
                 if (!canVerify) return await session.MinimapReader(frame, ct);
-                // Keep a normal fix or a pending normal candidate in priority. A slow global
-                // search must leave enough of the same deadline for two independent samples.
-                using var primary = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                primary.CancelAfter(TimeSpan.FromMilliseconds(170));
-                try { normal = await session.MinimapReader(frame, primary.Token); }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested && primary.IsCancellationRequested)
-                {
-                    normal = new(frame, NavigationPage.Unknown, Diagnostic: "常规定位超出短步预算");
-                }
+                normal = await ReadNormal(frame, ct);
                 if (!canVerify || normal.Page != NavigationPage.Unknown || normal.HasPendingPosition)
                     return normal;
                 // 同一步常规定位已无候选，下一帧优先检查遮挡，避免重复全图识别挤占复核时间。
@@ -307,6 +322,7 @@ public sealed partial class BossFlyMover
             var point = start is null ? null : recognizer.MatchObscuredMinimap(frame, start, limit, ct);
             if (point is null || start is null || !point.SameMap(start) || !(point.DistanceTo(start) <= limit))
             {
+                context.Diagnostic?.Invoke($"{stage}遮挡复核 #{frame.Id} 未确认可达范围内的唯一地形，已用 {(context.Execution.Elapsed-started).TotalMilliseconds:F0}ms");
                 // A transient overlay can blank one sample. Before spending the rest of the
                 // deadline on a full search, allow a new frame to confirm the original peak.
                 if (canVerify && (previous is not null || pairedOnly) && ++localMisses <= 2 &&
@@ -322,7 +338,9 @@ public sealed partial class BossFlyMover
                     missed = frame;
                     return new(frame, NavigationPage.Unknown, Diagnostic: "松键后双帧未确认");
                 }
-                normal ??= await session.MinimapReader(frame, ct);
+                normal ??= !walking && canVerify
+                    ? await ReadNormal(frame, ct)
+                    : await session.MinimapReader(frame, ct);
                 preferMasked = normal.Page == NavigationPage.Unknown && !normal.HasPendingPosition;
                 if (preferMasked) missed = frame;
                 return normal;

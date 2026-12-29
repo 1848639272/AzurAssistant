@@ -101,7 +101,7 @@ internal static class BossCentreReturn
         _ => false
     };
     public static async Task<CentreResult> RunAsync(TaskContext fight, INavigationRecognizer recognizer,
-        MapPosition target, double radius, int stepLimitMs, CancellationToken token)
+        MapPosition target, double radius, int stepLimitMs, CancellationToken token, BossMobCounter? counter = null)
     {
         var session = new NavigationSession(fight, recognizer)
         {
@@ -123,11 +123,30 @@ internal static class BossCentreReturn
             if (generation != fight.Execution.Generation) throw new ObservationInvalidatedException();
         }
 
+        async Task<bool> InterruptedAsync(FrameSnapshot frame)
+        {
+            Guard();
+            if (EnemyHealthBars.BossFrameOnly(frame)) throw new RespawnedException();
+            if (counter is null || !counter.CanStart(frame)) return false;
+            var result = await counter.RunAsync(frame, ct);
+            Guard();
+            if (result == CounterResult.BossVisible) throw new RespawnedException();
+            if (result == CounterResult.Hold) throw new NavigationException("反击后未确认可继续移动的画面");
+            return true;
+        }
+
         async Task<LocalMapAnchor> LocateAsync()
         {
             for (int attempt = 1; ; attempt++)
             {
-                try { return await ReadMapAsync(); }
+                try
+                {
+                    while (true)
+                    {
+                        var anchor = await ReadMapAsync();
+                        if (!await InterruptedAsync(anchor.World.Frame)) return anchor;
+                    }
+                }
                 catch (Exception ex) when (!ct.IsCancellationRequested && fight.Execution.Generation == generation && CanRetryLocation(ex, attempt))
                 {
                     Guard();
@@ -146,10 +165,12 @@ internal static class BossCentreReturn
         {
             Guard();
             fight.Input.ReleaseAll();
-            var fresh = await fight.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),ct)
-                ?? throw new NavigationException("开图前未取得游戏画面");
-            Guard();
-            if (EnemyHealthBars.BossFrameOnly(fresh)) throw new RespawnedException();
+            FrameSnapshot fresh;
+            do
+            {
+                fresh = await fight.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),ct)
+                    ?? throw new NavigationException("开图前未取得游戏画面");
+            } while (await InterruptedAsync(fresh));
             var anchor = await session.LocateOnLocalMapAsync(target.MapId, fresh, ct);
             Guard();
             if (anchor.Generation != generation || !target.SameMap(anchor.Position)
@@ -207,9 +228,19 @@ internal static class BossCentreReturn
                     try
                     {
                         pose = await session.WaitAsync(o => o.Page==NavigationPage.World && o.Position!=null && !o.HasPendingPosition,
-                        "战后步行定位",ct,plan.MinimapSeconds,120,NavigationStability.Position,minimapOnly:true,requestFreshFrame:true,
-                        capturedAfter:Stopwatch.GetElapsedTime(0),
-                        acceptImmediately:o=>o.Page==NavigationPage.World && EnemyHealthBars.BossFrameOnly(o.Frame));
+                            "战后步行定位",ct,plan.MinimapSeconds,120,NavigationStability.Position,minimapOnly:true,requestFreshFrame:true,
+                            capturedAfter:Stopwatch.GetElapsedTime(0),
+                            acceptImmediately:o=>o.Page==NavigationPage.World &&
+                                (EnemyHealthBars.BossFrameOnly(o.Frame) || counter?.CanStart(o.Frame) == true));
+                        if (await InterruptedAsync(pose.Frame))
+                        {
+                            // 清怪可能改变位置与朝向，保留总步数、开图次数与时限，丢弃旧步长和位置。
+                            anchor = await LocateAsync();
+                            plan = new CentrePlan(target, radius, stepLimitMs);
+                            pose = anchor.World with { Position = anchor.Position,
+                                FacingDegrees = anchor.World.FacingDegrees ?? anchor.FacingDegrees };
+                            continue;
+                        }
                         plan.RecordMinimap(true);
                     }
                     catch (NavigationWaitTimeoutException) when (mapSteps < plan.MapLimit)

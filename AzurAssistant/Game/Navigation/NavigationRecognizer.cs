@@ -108,6 +108,8 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     private enum MapPlayerRead { None, Marker, GroundAnchor, CoveredNode }
     public Task<NavigationObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.Marker);
     public Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.None);
+    Task<NavigationObservation> INavigationRecognizer.ObserveLandingAsync(FrameSnapshot frame, CancellationToken token) =>
+        ObserveAsync(frame, token, MapPlayerRead.None, confirmLanding: true);
     Task<NavigationObservation> INavigationRecognizer.ObserveCoveredTeleportAsync(FrameSnapshot frame, CancellationToken token) =>
         ObserveAsync(frame, token, MapPlayerRead.CoveredNode);
     public Task<NavigationObservation> ObserveMapAnchorAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.GroundAnchor);
@@ -293,7 +295,8 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             FacingDegrees: daily.Page == DailyPage.World ? ReadFacing(frame) : null, Diagnostic: daily.Diagnostic);
     }
 
-    private async Task<NavigationObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, MapPlayerRead playerRead)
+    private async Task<NavigationObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, MapPlayerRead playerRead,
+        bool confirmLanding = false)
     {
         token.ThrowIfCancellationRequested();
         _templates.ValidateFrame(frame);
@@ -405,7 +408,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                     if (found is null && playerRead == MapPlayerRead.CoveredNode && marker is { } arrow &&
                         expected.IconTemplate == "map-node-icon" && MapDragPlanner.Plan(match, expected.X, expected.Y) is null &&
                         ArrowCoversNode(frame, arrow.Point, new((int)Math.Round(projected.X), (int)Math.Round(projected.Y)),
-                            primary, simple, out var tip))
+                            primary, simple, match, out var tip))
                         covered = new(map.Id, expected.Id, arrow.Point, tip);
                     if (BehindWorldDifficulty(projected.X, projected.Y) ||
                         (found is { } center && BehindWorldDifficulty(center.X, center.Y)))
@@ -423,7 +426,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                 DisplayedMapId: map.Id, WorldMapButton: world, FilterButton: playerRead == MapPlayerRead.GroundAnchor && position is null
                     ? _templates.Match(frame, "map-filter-button")?.Center : null) { CoveredNode = covered };
         }
-        var daily = playerRead == MapPlayerRead.GroundAnchor
+        var daily = confirmLanding || playerRead == MapPlayerRead.GroundAnchor
             ? await _daily.ObserveWithCompactWorldEscAsync(frame, token)
             : await _daily.ObserveAsync(frame, token);
         if (daily.Page != DailyPage.World && !_home.Value.HasHud(frame))
@@ -1087,8 +1090,8 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     // The brown outline stays opaque while the surrounding orange pulse expands and merges with terrain.
     // The blue node glyph is about 28 x 44 px. Require both the player's gold core inside
     // that footprint and exposed blue pixels at the intended click, below the arrow.
-    private static bool ArrowCoversNode(FrameSnapshot frame, ClientPoint arrow, ClientPoint node,
-        TemplateMatch primary, TemplateMatch? simple, out ClientPoint? tip)
+    private bool ArrowCoversNode(FrameSnapshot frame, ClientPoint arrow, ClientPoint node,
+        TemplateMatch primary, TemplateMatch? simple, MapImageMatch match, out ClientPoint? tip)
     {
         tip = null;
         var dx = node.X - arrow.X;
@@ -1098,14 +1101,40 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         {
             // 箭头从侧下方挡住尖端时，两个模板都必须指向投影上方的同一图案。
             // 只把露出的蓝色分支交给遮挡复核，不作为普通可见图标。
-            if (dy < -14 || Math.Abs(dx) < 7 || !(primary.Score >= .60) || simple is not { Score: >= .64 } ||
+            if (dy < -14 || Math.Abs(dx) < 7 || simple is not { Score: >= .64 } ||
                 Math.Abs(primary.Center.X - node.X) > 3 || node.Y - primary.Center.Y is < 6 or > 14 ||
                 Math.Abs(simple.Center.X - primary.Center.X) > 5 || Math.Abs(simple.Center.Y - primary.Center.Y) > 4)
                 return false;
             var branch = new ClientPoint(node.X + Math.Sign(dx) * 4, node.Y + 2);
-            if (!VisibleNodeBranch(frame, node, branch)) return false;
-            tip = branch;
-            return true;
+            if (primary.Score >= .60 && VisibleNodeBranch(frame, node, branch))
+            {
+                tip = branch;
+                return true;
+            }
+
+            // 只在可靠投影上复查。固定双模板选出的中心，不能搜索更有利的偏移。
+            if (match.Inliers < 40 || match.Inliers > match.Matches ||
+                !(match.Inliers >= .6 * match.Matches && match.Coverage >= .35 && match.MedianError is >= 0 and <= 1.5))
+                return false;
+            branch = new(node.X + Math.Sign(dx) * 5, node.Y + 2);
+            if (dy < 0 && VisibleNodeBranch(frame, node, branch, NodePart.OuterBranch))
+                tip = branch;
+            else if (Math.Abs(dy) <= 1 && Math.Abs(dx) >= 10)
+            {
+                // 正侧遮挡可能连分支都挡住。只取远离箭头、位于收拢尾尖内的蓝色实心点。
+                var tail = new ClientPoint(node.X + Math.Sign(dx), node.Y + 11);
+                if ((tail.X - arrow.X) * (tail.X - arrow.X) + (tail.Y - arrow.Y) * (tail.Y - arrow.Y) > 16 * 16 &&
+                    VisibleNodeBranch(frame, node, tail, NodePart.Tail))
+                    tip = tail;
+            }
+            if (tip is null) return false;
+            if (ExposedNodeMatches(frame, arrow, primary.Center)) return true;
+            // 脉冲光环会让主模板峰值偏向外侧。仅正侧露出完整尾尖时，允许用简易节点
+            // 自己的模板复核，中心必须在远离箭头的方向。不移动候选，也不改变普通图标门槛。
+            return tip != branch && primary.Score >= .55 &&
+                (simple.Center.X - node.X) * Math.Sign(dx) is >= 1 and <= 5 &&
+                node.Y - simple.Center.Y is >= 8 and <= 13 &&
+                ExposedNodeMatches(frame, arrow, simple.Center, simpleNode: true);
         }
         // The arrow can cover just the upper branch. In that case require both an intact
         // blue center and a tapering stem, not just a patch of color near the projection.
@@ -1155,31 +1184,87 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         return true;
     }
 
-    private static bool VisibleNodeBranch(FrameSnapshot frame, ClientPoint node, ClientPoint branch)
+    private bool ExposedNodeMatches(FrameSnapshot frame, ClientPoint arrow, ClientPoint center, bool simpleNode = false)
     {
+        // 与主模板相同的红蓝差通道和归一化相关系数。金色箭芯外还有深色轮廓，
+        // 剔除已定位箭头的中心区域，保留至少三分之二的模板及足够的可见结构。
+        var image = _templates.GetImage(simpleNode ? "map-simple-node-icon" : "map-node-icon");
+        if (image.Channel != TemplateChannel.RedMinusBlue) return false;
+        var pixels = frame.Pixels.Span;
+        int count = 0, gold = 0;
+        double x = 0, y = 0, xx = 0, yy = 0, xy = 0;
+        for (var row = 0; row < image.Height; row++)
+        for (var col = 0; col < image.Width; col++)
+        {
+            var px = center.X - image.Width / 2 + col;
+            var py = center.Y - image.Height / 2 + row;
+            var index = py * frame.Stride + px * 4;
+            var dx = px - arrow.X;
+            var dy = py - arrow.Y;
+            if (dx * dx + dy * dy <= 16 * 16)
+            {
+                if (IsArrowGold(pixels[index + 2], pixels[index + 1], pixels[index])) gold++;
+                continue;
+            }
+            var a = image.ChannelPixels[row * image.Width + col];
+            var b = Math.Round(127.5 + .5 * (pixels[index + 2] - pixels[index]));
+            count++;
+            x += a;
+            y += b;
+            xx += a * a;
+            yy += b * b;
+            xy += a * b;
+        }
+        if (gold < 40 || count * 3 < image.ChannelPixels.Length * 2) return false;
+        var norm = Math.Sqrt((count * xx - x * x) * (count * yy - y * y));
+        return norm > 0 && (count * xy - x * y) / norm >= (simpleNode ? .72 : .65);
+    }
+
+    private enum NodePart { Branch, OuterBranch, Tail }
+
+    private static bool VisibleNodeBranch(FrameSnapshot frame, ClientPoint node, ClientPoint branch, NodePart part = NodePart.Branch)
+    {
+        var verifyStem = part != NodePart.Branch;
+        int wing = 0, shoulder = 0, end = 0;
         var pixels = frame.Pixels.Span;
         int upper = 0, lower = 0, below = 0, gold = 0, gap = 0;
         int side = Math.Sign(branch.X - node.X);
-        for (var y = -17; y <= 14; y++)
+        for (var y = -17; y <= (verifyStem ? 20 : 14); y++)
         for (var x = -12; x <= 12; x++)
         {
             var index = (node.Y + y) * frame.Stride + (node.X + x) * 4;
             var b = pixels[index]; var g = pixels[index + 1]; var r = pixels[index + 2];
-            if (y >= -2 && x * side < 0 && IsArrowGold(r, g, b)) gold++;
+            if (y is >= -2 and <= 14 && x * side < 0 && IsArrowGold(r, g, b)) gold++;
             if (!IsNodeBlue(r, g, b))
             {
                 if (Math.Abs(node.X + x - branch.X) <= 1 && Math.Abs(node.Y + y - branch.Y) <= 1)
                     return false;
+                if (part == NodePart.OuterBranch && x * side == 7 && y is >= 1 and <= 3) return false;
                 continue;
             }
             // 上方主干和下方外露分支之间应有空隙，金色只在箭头所在一侧计入。
             if (y <= -7) upper++;
             if (y <= -10 && x * side is >= 4 and <= 8) gap++;
             if (y is >= -2 and <= 4) lower++;
-            if (y >= 8) below++;
+            if (part == NodePart.Tail)
+            {
+                // 远侧蓝翼须弯向中心，点击框以下继续变窄，且不能向下延伸成光柱。
+                if (y is >= -2 and <= 4 && x * side >= 6) wing++;
+                if (y < 8) continue;
+                if (y > 14 || Math.Abs(x) > (y >= 12 ? 2 : y == 8 ? 5 : 4)) return false;
+                if (y <= 10) shoulder++;
+                if (y >= 12) end++;
+                continue;
+            }
+            if (y < 8) continue;
+            // 偏侧遮挡可能露出细长的尾尖。只允许在向中心收拢的窄带内延伸，尾尖之下必须干净。
+            if (verifyStem && (y > 16 || Math.Abs(x) > (y >= 12 ? 2 : 4))) return false;
+            below++;
         }
-        // 蓝色分支应在投影附近收尾，不可把连续水面或整条色带当作节点。
-        return gold >= 40 && gap <= 6 && upper is >= 48 and <= 165 && lower is >= 34 and <= 100 && below <= 12;
+        if (gold < 40 || gap > 6 || upper is < 48 or > 165) return false;
+        if (part == NodePart.Tail)
+            return wing >= 20 && lower is >= 24 and <= 64 && shoulder >= 10 && end >= 5 && shoulder >= end + 3;
+        return lower is >= 34 and <= 100 && (verifyStem ? below <= 24 : below <= 12);
     }
 
     private static bool IsNodeBlue(byte r, byte g, byte b) => b - r > 55 && b > 145 && g > 120;

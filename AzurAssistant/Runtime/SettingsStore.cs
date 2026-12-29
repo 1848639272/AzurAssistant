@@ -37,6 +37,18 @@ public sealed class SettingsStore
         { Error = $"设置读取失败，已使用默认值且未自动运行：{ex.Message}"; }
     }
 
+    internal static AssistantSettings? ReadOnly(string path)
+    {
+        try
+        {
+            var settings = JsonSerializer.Deserialize<AssistantSettings>(File.ReadAllText(path))
+                ?? throw new InvalidDataException("配置内容为空。");
+            Validate(settings);
+            return settings;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+    }
+
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
     public bool Save(AssistantSettings settings)

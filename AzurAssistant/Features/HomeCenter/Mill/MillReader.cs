@@ -57,7 +57,11 @@ internal sealed class MillReader(PpOcrReader ocr) : IMillReader
         if (ratio is not { } r) return null;
 
         // 宽区域可能漏掉单个数字，也可能将 1 读成字母。只接受重新识别到的有效数字。
-        quantity ??= ParseQuantity(await ReadAsync(page.Frame, MillLayout.CenterQuantityRegion, 3, token));
+        foreach (var (center, scale) in MillLayout.QuantityFallbacks)
+        {
+            if (quantity.HasValue) break;
+            quantity = ParseQuantity(await ReadAsync(page.Frame, center, scale, token));
+        }
         if (quantity is not { } qty) return null;
         var material = new MillMaterial(r.Owned, r.Required, qty, MillLayout.HasRedOwnedCount(page.Frame));
         return material.UnitCost > 0 ? material : null;

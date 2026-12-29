@@ -19,6 +19,7 @@ internal sealed class CombatTemplateWindow : Window
     private readonly RouteDragList _steps = new() { CanReorder = true, SelectionMode = SelectionMode.Extended };
     private readonly List<CombatMove> _moves;
     private CombatMove[] _copied = [];
+    internal bool ConvertToStrategy { get; private set; }
     public CombatTemplate? Result { get; private set; }
 
     public CombatTemplateWindow(CombatTemplate? template)
@@ -81,7 +82,8 @@ internal sealed class CombatTemplateWindow : Window
             Margin = new Thickness(0, 8, 0, 0)
         };
         footer.Children.Add(new Button { Content = "取消", IsCancel = true, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(2) });
-        footer.Children.Add(Button("保存模板", Save));
+        footer.Children.Add(Button("另存为高级策略", () => { ConvertToStrategy = true; Save(); }));
+        footer.Children.Add(Button("保存模板", () => { ConvertToStrategy = false; Save(); }));
         DockPanel.SetDock(footer, Dock.Bottom);
         panel.Children.Add(footer);
         panel.Children.Add(_steps);

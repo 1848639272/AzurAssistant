@@ -42,6 +42,8 @@ public sealed class KiboDuelRunner(
         var pendingSince = startedAt;
         string? opponentName = null;
         DuelState? lastState = null;
+        var firstBatch = strategies.Lineup is SequentialBoxLineupStrategy && !request.ObserveOnly ? 2 : int.MaxValue;
+        var candidateLimit = firstBatch;
 
         context.Log($"奇波对决启动：目标={request.GoalKind}(上限 {request.MaxAttempts})，编队={request.LineupMode}，完成后退出={(request.ExitToWorldWhenDone ? "是" : "否")}{(request.ObserveOnly ? " [仅观察模式]" : "")}");
 
@@ -87,7 +89,8 @@ public sealed class KiboDuelRunner(
                 RawDuelObservation raw;
                 try
                 {
-                    raw = await recognizer.ObserveAsync(frame, token).ConfigureAwait(false);
+                    raw = await recognizer.ObserveAsync(frame, token, candidateLimit).ConfigureAwait(false);
+                    if (raw.Page != DuelPage.LineupEditor) candidateLimit = firstBatch;
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) when (ex is InvalidOperationException)
@@ -204,16 +207,26 @@ public sealed class KiboDuelRunner(
                                 break;
                             }
                             if (!request.AllowLineupEdits && !request.ObserveOnly
-                                && (state.Page == DuelPage.LineupEditor || state.Lobby is { CanStartDirectly: false }))
+                                && (state.Page == DuelPage.LineupEditor || state.Lobby is { ReadyToStart: false }))
                                 return BuildOutcome(DuelOutcomeKind.Failed, tracker, false, opponentName, state.Page,
                                     "当前阵容未就绪，请先手动配置或允许调整并保存阵容");
                             var decision = strategies.Lineup.Decide(state, request);
+                            // 只读前几张时，顺序策略已找到的首选卡有效。翻页、移除或判空前必须读完。
+                            // 每轮从新帧重读右侧和候选，不跨帧沿用卡片、焦点或预算。
+                            if (raw.Editor is { HasUnreadCandidates: true } && !state.InActionCooldown
+                                && decision.Kind is not (LineupActionKind.AddLeftCard or LineupActionKind.SelectRightSlot))
+                            {
+                                candidateLimit = candidateLimit >= 16 ? int.MaxValue : candidateLimit * 2;
+                                decisionSummary = "lineup:read-more";
+                                break;
+                            }
                             decisionSummary = $"lineup:{decision.Kind} ({decision.Reason})";
                             if (decision.Kind != LineupActionKind.Wait
                                 && (request.AllowLineupEdits || request.ObserveOnly || decision.Kind == LineupActionKind.StartDirectly))
                             {
                                 context.Log(decision.Reason);
                                 receipt = await actions.ExecuteLineupAsync(frame, decision, state, context, token).ConfigureAwait(false);
+                                candidateLimit = firstBatch;
                                 tracker.RecordAction(receipt);
                             }
                             break;
