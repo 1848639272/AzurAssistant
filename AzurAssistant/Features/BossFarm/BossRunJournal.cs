@@ -10,6 +10,7 @@ namespace AzurAssistant.Features.BossFarm;
 // 一次启动对应一份记录，重传、跨区、补跑及云端重连均沿用。
 internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool walkOnly)
 {
+    internal bool Monitoring { get; set; }
     internal string? MonitorStopReason { get; set; }
 
     // 同一次启动的重连副本共用这份记录。断线时战斗结果可能未知，不能重新发起挑战。
@@ -100,8 +101,31 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
     private void StopVisit()
     {
         if (Current == null) return;
+        lastVisit = Current;
         Current.Duration += Stopwatch.GetElapsedTime(visitStart);
         Current = null;
+    }
+
+    private Row? lastVisit;
+    internal string Notice(TimeSpan duration)
+    {
+        var missing = Rows.Where(r => !r.Complete && r.Visits > 0).ToArray();
+        int pending = Rows.Count(r => r.Visits == 0);
+        int confirmed = Rows.Sum(r => r.Kills) + UnassignedKills;
+        var current = Current ?? lastVisit;
+        var progress = Completed == Rows.Length
+            ? (walkOnly ? "全部走完" : confirmed == Rows.Length * 5 ? "全部击杀" : "全部点位已完成")
+            : current == null ? "未开始" : walkOnly ? current.Name : $"{current.Name} {current.Kills}/5";
+        string absent = missing.Length == 0 ? "无" :
+            string.Join("、",missing.Take(3).Select(r=>r.Name)) + (missing.Length>3 ? $" 等 {missing.Length} 只" : "");
+        var special = !Monitoring ? "未开启检测" :
+            MonitorStopReason == BossFarmTask.SpecialKiboStopMessage ? "已发现" :
+            MonitorStopReason != null ? "检测异常" : "未发现";
+        var kills = walkOnly ? "纯跑图" :
+            $"确认击杀 {confirmed}/{Rows.Length*BossPointProgress.DailyKills} 次（含接管）";
+        return $"耗时 {duration:hh\\:mm\\:ss}　{kills}\n" +
+            $"点位 {Completed}/{Rows.Length}　{progress}\n" +
+            $"遗漏 {absent}　未开始 {pending} 只\n特殊奇波 {special}";
     }
 
     internal void Interrupt(string reason)
@@ -193,7 +217,12 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
             catch (Exception ex) { reason = "异常中止，" + ex.Message; throw; }
             finally
             {
+                var title = reason == "任务完成" ? "每日 Boss 速刷完成" :
+                    token.IsCancellationRequested ? "每日 Boss 速刷已停止" : "每日 Boss 速刷结束";
+                var notice = journal.Notice(DateTimeOffset.Now - journal.started);
                 journal.Interrupt(reason);
+                context.Log(title + " · " + notice.ReplaceLineEndings(" · "));
+                BossFarmNotice.Show(title, notice);
                 journal.Save(context.Log, reason, logDirectory is null ? null : Path.Combine(logDirectory, "BossFarm", "Reports"));
             }
         }

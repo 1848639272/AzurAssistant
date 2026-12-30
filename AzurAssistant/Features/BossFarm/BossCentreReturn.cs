@@ -9,7 +9,7 @@ namespace AzurAssistant.Features.BossFarm;
 internal enum CentreResult { Arrived, BossVisible, Hold }
 internal readonly record struct CentreStep(GameKey Key, int Milliseconds);
 
-internal sealed class CentrePlan(MapPosition target, double radius, int stepLimitMs = CentrePlan.LocalLimitMs)
+internal sealed class CentrePlan(MapPosition target, double radius, int stepLimitMs = CentrePlan.LocalLimitMs, GameKey? blocked = null)
 {
     internal const int LocalLimitMs = 500;
     internal const int CloudLimitMs = 850;
@@ -17,10 +17,12 @@ internal sealed class CentrePlan(MapPosition target, double radius, int stepLimi
     private double forward, offset;
     private double speed = .03;
     private int stalled, steps, duration, gains;
+    internal GameKey? InitialDirection { get; private set; }
+    internal bool Blocked => stalled >= 2 && steps == 2;
     internal bool Closing => gains >= 2;
-    internal int MapLimit => Closing ? 10 : 5;
+    internal int MapLimit => Closing ? 16 : 5;
     private int minimapMisses;
-    internal double MinimapSeconds => minimapMisses >= 2 ? 1.2 : 2.5;
+    internal double MinimapSeconds => minimapMisses >= 2 ? .65 : 2.5;
     internal void RecordMinimap(bool located) => minimapMisses = located ? 0 : minimapMisses + 1;
     internal static readonly TimeSpan InitialDeadline = TimeSpan.FromSeconds(45);
     internal static readonly TimeSpan MaximumDeadline = TimeSpan.FromSeconds(100);
@@ -74,6 +76,17 @@ internal sealed class CentrePlan(MapPosition target, double radius, int stepLimi
         {
             0 => GameKey.Forward, 1 => GameKey.Right, 2 => GameKey.Backward, _ => GameKey.Left
         };
+        if (steps == 0)
+        {
+            // Only change axis when the first two attempts stalled and the map still agrees.
+            if (blocked == key && distance >= 20)
+            {
+                var side = CameraSteering.Difference(desired,forward + quadrant * 90) >= 0 ? 1 : -1;
+                quadrant = (quadrant + side + 4) % 4;
+                key = BossApproach.Toward(quadrant * 90);
+            }
+            InitialDirection = key;
+        }
         offset = quadrant == 3 ? -90 : quadrant * 90;
         var cap = steps == 0 || stalled > 0 ? 180 : 450;
         // 反复需要大地图定位时，连续两步靠近才放宽远距离步长。按移动轴投影限幅，避免斜向越过中心。
@@ -87,6 +100,32 @@ internal sealed class CentrePlan(MapPosition target, double radius, int stepLimi
         last = here;
         steps++;
         return (new(key, duration), default, $"第 {steps} 步，距离 {distance:F1}，{key} {duration}ms");
+    }
+}
+
+// The respawn clock and outer task cancellation continue while the movement deadline is suspended.
+internal sealed class CentreClock(TaskExecution execution)
+{
+    private readonly TimeSpan start = execution.Elapsed;
+    private TimeSpan excluded;
+    public TimeSpan Elapsed => execution.Elapsed - start - excluded;
+
+    internal async Task<CounterResult> CounterAsync(TaskExecutionDeadline deadline, TimeSpan limit,
+        Func<CancellationToken,Task<CounterResult>> run)
+    {
+        var before = execution.Elapsed;
+        deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+        try
+        {
+            deadline.Token.ThrowIfCancellationRequested();
+            return await run(deadline.Token);
+        }
+        finally
+        {
+            excluded += execution.Elapsed - before;
+            var left = limit - Elapsed;
+            deadline.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+        }
     }
 }
 
@@ -105,6 +144,7 @@ internal static class BossCentreReturn
     {
         var session = new NavigationSession(fight, recognizer)
         {
+            VerifySlowLocalMap = true,
             ObserveFrame = frame =>
             {
                 if (fight.Execution.IsObservationCurrent(frame) && EnemyHealthBars.BossFrameOnly(frame))
@@ -112,7 +152,7 @@ internal static class BossCentreReturn
             }
         };
         var generation = fight.Execution.Generation;
-        var started = fight.Execution.Elapsed;
+        var clock = new CentreClock(fight.Execution);
         using var deadline = fight.Execution.CreateDeadline(token);
         var expires = CentrePlan.InitialDeadline;
         deadline.CancelAfter(expires);
@@ -123,12 +163,18 @@ internal static class BossCentreReturn
             if (generation != fight.Execution.Generation) throw new ObservationInvalidatedException();
         }
 
-        async Task<bool> InterruptedAsync(FrameSnapshot frame)
+        double Distance(NavigationObservation pose) =>
+            !pose.HasPendingPosition && pose.Position is { } p && p.SameMap(target)
+                ? p.DistanceTo(target) : double.PositiveInfinity;
+
+        async Task<bool> InterruptedAsync(FrameSnapshot frame, double distance)
         {
             Guard();
             if (EnemyHealthBars.BossFrameOnly(frame)) throw new RespawnedException();
-            if (counter is null || !counter.CanStart(frame)) return false;
-            var result = await counter.RunAsync(frame, ct);
+            if (counter is null || !counter.DuringReturn(frame, distance)) return false;
+            var before = fight.Execution.Elapsed;
+            var result = await clock.CounterAsync(deadline, expires, t => counter.RunAsync(frame, t));
+            fight.Log($"反击复核用时 {(fight.Execution.Elapsed-before).TotalSeconds:F1} 秒，回位计时 {clock.Elapsed.TotalSeconds:F1} 秒，刷新计时保持不变");
             Guard();
             if (result == CounterResult.BossVisible) throw new RespawnedException();
             if (result == CounterResult.Hold) throw new NavigationException("反击后未确认可继续移动的画面");
@@ -144,7 +190,7 @@ internal static class BossCentreReturn
                     while (true)
                     {
                         var anchor = await ReadMapAsync();
-                        if (!await InterruptedAsync(anchor.World.Frame)) return anchor;
+                        if (!await InterruptedAsync(anchor.World.Frame,anchor.Position.DistanceTo(target))) return anchor;
                     }
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested && fight.Execution.Generation == generation && CanRetryLocation(ex, attempt))
@@ -170,7 +216,7 @@ internal static class BossCentreReturn
             {
                 fresh = await fight.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),ct)
                     ?? throw new NavigationException("开图前未取得游戏画面");
-            } while (await InterruptedAsync(fresh));
+            } while (await InterruptedAsync(fresh,double.PositiveInfinity));
             var anchor = await session.LocateOnLocalMapAsync(target.MapId, fresh, ct);
             Guard();
             if (anchor.Generation != generation || !target.SameMap(anchor.Position)
@@ -185,22 +231,23 @@ internal static class BossCentreReturn
             var anchor = await LocateAsync();
             var recovery = new BossStepRecovery();
             int mapSteps=0, totalSteps=0;
+            GameKey? blocked = null;
             for (int pass=0; pass<2; pass++)
             {
                 if (EnemyHealthBars.BossFrameOnly(anchor.World.Frame)) return CentreResult.BossVisible;
                 if (anchor.Position.DistanceTo(target)<=radius) return CentreResult.Arrived;
-                var plan = new CentrePlan(target, radius, stepLimitMs);
+                var plan = new CentrePlan(target, radius, stepLimitMs, blocked);
                 var pose = anchor.World with { Position=anchor.Position,
                     FacingDegrees=anchor.World.FacingDegrees ?? anchor.FacingDegrees };
                 while (true)
                 {
                     Guard();
                     var (step,result,reason) = plan.Next(pose.Position,pose.FacingDegrees,
-                        EnemyHealthBars.BossFrameOnly(pose.Frame),fight.Execution.Elapsed-started);
+                        EnemyHealthBars.BossFrameOnly(pose.Frame),clock.Elapsed);
                     fight.Log($"战后回中心：{reason}");
                     if (result==CentreResult.BossVisible) return result;
                     if (step is not { } move) break;
-                    var elapsed = fight.Execution.Elapsed - started;
+                    var elapsed = clock.Elapsed;
                     if (elapsed >= expires || totalSteps >= 24) return CentreResult.Hold;
                     var extended = plan.ExtendDeadline(elapsed, expires);
                     if (extended > expires)
@@ -224,15 +271,15 @@ internal static class BossCentreReturn
                             FacingDegrees = anchor.World.FacingDegrees ?? anchor.FacingDegrees };
                         continue;
                     }
-                    await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(350),ct);
+                    await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(plan.Closing && plan.MinimapSeconds < 1 ? 180 : 350),ct);
                     try
                     {
                         pose = await session.WaitAsync(o => o.Page==NavigationPage.World && o.Position!=null && !o.HasPendingPosition,
                             "战后步行定位",ct,plan.MinimapSeconds,120,NavigationStability.Position,minimapOnly:true,requestFreshFrame:true,
                             capturedAfter:Stopwatch.GetElapsedTime(0),
                             acceptImmediately:o=>o.Page==NavigationPage.World &&
-                                (EnemyHealthBars.BossFrameOnly(o.Frame) || counter?.CanStart(o.Frame) == true));
-                        if (await InterruptedAsync(pose.Frame))
+                                (EnemyHealthBars.BossFrameOnly(o.Frame) || counter?.DuringReturn(o.Frame, Distance(o)) == true));
+                        if (await InterruptedAsync(pose.Frame, Distance(pose)))
                         {
                             // 清怪可能改变位置与朝向，保留总步数、开图次数与时限，丢弃旧步长和位置。
                             anchor = await LocateAsync();
@@ -250,11 +297,19 @@ internal static class BossCentreReturn
                         fight.Log($"小地图失效，停止移动并开大地图复核（{++mapSteps}/{plan.MapLimit}）");
                         anchor=await LocateAsync();
                         if (anchor.Position.DistanceTo(target)<=radius) return CentreResult.Arrived;
-                        pose=anchor.World with { Position=anchor.Position };
+                        pose=anchor.World with { Position=anchor.Position,
+                            FacingDegrees=anchor.World.FacingDegrees ?? anchor.FacingDegrees };
                     }
                 }
                 Guard();
+                var previous = anchor.Position;
                 anchor=await LocateAsync();
+                if (pass == 0 && plan.Blocked && previous.DistanceTo(anchor.Position) <= 5 &&
+                    anchor.Position.DistanceTo(target) >= 20 && anchor.HasConfirmedHeading)
+                {
+                    blocked = plan.InitialDirection;
+                    fight.Log($"回中心起步受阻，复核位置和朝向后避开原起步方向 {blocked}");
+                }
             }
             if (EnemyHealthBars.BossFrameOnly(anchor.World.Frame)) return CentreResult.BossVisible;
             return anchor.Position.DistanceTo(target)<=radius ? CentreResult.Arrived : CentreResult.Hold;

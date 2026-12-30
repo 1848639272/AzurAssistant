@@ -78,6 +78,17 @@ internal sealed class BossMobCounter
     private bool Current(FrameSnapshot frame) =>
         NavigationSession.Fresh(frame) && fight.Execution.IsObservationCurrent(frame);
 
+    // Route decisions require a measured position. In the final ten seconds a real
+    // nearby threat takes priority even when movement is still in progress.
+    internal static bool PrioritizeCounter(double distance, TimeSpan remaining) =>
+        remaining > TimeSpan.Zero && (remaining <= TimeSpan.FromSeconds(10) ||
+            double.IsFinite(distance) && distance <= 25);
+
+    internal bool DuringReturn(FrameSnapshot frame, double distance) =>
+        PrioritizeCounter(distance, expires - fight.Execution.Elapsed) && CanStart(frame);
+
+    internal bool Engaged { get; private set; }
+
     internal bool CanStart(FrameSnapshot frame) =>
         fight.Execution.Elapsed < expires && Current(frame) && !EnemyHealthBars.BossGauge(frame)
         && EnemyHealthBars.Visible(frame) && world(frame);
@@ -85,6 +96,7 @@ internal sealed class BossMobCounter
     internal async Task<CounterResult> RunAsync(FrameSnapshot first, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        Engaged = false;
         var clock = fight.Execution;
         var generation = clock.Generation;
         var remaining = expires - clock.Elapsed;
@@ -175,6 +187,7 @@ internal sealed class BossMobCounter
                 if (rotation is null)
                 {
                     fight.Log("战后连续确认小怪血条，使用当前战斗模板反击，不计入 Boss 击杀");
+                    Engaged = true;
                     rotation = new FieldCombat(template, CanContinue, resetAfterGap: false, switches: switches);
                 }
                 quiet = null;
@@ -200,6 +213,6 @@ internal sealed class BossMobCounter
         }
         token.ThrowIfCancellationRequested();
         fight.Log("刷新等待时间已到，结束反击并复核 Boss");
-        return CounterResult.Hold;
+        return CounterResult.Resume;
     }
 }

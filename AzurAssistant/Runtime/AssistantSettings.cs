@@ -251,7 +251,7 @@ public sealed record AssistantSettings : DailyTaskSettings
     /// 纯跑图模式：只做「面板/追踪 → 走位」，到达后立刻换下一个点位，不开打。
     /// 用来单独检验走位质量、找出需要补中转点的点位。
     /// </summary>
-    public bool BossFarmWalkOnly { get; init; } = true;
+    public bool BossFarmWalkOnly { get; init; } = false;
     public bool BossFarmStopOnSpecialKibo { get; init; }
     public bool BossFarmCounterMobs { get; init; } = true;
     /// <summary>

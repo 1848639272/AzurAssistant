@@ -250,13 +250,41 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     private async Task<int?> TravelFromLocalMapAsync(NavigationSession session, NavigationObservation current,
         BossFarmPoint point, NavigationMap map, CancellationToken token, bool readCount)
     {
+        int iconClicks = 0;
         for (int attempt = 1; ; attempt++)
         {
             current = await BringIconIntoViewAsync(session, current, point, map, token);
             try
             {
                 await ClickIconAsync(session, point, token);
-                break;
+                iconClicks++;
+                await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
+                Guard();
+                bool open = false;
+                for (int probe = 0; probe < 5; probe++)
+                {
+                    var frame = await context.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0), token);
+                    Guard();
+                    if (frame != null && NavigationSession.Fresh(frame) && context.Execution.IsObservationCurrent(frame))
+                    {
+                        if (BossSignals.Confirm(frame) != null)
+                            throw new BossConfirmationBlocked("出现未确认的传送弹窗，停止补点");
+                        if (BossSignals.DailyLabel(frame) != null || BossSignals.ActionButton(frame,point.Color=="yellow") != null)
+                        { open = true; break; }
+                    }
+                    await context.Execution.DelayAsync(PanelPollInterval, token);
+                }
+                if (open) break;
+                BossDiagnostics.Save(context, "Boss 详情未打开");
+                if (iconClicks >= 3)
+                {
+                    context.Log("三次点击后仍未确认详情面板，不传送，等待补跑");
+                    if (!readCount) throw new BossPanelChanged("未确认详情，停止本次传送");
+                    return null;
+                }
+                context.Log($"详情面板未打开，重新定位图标后补点（{iconClicks}/2）");
+                current = await WaitAsync(session, o => o.Page == NavigationPage.LocalMap && Displayed(o,map)
+                    && o.Registration != null, "补点前确认地区地图", token, stability:NavigationStability.Registration);
             }
             catch (BossPanelChanged ex) when (attempt < 4 && context.Execution.Generation == _generation)
             {
@@ -269,9 +297,6 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                 Guard();
             }
         }
-        // 点完图标等 1.5 秒：面板/详情页在慢一点的机器上要一会儿才出来，紧接着点按钮容易点空。
-        context.Log("等待 1.5 秒让 Boss 面板出现");
-        await context.Execution.DelayAsync(TimeSpan.FromSeconds(1.5), token);
         Guard();
         var remaining = readCount ? await ReadCountAsync(session,token) : null;
         if (readCount && (remaining is null or 0))
@@ -385,6 +410,9 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         if(fresh==null || fresh.Id<=check.Frame.Id || !NavigationSession.Fresh(fresh) || !context.Execution.IsObservationCurrent(fresh) ||
             !check.Frame.SameViewport(fresh) || !SameCanvas(check.Frame,fresh))
             throw new BossPanelChanged("地图已变化");
+        if (BossSignals.Confirm(fresh)!=null) throw new BossConfirmationBlocked("图标点击前出现传送弹窗");
+        if (BossSignals.DailyLabel(fresh)!=null || BossSignals.ActionButton(fresh,point.Color=="yellow")!=null)
+            throw new BossPanelChanged("已显示详情面板");
         await context.Input.ClickAsync(fresh,new ClientPoint((int)Math.Round(xy.X),(int)Math.Round(xy.Y)),token);
     }
 

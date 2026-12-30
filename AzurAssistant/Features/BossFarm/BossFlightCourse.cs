@@ -50,6 +50,10 @@ internal sealed class FlightCourse
         return limit.IsCancellationRequested ? null : observed;
     }
 
+    internal static bool CanProbeAfterTurn(double previousError, double residual) =>
+        double.IsFinite(residual) && Math.Abs(residual) <= 45 &&
+        Math.Abs(residual) < Math.Abs(previousError) - 15;
+
     internal static async Task<MapPosition?> VerifyAsync(MapPosition start, MapPosition target,
         double radius, Func<int, Task<MapPosition>> probe, Func<double, Task> turn, Action<string> log,
         int extendedProbeMs = LocalProbeMs)
@@ -111,10 +115,26 @@ public sealed partial class BossFlyMover
             var anchor = await MapFixAsync(session, target, from.DistanceTo(target), token);
             return from = anchor.Position;
         }
+        async Task CorrectAsync(double error)
+        {
+            await TurnStoppedAsync(session, error, token);
+            if (Math.Abs(error) < 100) return;
+            // A large turn can be clipped by cloud input. Never probe blindly in reverse.
+            await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(600), token);
+            var fix = await MapFixAsync(session, target, from.DistanceTo(target), token);
+            if (!fix.HasConfirmedHeading || from.DistanceTo(fix.Position) > 5)
+                throw new LostApproachException("反向纠偏后位置或朝向不稳定，停止试飞");
+            var residual = CameraSteering.Difference(CameraSteering.Bearing(fix.Position,target),
+                fix.FacingDegrees!.Value - 90);
+            context.Log($"反向纠偏后实测剩余偏差 {residual:F1}°");
+            if (!FlightCourse.CanProbeAfterTurn(error,residual))
+                throw new LostApproachException("反向纠偏后仍偏离，停止试飞");
+            if (Math.Abs(residual)>12) await TurnStoppedAsync(session,residual,token);
+        }
         try
         {
             var verified = await FlightCourse.VerifyAsync(start, target, DismountDistance,
-                ProbeAsync, error => TurnStoppedAsync(session, error, token), context.Log, ExtendedProbeMs);
+                ProbeAsync, CorrectAsync, context.Log, ExtendedProbeMs);
             if (verified is null) throw new LostApproachException("大地图试飞未确认航向，停止移动");
             context.Log($"大地图试飞复核完成，距目标 {verified.DistanceTo(target):F1}");
             return verified;

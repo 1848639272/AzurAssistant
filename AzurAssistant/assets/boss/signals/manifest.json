@@ -47,6 +47,21 @@
       "Id": "track",
       "File": "track.png",
       "Sha256": "63f12855bf2b3fdf71d7bed430c70b1d5f820c0d8e5620bc10dcad70e7297e4b"
+    },
+    {
+      "Id": "reward-title",
+      "File": "reward-title.png",
+      "Sha256": "a42111e2a69d788e9109ce3e2f84fa84faa9c68223201814112b7e996e206727"
+    },
+    {
+      "Id": "reward-close",
+      "File": "reward-close.png",
+      "Sha256": "a9d6a1364c87d0f3eadf4561e8d06a4d9ff04aa7609c0a6c133c1b015c55eb83"
+    },
+    {
+      "Id": "reward-faint",
+      "File": "reward-faint.png",
+      "Sha256": "00887d888e1e01b88b8ce292917633108d43b65836b3f8e8ad2df5ee1070043f"
     }
   ]
 }

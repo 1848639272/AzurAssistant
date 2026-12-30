@@ -22,6 +22,17 @@ internal static class BossBattleGate
         throw new ObservationInvalidatedException();
     }
 
+    // 只辨认页面，避免把关图依赖于遮挡中的角色箭头。
+    internal static async Task<NavigationObservation> PageAsync(INavigationRecognizer recognizer,
+        FrameSnapshot frame, CancellationToken token)
+    {
+        var page = await recognizer.ObserveMarkerPageAsync(frame, token);
+        if (page.Page == NavigationPage.LocalMap)
+            return await recognizer.ObserveTeleportAsync(frame, token);
+        return page.Page == NavigationPage.Unknown
+            ? await recognizer.ObserveWorldPageAsync(frame, token) : page;
+    }
+
     // M 可能已送达，血条却来自开图动画前的最后一帧。仅在确认地图已打开时退出。
     internal static async Task<FrameSnapshot> ReturnToWorldAsync(TaskContext ctx,INavigationRecognizer recognizer,
         CancellationToken token)
@@ -36,7 +47,7 @@ internal static class BossBattleGate
         await ctx.Execution.DelayAsync(TimeSpan.FromMilliseconds(400),token);
         var page=await session.WaitAsync(o=>o.Page is NavigationPage.World or NavigationPage.LocalMap,
             "战斗接管前确认页面",token,5,180,NavigationStability.Page,observationOnly:true,
-            requestFreshFrame:true,observe:recognizer.ObserveMapAnchorAsync);
+            requestFreshFrame:true,observe:(f,t) => PageAsync(recognizer,f,t));
         Guard();
         if(page.Page==NavigationPage.LocalMap)
         {
