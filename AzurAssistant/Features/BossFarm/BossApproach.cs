@@ -183,7 +183,7 @@ public sealed partial class BossFlyMover
         return outcome == BossStepResult.Relocate;
     }
 
-    private NavigationSession MonitoredSession() => new(context, recognizer) { ObserveFrame = CheckBar };
+    private NavigationSession MonitoredSession() => new(context, recognizer) { ObserveFrame = CheckBar, VerifySlowLocalMap = true };
 
     private void CheckBar(FrameSnapshot frame)
     {

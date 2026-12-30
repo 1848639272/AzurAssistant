@@ -123,6 +123,32 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     public static bool Fresh(FrameSnapshot frame, double milliseconds) => Age(frame) is var age
         && age >= TimeSpan.Zero && age < TimeSpan.FromMilliseconds(milliseconds);
 
+    // Opt-in only for stationary Boss map reads. Never extends the lifetime of an input frame.
+    internal bool VerifySlowLocalMap { get; init; }
+
+    internal static bool SameStationaryMap(FrameSnapshot basis, FrameSnapshot latest)
+    {
+        if (!basis.SameViewport(latest) || latest.Id <= basis.Id || latest.SystemTimestamp <= basis.SystemTimestamp
+            || basis.Width < 640 || basis.Height < 360 || basis.Pixels.Length < basis.Stride * basis.Height
+            || latest.Pixels.Length < latest.Stride * latest.Height) return false;
+        var before = basis.Pixels.Span;
+        var after = latest.Pixels.Span;
+        const int channelTolerance = 24;
+        int changed = 0, total = 0;
+        for (int y = 100; y < basis.Height - 100; y += 17)
+            for (int x = 120; x < basis.Width - 120; x += 17)
+            {
+                int i = y * basis.Stride + x * 4;
+                total++;
+                // BGRA32: ignore alpha and count each changed sample only once.
+                if (Math.Abs(before[i] - after[i]) > channelTolerance ||
+                    Math.Abs(before[i + 1] - after[i + 1]) > channelTolerance ||
+                    Math.Abs(before[i + 2] - after[i + 2]) > channelTolerance)
+                    changed++;
+            }
+        return changed * 100 < total * 3;
+    }
+
     internal bool HasTravelHud(FrameSnapshot frame) => recognizer.HasTravelHud(frame);
 
     public Task<NavigationObservation> WaitAsync(Func<NavigationObservation, bool> accept, string step,
