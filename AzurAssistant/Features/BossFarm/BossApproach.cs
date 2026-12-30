@@ -7,6 +7,14 @@ namespace AzurAssistant.Features.BossFarm;
 
 internal static class BossApproach
 {
+    internal static bool StableLandingEdge(double initial, double observed, double verified, double drift) =>
+        initial is > 55 and <= 60 && observed is > 55 and <= 58 &&
+        verified is > 55 and <= 58 && verified <= initial && observed <= initial &&
+        drift is >= 0 and <= 1.5;
+
+    internal static bool CanRecheckBoundary(double before, double after) =>
+        after is > 55 and <= 58 && before - after is >= .5 and <= 1;
+
     internal static TimeSpan MapInterval(double distance, double speed) =>
         TimeSpan.FromSeconds(Math.Clamp((distance - 65) / Math.Max(45, speed), 2, 5));
 
@@ -40,7 +48,24 @@ internal static class BossApproach
 internal sealed class LandingStepRecovery
 {
     private MapPosition? previous, baseline;
-    private bool used;
+    private bool used, edgeUsed;
+
+    // One short probe at the edge only if the stationary map and the live HUD agree on heading.
+    internal bool TryEdgeStep(MapPosition before, MapPosition observed, MapPosition verified,
+        MapPosition target, double? confirmedFacing)
+    {
+        if (edgeUsed || confirmedFacing is not double angle || !double.IsFinite(angle) ||
+            !before.SameMap(target) || !observed.SameMap(target) || !verified.SameMap(target)) return false;
+        var distance = verified.DistanceTo(target);
+        if (!(distance is > 55 and <= 58 &&
+            before.DistanceTo(observed) <= 4 && observed.DistanceTo(verified) <= 2 &&
+            distance <= before.DistanceTo(target) + .5 &&
+            Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(verified, target), angle - 90)) <= 18))
+            return false;
+        edgeUsed = true;
+        used = true;
+        return true;
+    }
 
     internal void RecordGain(MapPosition start)
     {
@@ -183,7 +208,7 @@ public sealed partial class BossFlyMover
         return outcome == BossStepResult.Relocate;
     }
 
-    private NavigationSession MonitoredSession() => new(context, recognizer) { ObserveFrame = CheckBar };
+    private NavigationSession MonitoredSession() => new(context, recognizer) { ObserveFrame = CheckBar, VerifySlowLocalMap = true };
 
     private void CheckBar(FrameSnapshot frame)
     {
@@ -204,7 +229,7 @@ public sealed partial class BossFlyMover
         context.Input.ReleaseAll();
         using var limit = context.Execution.CreateDeadline(token);
         var started = context.Execution.Elapsed;
-        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        limit.CancelAfter(TimeSpan.FromSeconds(30));
         var ct = limit.Token;
         try
         {
