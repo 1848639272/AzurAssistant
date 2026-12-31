@@ -1337,15 +1337,26 @@
       </Grid>
 
       </Grid>
-      <Border Grid.Column="2" x:Name="KiboArchivePanel" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="11"
+<Border Grid.Column="2" x:Name="KiboArchivePanel" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="11"
               Visibility="{Binding IsRouteLibraryPage, Converter={StaticResource BoolVisibility}}"
               IsVisibleChanged="OnKiboArchiveVisibilityChanged" Loaded="OnKiboArchiveLoaded" Unloaded="OnKiboArchiveUnloaded">
        <Border.Resources><ui:KiboThumbnailConverter x:Key="KiboThumbnail"/></Border.Resources>
        <Grid>
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-        <TextBlock Text="特殊奇波扫描记录" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,8"/>
-        <TextBlock Grid.Row="1" x:Name="KiboArchiveStatus" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
-        <ListBox Grid.Row="2" x:Name="KiboArchiveList" Background="Transparent" BorderThickness="0"
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,8">
+         <Button DockPanel.Dock="Right" x:Name="CaptureHistoryToggle" Content="捕捉历史" Click="OnCaptureHistory" Padding="8,3" FontSize="11"/>
+         <TextBlock x:Name="ArchiveHeading" Text="今日扫描记录" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+        </DockPanel>
+        <StackPanel x:Name="ArchiveActions" Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,5">
+         <Button Content="一键全部追踪" Click="OnKiboArchiveTrackAll" Padding="8,3" FontSize="11" Margin="0,0,6,0"
+                 ToolTip="把本列表全部扫描记录对应的刷新点加入地图追踪队列（已在队列的跳过，队列满时提示），并打开对应图层"
+                 AutomationProperties.Name="一键全部追踪" />
+         <Button Content="一键完成追踪" Click="OnKiboArchiveCompleteAll" Padding="8,3" FontSize="11"
+                 ToolTip="完成本列表全部记录：移出地图追踪队列、删除对应地图标记，并删除扫描截图与索引记录"
+                 AutomationProperties.Name="一键完成追踪" />
+        </StackPanel>
+        <TextBlock Grid.Row="2" x:Name="KiboArchiveStatus" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+        <ListBox Grid.Row="3" x:Name="KiboArchiveList" Background="Transparent" BorderThickness="0"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling">
          <ListBox.ItemContainerStyle>
           <Style TargetType="ListBoxItem">
@@ -1357,9 +1368,22 @@
           <DataTemplate>
            <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,0,7">
             <StackPanel>
-             <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-             <TextBlock Text="{Binding Timestamp}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,3,0,6"/>
-             <ItemsControl ItemsSource="{Binding Pictures}">
+             <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+             <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,3,0,6"/>
+             <ContentControl Content="{Binding Settlement}" HorizontalContentAlignment="Stretch">
+              <ContentControl.ContentTemplate>
+               <DataTemplate>
+                <Button CommandParameter="{Binding Path}" Click="OnOpenKiboPicture" Padding="2" Margin="0,0,0,6"
+                        HorizontalContentAlignment="Stretch" ToolTip="查看捕获结算原图">
+                 <Image MaxHeight="205" Source="{Binding Path, Converter={StaticResource KiboThumbnail}}" Stretch="Uniform"/>
+                </Button>
+               </DataTemplate>
+              </ContentControl.ContentTemplate>
+              <ContentControl.Style><Style TargetType="ContentControl"><Style.Triggers>
+               <DataTrigger Binding="{Binding Settlement}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+              </Style.Triggers></Style></ContentControl.Style>
+             </ContentControl>
+             <ItemsControl ItemsSource="{Binding OtherPictures}">
               <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="2"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                <DataTemplate>
@@ -1376,6 +1400,15 @@
                </DataTemplate>
               </ItemsControl.ItemTemplate>
              </ItemsControl>
+             <StackPanel Orientation="Horizontal" Margin="0,7,0,0" Visibility="{Binding Visibility, ElementName=ArchiveActions, FallbackValue=Collapsed}">
+              <Button Content="{Binding TrackActionText}" Click="OnKiboArchiveToggleTrack" IsEnabled="{Binding Trackable}"
+                      Padding="8,3" FontSize="11" Margin="0,0,6,0"
+                      ToolTip="把这条扫描记录对应的刷新点加入地图追踪队列（同时打开对应图层）；到达目标后显示已完成，可点击重新追踪；已在队列时点击移出"
+                      AutomationProperties.Name="加入地图追踪" />
+              <Button Content="完成追踪" Click="OnKiboArchiveCompleteOne" Padding="8,3" FontSize="11"
+                      ToolTip="完成这条记录：移出地图追踪队列、删除对应地图标记，并删除扫描截图与索引记录"
+                      AutomationProperties.Name="完成追踪" />
+             </StackPanel>
             </StackPanel>
            </Border>
           </DataTemplate>
@@ -1400,6 +1433,10 @@
          </Style>
         </StackPanel.Resources>
         <Button x:Name="ElevateButton" Content="以管理员重启" Click="OnRestartElevated" Visibility="{Binding RequiresElevation, Converter={StaticResource BoolVisibility}}" Padding="12,7" Margin="0,0,8,0" />
+        <Button x:Name="SweepJumpToMapButton" Content="跳到地图" Click="OnJumpToMap" Padding="12,7" Margin="0,0,8,0"
+                Visibility="{Binding ShowSweepJumpToMap, Converter={StaticResource BoolVisibility}}"
+                ToolTip="查看仍在追踪的奇波蛋和特殊奇波，已捕获的目标自动移出队列"
+                AutomationProperties.Name="跳到地图查看本轮扫图点位" />
         <Button x:Name="CancelTaskButton" Content="停止任务" Click="OnCancelTask" IsEnabled="{Binding CanStopTask}" Padding="14,7" ToolTip="{Binding StopTaskTooltip}" />
        </StackPanel>
       </Grid>

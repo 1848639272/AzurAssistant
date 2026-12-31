@@ -367,6 +367,21 @@ public sealed class AutomationController(
 
     public Task StopAsync() => runner.StopAsync();
 
+    /// <summary>扫图路线（标记奇波 / 标记奇波蛋）跑完后触发，参数为运行结果：界面据此显示「跳到地图」按钮，不自动切换页面。</summary>
+    public event Action<TaskResult>? SweepRouteFinished;
+
+    private void WatchSweepRoute()
+    {
+        var completion = runner.Completion;
+        _ = completion.ContinueWith(task =>
+        {
+            var result = task.IsCompletedSuccessfully
+                ? task.Result
+                : new TaskResult(false, task.Exception?.GetBaseException().Message ?? "路线未正常结束");
+            try { SweepRouteFinished?.Invoke(result); } catch { }
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
     public bool StartRoute(RouteDefinition route, bool saveTrace = false, int retryCount = 0, bool checkpoint = true)
         => StartRouteCore(route, saveTrace, retryCount, checkpoint, null);
 
@@ -400,6 +415,7 @@ public sealed class AutomationController(
                 new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, RouteBudgetMinutes(route) + 1)) + (resumeBudget ?? TimeSpan.Zero), RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
             if (started && trace is not null) StartTraceExport(trace);
+            if (started && (Settings.AutoCatchSpecialKibo || route.ScansKibo || route.ScansEggs)) WatchSweepRoute();
             return started;
         }
     }
@@ -642,6 +658,7 @@ public sealed class AutomationController(
                 BuildRoute(route, trace?.IncludesRoute(index + 1) == true ? trace : null, retryCount)).ToArray(), rounds, trace),
                 new TaskRunOptions(null, RecoverForeground: true, ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
             if (started && trace is not null) StartTraceExport(trace);
+            if (started && (Settings.AutoCatchSpecialKibo || routes.Any(r => r.ScansKibo || r.ScansEggs))) WatchSweepRoute();
             return started;
         }
     }

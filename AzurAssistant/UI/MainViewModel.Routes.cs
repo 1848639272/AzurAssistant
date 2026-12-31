@@ -392,6 +392,28 @@ public sealed partial class MainViewModel
     public ObservableCollection<RoutePointDraft> RecordedPoints { get; } = [];
     public bool IsRecordingRoute { get; private set; }
     public string RouteMessage { get; private set; } = "选择路线运行，或开始录制。";
+    /// <summary>扫图路线跑完后在底部状态栏显示「跳到地图」按钮（不自动切页）。</summary>
+    public bool ShowSweepJumpToMap { get; private set; }
+    public void NotifySweepRouteFinished(TaskResult result)
+    {
+        ShowSweepJumpToMap = true;
+        Notify(nameof(ShowSweepJumpToMap));
+        var store = new Features.WorldMap.WorldMapStateStore();
+        var pending = Features.WorldMap.WorldMapRegion.All.Sum(region =>
+            store.Tracked(region.Key).Count(Features.WorldMap.WorldMapMarkerPoi.IsKiboMark));
+        var summary = store.Error is null
+            ? $"特殊奇波今日捕获 {store.KiboCaptureCountOn(Features.WorldMap.WorldMapStateStore.CaptureDay(DateTimeOffset.Now))} 次，累计捕获 {store.KiboCaptureCount} 次，当前追踪 {pending} 个。"
+            : "地图统计暂时读取失败。";
+        SetRouteMessage((result.Success ? "扫图完成。" : $"扫图已结束，{result.Message}。")
+            + summary + "点击「跳到地图」查看剩余追踪点。");
+        Refresh();
+    }
+    public void DismissSweepJumpToMap()
+    {
+        if (!ShowSweepJumpToMap) return;
+        ShowSweepJumpToMap = false;
+        Notify(nameof(ShowSweepJumpToMap));
+    }
     public string RouteName { get => _routeName; set { _routeName = value; Notify(); Notify(nameof(DraftName)); } }
     public bool DraftPickup { get => _draftPickup; set { _draftPickup = value; Notify(); } }
     public SavedRoute? SelectedRoute

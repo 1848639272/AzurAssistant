@@ -216,6 +216,12 @@ public static class Bootstrapper
         managed?.Attach(window, runner);
         if (managed is null && settingsPath is null && LoginStartup.IsAssistant(Environment.ProcessPath))
             window.ViewModel.AttachLoginStartup(LoginStartup.ForCurrentUser(refreshHost: !enableStartupActions));
+        automation.SweepRouteFinished += result =>
+        {
+            var active = window;
+            if (active is null || active.Dispatcher.HasShutdownStarted) return;
+            try { _ = active.Dispatcher.InvokeAsync(() => active.ViewModel.NotifySweepRouteFinished(result)); } catch { }
+        };
         window.AttachGamePresentation(cloud is null ? () => GameWindow.FindGameIfPresent() : () => null,
             enableStartupActions && !runDailyFromCommandLine);
         window.AttachCloudGame(cloud, log.DirectoryPath, log.Write, preview);

@@ -551,6 +551,12 @@ public partial class MainWindow : Window
     }
     private void OnRunKiboAtlasScan(object sender, RoutedEventArgs e) => ViewModel.RunKiboAtlasScan();
     private void OnStopKiboAtlasScan(object sender, RoutedEventArgs e) => ViewModel.StopKiboAtlasScan();
+    private void OnJumpToMap(object sender, RoutedEventArgs e)
+    {
+        ViewModel.DismissSweepJumpToMap();
+        ViewModel.Navigate("map");
+    }
+    private void OnTrackMissingKibo(object sender, RoutedEventArgs e) => ViewModel.TrackMissingKibo();
     private void OnOpenKiboAtlasFile(object sender, RoutedEventArgs e)
     {
         if (ViewModel.KiboAtlasFilePath is { } path && File.Exists(path))
