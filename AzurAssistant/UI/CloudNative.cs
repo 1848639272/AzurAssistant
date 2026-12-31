@@ -93,6 +93,9 @@ internal static class CloudNative
     [DllImport("user32.dll")] public static extern uint GetRawInputData(nint input, uint command, nint data, ref uint size, uint headerSize);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(nint window, int id);
+    [DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowDisplayAffinity(nint window, uint affinity);
+    /// <summary>WDA_EXCLUDEFROMCAPTURE：窗口不出现在截屏/录屏里（悬浮小地图「对截屏隐身」）。</summary>
+    public const uint WdaExcludeFromCapture = 0x11;
 
     public static bool IsCursorShowing()
     {
