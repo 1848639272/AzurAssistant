@@ -10,6 +10,7 @@ public static class BuiltInRoutes
     public const string CityFile = "【内置】弗利斯城邦-特殊奇波扫图测试-7412284e.json";
     // 沿用首次安装时的路线文件名，队列和任务组按此路径引用。显示名称取自路线内容。
     public const string TreasureFile = "【内置】新芽山谷-每日随机宝箱（31个点位）-7a08b1e8.json";
+    public const string CityTreasureFile = "【内置】弗利斯城邦-每日随机宝箱-5ce55d87.json";
     public const string CityEggFile = "【内置】弗利斯城邦-采蛋测试-3f28f8e9.json";
     // Only known shipped bytes may be replaced. The file name or display name alone is not proof of ownership.
     private static readonly Dictionary<string, string[]> PreviousFiles = new(StringComparer.OrdinalIgnoreCase)
@@ -42,13 +43,16 @@ public static class BuiltInRoutes
             "B65C049696FF8CCE3FB4F82421F995B5705A1D59E7296E68C36601B31448CCDF",
             "53AB871A5E62AFB025FA203F2292DF951A2BFF84C4DF2E348BE0CA0458B6AB15",
             "682F28875DFE6A9CA44D56F7D5468B53A80ED7876C2907B1571BB3C467093B80",
-            "DA2E52972C612152647DCF7A622AC716F4A206FC5E83BB9A8E3FC47787E28F95"
+            "DA2E52972C612152647DCF7A622AC716F4A206FC5E83BB9A8E3FC47787E28F95",
+            "FE7FF4BAFB5B5FA4CBC88E3AEA9981182551652E1695FC04E7F9031C8D2569FB"
         ],
+        [CityTreasureFile] = ["4A994E20FC0EE7C69BDF2973C0D0F987E8160E3E384C3139157170AFB944B55E", "A3532394B062450738EB1A2531E2E8F0EBC404C09DE59D3A692C33CE4603B85D", "2F7C8E375C2EC3D01FE1214789EC4B33973AE4B251030041AD1B904CA1C827C4"],
         [CityEggFile] =
         [
             "B88D41AB84587D8E1AB4C0F5FF91C076F51DD087414797EFB3D49433C04D2052",
             "435E47273CFDE85E6322BB87E53FD733EFF850CC7CA56B26FFA0BCE450CE5CC5",
-            "C34F91A63001FB1643911BBAA056A5B66FAC3E74A9B51B10104A1348521E4E54"
+            "C34F91A63001FB1643911BBAA056A5B66FAC3E74A9B51B10104A1348521E4E54",
+            "88592B47A61E283E807F42F5FA404347FB2998E84B552D591FB769E0BE6A254A"
         ]
     };
     private static readonly Dictionary<string, string[]> PreviousVillageRoutes = new(StringComparer.OrdinalIgnoreCase)

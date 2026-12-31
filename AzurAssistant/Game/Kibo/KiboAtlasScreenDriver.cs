@@ -17,7 +17,8 @@ public sealed class KiboAtlasScreenDriver(
     TaskContext context,
     TemplateCatalog templates,
     KiboAtlasLayout layout,
-    PpOcrReader ocr) : IKiboAtlasDriver
+    PpOcrReader ocr,
+    string? logDirectory = null) : IKiboAtlasDriver
 {
     public static readonly TimeSpan PageTimeout = TimeSpan.FromSeconds(12);
     public static readonly TimeSpan EnsureTimeout = TimeSpan.FromSeconds(45);
@@ -104,7 +105,7 @@ public sealed class KiboAtlasScreenDriver(
                             throw new InputUnavailableException("点击前画面已离开主菜单。");
                         var target = MatchTemplate(current, "mainMenu")?.Center
                             ?? new ClientPoint(layout.MainMenuEntry.X, layout.MainMenuEntry.Y);
-                        await context.Input.ClickAsync(current, target, deadline.Token);
+                        await context.Input.ClickMenuAsync(current, target, deadline.Token);
                         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(220), deadline.Token);
                     }, deadline.Token);
                     await WaitUntilAsync("等待星临图志总览页", current => DetectPage(current) == KiboAtlasPage.Overview, PageTimeout, deadline.Token);
@@ -220,7 +221,7 @@ public sealed class KiboAtlasScreenDriver(
             // 补点前若页面已在变化，直接观察结果，不能再翻一页。
             if (!MatchesTemplate(current, arrow) ||
                 !KiboAtlasImageMetrics.SameOverviewHeaders(source, current, layout.OverviewGrid)) return;
-            await context.Input.ClickAsync(current, new ClientPoint(point.X, point.Y), token);
+            await context.Input.ClickMenuAsync(current, new ClientPoint(point.X, point.Y), token);
             await context.Execution.DelayAsync(PollInterval, token);
         }, token);
         _overviewFrame = null;
@@ -466,7 +467,7 @@ public sealed class KiboAtlasScreenDriver(
             {
                 if (DetectPage(frame) != KiboAtlasPage.Detail)
                     throw new InputUnavailableException("拖动底部栏前画面已离开详情页。");
-                await context.Input.DragAsync(
+                await context.Input.DragMenuAsync(
                     frame,
                     new ClientPoint(strip.DragFromX, strip.DragY),
                     new ClientPoint(strip.DragToX, strip.DragY),
@@ -504,7 +505,7 @@ public sealed class KiboAtlasScreenDriver(
             {
                 if (DetectPage(frame) != KiboAtlasPage.Detail)
                     throw new InputUnavailableException("滚轮翻页期间画面已离开详情页。");
-                await context.Input.ScrollAsync(frame, 1, token);
+                await context.Input.ScrollMenuAsync(frame, 1, token);
             }, token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(60), token);
         }
@@ -524,12 +525,12 @@ public sealed class KiboAtlasScreenDriver(
         ActAsync($"点击 ({point.X}, {point.Y})", async frame =>
         {
             if (!expected(frame)) throw new InputUnavailableException("点击前画面已离开目标页面。");
-            await context.Input.ClickAsync(frame, new ClientPoint(point.X, point.Y), token);
+            await context.Input.ClickMenuAsync(frame, new ClientPoint(point.X, point.Y), token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(220), token);
         }, token);
 
     private Task PressEscapeAsync(CancellationToken token) =>
-        ActAsync("按键 Escape", frame => context.Input.PressKeyAsync(frame, GameKey.Escape, token), token);
+        ActAsync("按键 Escape", frame => context.Input.PressMenuKeyAsync(frame, GameKey.Escape, token), token);
 
     private async Task<FrameSnapshot> FrameAsync(CancellationToken token)
     {
@@ -627,7 +628,7 @@ public sealed class KiboAtlasScreenDriver(
         if (_dumped >= MaxDumps) return;
         try
         {
-            _dumpDirectory ??= Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs",
+            _dumpDirectory ??= Path.Combine(logDirectory ?? AzurAssistant.Runtime.AssistantPaths.Current.DefaultLogDirectory,
                 "kibo-atlas-" + DateTime.Now.ToString("MMdd-HHmmss", CultureInfo.InvariantCulture));
             Directory.CreateDirectory(_dumpDirectory);
             _dumped++;

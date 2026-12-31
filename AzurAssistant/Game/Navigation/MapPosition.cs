@@ -60,6 +60,7 @@ public sealed record NavigationObservation(FrameSnapshot Frame, NavigationPage P
     ClientPoint? FilterButton = null, MapFilterSelection FilterSelection = MapFilterSelection.Unknown, bool IsInHome = false)
 {
     internal CoveredTeleport? CoveredNode { get; init; }
+    internal bool RecoveredWalkingFacing { get; init; }
 }
 internal sealed record CoveredTeleport(string MapId, string TeleportId, ClientPoint Marker, ClientPoint? ExposedTip = null);
 public interface INavigationRecognizer
@@ -68,6 +69,7 @@ public interface INavigationRecognizer
     IReadOnlyList<NavigationMap> Maps => [NavigationMap.From(Layout)];
     void SelectTeleport(string mapId, string teleportId) { }
     bool HasTravelHud(FrameSnapshot frame) => false;
+    internal MapPosition? MatchObscuredMinimap(FrameSnapshot frame, MapPosition origin, double maxTravel, CancellationToken token) => null;
     string? ProbeAnchorTerrain(FrameSnapshot frame, MapPosition anchor, CancellationToken token) => null;
     void BeginLocalization(MapPosition? landingHint = null) { }
     void FinishLanding() { }
@@ -76,6 +78,8 @@ public interface INavigationRecognizer
     Task<NavigationObservation> ObserveMapAnchorAsync(FrameSnapshot frame, CancellationToken token) =>
         Task.FromResult(new NavigationObservation(frame, NavigationPage.Unknown, Diagnostic: "缺少地区地图角色定位读取器"));
     Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
+    internal Task<NavigationObservation> ObserveLandingAsync(FrameSnapshot frame, CancellationToken token) =>
+        ObserveTeleportAsync(frame, token);
     internal Task<NavigationObservation> ObserveCoveredTeleportAsync(FrameSnapshot frame, CancellationToken token) =>
         ObserveTeleportAsync(frame, token);
     Task<NavigationObservation> ObserveWorldPageAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
@@ -86,6 +90,10 @@ public interface INavigationRecognizer
     internal Task<NavigationObservation> ObserveMovingAsync(FrameSnapshot frame, TerrainComparison terrain,
         MapPosition goal, double arrivalRadius, Action<string>? diagnostic, string? step, CancellationToken token) =>
         ObserveMinimapAsync(frame, token);
+    // Readers using their own heading model keep their existing measurement and rejection rules.
+    internal Task<NavigationObservation> ObserveWalkingFacingAsync(FrameSnapshot frame, TerrainComparison terrain,
+        MapPosition goal, double arrivalRadius, Action<string>? diagnostic, string? step, CancellationToken token) =>
+        ObserveMovingAsync(frame, terrain, goal, arrivalRadius, diagnostic, step, token);
     Task<MovementMode> ReadMovementModeAsync(FrameSnapshot frame, CancellationToken token) => Task.FromResult(MovementMode.Unknown);
     /// <summary>Wait for the teleport landing; null keeps 60 s.</summary>
     TimeSpan? TeleportArrivalTimeout => null;

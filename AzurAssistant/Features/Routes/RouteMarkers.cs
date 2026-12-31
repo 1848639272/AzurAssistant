@@ -63,12 +63,12 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
         _reading = Task.Run(() => _reader.Count(frame, generation, token));
     }
     internal sealed record Pictures(string Folder, string[] Stems);
-    private readonly string _root = Path.GetFullPath(logDirectory ?? Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs"));
+    private readonly string _root = Path.GetFullPath(logDirectory ?? AzurAssistant.Runtime.AssistantPaths.Current.DefaultLogDirectory);
 
     public Pictures SaveWorld(RouteMarkerFound found) => SaveWorldIn(_root, found);
 
     internal static Pictures SaveWorld(string? logDirectory, RouteMarkerFound found)
-        => SaveWorldIn(Path.GetFullPath(logDirectory ?? Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs")), found);
+        => SaveWorldIn(Path.GetFullPath(logDirectory ?? AzurAssistant.Runtime.AssistantPaths.Current.DefaultLogDirectory), found);
 
     private static Pictures SaveWorldIn(string root, RouteMarkerFound found)
     {

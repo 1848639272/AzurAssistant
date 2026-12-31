@@ -22,6 +22,8 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
         if (anchor.Generation != initialGeneration) { turnGain = null; flightSpeed = null; }
         if (anchor.Position.DistanceTo(target) > maximumDistance)
             throw new NavigationException("重新定位的起点超出本次移动允许的距离。");
+        if (session.Flying && session.RouteStep is not null && anchor.Position.DistanceTo(target)>ArrivalToleranceFor(target))
+            return (anchor, await FlyUntilTrackedAsync(anchor,target,turnGain,token));
         var progressReference = anchor.Position.DistanceTo(target);
         var stalled = 0;
         obstacle ??= new CoordinateMover.ObstacleAttempts();
@@ -228,17 +230,111 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
         }
     }
 
-    internal static TimeSpan FlightSegmentBudget(double distance, double? measuredSpeed, double arrivalRadius = NavigationSession.FlightArrivalRadius)
+    internal async Task<NavigationObservation> FlyUntilTrackedAsync(LocalMapAnchor anchor, MapPosition target,
+        double? turnGain, CancellationToken token)
+    {
+        var generation = context.Execution.Generation;
+        if (anchor.Generation != generation || !anchor.Position.SameMap(target) || !anchor.MapFrame.SameViewport(anchor.World.Frame))
+            throw new ObservationInvalidatedException();
+        var hud = new MountHud();
+        var bearing = CameraSteering.Bearing(anchor.Position,target);
+        var gain = turnGain ?? session.FlightCalibration?.Gain ?? .125;
+        var world = await session.WorldForInputAsync(anchor.World.Frame,token);
+        void Validate(NavigationObservation o)
+        {
+            token.ThrowIfCancellationRequested();
+            session.CheckMovementGeneration();
+            if (context.Execution.Generation != generation || !anchor.World.Frame.SameViewport(o.Frame)
+                || !context.Execution.IsObservationCurrent(o.Frame) || !NavigationSession.Fresh(o.Frame)
+                || o.Page != NavigationPage.World || o.IsInHome || !MountHud.CanRead(o.Frame) || !hud.IsFlying(o.Frame))
+                throw new ObservationInvalidatedException();
+        }
+        Validate(world);
+        var yaw = world.FacingDegrees ?? anchor.FacingDegrees ?? anchor.World.FacingDegrees;
+        if (yaw is not {} heading || !double.IsFinite(heading)) throw new ObservationInvalidatedException();
+        var error = CameraSteering.Difference(bearing,heading-90);
+        // The character arrow may not rotate before W. Send one correction, split only for input limits.
+        var remaining = Math.Abs(error)>10 ? CameraSteering.MouseDelta(error,gain) : 0;
+        while (remaining!=0)
+        {
+            var dx=Math.Clamp(remaining,-192,192);
+            await context.Input.MovePointerRelativeAsync(world.Frame,dx,0,token);
+            remaining-=dx;
+            world=await session.WorldForInputAsync(world.Frame,token);
+            Validate(world);
+        }
+        context.Log($"失锁脱离：大图定向 {bearing:F1}°，保持 W 直至小地图恢复");
+        using var work=CancellationTokenSource.CreateLinkedTokenSource(token);
+        var hold=await context.Input.BeginKeyHoldAsync(world.Frame,GameKey.Forward,token);
+        var started=System.Diagnostics.Stopwatch.GetElapsedTime(0);
+        var nextTurn=started+TimeSpan.FromMilliseconds(600);
+        var last=world.Frame;
+        Task<NavigationObservation>? probe=null;
+        NavigationObservation? candidate=null;
+        try
+        {
+            while(true)
+            {
+                var frame=await context.Frames.ReadForInputCheckAsync(last.SystemTimestamp,token);
+                if(frame is null || frame.Id<=last.Id || frame.SystemTimestamp<=last.SystemTimestamp) throw new ObservationInvalidatedException();
+                var live=await session.FlightHudReader(frame,token);
+                Validate(live);
+                last=frame;
+                await hold.RefreshAsync(frame,token);
+                if(probe is {IsCompleted:true})
+                {
+                    var sample=await probe;
+                    probe=null;
+                    if(sample.Position is {} other && !other.SameMap(target)) throw new NavigationException("脱离期间地图变化，已松键");
+                    if(sample is {Page:NavigationPage.World,Position:{} p,HasPendingPosition:false,IsAnchorRelative:false,IsInHome:false}
+                        && sample.Frame.SameViewport(frame) && NavigationSession.Fresh(sample.Frame)
+                        && context.Execution.IsObservationCurrent(sample.Frame) && sample.Frame.SystemTimestamp>world.Frame.SystemTimestamp
+                        && CoordinateMover.FlightDisplacementPlausible(anchor.Position.DistanceTo(p),(sample.Frame.SystemTimestamp-world.Frame.SystemTimestamp).TotalSeconds))
+                    {
+                        if(candidate?.Position is {} before && sample.Frame.Id>candidate.Frame.Id
+                            && (sample.Frame.SystemTimestamp-candidate.Frame.SystemTimestamp).TotalMilliseconds<=CoordinateMover.FlightFixGapMilliseconds
+                            && CoordinateMover.FlightDisplacementPlausible(before.DistanceTo(p),(sample.Frame.SystemTimestamp-candidate.Frame.SystemTimestamp).TotalSeconds))
+                        {
+                            context.Log($"小地图独立定位已恢复 ({p.X:F1},{p.Y:F1})，结束失锁直进");
+                            return sample;
+                        }
+                        candidate=sample;
+                    }
+                    else candidate=null;
+                }
+                if(probe is null) probe=Task.Run(()=>session.MinimapReader(frame,work.Token),work.Token);
+                if(frame.SystemTimestamp>=nextTurn && live.FacingDegrees is {} angle && double.IsFinite(angle))
+                {
+                    var drift=CameraSteering.Difference(bearing,angle-90);
+                    if(Math.Abs(drift)>14) await context.Input.MovePointerRelativeAsync(frame,Math.Clamp(CameraSteering.MouseDelta(drift,gain),-96,96),0,token);
+                    nextTurn=frame.SystemTimestamp+TimeSpan.FromMilliseconds(350);
+                }
+            }
+        }
+        finally
+        {
+            hold.Dispose();
+            work.Cancel();
+            if(probe!=null) try {await probe;} catch(OperationCanceledException) when(work.IsCancellationRequested) { }
+            if(System.Diagnostics.Stopwatch.GetElapsedTime(0)-started>=TimeSpan.FromSeconds(CoordinateMover.FlightCruiseHoldSeconds)
+                && generation==context.Execution.Generation && !await CoordinateMover.CancelFlightCruiseAsync(context,last,token) && !token.IsCancellationRequested)
+                throw new CruiseStopUnconfirmedException("失锁直进后未确认自动巡航已解除");
+        }
+    }
+
+    internal static TimeSpan FlightSegmentBudget(double distance, double? measuredSpeed,
+        double arrivalRadius = NavigationSession.FlightArrivalRadius)
     {
         // Start with a short speed measurement if this mount has no recent travel samples.
         var speed = measuredSpeed is >= 4 and <= 180 ? measuredSpeed.Value : 180;
+        // Match the active flight arrival check so a precise landing cannot stall inside the normal braking margin.
         var advance = Math.Clamp(distance - arrivalRadius * .75, 0, 56);
         return TimeSpan.FromSeconds(Math.Min(measuredSpeed is >= 4 and <= 180 ? 2 : .30, advance / speed));
     }
 
-    private async Task<(NavigationObservation? Tracking, double HeldSeconds)> FlyStraightAsync(
+    internal async Task<(NavigationObservation? Tracking, double HeldSeconds)> FlyStraightAsync(
         LocalMapAnchor anchor, NavigationObservation world, MapPosition target, double bearing,
-        TimeSpan budget, CancellationToken token)
+        TimeSpan budget, CancellationToken token, bool cruise = false)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         var hold = await context.Input.BeginKeyHoldAsync(world.Frame, GameKey.Forward, limit.Token);
@@ -247,6 +343,7 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
         var previous = world.Frame;
         Task<NavigationObservation>? probe = null;
         NavigationObservation? tracking = null;
+        bool confirmed = !cruise;
         double heldSeconds;
         try
         {
@@ -257,7 +354,8 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                     capturedAfter: previous.SystemTimestamp);
                 if (context.Execution.Generation != anchor.Generation || !anchor.World.Frame.SameViewport(hud.Frame))
                     throw new ObservationInvalidatedException();
-                if (hud.Page != NavigationPage.World || hud.FacingDegrees is { } facing
+                if (hud.Page != NavigationPage.World || (cruise && (hud.IsInHome || hud.FacingDegrees is not {} yaw || !double.IsFinite(yaw)
+                    || !session.HasTravelHud(hud.Frame) || !MountHud.CanRead(hud.Frame))) || hud.FacingDegrees is { } facing
                     && Math.Abs(CameraSteering.Difference(bearing, facing - 90)) > 14)
                 {
                     tracking = null;
@@ -271,16 +369,28 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                     probe = null;
                     if (sample.Position is { } p && !p.SameMap(target))
                         throw new NavigationException("直进期间地图已变化，已松开 W。");
+                    var candidate = tracking;
+                    tracking = null;
                     if (sample.Page == NavigationPage.World && sample.Position is { } point && !sample.IsAnchorRelative
+                        && !sample.HasPendingPosition && !sample.IsInHome && anchor.World.Frame.SameViewport(sample.Frame)
                         && NavigationSession.Fresh(sample.Frame) && context.Execution.IsObservationCurrent(sample.Frame))
                     {
                         var displacement = point.DistanceTo(anchor.Position);
                         var elapsed = (sample.Frame.SystemTimestamp - world.Frame.SystemTimestamp).TotalSeconds;
-                        if (displacement <= Math.Min(90, 8 + 180 * elapsed) && (displacement <= 8
+                        var maxDistance = cruise ? 8 + 180 * elapsed : Math.Min(90, 8 + 180 * elapsed);
+                        if (elapsed > 0 && displacement <= maxDistance && (displacement <= 8
                             || Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(anchor.Position, point), bearing)) <= 30))
                         {
                             tracking = sample;
-                            if (point.DistanceTo(target) <= ArrivalToleranceFor(target)) break;
+                            if (!cruise && point.DistanceTo(target) <= ArrivalToleranceFor(target)) break;
+                            if (cruise && candidate?.Position is {} before && sample.Frame.Id>candidate.Frame.Id
+                                && sample.Frame.SystemTimestamp-candidate.Frame.SystemTimestamp <= TimeSpan.FromMilliseconds(CoordinateMover.FlightFixGapMilliseconds)
+                                && CoordinateMover.FlightDisplacementPlausible(before.DistanceTo(point),
+                                    (sample.Frame.SystemTimestamp-candidate.Frame.SystemTimestamp).TotalSeconds))
+                            {
+                                confirmed=true;
+                                break;
+                            }
                         }
                     }
                 }
@@ -307,7 +417,7 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
             }
         }
         token.ThrowIfCancellationRequested();
-        return (tracking is not null && NavigationSession.Fresh(tracking.Frame)
+        return (confirmed && tracking is not null && NavigationSession.Fresh(tracking.Frame)
             && context.Execution.IsObservationCurrent(tracking.Frame) ? tracking : null, heldSeconds);
     }
 

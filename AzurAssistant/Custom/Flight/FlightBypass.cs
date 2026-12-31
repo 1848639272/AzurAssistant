@@ -1,5 +1,5 @@
 using AzurAssistant.Contracts;
-using AzurAssistant.Game.Navigation.Terrain;
+using AzurAssistant.Features.WorldMap;
 
 namespace AzurAssistant.Game.Navigation;
 
@@ -7,15 +7,13 @@ namespace AzurAssistant.Game.Navigation;
 internal readonly partial record struct FlightBypass(MapPosition From, double ForwardX, double ForwardY, int Side,
     double SideMeters, double ForwardMeters)
 {
-    internal static bool IsPathClear(IReadOnlyList<(double X, double Y)> points, string mapId)
+    static partial void CheckPath(IReadOnlyList<(double X, double Y)> points, string mapId, ref bool clear);
+    private static bool CheckFlightPath(IReadOnlyList<(double X, double Y)> points, string mapId)
     {
         var clear = true;
         CheckPath(points, mapId, ref clear);
         return clear;
     }
-
-    static partial void CheckPath(IReadOnlyList<(double X, double Y)> points, string mapId, ref bool clear);
-
     internal GameKey Key => Side > 0 ? GameKey.Right : GameKey.Left;
 
     internal (double Forward, double Lateral) Progress(MapPosition at)
@@ -40,7 +38,7 @@ internal readonly partial record struct FlightBypass(MapPosition From, double Fo
         if (sample is not { Page: NavigationPage.World, Position: { } from, FacingDegrees: { } facing,
                 IsAnchorRelative: false, HasPendingPosition: false } || !double.IsFinite(facing)
             || !from.SameMap(blocked) || !from.SameMap(goal) || from.DistanceTo(goal) < 1
-            || FlightRegion.ByMapId(from.MapId) is not { } map || from.MapId == "200000") return null;
+            || WorldMapRegion.ByMapId(from.MapId) is not { } map || from.MapId == "200000") return null;
         var heading = facing - 90;
         if (Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(from, goal), heading)) > 30) return null;
         var angle = heading * Math.PI / 180;
@@ -52,7 +50,7 @@ internal readonly partial record struct FlightBypass(MapPosition From, double Fo
         // On an unmapped stall allow the first normal lift. A mapped wall or low ceiling takes priority.
         if (attempt == 0 && !ceiling && (clear is null || clear(blocked) && clear(axis.Point(wall.Forward + 3, 0)))) return null;
         var first = (preferredSide < 0 ? -1 : 1) * (attempt >= 2 ? -1 : 1);
-        clearPath ??= IsPathClear;
+        clearPath ??= CheckFlightPath;
         foreach (var width in new[] { Math.Min(7, ahead), 11.0, 15.0 })
         foreach (var side in new[] { first, -first })
         {
@@ -60,8 +58,7 @@ internal readonly partial record struct FlightBypass(MapPosition From, double Fo
             var path = axis with { Side = side, SideMeters = width, ForwardMeters = ahead };
             var turn = path.Point(width, width);
             var end = path.Point(ahead, width);
-            (double X, double Y)[] points = [(from.X, from.Y), (turn.X, turn.Y), (end.X, end.Y), (goal.X, goal.Y)];
-            if (!FlightCorridor.InBounds(points, from.MapId) || !clearPath(points, from.MapId)) continue;
+            if (!clearPath([(from.X, from.Y), (turn.X, turn.Y), (end.X, end.Y), (goal.X, goal.Y)], from.MapId)) continue;
             bool Open(MapPosition p) => p.X >= 0 && p.Y >= 0 && p.X < map.ImageSize && p.Y < map.ImageSize
                 && (clear?.Invoke(p) ?? true);
             var valid = true;
