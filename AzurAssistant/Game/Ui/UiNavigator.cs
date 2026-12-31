@@ -31,6 +31,9 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
     private static bool Fresh(FrameSnapshot frame) => Now - frame.SystemTimestamp is var age && age >= TimeSpan.Zero && age < TimeSpan.FromSeconds(1);
     internal TimeSpan? LastSendFrameAge { get; private set; }
     internal bool LastSendClickIssued { get; private set; }
+    internal string? LastSendTarget { get; private set; }
+    internal ClientPoint? LastSendPoint { get; private set; }
+    internal FrameSnapshot? LastSendFrame { get; private set; }
     internal ObservedUi? LastObservedUi { get; private set; }
     internal string DescribeLastSend()
     {
@@ -102,7 +105,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                     source = await WaitAsync(step + "前确认页面", deadline.Token, null, page);
                 try
                 {
-                    await context.Input.DragAsync(source.Frame, from, to, deadline.Token);
+                    await context.Input.DragMenuAsync(source.Frame, from, to, deadline.Token);
                     break;
                 }
                 catch (ObservationInvalidatedException) { source = await WaitAsync(step + "前重新确认页面", deadline.Token, null, page); }
@@ -134,6 +137,9 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         if (_failedActions.Contains((source.Ui.Page, actionTarget))) throw new UiStepException($"{step}：此前操作未完成");
         LastSendFrameAge = null;
         LastSendClickIssued = false;
+        LastSendTarget = null;
+        LastSendPoint = null;
+        LastSendFrame = null;
         LastObservedUi = source;
         var watch = combat is not null && (source.Ui.Page == DailyPage.Menu && actionTarget is not null
             || source.Ui.Page == DailyPage.World && actionTarget is null && pages.Contains(DailyPage.Menu));
@@ -285,6 +291,9 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
             token.ThrowIfCancellationRequested();
             LastSendFrameAge = Now - source.Frame.SystemTimestamp;
             LastSendClickIssued = false;
+            LastSendTarget = null;
+            LastSendPoint = null;
+            LastSendFrame = null;
             if (!Fresh(source.Frame)) throw new UiStepException("识别帧已过期，请重新观察页面");
             _menu.Clear();
             try
@@ -292,8 +301,9 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                 if (target is null)
                 {
                     context.Log(action);
-                    await context.Input.PressKeyAsync(source.Frame, GameKey.Escape, token);
+                    await context.Input.PressMenuKeyAsync(source.Frame, GameKey.Escape, token);
                     LastSendClickIssued = true;
+                    LastSendFrame = source.Frame;
                 }
                 else
                 {
@@ -301,8 +311,11 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                         throw new UiStepException("识别帧已过期或按钮不存在，未发送点击");
                     point = point with { Y = point.Y + offsetY };
                     context.Log(action);
-                    await context.Input.ClickAsync(source.Frame, point, token);
+                    await context.Input.ClickMenuAsync(source.Frame, point, token);
                     LastSendClickIssued = true;
+                    LastSendTarget = target;
+                    LastSendPoint = point;
+                    LastSendFrame = source.Frame;
                 }
             }
             catch (ObservationInvalidatedException) when (permitRefresh) { continue; }

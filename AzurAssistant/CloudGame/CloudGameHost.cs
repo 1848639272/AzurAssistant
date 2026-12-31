@@ -112,7 +112,11 @@ public sealed partial class CloudGameHost : IDisposable
     public nint SurfaceHandle { get; private set; }
     private volatile bool _initialized;
     public bool IsInitialized => _initialized;
-    public bool IsHostMinimized { get; internal set; }
+    // WPF 最小化时，浏览器仍可能正常绘制。只有真正隐藏或停止刷新时才拦截操作。
+    private volatile bool _minimized, _hidden;
+    public bool IsHostMinimized { get => _minimized; internal set => _minimized = value; }
+    internal bool IsHostHidden { get => _hidden; set => _hidden = value; }
+    internal bool MinimizedStreamStalled => IsHostMinimized && (StallReason is not null || Network.CanvasStalled);
     internal bool IsSelfTestActive { get; set; }
     public string CaptureMethod => _useScreenshot ? "CDP 截图（备用）" : "页面内读取";
     public DateTimeOffset? LastAssistantInput { get; private set; }
@@ -144,7 +148,7 @@ public sealed partial class CloudGameHost : IDisposable
     internal long ViewportVersion { get { lock (_gate) return _viewportVersion; } }
     internal CloudGameElement? Viewport { get { lock (_gate) return _viewport; } }
     public bool IsStreaming { get { lock (_gate) return _fatal is null && Simulator.Overlay(_status).Stage == CloudPageStage.Streaming; } }
-    internal bool IsReadyForInput => IsStreaming && !IsHostMinimized;
+    internal bool IsReadyForInput => IsStreaming && !IsHostHidden;
 
     /// <summary>Why fresh frames cannot be trusted right now (page throttled or video decoding stopped), or null.</summary>
     internal string? StallReason
@@ -353,7 +357,7 @@ public sealed partial class CloudGameHost : IDisposable
     {
         ThrowIfFatal();
         if (_core is null) throw new InvalidOperationException("云游戏面板尚未就绪。");
-        if (IsHostMinimized) throw new InputUnavailableException("云游戏窗口已最小化，云游戏画面暂停。请还原窗口（可以被遮挡，但不能最小化）。");
+        if (IsHostHidden) throw new InputUnavailableException("云游戏窗口已隐藏，请重新显示窗口。");
         var status = Status;
         if (status.Stage == CloudPageStage.Reconnecting) throw new InputUnavailableException("云游戏网络重连中，等待恢复。");
         if (status.Stage != CloudPageStage.Streaming)

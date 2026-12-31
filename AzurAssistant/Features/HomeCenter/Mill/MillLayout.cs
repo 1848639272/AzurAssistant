@@ -25,6 +25,9 @@ internal static partial class MillLayout
     public static PixelRegion QueueSlot(int index) => new(280, 560 + index * 99, 130, 75);
     public static ClientPoint MaterialIconPoint { get; } = new(1305, 350);
     public static PixelRegion CenterQuantityRegion { get; } = new(1415, 812, 106, 40);
+    // 同一数量框的单字可能贴近边缘。只在宽框无有效读数时，先按原倍率，再留出上下边距复读。
+    internal static readonly IReadOnlyList<(PixelRegion Region, int Scale)> QuantityFallbacks =
+        [(CenterQuantityRegion, 3), (new PixelRegion(1415, 810, 106, 44), 2)];
     public static PixelRegion MaterialCountRegion { get; } = new(1235, 382, 145, 34);
     public static PixelRegion StarPopupTitleRegion { get; } = new(360, 275, 240, 48);
     public static PixelRegion StarPopupCardsCountStrip { get; } = new(570, 470, 770, 38);
@@ -32,6 +35,10 @@ internal static partial class MillLayout
     public static PixelRegion StarPopupUseButtonRegion { get; } = new(1330, 725, 160, 46);
     public static ClientPoint StarPopupUsePoint { get; } = new(1408, 748);
     public static ClientPoint StarPopupClosePoint { get; } = new(1572, 287);
+    /// <summary>W993：一条龙磨坊当前档不足时点击「优先低品质食材/优先高品质食材」切档的固定点。</summary>
+    public static ClientPoint TierSwitchPoint { get; } = new(1249, 532);
+    /// <summary>W993：切档点击后等待约 0.6s 再重读配方名+比例+数量。</summary>
+    public static TimeSpan TierSwitchSettleDelay { get; } = TimeSpan.FromMilliseconds(600);
 
     public readonly record struct StarCardStock(int CenterX, int Stock, bool Approximate = false);
 
@@ -86,16 +93,21 @@ internal static partial class MillLayout
 
     internal static string? DetailRecipe(string text)
     {
-        var title = HomeCraftCatalog.CanonicalName(text);
-        if (title.StartsWith("普通", StringComparison.Ordinal)) title = title[2..];
+        var compact = HomeCraftCatalog.CanonicalName(text);
+        if (compact.StartsWith("优质", StringComparison.Ordinal))
+        {
+            var recipe = compact["优质".Length..];
+            return SupportedRecipes.Contains(recipe) ? recipe : null;
+        }
+        var title = MillCraftRules.BaseRecipeOf(compact);
         return title == "盐" || SupportedRecipes.Contains(title) ? title : null;
     }
 
-    // 串流画面中的细斜杠可能读成 1。只有字形与数字一一对应，且有唯一的斜线时才还原。
+    // 串流画面中的细斜杠可能读成 1 或 7。只有字形与数字一一对应，且有唯一的斜线时才还原。
     internal static (int Owned, int Required)? ReadRatio(FrameSnapshot frame, string text)
     {
         if (ParseRatio(text) is { } ratio) return ratio;
-        if (text.Length is < 3 or > 15 || !text.Contains('1') || !text.All(char.IsAsciiDigit)
+        if (text.Length is < 3 or > 15 || text.AsSpan().IndexOfAny('1', '7') < 0 || !text.All(char.IsAsciiDigit)
             || frame.Width != FrameNormalizer.ReferenceWidth || frame.Height != FrameNormalizer.ReferenceHeight
             || frame.Pixels.Length < frame.Stride * frame.Height) return null;
 
@@ -151,7 +163,7 @@ internal static partial class MillLayout
             count++;
             start = -1;
         }
-        if (count != text.Length || separator <= 0 || separator >= count - 1 || text[separator] != '1') return null;
+        if (count != text.Length || separator <= 0 || separator >= count - 1 || text[separator] is not ('1' or '7')) return null;
         return ParseRatio(text[..separator] + "/" + text[(separator + 1)..]);
     }
 

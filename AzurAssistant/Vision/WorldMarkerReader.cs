@@ -1,8 +1,13 @@
 using System.IO;
+using System.Diagnostics;
 using AzurAssistant.Contracts;
 using OpenCvSharp;
 
 namespace AzurAssistant.Vision;
+
+internal enum MarkerMode { Legacy, Shadow, Fusion }
+internal sealed record MarkerSample(long FrameId, TimeSpan Timestamp, long Viewport, long Generation,
+    MarkerMode Mode, Point[] Legacy, SpecialKiboReading? Fusion, double TotalMs);
 
 /// <summary>Count distinct world markers in a normalized game frame; distances and names are outside the templates.</summary>
 internal sealed class WorldMarkerReader : IDisposable
@@ -10,12 +15,23 @@ internal sealed class WorldMarkerReader : IDisposable
     private readonly Mat[] _egg;
     private readonly Mat[] _kibo;
     private readonly Mat[] _kiboCores;
-    public WorldMarkerReader(bool eggs, bool kibo)
+    private readonly SpecialKiboReader? _fusion;
+    private readonly MarkerMode _mode;
+    internal static readonly DiagnosticListener Diagnostics = new("AzurAssistant.Markers");
+
+    public WorldMarkerReader(bool eggs, bool kibo, MarkerMode? mode = null)
     {
+        _mode = mode ?? (AppContext.GetData("AzurAssistant.MarkerMode") as MarkerMode? ?? MarkerMode.Fusion);
         var directory = Path.Combine(AppContext.BaseDirectory, "assets", "route-actions");
         _egg = eggs ? [Load("egg"), Load("egg-alternate")] : [];
         _kibo = kibo ? [Load("kibo"), Load("kibo-alternate"), Load("kibo-bright-alternate")] : [];
         _kiboCores = kibo ? new[] { .70, .85, 1.0, 1.15, 1.30 }.Select(CoreAtScale).ToArray() : [];
+        if (kibo && _mode is MarkerMode.Shadow or MarkerMode.Fusion)
+        {
+            try { _fusion = new SpecialKiboReader(Load, _kibo, _kiboCores); }
+            catch { Dispose(); throw; }
+        }
+
         Mat CoreAtScale(double scale)
         {
             using var resized = new Mat();
@@ -31,8 +47,12 @@ internal sealed class WorldMarkerReader : IDisposable
             return result;
         }
     }
-    public unsafe (int Eggs, int Kibo) Count(FrameSnapshot frame)
+    public unsafe (int Eggs, int Kibo) Count(FrameSnapshot frame) => Count(frame, 0, default);
+
+    internal unsafe (int Eggs, int Kibo) Count(FrameSnapshot frame, long generation, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
+        var start = Stopwatch.GetTimestamp();
         fixed (byte* pixels = frame.Pixels.Span)
         {
             using var raw = Mat.FromPixelData(frame.Height, frame.Width, MatType.CV_8UC4, (nint)pixels);
@@ -41,18 +61,27 @@ internal sealed class WorldMarkerReader : IDisposable
             Cv2.CvtColor(raw, bgr, ColorConversionCodes.BGRA2BGR);
             using var full = new Mat();
             Cv2.Resize(bgr, full, new Size(1920, 1080), interpolation: InterpolationFlags.Linear);
-            Cv2.Resize(full, small, new Size(full.Width / 2, full.Height / 2), interpolation: InterpolationFlags.Area);
+            if (_egg.Length > 0 || _mode != MarkerMode.Fusion)
+                Cv2.Resize(full, small, new Size(full.Width / 2, full.Height / 2), interpolation: InterpolationFlags.Area);
             var eggCenters = new List<Point>();
             var kiboCenters = new List<Point>();
             CountOne(_egg, eggCenters);
-            CountOne(_kibo, kiboCenters);
-            CountOne(_kiboCores, kiboCenters, core: true);
-            return (eggCenters.Count, kiboCenters.Count);
+            if (_mode != MarkerMode.Fusion)
+            {
+                CountOne(_kibo, kiboCenters);
+                CountOne(_kiboCores, kiboCenters, core: true);
+            }
+            var observation = _fusion?.Read(full, token);
+            if (Diagnostics.IsEnabled("Read"))
+                Diagnostics.Write("Read", new MarkerSample(frame.Id, frame.SystemTimestamp, frame.ViewportVersion,
+                    generation, _mode, kiboCenters.ToArray(), observation, Stopwatch.GetElapsedTime(start).TotalMilliseconds));
+            return (eggCenters.Count, _mode == MarkerMode.Fusion ? observation?.Count ?? 0 : kiboCenters.Count);
 
             void CountOne(Mat[] samples, List<Point> centers, bool core = false)
             {
                 foreach (var scaled in samples)
                 {
+                    token.ThrowIfCancellationRequested();
                     using var reduced = new Mat();
                     Cv2.Resize(scaled, reduced, new Size(scaled.Width / 2, scaled.Height / 2), interpolation: InterpolationFlags.Area);
                     using var scores = new Mat();
@@ -85,5 +114,5 @@ internal sealed class WorldMarkerReader : IDisposable
             }
         }
     }
-    public void Dispose() { foreach (var sample in _egg.Concat(_kibo).Concat(_kiboCores)) sample.Dispose(); }
+    public void Dispose() { _fusion?.Dispose(); foreach (var sample in _egg.Concat(_kibo).Concat(_kiboCores)) sample.Dispose(); }
 }

@@ -7,7 +7,7 @@ using AzurAssistant.Runtime;
 namespace AzurAssistant.Features.BossFarm;
 
 // 只保留本次点位的游戏帧，取帧中断时仍能记录最后一帧，不截桌面。
-internal sealed class BossDiagnostics(IFrameFeed source, string? directory = null) : IFrameFeed
+internal sealed class BossDiagnostics(IFrameFeed source, string? directory = null, string? logDirectory = null) : IFrameFeed
 {
     internal bool Enabled { get; } = directory != null ||
         File.Exists(Path.Combine(AppContext.BaseDirectory, "BossFarm.Diagnostics.enabled"));
@@ -131,7 +131,7 @@ internal sealed class BossDiagnostics(IFrameFeed source, string? directory = nul
         key ??= Guid.NewGuid().ToString("N")[..8];
         try
         {
-            var root = directory ?? Path.Combine(AssistantPaths.Current.UserDirectory, "logs", "BossFarm");
+            var root = directory ?? Path.Combine(logDirectory ?? AssistantPaths.Current.DefaultLogDirectory, "BossFarm");
             var path = DiagnosticScreenshotStore.TrySave(root,frame,"boss",point,
                 $"{key}-{kind}-{reason}",out var error);
             log($"Boss 截图：{point}，{reason}，{kind}采集于 {frame.CapturedAt:HH:mm:ss.fff}，{path ?? error}");

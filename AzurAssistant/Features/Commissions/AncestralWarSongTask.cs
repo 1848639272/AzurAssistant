@@ -38,7 +38,8 @@ internal sealed class AncestralWarSongTask(ICommissionRecognizer recognizer, Com
         if (progress.ClaimPending)
             return new(false, $"{Name}中断前已尝试领取，结果不确定，请核对体力和奖励后再运行。") { AllowPageRecovery = false };
         if (progress.Claimed >= claimLimit || progress.Rounds >= CommissionResourcePlan.MaxRuns)
-            return new(true, $"{Name}已领取 {progress.Claimed} 份，达到本次上限，跳过");
+            return new(true, $"{Name}已领取 {progress.Claimed} 份，达到本次上限，跳过")
+                { ReportDetail = new($"此前已领取 {progress.Claimed} 份，已达上限", Skipped: true) };
         var s = new CommissionSession(context, recognizer, layout, timing);
         if (progress.Claimed > 0) s.Log($"恢复祖灵战歌，已确认领取 {progress.Claimed} 份，继续计入本次上限");
         var submission = "";
@@ -55,7 +56,7 @@ internal sealed class AncestralWarSongTask(ICommissionRecognizer recognizer, Com
             var list = combat is null ? await Enter() : await combat.EnterAsync(context, Enter, token);
             var selected = await FindAsync(s, list, token);
             if (!selected.Ui.Has("view"))
-                return await FinishAsync(s, selected, "活动列表已查完，未找到祖灵战歌，跳过", token);
+                return await FinishAsync(s, selected, "活动列表已查完，未找到祖灵战歌，跳过", token, skipped: true);
 
             await s.ClickAsync(selected, "view", "前往祖灵战歌", token);
             var stage = await SelectChapterAsync(s, token);
@@ -64,7 +65,7 @@ internal sealed class AncestralWarSongTask(ICommissionRecognizer recognizer, Com
             {
                 var unit = stage.Ui.Cost;
                 if (unit is int price && stage.Ui.Stamina < price)
-                    return await FinishAsync(s, stage, $"{chapter}体力不足，跳过", token);
+                    return await FinishAsync(s, stage, $"{chapter}体力不足，跳过", token, skipped: true);
 
                 var fee = unit is null ? "首次免费" : $"单价 {unit}，体力 {stage.Ui.Stamina}";
                 await s.ClickAsync(stage, "challenge", $"第 {run} 场，挑战「{chapter}」（{fee}）", token);
@@ -73,12 +74,8 @@ internal sealed class AncestralWarSongTask(ICommissionRecognizer recognizer, Com
 
                 submission = $"{chapter}第 {run} 场已发起挑战（{fee}）";
                 await s.ClickAsync(team, "start", submission, token);
-                var battle = await s.WaitAsync("等待祖灵战歌加载", u => u.Page is Battle or Investigation || Chest(u),
-                    token, timeout: loadingTimeout);
-                if (battle.Ui.Page == Investigation)
-                    battle = await s.WaitAsync("等待可确认的 F1 托管入口，未解锁时请手动继续",
-                        u => u.Page == Battle || Chest(u), token);
-                await s.RunAutoBattleAsync(battle, Chest, actions, battleTimeout, token);
+                await s.RunSoloBattleAsync(Chest, actions, loadingTimeout, loadingTimeout, battleTimeout, token,
+                    allowLeaveParty: false);
 
                 var chest = await PrepareClaimAsync(s, unit, progress.Claimed, token);
                 var before = chest.Ui.Stamina ?? stage.Ui.Stamina;
@@ -209,7 +206,7 @@ internal sealed class AncestralWarSongTask(ICommissionRecognizer recognizer, Com
         return list;
     }
 
-    private async Task<TaskResult> FinishAsync(CommissionSession s, CommissionFrame current, string message, CancellationToken token)
+    private async Task<TaskResult> FinishAsync(CommissionSession s, CommissionFrame current, string message, CancellationToken token, bool skipped = false)
     {
         if (current.Ui.Page == AncestralStage)
         {
@@ -226,6 +223,7 @@ internal sealed class AncestralWarSongTask(ICommissionRecognizer recognizer, Com
             await s.KeyAsync(current, GameKey.Escape, "关闭主菜单", token);
             current = await s.PageAsync("确认大世界", token, World);
         }
-        return new(true, message + (current.Ui.Page == Menu ? "，已保留主菜单" : "，已返回大世界"));
+        return new(true, message + (current.Ui.Page == Menu ? "，已保留主菜单" : "，已返回大世界"))
+            { ReportDetail = new(message, skipped) };
     }
 }

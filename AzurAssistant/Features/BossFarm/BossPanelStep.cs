@@ -20,7 +20,8 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
     /// <summary>拖动时留的余量：让图标落在框内更靠里的位置，点起来更稳。</summary>
     private const double ClickMargin = 40;
     /// <summary>图标在视口外时最多拖动几次地图。</summary>
-    private const int MaxDrags = 14;
+    internal const int MaxDrags = 24;
+    internal const int MapWaitSeconds = 20;
     private const int DragJitter = 192;
 
     /// <summary>点完图标后最多等多久读面板次数。</summary>
@@ -107,7 +108,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         }
         // 只确认「页面不是未知」——稳定窗口会把一次地图配准（600ms+）拖成两次，白等一秒多。
         var current = await WaitAsync(session, o => o.Page != NavigationPage.Unknown, "确认当前页面", token,
-            12, stableMilliseconds: 0);
+            stableMilliseconds: 0);
         if (current.Page == NavigationPage.MainMenu) current = await session.EnsureWorldAsync(token);
         for (var transition = 0; transition < 6; transition++)
         {
@@ -306,6 +307,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         NavigationObservation current, BossFarmPoint point, NavigationMap map, CancellationToken token)
     {
         var noMoveDrags = 0;
+        var withoutProgress = 0;
         for (var drag = 0; ; drag++)
         {
             if (current.Registration is not { } transform) throw new NavigationException("缺少当前地图坐标变换，找不到 Boss 图标位置。");
@@ -319,7 +321,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                         $"第 {drag + 1}/{MaxDrags} 次拖动画布");
             try
             {
-                if (MapDragPlanner.Plan(transform, point.X, point.Y, origin) is not { } fresh)
+                if (MapDragPlanner.PlanBoss(transform, point.X, point.Y, origin) is not { } fresh)
                     context.Log("推算目标已经靠近视口中心，不再拖动，重新取一次对齐结果");
                 else
                 {
@@ -353,6 +355,11 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
             var moved = current.Registration is { } after
                 ? after.Unproject(point.X, point.Y)
                 : projected;
+            var beforeDistance = MapDragPlanner.TargetDistance(transform, point.X, point.Y);
+            var afterDistance = MapDragPlanner.TargetDistance(current.Registration!, point.X, point.Y);
+            withoutProgress = afterDistance < beforeDistance - 8 ? 0 : withoutProgress + 1;
+            if (!Clickable(moved) && withoutProgress >= 6)
+                throw new NavigationException("连续 6 次拖动未靠近 Boss 图标，停止拖动并重新定位。");
             noMoveDrags = Math.Abs(moved.X - projected.X) < 8 && Math.Abs(moved.Y - projected.Y) < 8
                 ? noMoveDrags + 1
                 : 0;
@@ -479,7 +486,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         if(frame==null || !NavigationSession.Fresh(frame) || !context.Execution.IsObservationCurrent(frame) || BossSignals.DailyLabel(frame)==null || BossSignals.ActionButton(frame,yellow) is not { } action)
             throw new BossPanelChanged("未确认 Boss 面板及操作按钮，不点击");
         context.Log($"已确认面板，点击{(yellow?"追踪":"传送")} ({action.X},{action.Y})，帧 {frame.Id}");
-        await context.Input.ClickAsync(frame,action,token);
+        await context.Input.ClickMenuAsync(frame, action, token, FrameSnapshot.NavigationInputMaxAge);
         if(yellow)
         {
             var until=Stopwatch.StartNew();
@@ -507,7 +514,17 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                     sawDialog=true;
                     if (++hits<2 || clicks>=2 || clicks>0 && until.Elapsed-lastClick<TimeSpan.FromSeconds(2)) continue;
                     Guard();
-                    await context.Input.ClickAsync(shot,confirm,token);
+                    try
+                    {
+                        await context.Input.ClickMenuAsync(shot, confirm, token, FrameSnapshot.NavigationInputMaxAge, retry: clicks > 0);
+                    }
+                    catch (ObservationInvalidatedException) when (!token.IsCancellationRequested && _generation == context.Execution.Generation)
+                    {
+                        // 点击间隔可能使确认帧失效。保留原弹窗的超时和点击上限，只接受两张新的有效帧。
+                        hits=gone=unchanged=0;
+                        context.Log("传送确认画面已失效，重新核对弹窗，不重复追踪");
+                        continue;
+                    }
                     context.Log($"确认传送：地图面板和双按钮已连续识别，点击 ({confirm.X},{confirm.Y})");
                     lastClick=until.Elapsed;
                     hits=0;
@@ -531,7 +548,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                         Guard();
                         BossDiagnostics.Save(context,"追踪未响应，补点前",shot);
                         context.Log($"追踪后详情未变化，重新识别到追踪 ({retry.X},{retry.Y})，仅补点一次");
-                        await context.Input.ClickAsync(shot,retry,token);
+                        await context.Input.ClickMenuAsync(shot, retry, token, FrameSnapshot.NavigationInputMaxAge, retry: true);
                         retried=true;
                     }
                     else unchanged=0;
@@ -553,9 +570,11 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
 
     /// <summary>观察封装：这一路只读画面，不点传送点，所以允许画面稍旧（地图配准本身要几百毫秒）。</summary>
     private Task<NavigationObservation> WaitAsync(NavigationSession session, Func<NavigationObservation, bool> accept, string step,
-        CancellationToken token, double timeoutSeconds = 12, double stableMilliseconds = 500,
+        CancellationToken token, double timeoutSeconds = MapWaitSeconds, double stableMilliseconds = 500,
         NavigationStability stability = NavigationStability.Target, bool observationOnly = true) =>
-        session.WaitAsync(accept, step, token, timeoutSeconds, stableMilliseconds, stability, observationOnly: observationOnly);
+        // 追踪图标只需地图配准，无需逐帧查找角色箭头。点击前仍会复核画布并获取新帧。
+        session.WaitAsync(accept, step, token, timeoutSeconds, stableMilliseconds, stability,
+            teleportOnly: true, observationOnly: observationOnly);
 
     /// <summary>图标是否已经在"可以安全点击"的范围内（红框再往里缩 ClickMargin）。</summary>
     private static bool Clickable(Point2d point) =>

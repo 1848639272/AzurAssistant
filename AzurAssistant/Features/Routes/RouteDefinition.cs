@@ -37,7 +37,15 @@ public sealed record RoutePoint([property: JsonRequired] string Name,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? FacingDegrees = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TeleportId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteLanding? Landing = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteAction? Action = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteAction? Action = null)
+{
+    /// <summary>仅在紧接下骑的飞行坐标点收紧落脚范围，普通途径点沿用巡航容差。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PreciseLanding { get; init; }
+    /// <summary>窄平台允许在巡航停止后再按地图像素复核落点。未指定时沿用原有下骑流程。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? LandingRadius { get; init; }
+}
 public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion, [property: JsonRequired] string Name,
     [property: JsonRequired] RouteMap Map, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AutoPickup,
     [property: JsonRequired] IReadOnlyList<RoutePoint> Points,
@@ -69,6 +77,15 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
         for (var i = 0; i < Points.Count; i++)
         {
             var point = Points[i];
+            if (point.LandingRadius is { } radius && (!double.IsFinite(radius) || radius is < 2 or > 7 ||
+                !point.PreciseLanding || mount != "flying" || point.X is null || point.Y is null ||
+                point.TeleportId is not null || point.Action is not null || i + 1 >= Points.Count ||
+                Points[i + 1].Action?.Kind != "dismount" ||
+                (Points[i + 1].Map ?? Map).Id != (point.Map ?? Map).Id))
+            {
+                errors[i] = "落点半径须为 2～7 像素，仅适用于飞行下骑前的精确落点";
+                continue;
+            }
             if (point.TeleportId is not null)
             {
                 map = (point.Landing?.Map ?? point.Map ?? Map).Id;
@@ -210,6 +227,16 @@ public sealed class RouteStore(string directory, IReadOnlyList<NavigationMap> ma
         var route = JsonSerializer.Deserialize<RouteDefinition>(File.ReadAllText(path), Json)
             ?? throw new InvalidDataException("路线文件为空。");
         route.Validate(maps);
+        return route;
+    }
+    internal RouteDefinition ReadBytes(byte[] bytes, out string mapName)
+    {
+        if (bytes.Length > 2 * 1024 * 1024) throw new InvalidDataException("路线文件超过2MB。");
+        ReadOnlySpan<byte> data = bytes;
+        if (data.StartsWith(System.Text.Encoding.UTF8.Preamble)) data = data[System.Text.Encoding.UTF8.Preamble.Length..];
+        var route = JsonSerializer.Deserialize<RouteDefinition>(data, Json)
+            ?? throw new InvalidDataException("路线文件为空。");
+        mapName = route.Validate(maps).Name;
         return route;
     }
     public RouteDefinition ForSaving(RouteDefinition route)

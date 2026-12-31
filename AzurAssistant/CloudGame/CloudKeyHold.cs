@@ -123,6 +123,141 @@ internal sealed partial class CloudGameInput
             return pressedAt;
         }
 
+        /// <summary>Keep W (and Space when climbing) down while tapping a single lateral key.</summary>
+        public async Task TapAsync(FrameSnapshot observation, GameKey key, CancellationToken cancellation, TimeSpan? hold = null)
+        {
+            if (key is not (GameKey.Left or GameKey.Right))
+                throw new NotSupportedException("云游戏持续前进期间仅支持短按 A/D。");
+            var duration = hold ?? TimeSpan.FromMilliseconds(120);
+            if (duration <= TimeSpan.Zero || duration > HoldWatchdog)
+                throw new ArgumentOutOfRangeException(nameof(hold));
+
+            void Validate()
+            {
+                cancellation.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                if (_stopped || owner._continuous != this || Key != GameKey.Forward ||
+                    _motion is not (FlightMotion.Forward or FlightMotion.Climb) ||
+                    !owner._heldKeys.Contains(GameKey.Forward) || owner.Host.WatchdogReleases != _pageReleases ||
+                    !observation.SameViewport(_frame) || observation.SystemTimestamp < _frame.SystemTimestamp)
+                    throw new ObservationInvalidatedException();
+                owner.ValidateHoldFrame(observation);
+            }
+
+            var mapped = CloudKeyMap.For(key);
+            try
+            {
+                lock (owner._gate) Validate();
+                await owner.Host.ArmKeyWatchdogAsync(mapped, PageHoldWatchdog);
+                Task down;
+                lock (owner._gate)
+                {
+                    Validate();
+                    if (owner._heldKeys.Contains(GameKey.Left) || owner._heldKeys.Contains(GameKey.Right))
+                        throw new ObservationInvalidatedException();
+                    owner._heldKeys.Add(key);
+                    down = owner.Host.KeyAsync("keyDown", mapped);
+                }
+                await down;
+                owner.Host.NoteInput();
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, cancellation);
+                await Task.Delay(duration, linked.Token);
+                Task up;
+                lock (owner._gate)
+                {
+                    Validate();
+                    up = owner.Host.KeyAsync("keyUp", mapped);
+                }
+                await up;
+                lock (owner._gate)
+                {
+                    Validate();
+                    owner._heldKeys.Remove(key);
+                }
+                await owner.Host.DisarmKeyWatchdogAsync(mapped);
+            }
+            catch { if (Current) owner.ReleaseAll(); throw; }
+        }
+
+
+        private FlightMotion _motion;
+        public async Task SetFlightMotionAsync(FrameSnapshot observation, FlightMotion motion, CancellationToken cancellation)
+        {
+            // Press/release transitions stay inside this hold. Never restore W after cancellation or focus loss.
+            void Validate()
+            {
+                cancellation.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                if (_stopped || owner._continuous != this || key != GameKey.Forward || CloudWatchdogReleased ||
+                    !observation.SameViewport(_frame) || observation.SystemTimestamp < _frame.SystemTimestamp)
+                    throw new ObservationInvalidatedException();
+                owner.ValidateHoldFrame(observation);
+            }
+            async Task ReleaseAsync(GameKey released)
+            {
+                var mapped = CloudKeyMap.For(released);
+                Task up;
+                lock (owner._gate)
+                {
+                    Validate();
+                    if (!owner._heldKeys.Contains(released)) throw new ObservationInvalidatedException();
+                    up = owner.Host.KeyAsync("keyUp", mapped);
+                }
+                await up;
+                lock (owner._gate)
+                {
+                    Validate();
+                    owner._heldKeys.Remove(released);
+                }
+                await owner.Host.DisarmKeyWatchdogAsync(mapped);
+            }
+            async Task PressAsync(GameKey pressed)
+            {
+                var mapped = CloudKeyMap.For(pressed);
+                await owner.Host.ArmKeyWatchdogAsync(mapped, PageHoldWatchdog);
+                Task down;
+                lock (owner._gate)
+                {
+                    Validate();
+                    if (!owner._heldKeys.Add(pressed)) throw new ObservationInvalidatedException();
+                    down = owner.Host.KeyAsync("keyDown", mapped);
+                }
+                await down;
+                owner.Host.NoteInput();
+            }
+            try
+            {
+                switch (_motion, motion)
+                {
+                    case (FlightMotion.Forward, FlightMotion.Backward):
+                        await ReleaseAsync(GameKey.Forward);
+                        await PressAsync(GameKey.Backward);
+                        break;
+                    case (FlightMotion.Backward, FlightMotion.StrafeLeft or FlightMotion.StrafeRight):
+                        await ReleaseAsync(GameKey.Backward);
+                        await PressAsync(motion == FlightMotion.StrafeLeft ? GameKey.Left : GameKey.Right);
+                        break;
+                    case (FlightMotion.StrafeLeft or FlightMotion.StrafeRight, FlightMotion.Forward):
+                        await ReleaseAsync(_motion == FlightMotion.StrafeLeft ? GameKey.Left : GameKey.Right);
+                        await PressAsync(GameKey.Forward);
+                        break;
+                    case (FlightMotion.Backward, FlightMotion.Forward):
+                        await ReleaseAsync(GameKey.Backward);
+                        await PressAsync(GameKey.Forward);
+                        break;
+                    case (FlightMotion.Forward, FlightMotion.Climb):
+                        await PressAsync(GameKey.Jump);
+                        break;
+                    case (FlightMotion.Climb, FlightMotion.Forward):
+                        await ReleaseAsync(GameKey.Jump);
+                        break;
+                    default: throw new InvalidOperationException("飞行脱困按键顺序无效。");
+                }
+                lock (owner._gate) { Validate(); _motion = motion; }
+            }
+            catch { if (Current) owner.ReleaseAll(); throw; }
+        }
+
         public Task RefreshAsync(FrameSnapshot observation, CancellationToken cancellation)
         {
             try
@@ -140,7 +275,12 @@ internal sealed partial class CloudGameInput
                 _frame = observation;
                 _renewals++;
                 // Renew the page's own watchdog too (fire and forget; a stalled UI thread is exactly what it guards).
-                _ = owner.Host.ArmKeyWatchdogAsync(CloudKeyMap.For(Key), PageHoldWatchdog);
+                lock (owner._gate)
+                {
+                    if (_stopped || owner._continuous != this) throw new ObservationInvalidatedException();
+                    foreach (var heldKey in owner._heldKeys)
+                        _ = owner.Host.ArmKeyWatchdogAsync(CloudKeyMap.For(heldKey), PageHoldWatchdog);
+                }
                 return Task.CompletedTask;
             }
             catch { if (Current) owner.ReleaseAll(); throw; }
@@ -158,7 +298,8 @@ internal sealed partial class CloudGameInput
                     if (owner.Host.FatalReason is { } fatal) throw new InputUnavailableException("云游戏已中断：" + fatal);
                     if (owner.Host.Status.Stage == CloudPageStage.Reconnecting) throw new InputUnavailableException("云游戏网络重连中，已自动松开按键。");
                     if (owner.Host.NetworkGuardActive && owner.Host.NetworkPaused) throw new ObservationInvalidatedException();
-                    if (owner.Host.IsHostMinimized || _frame.ViewportVersion != owner.Host.ViewportVersion)
+                    if (owner.Host.MinimizedStreamStalled) throw new ObservationInvalidatedException();
+                    if (owner.Host.IsHostHidden || _frame.ViewportVersion != owner.Host.ViewportVersion)
                         throw new InputUnavailableException("云游戏画面区域已失效，已自动松开按键。");
                     if (CloudWatchdogReleased || Now - _frame.SystemTimestamp > (_cruising ? TimeSpan.FromMilliseconds(1100) : HoldWatchdog))
                         throw new MovementFrameTimeoutException();

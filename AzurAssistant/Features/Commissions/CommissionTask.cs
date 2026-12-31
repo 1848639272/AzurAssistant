@@ -49,7 +49,11 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
         options.Validate();
-        if (EntrySkipReason is { } reason) return new(true, reason);
+        if (EntrySkipReason is { } reason)
+            return new(true, reason)
+            {
+                ReportDetail = new(kind == CommissionKind.Weekly ? "本周已确认领取 3 次" : "未勾选讨伐副本", Skipped: true)
+            };
         var session = new CommissionSession(context, recognizer, layout, timing ?? DailyUiTiming.Default);
         try
         {
@@ -66,10 +70,16 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         var isWeekly = kind == CommissionKind.Weekly;
         var preparation = kind == CommissionKind.Story ? await PrepareStoryAsync(s, context, token)
             : await PrepareSoloAsync(s, context, token, updateWeeklyProgress: true);
-        if (preparation.Ready is null) return new(true, preparation.SkipReason!);
+        if (preparation.Ready is null)
+        {
+            var reason = isWeekly && preparation.WeeklyRemaining == 0 ? "本周剩余次数不足" : "体力不足";
+            return new(true, preparation.SkipReason!) { ReportDetail = new(reason, Skipped: true) };
+        }
         var cost = preparation.UnitCost;
         var claims = PriorClaims(null, context);
-        if (cloud is not null && SoloClaimLimit is { } priorLimit && claims >= priorLimit) return new(true, $"{Name}断开前已领取 {claims} 份，达到上限，跳过");
+        if (cloud is not null && SoloClaimLimit is { } priorLimit && claims >= priorLimit)
+            return new(true, $"{Name}断开前已领取 {claims} 份，达到上限，跳过")
+                { ReportDetail = new($"断开前已领取 {claims} 份，已达上限", Skipped: true) };
         await s.ClickAsync(preparation.Ready, "start", "开始委托", token);
         int? lastRemainingStamina = null;
         int? lastWeeklyRemaining = null;
@@ -97,7 +107,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                 var noClaim = await ResultReadyAsync(s, "等待不领取结算", token, CommissionPage.Result);
                 await s.ClickAsync(noClaim, "return", "返回委托菜单", token);
                 await FinishAtBoundaryAsync(s, token, afterWeeklyResult: isWeekly);
-                return new(true, $"{Name}完成，已领取 {claims} 次；剩余资源不足");
+                return new(true, $"{Name}完成，已领取 {claims} 次；剩余资源不足")
+                    { ReportDetail = new($"已确认领取 {claims} 份，剩余资源不足，本场未领取") };
             }
             reward = await SelectMultiplierAsync(s, reward, multiplier, cost, RewardResource.Stamina, isWeekly, token);
             if (IsDirectStaminaResult(reward.Ui)) return await FinishDirectStaminaResultAsync(s, reward, claims, token);
@@ -115,7 +126,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             {
                 await s.ClickAsync(result, "return", "返回委托菜单", token);
                 var endpoint = await FinishAtBoundaryAsync(s, token, afterWeeklyResult: isWeekly);
-                return new(true, $"{Name}完成，已确认领取 {claims} 次，{endpoint}");
+                return new(true, $"{Name}完成，已确认领取 {claims} 次，{endpoint}")
+                    { ReportDetail = new($"已确认领取 {claims} 份") };
             }
             await s.ClickAsync(result, "again", "剩余资源可领取，继续挑战", token);
         }
@@ -259,7 +271,13 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                 if (solo) await StartSoloCrisisAsync(s, entry, context, token);
                 else if (entry.Ui.Page == CommissionPage.Crisis) await s.ClickAsync(entry, "enter", "进入副本", token);
                 else await s.ClickAsync(entry, "launch", "开始讨伐", token);
-                await FightAsync(s, token);
+                var finished = await FightAsync(s, token, singlePlayer: solo);
+                if (finished.Ui.Page == CommissionPage.CrisisResult)
+                {
+                    await s.ClickAsync(finished, "return", "直接返回讨伐列表，未确认本场钥石消耗", token);
+                    await FinishAtBoundaryAsync(s, token);
+                    return new(true, $"危机讨伐直接结算，本场领取未核实，此前已确认领取 {claims} 次，停止继续挑战");
+                }
                 var reward = await RewardAsync(s, resource, false, token);
                 available = resource == RewardResource.BlueKey ? reward.Ui.BlueKeys!.Value : reward.Ui.YellowKeys!.Value;
                 var unitCost = reward.Ui.Cost!.Value / reward.Ui.Multiplier!.Value;
@@ -337,13 +355,14 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
     {
         await session.ClickAsync(selected, "solo", "单人挑战危机讨伐", token);
         bool Entry(CommissionObservation ui) => ui.Page is CommissionPage.Battle or CommissionPage.Reward or CommissionPage.Lobby
+            or CommissionPage.Investigation or CommissionPage.DungeonCombat or CommissionPage.CrisisResult
             || ui.Page == CommissionPage.Prepare && Equal(ui.Name, selected.Ui.Name);
         var next = await session.WaitAsync("确认单人讨伐入口", ui => Entry(ui) || ui.Page == CommissionPage.LeaveParty,
-            token, timeout: loadingTimeout ?? TimeSpan.FromSeconds(90));
+            token, CommissionRead.SoloBattle, timeout: loadingTimeout ?? TimeSpan.FromSeconds(90));
         if (next.Ui.Page == CommissionPage.LeaveParty)
         {
             await session.ClickAsync(next, "confirm", "确认退出当前小队并进入单人讨伐", token);
-            next = await session.WaitAsync("确认单人讨伐页面", Entry, token, timeout: loadingTimeout ?? TimeSpan.FromSeconds(90));
+            next = await session.WaitAsync("确认单人讨伐页面", Entry, token, CommissionRead.SoloBattle, timeout: loadingTimeout ?? TimeSpan.FromSeconds(90));
         }
         if (next.Ui.Page == CommissionPage.Lobby)
             await session.ClickAsync(next, "launch", "开始讨伐", token);
@@ -390,38 +409,28 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         else
             await s.ClickAsync(result, "return", "返回委托菜单", token);
         var endpoint = await FinishAtBoundaryAsync(s, token, afterWeeklyResult: kind == CommissionKind.Weekly);
-        return new(true, $"{Name}已结算并结束，本场领取未核实，此前已确认领取 {previousClaims} 份，{endpoint}");
+        return new(true, $"{Name}已结算并结束，本场领取未核实，此前已确认领取 {previousClaims} 份，{endpoint}")
+            { ReportDetail = new($"本场领取未核实，此前已确认领取 {previousClaims} 份") };
     }
 
-    private async Task<CommissionFrame> FightAsync(CommissionSession s, CancellationToken token)
+    // 加载预算覆盖过场和网络等待。周本已出现单人目标后，只需要给原生托管保留独立的观察期。
+    internal TimeSpan NativeEntryWindow
     {
-        s.Log("等待副本加载并确认自动战斗状态");
-        static bool InDungeon(CommissionObservation ui) => ui.Page is CommissionPage.Battle or CommissionPage.Reward or CommissionPage.Investigation;
-        bool EndOfBattle(CommissionObservation ui) => ui.Page == CommissionPage.Reward || IsDirectStaminaResult(ui);
-        var battle = await s.WaitAsync("等待副本加载与自动战斗按钮", u => InDungeon(u) || u.Page == CommissionPage.LeaveParty,
-            token, timeout: loadingTimeout ?? TimeSpan.FromSeconds(90));
-        if (battle.Ui.Page == CommissionPage.LeaveParty)
+        get
         {
-            await s.ClickAsync(battle, "confirm", "确认退出当前队伍并进入所选关卡", token);
-            battle = await s.WaitAsync("等待单人副本加载", InDungeon,
-                token, timeout: loadingTimeout ?? TimeSpan.FromSeconds(90));
+            var window = loadingTimeout ?? TimeSpan.FromSeconds(15);
+            return kind == CommissionKind.Weekly && window > TimeSpan.FromSeconds(15)
+                ? TimeSpan.FromSeconds(15) : window;
         }
-        if (battle.Ui.Page == CommissionPage.Investigation)
-        {
-            s.Log("已进入副本，挑战目标为「前往调查」。正在等待 F1 自动战斗入口。");
-            try
-            {
-                battle = await s.WaitAsync("等待调查阶段的自动战斗入口", u => u.Page == CommissionPage.Battle || EndOfBattle(u),
-                    token, timeout: loadingTimeout ?? TimeSpan.FromSeconds(15));
-            }
-            catch (CommissionStepException)
-            {
-                battle = await s.WaitAsync("重新核对副本挑战目标", u => InDungeon(u) || IsDirectStaminaResult(u), token);
-                if (battle.Ui.Page == CommissionPage.Investigation)
-                    throw new CommissionStepException("当前目标仍为「前往调查 0/1」，未出现 F1 自动战斗入口。请确认所选难度已解锁自动战斗，或手动继续。", allowPageRecovery: false);
-            }
-        }
-        return await s.RunAutoBattleAsync(battle, EndOfBattle, ActionTiming, battleTimeout ?? TimeSpan.FromMinutes(10), token);
+    }
+
+    private Task<CommissionFrame> FightAsync(CommissionSession s, CancellationToken token, bool singlePlayer = true)
+    {
+        bool Finished(CommissionObservation ui) => ui.Page == CommissionPage.Reward || IsDirectStaminaResult(ui)
+            || kind == CommissionKind.Crisis && singlePlayer && ui.Page == CommissionPage.CrisisResult && ui.Has("return");
+        return s.RunSoloBattleAsync(Finished, ActionTiming, loadingTimeout ?? TimeSpan.FromSeconds(90),
+            NativeEntryWindow, battleTimeout ?? TimeSpan.FromMinutes(10), token,
+            allowFallback: singlePlayer);
     }
 
     private Task<CommissionFrame> RewardAsync(CommissionSession s, RewardResource resource, bool weekly, CancellationToken token)

@@ -314,7 +314,30 @@ public sealed partial class MainViewModel
         SetBossMessage("❌ " + BossStartRejected);
     }
 
-    /// <summary>纯跑图模式：只走位不战斗（改这个开关就能恢复战斗）。</summary>
+    public bool BossFarmCounterMobs
+    {
+        get => Settings.BossFarmCounterMobs;
+        set
+        {
+            if (Settings.BossFarmCounterMobs == value || !CanConfigure) return;
+            if (SaveSettings(Settings with { BossFarmCounterMobs = value }))
+                Notify(nameof(BossFarmCounterMobs));
+        }
+    }
+
+    public bool BossFarmCombatEnabled => !BossFarmWalkOnly;
+
+    public bool BossFarmStopOnSpecialKibo
+    {
+        get => Settings.BossFarmStopOnSpecialKibo;
+        set
+        {
+            if (Settings.BossFarmStopOnSpecialKibo == value || !CanConfigure) return;
+            if (SaveSettings(Settings with { BossFarmStopOnSpecialKibo = value }))
+                Notify(nameof(BossFarmStopOnSpecialKibo));
+        }
+    }
+
     public bool BossFarmWalkOnly
     {
         get => Settings.BossFarmWalkOnly;
@@ -323,6 +346,7 @@ public sealed partial class MainViewModel
             if (Settings.BossFarmWalkOnly == value) return;
             if (!CanConfigure || !SaveSettings(Settings with { BossFarmWalkOnly = value })) return;
             Notify(nameof(BossFarmWalkOnly));
+            Notify(nameof(BossFarmCombatEnabled));
             SetBossMessage(value
                 ? "已切到纯跑图模式：到达战位就换下一个点位，不开打。"
                 : "已恢复战斗：到达战位后会正常开打。");

@@ -20,6 +20,8 @@ public sealed record RealtimeObservation(RealtimePage Page, ClientPoint? SkipPoi
 
 public interface IRealtimeRecognizer : IPickupSelection
 {
+    internal Task<TeleportOverlap?> ReadTeleportListAsync(FrameSnapshot frame, CancellationToken token) =>
+        Task.FromResult<TeleportOverlap?>(null);
     RealtimeObservation? TrackedTeleportConfirmation(FrameSnapshot frame) => null;
     bool IsToolActive(FrameSnapshot frame, PickupKind kind) => false;
     bool AllowsPickup(string name) => true;
@@ -44,8 +46,13 @@ public sealed class RealtimeRecognizer : IRealtimeRecognizer
     private readonly InteractionAssets _assets;
     private readonly PickupRecognizer _pickup;
     private readonly Lazy<TemplateCatalog> _map = new(() => new(NavigationLayout.DirectoryPath));
-    private readonly Lazy<string[]> _nodeTitles = new(() => NavigationMapCatalog.Load(verifyFiles: false).Maps
-        .SelectMany(map => map.Teleports).Where(node => !node.UsesHomePortal).Select(node => node.TitleTemplate).Distinct().ToArray());
+    private static readonly Lazy<NavigationTeleport[]> Nodes = new(() => NavigationMapCatalog.Load(verifyFiles: false).Maps
+        .SelectMany(map => map.Teleports).Where(node => !node.UsesHomePortal).ToArray());
+    private readonly Lazy<string[]> _nodeTitles = new(() => Nodes.Value.Select(node => node.TitleTemplate).Distinct().ToArray());
+
+    Task<TeleportOverlap?> IRealtimeRecognizer.ReadTeleportListAsync(FrameSnapshot frame, CancellationToken token) =>
+        TeleportOverlap.ReadAsync(frame, _map.Value, _ocr, Nodes.Value, token);
+
     private string? _lastNodeTitle;
     private PixelRegion? _titleRegion;
     private byte[]? _previousTitlePixels;

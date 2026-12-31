@@ -37,30 +37,79 @@ public sealed class SettingsStore
         { Error = $"设置读取失败，已使用默认值且未自动运行：{ex.Message}"; }
     }
 
+    internal static AssistantSettings? ReadOnly(string path)
+    {
+        try
+        {
+            var settings = JsonSerializer.Deserialize<AssistantSettings>(File.ReadAllText(path))
+                ?? throw new InvalidDataException("配置内容为空。");
+            Validate(settings);
+            return settings;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+    }
+
+    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+
     public bool Save(AssistantSettings settings)
     {
         lock (_gate)
         {
-            var temporary = _path + ".tmp";
             try
             {
                 Validate(settings);
                 settings = Normalize(settings);
-                Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-                File.WriteAllText(temporary, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
-                File.Move(temporary, _path, true);
+                Persist(JsonSerializer.Serialize(settings, Indented));
                 _current = settings;
                 Error = null;
                 return true;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
             { Error = $"设置保存失败：{ex.Message}"; return false; }
-            finally
+        }
+    }
+
+    // 仅修改全局位置选项，不展开旧配置的默认值，也不改写任务组或其他字段。
+    internal string? SaveLogLocation(bool program)
+    {
+        lock (_gate)
+        {
+            if (Error is not null) return Error;
+            if (_current.SaveLogsInProgramDirectory == program) return null;
+            try
             {
-                try { if (File.Exists(temporary)) File.Delete(temporary); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                var updated = _current with { SaveLogsInProgramDirectory = program };
+                if (File.Exists(_path))
+                {
+                    if (System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(_path)) is not System.Text.Json.Nodes.JsonObject json)
+                        throw new InvalidDataException("设置内容无效。");
+                    json[nameof(AssistantSettings.SaveLogsInProgramDirectory)] = program;
+                    Persist(json.ToJsonString(Indented));
+                }
+                else Persist(JsonSerializer.Serialize(updated, Indented));
+                _current = updated;
+                return null;
             }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                or JsonException or ArgumentException or InvalidOperationException)
+            { return $"日志位置保存失败，原设置已保留。{ex.Message}"; }
+        }
+    }
+
+    private void Persist(string json)
+    {
+        var temporary = _path + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            File.WriteAllText(temporary, json);
+            File.Move(temporary, _path, true);
+        }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -88,6 +137,7 @@ public sealed class SettingsStore
         if (value.DailyRoutes is null || value.RouteQueue is null || value.DailyRoutes.Concat(value.RouteQueue).Any(r => r is null || string.IsNullOrWhiteSpace(r.Name) || string.IsNullOrWhiteSpace(r.File)
             || Path.GetFileName(r.File) != r.File || r.File.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !r.File.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("自定义路线列表或路线队列格式无效。");
+        if (value.StandaloneRouteRetries is < 1 or > 99) throw new InvalidDataException("单条路线重试次数应为 1–99。");
         if (value.QueueRounds is < 2 or > 99) throw new InvalidDataException("路线循环次数应为 2–99。");
         if (value.RouteTraceFiles?.Any(file => string.IsNullOrWhiteSpace(file) || Path.GetFileName(file) != file
             || file.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !file.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) == true)
@@ -109,6 +159,14 @@ public sealed class SettingsStore
             throw new InvalidDataException(error);
     }
 
+    /// <summary>孵化词条档位只允许 0(不限)/1(概率增高)/2(必定)；越界或非法值回落默认「概率增高」并记日志。</summary>
+    private int NormalizeHatchTrait(string name, int value)
+    {
+        if (value is 0 or 1 or 2) return value;
+        _log?.Invoke($"孵化词条「{name}」取值 {value} 非法（只允许 0–2），已回落「概率增高」(1)（原值不入库）");
+        return 1;
+    }
+
     private AssistantSettings Normalize(AssistantSettings value)
     {
         HotkeyBinding.TryParsePair(value.PauseHotkey, value.StopHotkey, out var pause, out var stop, out _);
@@ -124,6 +182,9 @@ public sealed class SettingsStore
         return value with { PauseHotkey = pause.Text, StopHotkey = stop.Text,
             PickupAllowlist = _normalizePickup?.Invoke(value.PickupAllowlist) ?? value.PickupAllowlist,
             RouteTraceFiles = value.RouteTraceFiles is { Count: > 0 } files ? files.WithComparer(StringComparer.OrdinalIgnoreCase) : null,
+            HomeHatchTraitQuality = NormalizeHatchTrait("资质", value.HomeHatchTraitQuality),
+            HomeHatchTraitSunburst = NormalizeHatchTrait("星彩", value.HomeHatchTraitSunburst),
+            HomeHatchTraitShine = NormalizeHatchTrait("闪光", value.HomeHatchTraitShine),
             BackgroundMillRecipes = HomePreferences.Names(value.BackgroundMillRecipes?
                 .Where(name => !string.IsNullOrWhiteSpace(name) && name.Length <= 40 && !name.Any(char.IsControl))
                 .Select(name => name.Trim()).ToArray()),

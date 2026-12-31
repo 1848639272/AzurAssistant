@@ -39,8 +39,9 @@ internal sealed class MountHud
     internal bool IsGroundMount(FrameSnapshot frame) => Read(frame) == State.Ground;
     internal enum WheelTab { Unknown, Mount, Vehicle }
 
-    internal readonly record struct Wheel(ClientPoint? Center, WheelTab Tab, double Score)
+    internal readonly record struct Wheel(ClientPoint? Center, WheelTab Tab, double Score, int LeftText = 0, int RightText = 0, int Rechecked = 0)
     {
+        public string Diagnostic => $"圆心 {Score:F3}，坐骑深字 {LeftText}，载具白字 {RightText}，复核 {Rechecked}";
         public bool Open => Center is not null || Tab != WheelTab.Unknown;
 
         public ClientPoint? MountSlot(int slot)
@@ -58,45 +59,106 @@ internal sealed class MountHud
         ClientPoint? center = prompt is null ? null : new(prompt.Center.X, prompt.Center.Y - 20);
         var left = ReadTab(frame, 826);
         var right = ReadTab(frame, 1094);
-        var tab = (left, right) switch
+        var tab = (left.Selected, right.Selected) switch
         {
             (true, false) => WheelTab.Mount,
             (false, true) => WheelTab.Vehicle,
             _ => WheelTab.Unknown
         };
-        return new(center, tab, score);
+        int rechecked = 0;
+        if (center is not null && left.Selected == true && right.Selected is null && right.DarkBackground)
+        {
+            // 未选中页签的白字会因缩放变暗。只有两侧背景及左侧文字均已确认才局部复核。
+            int first = 0, second = 0;
+            for (var y = 158; y <= 178; y++)
+            {
+                var row = frame.Pixels.Span.Slice(y * frame.Stride);
+                int background = 0;
+                for (var x = 31; x <= 85; x++) background += Luma(row, 1094 - x) + Luma(row, 1094 + x);
+                var threshold = Math.Max(180, background / 110 + 90);
+                for (var x = -18; x <= 18; x++)
+                    if (Luma(row, 1094 + x) >= threshold)
+                    {
+                        if (x < 0) first++; else second++;
+                    }
+            }
+            rechecked = first + second;
+            if (first >= 20 && second >= 20 && rechecked >= 80) tab = WheelTab.Mount;
+        }
+        return new(center, tab, score, left.DarkText, right.LightText, rechecked);
     }
 
-    // 选中项为白底深字，未选中项为暗底白字。两侧背景和文字必须同时符合，过渡帧不选位。
-    private static bool? ReadTab(FrameSnapshot frame, int centerX)
+    private static int Luma(ReadOnlySpan<byte> row, int x) =>
+        (row[x * 4] + 2 * row[x * 4 + 1] + row[x * 4 + 2]) / 4;
+
+    private static (bool? Selected, bool DarkBackground, int DarkText, int LightText) ReadTab(FrameSnapshot frame, int centerX)
     {
         int bright = 0, dark = 0, lightText = 0, darkText = 0;
-        var pixels = frame.Pixels.Span;
         for (var y = 158; y <= 178; y++)
-        for (var x = -85; x <= 85; x++)
         {
-            var i = y * frame.Stride + (centerX + x) * 4;
-            var luma = (pixels[i] + 2 * pixels[i + 1] + pixels[i + 2]) / 4;
-            if (Math.Abs(x) > 30)
+            var row = frame.Pixels.Span.Slice(y * frame.Stride);
+            for (var x = -85; x <= 85; x++)
             {
-                if (luma >= 200) bright++;
-                if (luma < 154) dark++;
-            }
-            else if (Math.Abs(x) <= 18)
-            {
-                if (luma >= 200) lightText++;
-                if (luma < 135) darkText++;
+                var luma = Luma(row, centerX + x);
+                if (Math.Abs(x) > 30)
+                {
+                    if (luma >= 200) bright++;
+                    if (luma < 154) dark++;
+                }
+                else if (Math.Abs(x) <= 18)
+                {
+                    if (luma >= 200) lightText++;
+                    if (luma < 135) darkText++;
+                }
             }
         }
-        const int background = 2 * 55 * 21;
-        if (bright >= background * .9 && darkText >= 80) return true;
-        if (dark >= background * .9 && lightText >= 80) return false;
-        return null;
+        const int required = 2 * 55 * 21 * 9 / 10;
+        bool? selected = bright >= required && darkText >= 80 ? true : dark >= required && lightText >= 80 ? false : null;
+        return (selected, dark >= required, darkText, lightText);
     }
 
     internal bool IsWheelOpen(FrameSnapshot frame) => ReadWheel(frame).Open;
     internal bool IsRiding(FrameSnapshot frame) => Read(frame) is State.Flying or State.Ground or State.Riding or State.Conflict;
     internal bool IsOnFoot(FrameSnapshot frame) => Read(frame) == State.OnFoot;
+
+    // 仅在主动下骑后的连续观察中复核。升降引导尚未收回时，明亮背景容易压低下移提示的灰度相关性。
+    internal bool ConfirmDismount(FrameSnapshot frame)
+    {
+        var state = Read(frame);
+        if (state != State.Unknown) return state == State.OnFoot;
+        if (frame.DeferIfObscured(LowerLeaveHint.X, LowerLeaveHint.Y, LowerLeaveHint.Width, LowerLeaveHint.Height) ||
+            _icons.MatchWithCandidate(frame, "on-foot", out var ride, LowerRideHint) is not null || ride.Score < .55)
+            return false;
+        _icons.Match(frame, "leave-mount", out var leave, LowerLeaveHint);
+        if (leave > .35) return false;
+        // 锁定原有候选的坐标，分别验证两个字的水平、垂直笔画，不能靠一个字或单侧强边缘通过。
+        var image = _icons.GetImage("on-foot");
+        if (image.Channel != TemplateChannel.Gray) return false;
+        var bounds = _icons.GetMatchBounds("on-foot", ride);
+        var mid = image.Width / 2;
+        return MatchesGlyph(1, mid) && MatchesGlyph(mid + 1, image.Width - 1);
+
+        bool MatchesGlyph(int from, int to)
+        {
+            double dot = 0, a2 = 0, b2 = 0;
+            var pixels = frame.Pixels.Span;
+            var target = image.ChannelPixels;
+            for (var y = 1; y < image.Height - 1; y++)
+            for (var x = from; x < to; x++)
+            {
+                int i = y * image.Width + x, j = (bounds.Y + y) * frame.Stride + (bounds.X + x) * 4;
+                int ax = target[i + 1] - target[i - 1], ay = target[i + image.Width] - target[i - image.Width];
+                int bx = Gray(pixels, j + 4) - Gray(pixels, j - 4);
+                int by = Gray(pixels, j + frame.Stride) - Gray(pixels, j - frame.Stride);
+                dot += ax * bx + ay * by;
+                a2 += ax * ax + ay * ay;
+                b2 += bx * bx + by * by;
+            }
+            return dot > 0 && dot >= .72 * Math.Sqrt(a2 * b2);
+        }
+
+        static int Gray(ReadOnlySpan<byte> p, int i) => (77 * p[i + 2] + 150 * p[i + 1] + 29 * p[i] + 128) >> 8;
+    }
 
     private bool HasFootHint(FrameSnapshot frame)
     {

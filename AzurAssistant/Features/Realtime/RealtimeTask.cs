@@ -23,14 +23,14 @@ public sealed record RealtimeTiming(TimeSpan PollInterval, TimeSpan DialogueCool
 
 public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialogue, bool autoPickup,
     RealtimeTiming? timing = null, bool autoMining = false, bool autoLogging = false, bool autoTeleport = false,
-    CombatTemplate? combatTemplate = null, IReadOnlyList<IRealtimeMiniGame>? miniGames = null) : IGameTask
+    CombatTemplate? combatTemplate = null, IReadOnlyList<IRealtimeMiniGame>? miniGames = null, bool preferTeleportInList = false) : IGameTask
 {
     public string Id => "realtime-assist";
     public string Name => "实时辅助";
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        var combat = combatTemplate is null ? null : new FieldCombat(combatTemplate);
+        var combat = combatTemplate is null ? null : new FieldCombat(combatTemplate, combatTemplate.Strategy != null ? _ => true : null);
         using var miniGameHub = new RealtimeMiniGameHub(miniGames ?? []);
         if (!skipDialogue && !autoPickup && !autoMining && !autoLogging && !autoTeleport && combat is null && !miniGameHub.HasGames)
             return new(false, "请至少选择一项实时辅助功能");
@@ -52,6 +52,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
         var timeoutReported = false;
         var dialogueRetryReported = false;
         TimeSpan? reminderRetryAfter = null;
+        var selection = autoTeleport && preferTeleportInList ? new TeleportListSelection() : null;
         const int maxTeleportAttempts = 3;
         var teleportAttempts = 0;
         string? pendingTeleportTarget = null;
@@ -71,7 +72,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             if (frame is null) { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
             await context.Execution.WaitAsync(token);
             if (generation != context.Execution.Generation)
-            { generation = context.Execution.Generation; trackedConfirmUntil = TimeSpan.MinValue; ResetObservation(); miniGameHub.Invalidate(); }
+            { selection?.Interrupt(); generation = context.Execution.Generation; trackedConfirmUntil = TimeSpan.MinValue; ResetObservation(); miniGameHub.Invalidate(); }
             if (frame.SystemTimestamp <= after || (previousFrame is not null && frame.Id <= previousFrame.Id) || !Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
             { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
             after = frame.SystemTimestamp;
@@ -82,6 +83,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 if (previousFrame.ViewportVersion != frame.ViewportVersion || previousFrame.ClientLeft != frame.ClientLeft
                     || previousFrame.ClientTop != frame.ClientTop || previousFrame.Width != frame.Width || previousFrame.Height != frame.Height)
                 {
+                    selection?.Interrupt();
                     ResetObservation();
                     miniGameHub.Invalidate();
                     trackedConfirmUntil = TimeSpan.MinValue;
@@ -102,6 +104,8 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             var confirmation = autoTeleport && context.Execution.Elapsed < trackedConfirmUntil ? recognizer.TrackedTeleportConfirmation(frame) : null;
             var observation = confirmation ?? await recognizer.ObserveAsync(frame, token, autoTeleport,
                 readDialogueText: skipDialogue && delays.RequiredObservations > 1, readPickup: autoPickup || autoMining || autoLogging);
+            var list = selection is not null && observation.Page == RealtimePage.Map
+                ? await recognizer.ReadTeleportListAsync(frame, token) : null;
             await context.Execution.WaitAsync(token);
             if (!Fresh(frame) && context.Execution.IsObservationCurrent(frame) && SelectedPickup(observation) is { } candidate)
             {
@@ -116,6 +120,30 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             if (!Fresh(frame) || !context.Execution.IsObservationCurrent(frame))
             { ResetObservation(); await context.Execution.DelayAsync(delays.PollInterval, token); continue; }
 
+            if (selection is not null)
+            {
+                if (generation != context.Execution.Generation) { selection.Interrupt(); continue; }
+                var choice = selection.Observe(observation, list, context.Execution.Elapsed, out var suppressDetail);
+                if (suppressDetail) observation = observation with { TeleportButton = null };
+                if (choice is not null && pending is null && context.Execution.Elapsed >= nextAction)
+                {
+                    try
+                    {
+                        await context.Input.ClickMenuAsync(frame, choice.Point, token);
+                        selection.Selected(choice, context.Execution.Elapsed);
+                        context.Log($"多选列表已选择{choice.Node!.Name}，等待核对详情");
+                        after = Now;
+                    }
+                    catch (InputUnavailableException error)
+                    {
+                        if (inputWaitReason != error.Message) context.Log("实时辅助等待：" + error.Message);
+                        inputWaitReason = error.Message;
+                    }
+                    ResetObservation();
+                    await context.Execution.DelayAsync(delays.PollInterval, token);
+                    continue;
+                }
+            }
             if (observation.Page is RealtimePage.World or RealtimePage.Dialogue or RealtimePage.Map)
                 miniGameHub.NotifyExternalPage();
             else if (observation.Page == RealtimePage.Unknown && await miniGameHub.HandleIdleLowPriorityAsync(frame, context, token))
@@ -142,8 +170,16 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 DialogueAction.ConfirmPrompt => reminderRetryAfter is null || observation.LoginReminderChecked,
                 _ => true
             };
-            if (combat is not null && observation.Page == RealtimePage.World && ((observation.Pickup is null && !observation.PickupBlocked) || Vision.CombatHud.BreakPrompt(frame))
-                && await combat.ObserveAsync(frame, context, token)) continue;
+            if (combat != null)
+            {
+                if (observation.Page != RealtimePage.World) combat.SuspendStrategy();
+                else
+                {
+                    bool pickupPending = observation.Pickup != null || observation.PickupBlocked;
+                    if ((combatTemplate!.Strategy != null || !pickupPending || Vision.CombatHud.BreakPrompt(frame))
+                        && await combat.ObserveAsync(frame, context, token, pickupPending)) continue;
+                }
+            }
             var pickup = SelectedPickup(observation);
             var key = ActionKey(observation, pickup);
             if (observation.Page is RealtimePage.World or RealtimePage.Map or RealtimePage.Dialogue)
@@ -196,7 +232,8 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                 {
                     if (observation.Page == RealtimePage.Dialogue && skipDialogue && observation.SkipPoint is { } point)
                     {
-                        await context.Input.ClickAsync(frame, point, token);
+                        if (retryDialogue) await context.Input.ClickAsync(frame, point, token);
+                        else await context.Input.ClickMenuAsync(frame, point, token);
                         if (!retryDialogue) context.Log(observation.Action switch
                         {
                             DialogueAction.CheckLoginReminder => "已点击「本次登录不再提示」，等待勾选生效",
@@ -222,7 +259,8 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
                     }
                     else if (autoTeleport && observation.Page == RealtimePage.TeleportDetail && observation.TeleportButton is { } teleport)
                     {
-                        await context.Input.ClickAsync(frame, teleport, token);
+                        if (retryTeleport) await context.Input.ClickAsync(frame, teleport, token);
+                        else await context.Input.ClickMenuAsync(frame, teleport, token);
                         if (teleportTarget == "tracked-go") trackedConfirmUntil = context.Execution.Elapsed + TimeSpan.FromSeconds(5);
                         teleportAttempts = retryTeleport ? teleportAttempts + 1 : 1;
                         if (!retryTeleport) pendingTeleportTarget = teleportTarget;
@@ -310,7 +348,7 @@ public sealed class RealtimeTask(IRealtimeRecognizer recognizer, bool skipDialog
             }
         }
 
-        void ResetObservation() { stable = 0; previousKey = ""; absent = 0; previousTeleportTarget = null; }
+        void ResetObservation() { selection?.ResetCandidate(); stable = 0; previousKey = ""; absent = 0; previousTeleportTarget = null; }
     }
 
     private string ActionKey(RealtimeObservation observation, PickupItem? pickup) => observation.Page switch

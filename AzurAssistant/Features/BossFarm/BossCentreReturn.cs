@@ -9,12 +9,28 @@ namespace AzurAssistant.Features.BossFarm;
 internal enum CentreResult { Arrived, BossVisible, Hold }
 internal readonly record struct CentreStep(GameKey Key, int Milliseconds);
 
-internal sealed class CentrePlan(MapPosition target, double radius)
+internal sealed class CentrePlan(MapPosition target, double radius, int stepLimitMs = CentrePlan.LocalLimitMs)
 {
+    internal const int LocalLimitMs = 500;
+    internal const int CloudLimitMs = 850;
     private MapPosition? last;
     private double forward, offset;
     private double speed = .03;
-    private int stalled, steps, duration;
+    private int stalled, steps, duration, gains;
+    internal bool Closing => gains >= 2;
+    internal int MapLimit => Closing ? 10 : 5;
+    private int minimapMisses;
+    internal double MinimapSeconds => minimapMisses >= 2 ? 1.2 : 2.5;
+    internal void RecordMinimap(bool located) => minimapMisses = located ? 0 : minimapMisses + 1;
+    internal static readonly TimeSpan InitialDeadline = TimeSpan.FromSeconds(45);
+    internal static readonly TimeSpan MaximumDeadline = TimeSpan.FromSeconds(100);
+
+    // 只为下一次定位预留时间，超时后不能靠重复开图重新取得移动资格。
+    internal TimeSpan ExtendDeadline(TimeSpan elapsed, TimeSpan current) =>
+        Closing && elapsed < current
+            ? TimeSpan.FromSeconds(Math.Min(MaximumDeadline.TotalSeconds,
+                Math.Max(current.TotalSeconds, elapsed.TotalSeconds + 24)))
+            : current;
     private double best = double.PositiveInfinity;
 
     public (CentreStep? Step, CentreResult Result, string Reason) Next(MapPosition? here,
@@ -25,7 +41,7 @@ internal sealed class CentrePlan(MapPosition target, double radius)
             return (null, CentreResult.Hold, "没有可信的同区域坐标");
         var distance = here.DistanceTo(target);
         if (distance <= radius) return (null, CentreResult.Arrived, $"已在中心范围，距离 {distance:F1}");
-        if (elapsed >= TimeSpan.FromSeconds(36) || steps >= 24)
+        if (elapsed >= MaximumDeadline || steps >= 24)
             return (null, CentreResult.Hold, "已到回中心时间或步数上限");
         if (last is null)
         {
@@ -41,6 +57,7 @@ internal sealed class CentrePlan(MapPosition target, double radius)
                 return (null, CentreResult.Hold, "坐标突变或偏离过大");
             if (moved < 1 || distance >= last.DistanceTo(target) - .5) stalled++;
             else stalled = 0;
+            gains = stalled == 0 ? gains + 1 : 0;
             if (stalled >= 2) return (null, CentreResult.Hold, "连续两步未靠近");
             if (moved >= 1)
             {
@@ -48,6 +65,8 @@ internal sealed class CentrePlan(MapPosition target, double radius)
                 speed = Math.Clamp(moved / duration, .012, .04);
             }
         }
+        if (elapsed >= TimeSpan.FromSeconds(36) && !Closing)
+            return (null, CentreResult.Hold, "已满 36 秒且未连续靠近");
         best = Math.Min(best, distance);
         var desired = CameraSteering.Bearing(here, target);
         var quadrant = ((int)Math.Round((desired - forward) / 90) % 4 + 4) % 4;
@@ -57,7 +76,14 @@ internal sealed class CentrePlan(MapPosition target, double radius)
         };
         offset = quadrant == 3 ? -90 : quadrant * 90;
         var cap = steps == 0 || stalled > 0 ? 180 : 450;
-        duration = (int)Math.Clamp((distance - radius * .55) * .82 / speed, 85, cap);
+        // 反复需要大地图定位时，连续两步靠近才放宽远距离步长。按移动轴投影限幅，避免斜向越过中心。
+        if (Closing && minimapMisses >= 2 && distance > 15)
+        {
+            var along = distance * Math.Cos((desired - forward - offset) * Math.PI / 180);
+            cap = Math.Clamp((int)((along - radius * .5) / Math.Max(.025, speed)), 450, CloudLimitMs);
+        }
+        // 先按输入环境限幅，保留实际计划时长供下一帧估速。剩余距离重新定位后再规划。
+        duration = (int)Math.Clamp((distance - radius * .55) * .82 / speed, 85, Math.Min(cap, stepLimitMs));
         last = here;
         steps++;
         return (new(key, duration), default, $"第 {steps} 步，距离 {distance:F1}，{key} {duration}ms");
@@ -67,8 +93,15 @@ internal sealed class CentrePlan(MapPosition target, double radius)
 internal static class BossCentreReturn
 {
     private sealed class RespawnedException : Exception;
+
+    internal static bool CanRetryLocation(Exception failure, int attempt) => failure switch
+    {
+        NavigationWaitTimeoutException => attempt == 1,
+        InputUnavailableException => attempt <= 2,
+        _ => false
+    };
     public static async Task<CentreResult> RunAsync(TaskContext fight, INavigationRecognizer recognizer,
-        MapPosition target, double radius, CancellationToken token)
+        MapPosition target, double radius, int stepLimitMs, CancellationToken token, BossMobCounter? counter = null)
     {
         var session = new NavigationSession(fight, recognizer)
         {
@@ -81,7 +114,8 @@ internal static class BossCentreReturn
         var generation = fight.Execution.Generation;
         var started = fight.Execution.Elapsed;
         using var deadline = fight.Execution.CreateDeadline(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(45));
+        var expires = CentrePlan.InitialDeadline;
+        deadline.CancelAfter(expires);
         var ct = deadline.Token;
         void Guard()
         {
@@ -89,16 +123,37 @@ internal static class BossCentreReturn
             if (generation != fight.Execution.Generation) throw new ObservationInvalidatedException();
         }
 
+        async Task<bool> InterruptedAsync(FrameSnapshot frame)
+        {
+            Guard();
+            if (EnemyHealthBars.BossFrameOnly(frame)) throw new RespawnedException();
+            if (counter is null || !counter.CanStart(frame)) return false;
+            var result = await counter.RunAsync(frame, ct);
+            Guard();
+            if (result == CounterResult.BossVisible) throw new RespawnedException();
+            if (result == CounterResult.Hold) throw new NavigationException("反击后未确认可继续移动的画面");
+            return true;
+        }
+
         async Task<LocalMapAnchor> LocateAsync()
         {
             for (int attempt = 1; ; attempt++)
             {
-                try { return await ReadMapAsync(); }
-                catch (InputUnavailableException) when (fight.Execution.Generation == generation && attempt <= 2)
+                try
+                {
+                    while (true)
+                    {
+                        var anchor = await ReadMapAsync();
+                        if (!await InterruptedAsync(anchor.World.Frame)) return anchor;
+                    }
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested && fight.Execution.Generation == generation && CanRetryLocation(ex, attempt))
                 {
                     Guard();
                     fight.Input.ReleaseAll();
-                    fight.Log($"战后定位画面已过期，停步重新确认页面和坐标（{attempt}/2）");
+                    fight.Log(ex is NavigationWaitTimeoutException
+                        ? "战后地图确认超时，停步核对页面和血条，重新定位一次"
+                        : $"战后定位画面已过期，停步重新确认页面和坐标（{attempt}/2）");
                     var world = await BossBattleGate.ReturnToWorldAsync(fight,recognizer,ct);
                     Guard();
                     if (EnemyHealthBars.BossFrameOnly(world)) throw new RespawnedException();
@@ -110,10 +165,12 @@ internal static class BossCentreReturn
         {
             Guard();
             fight.Input.ReleaseAll();
-            var fresh = await fight.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),ct)
-                ?? throw new NavigationException("开图前未取得游戏画面");
-            Guard();
-            if (EnemyHealthBars.BossFrameOnly(fresh)) throw new RespawnedException();
+            FrameSnapshot fresh;
+            do
+            {
+                fresh = await fight.Frames.ReadForInputCheckAsync(Stopwatch.GetElapsedTime(0),ct)
+                    ?? throw new NavigationException("开图前未取得游戏画面");
+            } while (await InterruptedAsync(fresh));
             var anchor = await session.LocateOnLocalMapAsync(target.MapId, fresh, ct);
             Guard();
             if (anchor.Generation != generation || !target.SameMap(anchor.Position)
@@ -126,12 +183,13 @@ internal static class BossCentreReturn
         try
         {
             var anchor = await LocateAsync();
-            int mapSteps=0;
+            var recovery = new BossStepRecovery();
+            int mapSteps=0, totalSteps=0;
             for (int pass=0; pass<2; pass++)
             {
                 if (EnemyHealthBars.BossFrameOnly(anchor.World.Frame)) return CentreResult.BossVisible;
                 if (anchor.Position.DistanceTo(target)<=radius) return CentreResult.Arrived;
-                var plan = new CentrePlan(target,radius);
+                var plan = new CentrePlan(target, radius, stepLimitMs);
                 var pose = anchor.World with { Position=anchor.Position,
                     FacingDegrees=anchor.World.FacingDegrees ?? anchor.FacingDegrees };
                 while (true)
@@ -142,21 +200,54 @@ internal static class BossCentreReturn
                     fight.Log($"战后回中心：{reason}");
                     if (result==CentreResult.BossVisible) return result;
                     if (step is not { } move) break;
+                    var elapsed = fight.Execution.Elapsed - started;
+                    if (elapsed >= expires || totalSteps >= 24) return CentreResult.Hold;
+                    var extended = plan.ExtendDeadline(elapsed, expires);
+                    if (extended > expires)
+                    {
+                        expires = extended;
+                        deadline.CancelAfter(expires - elapsed);
+                        fight.Log($"战后连续靠近，回中心总时限延至 {expires.TotalSeconds:F1} 秒");
+                    }
+                    totalSteps++;
                     if (!NavigationSession.Fresh(pose.Frame) || !fight.Execution.IsObservationCurrent(pose.Frame))
                         throw new ObservationInvalidatedException();
-                    await fight.Input.HoldKeyAsync(pose.Frame,move.Key,TimeSpan.FromMilliseconds(move.Milliseconds),ct);
+                    var outcome = await recovery.MoveAsync(fight, pose.Frame, move.Key,
+                        TimeSpan.FromMilliseconds(move.Milliseconds), ct);
+                    if (outcome == BossStepResult.BossVisible) return CentreResult.BossVisible;
+                    if (outcome == BossStepResult.Relocate)
+                    {
+                        // The actual step duration is unknown. Discard the speed and bearing estimate too.
+                        anchor = await LocateAsync();
+                        plan = new CentrePlan(target, radius, stepLimitMs);
+                        pose = anchor.World with { Position = anchor.Position,
+                            FacingDegrees = anchor.World.FacingDegrees ?? anchor.FacingDegrees };
+                        continue;
+                    }
                     await fight.Execution.DelayAsync(TimeSpan.FromMilliseconds(350),ct);
                     try
                     {
                         pose = await session.WaitAsync(o => o.Page==NavigationPage.World && o.Position!=null && !o.HasPendingPosition,
-                        "战后步行定位",ct,2.5,120,NavigationStability.Position,minimapOnly:true,requestFreshFrame:true,
-                        capturedAfter:Stopwatch.GetElapsedTime(0),
-                        acceptImmediately:o=>o.Page==NavigationPage.World && EnemyHealthBars.BossFrameOnly(o.Frame));
+                            "战后步行定位",ct,plan.MinimapSeconds,120,NavigationStability.Position,minimapOnly:true,requestFreshFrame:true,
+                            capturedAfter:Stopwatch.GetElapsedTime(0),
+                            acceptImmediately:o=>o.Page==NavigationPage.World &&
+                                (EnemyHealthBars.BossFrameOnly(o.Frame) || counter?.CanStart(o.Frame) == true));
+                        if (await InterruptedAsync(pose.Frame))
+                        {
+                            // 清怪可能改变位置与朝向，保留总步数、开图次数与时限，丢弃旧步长和位置。
+                            anchor = await LocateAsync();
+                            plan = new CentrePlan(target, radius, stepLimitMs);
+                            pose = anchor.World with { Position = anchor.Position,
+                                FacingDegrees = anchor.World.FacingDegrees ?? anchor.FacingDegrees };
+                            continue;
+                        }
+                        plan.RecordMinimap(true);
                     }
-                    catch (NavigationWaitTimeoutException) when (mapSteps<5)
+                    catch (NavigationWaitTimeoutException) when (mapSteps < plan.MapLimit)
                     {
                         Guard();
-                        fight.Log($"小地图失效，停止移动并开大地图复核（{++mapSteps}/5）");
+                        plan.RecordMinimap(false);
+                        fight.Log($"小地图失效，停止移动并开大地图复核（{++mapSteps}/{plan.MapLimit}）");
                         anchor=await LocateAsync();
                         if (anchor.Position.DistanceTo(target)<=radius) return CentreResult.Arrived;
                         pose=anchor.World with { Position=anchor.Position };

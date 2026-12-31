@@ -66,7 +66,19 @@ public sealed class TemplateCatalog
     public TemplateMatch? Match(FrameSnapshot frame, string id, PixelRegion? search = null)
         => Match(frame, id, out _, search);
 
+    // 来源由当前捕获窗口确定，避免多个客户端共用模板库时串用不同服的图片。
+    internal bool MatchesJapaneseVariant(FrameSnapshot frame, string id)
+    {
+        if (!frame.IsJapaneseClient) return false;
+        var variant = id + "-JP";
+        return _images.ContainsKey(variant) && Match(frame, variant) is not null;
+    }
+
     public PixelRegion SearchRegion(string id) => _manifest.Templates[id].Search;
+
+    internal ImageTemplate GetImage(string id) => _images.TryGetValue(id, out var image)
+        ? image
+        : throw new InvalidDataException($"模板清单缺少 {id}，请更新完整识别资源包。");
 
     public PixelRegion GetMatchBounds(string id, TemplateMatch match)
     {

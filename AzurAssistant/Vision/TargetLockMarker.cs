@@ -33,11 +33,32 @@ internal static class TargetLockMarker
                 var diagonal = 6 * stride;
                 var corners = Glow(pixels, center, -diagonal - 24) + Glow(pixels, center, -diagonal + 24)
                     + Glow(pixels, center, diagonal - 24) + Glow(pixels, center, diagonal + 24);
-                if (corners >= 3) return new(x, y);
+                if (corners >= 3 && HasOuterGlow(pixels, center, stride)) return new(x, y);
             }
         }
         return null;
     }
+
+    // 树枝等场景光点也会形成白色十字。真锁星的红晕会跨越亮心外的多个象限。
+    internal static bool HasOuterGlow(ReadOnlySpan<byte> pixels, int center, int stride)
+    {
+        int quadrants = 0;
+        for (int y = -1; y <= 1; y += 2)
+        for (int x = -1; x <= 1; x += 2)
+        {
+            int count = 0;
+            foreach (var (dx, dy) in HaloOffsets)
+            {
+                int i = center + dy * y * stride + dx * x * 4;
+                int r = pixels[i + 2], g = pixels[i + 1], b = pixels[i];
+                if (r >= 110 && r - g >= 23 && r - b >= 14) count++;
+            }
+            if (count >= 2) quadrants++;
+        }
+        return quadrants >= 3;
+    }
+
+    private static readonly (int X, int Y)[] HaloOffsets = [(5, 11), (11, 5), (9, 9), (10, 12), (12, 10)];
 
     internal static bool Nearby(ClientPoint first, ClientPoint second) =>
         Math.Abs(first.X - second.X) <= 85 && Math.Abs(first.Y - second.Y) <= 85;

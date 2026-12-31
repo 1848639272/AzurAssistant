@@ -2,8 +2,8 @@ using AzurAssistant.Contracts;
 
 namespace AzurAssistant.Features.Commissions;
 
-public enum CommissionPage { Unknown, World, Menu, Hub, Daily, Weekly, Crisis, LeaveParty, Prepare, Teams, Lobby, Battle, Reward, Multiplier, Mvp, Result, CrisisResult, Story, BondLevelUp, Investigation, AncestralList, AncestralStage }
-public enum CommissionRead { Details, Choices, Navigation, WeeklyExit, CategoryTabs }
+public enum CommissionPage { Unknown, World, Menu, Hub, Daily, Weekly, Crisis, LeaveParty, Prepare, Teams, Lobby, Battle, Reward, Multiplier, Mvp, Result, CrisisResult, Story, BondLevelUp, Investigation, AncestralList, AncestralStage, DungeonCombat }
+public enum CommissionRead { Details, Choices, Navigation, WeeklyExit, CategoryTabs, SoloBattle }
 public enum CommissionHubSection { Unknown, Regional, Assembly }
 public enum RewardResource { Unknown, Stamina, BlueKey, YellowKey, Free }
 public sealed record CommissionObservation(CommissionPage Page, IReadOnlyDictionary<string, ClientPoint> Targets)
@@ -19,6 +19,7 @@ public sealed record CommissionObservation(CommissionPage Page, IReadOnlyDiction
     public int? Cost { get; init; }
     public int? Multiplier { get; init; }
     public RewardResource Resource { get; init; }
+    internal DungeonHud Dungeon { get; init; }
     internal bool AutoShortcutConfirmed { get; init; }
     public bool AutoRunning { get; init; }
     public CommissionHubSection HubSection { get; init; }

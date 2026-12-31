@@ -110,7 +110,7 @@ internal sealed partial class CloudGameInput
     {
         if (host.FatalReason is { } fatal) throw new InputUnavailableException("云游戏已中断：" + fatal);
         if (host.Status.Stage == CloudPageStage.Reconnecting) throw new InputUnavailableException("云游戏网络重连中，已松开按键。");
-        if (host.IsHostMinimized) throw new InputUnavailableException("云游戏窗口已最小化，已松开按键。");
+        if (host.IsHostHidden || host.MinimizedStreamStalled) throw new ObservationInvalidatedException();
         if (frame.ViewportVersion != host.ViewportVersion) throw new InputUnavailableException("云游戏画面区域已变化，已松开按键。");
     }
 

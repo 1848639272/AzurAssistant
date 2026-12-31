@@ -109,7 +109,7 @@ public sealed record JengaTiming
 
     public double PostReleaseMinWaitSeconds { get; init; } = 0.35;
     public double PostReleaseMissGraceSeconds { get; init; } = 0.45;
-    public double PostSuccessCameraSettleSeconds { get; init; } = 0.65;
+    public double PostSuccessCameraSettleSeconds { get; init; } = 1.05;
     public double PostReleaseConfirmTimeoutSeconds { get; init; } = 2.60;
     public double TrackingLostResetSeconds { get; init; } = 4.20;
     public double MaxFrameAgeSeconds { get; init; } = 0.18;

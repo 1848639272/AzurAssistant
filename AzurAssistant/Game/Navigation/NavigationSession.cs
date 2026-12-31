@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using AzurAssistant.Contracts;
+using AzurAssistant.Game.Ui;
 
 namespace AzurAssistant.Game.Navigation;
 
@@ -12,7 +13,11 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     internal const double GroundArrivalRadius = 5;
     internal const double FlightArrivalRadius = 15;
     internal double WalkingArrivalRadius { get; init; } = GroundArrivalRadius;
-    internal double ArrivalRadius => Flying ? FlightArrivalRadius : Mounted ? GroundArrivalRadius : WalkingArrivalRadius;
+    internal bool PreciseFlightLanding { get; set; }
+    private const double PreciseLandingRadius = 7;
+    internal double ArrivalRadius => Flying
+        ? (PreciseFlightLanding ? PreciseLandingRadius : FlightArrivalRadius)
+        : Mounted ? GroundArrivalRadius : WalkingArrivalRadius;
     internal bool Mounted { get; private set; }
     internal bool Flying { get; private set; }
     internal string? RouteStep { get; set; }
@@ -32,7 +37,13 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         }
     }
 
-    internal Task<NavigationObservation> MinimapReader(FrameSnapshot frame, CancellationToken token)
+    internal Task<NavigationObservation> MinimapReader(FrameSnapshot frame, CancellationToken token) =>
+        ReadMinimapAsync(frame, token, false);
+
+    internal Task<NavigationObservation> WalkingFacingReader(FrameSnapshot frame, CancellationToken token) =>
+        ReadMinimapAsync(frame, token, !Mounted && !Flying);
+
+    private Task<NavigationObservation> ReadMinimapAsync(FrameSnapshot frame, CancellationToken token, bool confirmWalkingFacing)
     {
         if (_terrainShadow is not null)
             return _terrainShadow.ReadAsync(recognizer, frame, RouteStep, token);
@@ -42,8 +53,20 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             _terrain = null;
             return recognizer.ObserveMinimapAsync(frame, token);
         }
-        return recognizer.ObserveMovingAsync(frame, _terrain ??= new(recognizer.Layout.MinimapCenter, recognizer.Maps),
-            goal, ArrivalRadius, context.Diagnostic, RouteStep, token);
+        var terrain = _terrain ??= new(recognizer.Layout.MinimapCenter, recognizer.Maps);
+        return confirmWalkingFacing && goal.MapId != HomeSceneReader.MapId
+            ? recognizer.ObserveWalkingFacingAsync(frame, terrain, goal, ArrivalRadius, context.Diagnostic, RouteStep, token)
+            : recognizer.ObserveMovingAsync(frame, terrain, goal, ArrivalRadius, context.Diagnostic, RouteStep, token);
+    }
+
+    internal Task<NavigationObservation> ConfirmObstacleFacingAsync(Func<NavigationObservation, bool> nearObstacle,
+        CancellationToken token)
+    {
+        bool Ready(NavigationObservation o) => nearObstacle(o) && o.FacingDegrees is not null;
+        // A recovered silhouette must agree across fresh frames before the approach can start.
+        return WaitAsync(Ready, "越障按键前复核坐标和朝向", token, 2, 200, NavigationStability.Facing,
+            minimapOnly: true, requestFreshFrame: true, observe: WalkingFacingReader,
+            acceptImmediately: o => !o.RecoveredWalkingFacing && Ready(o));
     }
 
     private void ResetTerrain()
@@ -102,7 +125,22 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
 
     internal bool HasTravelHud(FrameSnapshot frame) => recognizer.HasTravelHud(frame);
 
-    public async Task<NavigationObservation> WaitAsync(Func<NavigationObservation, bool> accept, string step,
+    public Task<NavigationObservation> WaitAsync(Func<NavigationObservation, bool> accept, string step,
+        CancellationToken token, double timeoutSeconds = 12, double stableMilliseconds = 300,
+        NavigationStability stability = NavigationStability.Position, bool minimapOnly = false, bool teleportOnly = false,
+        bool observationOnly = false, bool requestFreshFrame = false,
+        Func<FrameSnapshot, CancellationToken, Task<NavigationObservation>>? observe = null, TimeSpan? capturedAfter = null,
+        Func<NavigationObservation, bool>? acceptImmediately = null, string? markerMapId = null)
+        => WaitCoreAsync(null, accept, step, token, timeoutSeconds, stableMilliseconds, stability, minimapOnly,
+            teleportOnly, observationOnly, requestFreshFrame, observe, capturedAfter, acceptImmediately, markerMapId);
+
+    internal Task<NavigationObservation> WaitForLandingAsync(Func<NavigationObservation, bool> accept, TimeSpan? timeout,
+        LoadingScreenWait? loading, CancellationToken token) =>
+        WaitCoreAsync(loading, accept, "验证传送后地图与落点", token, timeout?.TotalSeconds ?? 60, 700,
+            NavigationStability.Stationary, teleportOnly: true, observationOnly: true, observe: recognizer.ObserveLandingAsync);
+
+    private async Task<NavigationObservation> WaitCoreAsync(LoadingScreenWait? loading,
+        Func<NavigationObservation, bool> accept, string step,
         CancellationToken token, double timeoutSeconds = 12, double stableMilliseconds = 300,
         NavigationStability stability = NavigationStability.Position, bool minimapOnly = false, bool teleportOnly = false,
         bool observationOnly = false, bool requestFreshFrame = false,
@@ -112,7 +150,8 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         if (!_started) { BeginLocalization(); _started = true; }
         if (!minimapOnly || teleportOnly) ResetTerrain();
         using var deadline = context.Execution.CreateDeadline(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+        loading?.ResetEvidence();
+        deadline.CancelAfter(loading?.Remaining ?? TimeSpan.FromSeconds(timeoutSeconds));
         NavigationObservation? previous = null;
         var stableAt = TimeSpan.Zero;
         var generation = context.Execution.Generation;
@@ -124,15 +163,16 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 await context.Execution.WaitAsync(deadline.Token);
                 CheckMovementGeneration();
                 if (generation != context.Execution.Generation)
-                { LocalizationInterrupted?.Invoke(); previous = null; _after = Now; generation = context.Execution.Generation; }
+                { LocalizationInterrupted?.Invoke(); previous = null; loading?.ResetEvidence(); _after = Now; generation = context.Execution.Generation; }
                 var frame = requestFreshFrame
                     ? await context.Frames.ReadForInputCheckAsync(capturedAfter is { } boundary && boundary < _after ? _after : capturedAfter ?? Now, deadline.Token)
                     : await context.Frames.ReadAfterAsync(_after, deadline.Token);
                 if (frame is null)
-                { previous = null; await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
+                { previous = null; loading?.ResetEvidence(); await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
                 CheckMovementGeneration();
                 if (!AcceptFrame(frame))
-                { previous = null; await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
+                { previous = null; loading?.ResetEvidence(); await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(30), deadline.Token); continue; }
+                if (observe is not null) diagnostic = $"已收到第 {frame.Id} 帧，识别尚未完成，取帧时帧龄 {Age(frame).TotalMilliseconds:F0}ms";
                 ObserveFrame?.Invoke(frame);
                 var observation = observe is not null ? await observe(frame, deadline.Token)
                     : minimapOnly ? await MinimapReader(frame, deadline.Token)
@@ -141,7 +181,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 await context.Execution.WaitAsync(deadline.Token);
                 CheckMovementGeneration();
                 if (generation != context.Execution.Generation || !context.Execution.IsObservationCurrent(frame))
-                { diagnostic = "识别期间任务或视口已变化"; previous = null; continue; }
+                { diagnostic = "识别期间任务或视口已变化"; previous = null; loading?.ResetEvidence(); continue; }
                 // Only stationary, read-only marker map observations can outlive the normal observation window.
                 if (!(observationOnly ? Fresh(frame, 2000) : Fresh(frame)) &&
                     !(markerMapId is not null && observationOnly && stability == NavigationStability.MapPlayer &&
@@ -150,7 +190,16 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 {
                     diagnostic = $"识别后画面过期，帧龄 {Age(frame).TotalMilliseconds:F0}ms；{observation.Diagnostic}；位置{(observation.Position is null ? "未知" : "有效")}";
                     previous = null;
+                    loading?.ResetEvidence();
                     continue;
+                }
+                if (loading is not null)
+                {
+                    loading.CheckDeadline();
+                    if (observation.Page == NavigationPage.World) loading.SawWorld();
+                    if (observation.Page == NavigationPage.Unknown && Fresh(frame, 1000))
+                        loading.Observe(frame, deadline, context.Log, step);
+                    else loading.ResetEvidence();
                 }
                 if (observation.Page == NavigationPage.World && observation.Position is not null) ObserveRouteWorld?.Invoke(observation);
                 report?.Invoke(observation);
@@ -167,6 +216,11 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         {
             ResetTerrain();
             LocalizationInterrupted?.Invoke();
+            if (loading is not null)
+            {
+                timeoutSeconds = loading.Budget.TotalSeconds;
+                context.Log($"验证传送落点超时，{loading.Timing}");
+            }
             throw new NavigationWaitTimeoutException($"{step}：{timeoutSeconds:0.#} 秒内未确认（{diagnostic}）");
         }
 
@@ -183,11 +237,70 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
         if (frame.Id <= _lastId || frame.SystemTimestamp <= _after || !Fresh(frame, 850)
             || !context.Execution.IsObservationCurrent(frame)) return false;
         _identity ??= frame;
-        if ((_identity.WindowHandle, _identity.ProcessId, _identity.ViewportVersion, _identity.ClientLeft, _identity.ClientTop,
-            _identity.Width, _identity.Height) != (frame.WindowHandle, frame.ProcessId, frame.ViewportVersion, frame.ClientLeft,
-            frame.ClientTop, frame.Width, frame.Height)) throw new InputUnavailableException("导航期间窗口或视口改变，请重新开始定位。");
+        if (!_identity.SameViewport(frame)) throw new NavigationViewportChangedException(_identity, frame);
         _after = frame.SystemTimestamp; _lastId = frame.Id;
         return true;
+    }
+
+    internal async Task BindTeleportViewportAsync(NavigationViewportChangedException change, CancellationToken token)
+    {
+        using var budget = context.Execution.CreateDeadline(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(5));
+        var ct = budget.Token;
+        var original = change.Original;
+        var after = Now;
+        var id = change.Observed.Id;
+        var generation = context.Execution.Generation;
+        FrameSnapshot? previous = null;
+        void CheckWindow(FrameSnapshot f)
+        {
+            if (original.ProcessId <= 0 || original.WindowHandle == 0 ||
+                original.ProcessId != f.ProcessId || original.WindowHandle != f.WindowHandle)
+                throw new TeleportRecoveryException("传送期间游戏进程或窗口已更换，已停止路线。");
+        }
+        CheckWindow(change.Observed);
+        try
+        {
+            while (true)
+            {
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(80), ct);
+                await context.Execution.WaitAsync(ct);
+                var frame = await context.Frames.ReadForInputCheckAsync(after, ct);
+                await context.Execution.WaitAsync(ct);
+                if (generation != context.Execution.Generation)
+                {
+                    generation = context.Execution.Generation;
+                    previous = null;
+                    after = Now;
+                    continue;
+                }
+                if (frame is null) { previous = null; continue; }
+                CheckWindow(frame);
+                if (frame.Id <= id || frame.SystemTimestamp <= after || !Fresh(frame) ||
+                    frame.ContentWidth <= 0 || frame.ContentHeight <= 0 || frame.Width <= 0 || frame.Height <= 0 ||
+                    !context.Execution.IsObservationCurrent(frame) || context.Input.HasObservationFocus(frame) != true ||
+                    frame.DeferIfObscured(0, 0, frame.Width, frame.Height))
+                {
+                    previous = null;
+                    continue;
+                }
+                after = frame.SystemTimestamp;
+                id = frame.Id;
+                if (previous is not null && previous.SameViewport(frame) &&
+                    context.Execution.IsObservationCurrent(previous) && frame.SystemTimestamp - previous.SystemTimestamp >= TimeSpan.FromMilliseconds(80))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    _identity = frame;
+                    _lastId = frame.Id;
+                    RestartMovementTracking();
+                    context.Log($"已确认原窗口前台及连续稳定视口 v{frame.ViewportVersion}，{frame.ContentWidth}×{frame.ContentHeight}，重新观察传送状态");
+                    return;
+                }
+                previous = frame;
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested && ct.IsCancellationRequested)
+        { throw new TeleportRecoveryException("传送期间原窗口未在 5 秒内恢复前台及稳定视口，已停止路线。"); }
     }
 
     public async Task ActAsync(NavigationObservation source, Func<NavigationObservation, bool> accept,
@@ -344,19 +457,24 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                 NavigationObservation current;
                 if (recoveringStep && expectedMapId is not null)
                 {
-                    var page = await WaitAsync(o => o.Page != NavigationPage.Unknown, "重新确认导航页面", token,
-                        5, 0, requestFreshFrame: true, observe: recognizer.ObserveMapAnchorAsync);
+                    context.Input.ReleaseAll();
+                    BeginLocalization();
+                    var page = await RecoveryPageAsync("重新确认导航页面", 5, 0, token);
+                    if (generation != context.Execution.Generation) throw new ObservationInvalidatedException();
                     if (page.Page is NavigationPage.LocalMap or NavigationPage.MapFilter or NavigationPage.TeleportDetail)
                     {
                         var anchor = await ReadLocalAnchorAsync(null, page.Frame, 0, true, token, expectedMapId);
-                        if (Flying && anchor.HasConfirmedHeading && onFlightAnchor is not null)
-                        {
-                            onFlightAnchor(anchor);
-                            return anchor.World with { Position = anchor.Position, FacingDegrees = anchor.FacingDegrees };
-                        }
+                        return await ConfirmRecoveredStartAsync(anchor, generation, onFlightAnchor, token);
                     }
                 }
-                try { current = await EnsureWorldAsync(token); }
+                try
+                {
+                    current = recoveringStep && expectedMapId is not null
+                        ? await WaitAsync(o => o.Page == NavigationPage.World && o.Position is not null &&
+                            !o.IsAnchorRelative && !o.HasPendingPosition, "恢复后复核大世界当前位置", token,
+                            minimapOnly: true, observationOnly: true, requestFreshFrame: true)
+                        : await EnsureWorldAsync(token);
+                }
                 catch (NavigationWaitTimeoutException) when (expectedMapId is not null)
                 {
                     // A known route map permits an independent read of the player's arrow, even after dismounting.
@@ -365,6 +483,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
                         3, 150, NavigationStability.Page, observationOnly: true, observe: recognizer.ObserveWorldPageAsync);
                     context.Log("起点小地图未能确认坐标，停步使用地区地图定位");
                     var anchor = await ReadLocalAnchorAsync(null, hud.Frame, 0, false, token, expectedMapId);
+                    if (recoveringStep) return await ConfirmRecoveredStartAsync(anchor, generation, onFlightAnchor, token);
                     if (Flying && onFlightAnchor is not null && anchor.HasConfirmedHeading && generation == context.Execution.Generation)
                     {
                         onFlightAnchor(anchor);
@@ -392,6 +511,35 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
             catch (ObservationInvalidatedException) { context.Input.ReleaseAll(); }
         }
         throw new NavigationException("路线准备连续被暂停恢复打断，请重新开始。");
+    }
+
+    private async Task<NavigationObservation> ConfirmRecoveredStartAsync(LocalMapAnchor anchor, int generation,
+        Action<LocalMapAnchor>? onFlightAnchor, CancellationToken token)
+    {
+        CheckMapEpoch(anchor.MapFrame, generation);
+        if (!Flying || onFlightAnchor is null || !anchor.HasConfirmedHeading)
+            return await LocateNearAnchorAsync(anchor, token);
+
+        // A contradictory fix vetoes the map segment. Missing terrain still requires an independent, matching HUD.
+        BeginLocalization(anchor.Position);
+        NavigationObservation world;
+        try
+        {
+            world = await WaitAsync(o => o.Page == NavigationPage.World ||
+                o.Page == NavigationPage.Unknown && !o.HasPendingPosition, "恢复关图后复核当前坐标", token,
+                3, 0, minimapOnly: true, observationOnly: true, requestFreshFrame: true);
+        }
+        finally { recognizer.FinishLanding(); }
+        CheckMapEpoch(anchor.MapFrame, generation, world.Frame);
+        if (world.Position is { } p && (!p.SameMap(anchor.Position) ||
+            p.DistanceTo(anchor.Position) > (Flying ? FlightArrivalRadius : 8)))
+            throw new NavigationException("恢复关图后小地图与地区地图位置不符，已停止移动。");
+        var hud = await WorldForInputAsync(world.Frame, token);
+        CheckMapEpoch(anchor.MapFrame, generation, hud.Frame);
+        anchor = anchor with { World = hud };
+        if (!anchor.HasConfirmedHeading) throw new NavigationException("恢复时朝向已变化，需重新定位。");
+        onFlightAnchor(anchor);
+        return hud with { Position = anchor.Position, FacingDegrees = anchor.FacingDegrees };
     }
 
     private TimeSpan _earliestCtrl;
@@ -485,10 +633,13 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     public IReadOnlyList<NavigationMap> Maps => recognizer.Maps;
     public Task TeleportAsync(CancellationToken token) => TeleportAsync(recognizer.Layout.MapId, recognizer.Layout.Teleport.Id, token);
     public Task TeleportAsync(string mapId, string teleportId, CancellationToken token, bool previouslyIssued = false, Action? issued = null)
+        => TeleportAsync(mapId, teleportId, token, new TeleportAttempt(previouslyIssued, issued));
+
+    internal Task TeleportAsync(string mapId, string teleportId, CancellationToken token, TeleportAttempt attempt)
     {
         _movementMode = MovementMode.Unknown;
         _modeConfirmedAt = null;
-        return new MapTeleporter(context, recognizer, this).RunAsync(mapId, teleportId, token, previouslyIssued, issued);
+        return new MapTeleporter(context, recognizer, this).RunAsync(mapId, teleportId, token, attempt);
     }
 
     private static bool Same(NavigationObservation a, NavigationObservation b, NavigationStability stability) => a.Page == b.Page && a.DisplayedMapId == b.DisplayedMapId && (stability switch
@@ -522,6 +673,12 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
 }
 
 public class NavigationException(string message) : Exception(message);
+internal sealed class NavigationViewportChangedException(FrameSnapshot original, FrameSnapshot observed)
+    : InputUnavailableException("导航期间窗口或视口改变，请重新开始定位。")
+{
+    internal FrameSnapshot Original => original;
+    internal FrameSnapshot Observed => observed;
+}
 internal sealed class NavigationWaitTimeoutException(string message) : NavigationException(message);
 internal sealed class MovementModeUnavailableException(string message) : NavigationException(message);
 public class MinimapUnavailableException(string message) : NavigationException(message);

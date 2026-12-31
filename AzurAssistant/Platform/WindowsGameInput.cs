@@ -254,6 +254,52 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         finally { ReleaseAll(); }
     }
 
+    public async Task MovePointerToAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+    {
+        lock (_holdGate)
+            if (_continuous is { AllowsMountSelection: false }) throw new InvalidOperationException("请先结束持续移动。");
+        token.ThrowIfCancellationRequested();
+        var target = _target ?? throw new InvalidOperationException("必须先激活游戏窗口。");
+        var geometry = target.Observe();
+        var age = WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp;
+        if (frame.WindowHandle != target.Handle || frame.ProcessId != target.ProcessId)
+            throw new InvalidOperationException("观察帧来自其他游戏窗口，已停止输入。");
+        if (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1)
+            || geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
+            || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight)
+            throw new InputUnavailableException("观察帧或窗口位置已变化，等待重新观察。");
+        if (point.X < 0 || point.Y < 0 || point.X >= frame.Width || point.Y >= frame.Height)
+            throw new InvalidOperationException("移动位置超出游戏客户区。");
+        RequireForeground(target);
+        var native = ToNative(frame, point);
+        var desktop = new NativeMethods.Point { X = geometry.X + native.X, Y = geometry.Y + native.Y };
+        if (GetAncestor(WindowFromPoint(desktop), 2) != target.Handle)
+            throw new InputUnavailableException("目标位置被其他窗口遮挡，等待恢复。");
+        if (!GetClipCursor(out var clip))
+            throw new InvalidOperationException("无法检查鼠标可移动范围，未移动。");
+        if (desktop.X < clip.Left || desktop.X >= clip.Right || desktop.Y < clip.Top || desktop.Y >= clip.Bottom)
+            throw new InputUnavailableException("游戏暂时限制鼠标移动范围，等待目标可移动。");
+        token.ThrowIfCancellationRequested();
+        RequireForeground(target);
+        if (target.Observe() != geometry)
+            throw new InputUnavailableException("移动前窗口状态变化，等待重新观察。");
+        var move = MouseEvent(0x8000 | 0x4000 | 0x0001);
+        move.Value.Mouse.X = (int)((long)(desktop.X - GetSystemMetrics(76)) * 65535 / Math.Max(1, GetSystemMetrics(78) - 1));
+        move.Value.Mouse.Y = (int)((long)(desktop.Y - GetSystemMetrics(77)) * 65535 / Math.Max(1, GetSystemMetrics(79) - 1));
+        token.ThrowIfCancellationRequested();
+        if (!GetClipCursor(out clip))
+            throw new InvalidOperationException("无法检查鼠标可移动范围，未移动。");
+        RequireForeground(target);
+        if (target.Observe() != geometry
+            || GetAncestor(WindowFromPoint(desktop), 2) != target.Handle
+            || desktop.X < clip.Left || desktop.X >= clip.Right || desktop.Y < clip.Top || desktop.Y >= clip.Bottom
+            || WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp > TimeSpan.FromSeconds(1))
+            throw new InputUnavailableException("移动鼠标前窗口或观察已失效，等待重新观察。");
+        if (SendInput(1, [move], Marshal.SizeOf<Input>()) != 1)
+            throw new InvalidOperationException($"Windows 拒绝鼠标移动（错误 {Marshal.GetLastWin32Error()}）。");
+        await Task.CompletedTask;
+    }
+
     public bool TryReadPointerState(out DesktopPointerState state)
     {
         if (!GetCursorPos(out var pointer))
@@ -473,16 +519,21 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         finally { ReleaseAll(); }
     }
 
-    private GameWindow ValidateObservation(FrameSnapshot frame, bool checkAge = true)
+    private GameWindow ValidateObservation(FrameSnapshot frame, bool checkAge = true, bool moving = false)
     {
         var target = _target ?? throw new InvalidOperationException("必须先激活游戏窗口。");
         var geometry = target.Observe();
         var age = WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp;
         if (frame.WindowHandle != target.Handle || frame.ProcessId != target.ProcessId)
             throw new InvalidOperationException("观察帧来自其他游戏窗口，已停止输入。");
-        if ((checkAge && (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1)))
-            || geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
-            || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight)
+        var changed = geometry.X != frame.ClientLeft || geometry.Y != frame.ClientTop
+            || geometry.Width != frame.ContentWidth || geometry.Height != frame.ContentHeight;
+        if (moving && !changed && age > TimeSpan.FromSeconds(1))
+        {
+            RequireForeground(target);
+            throw new MovementFrameExpiredException(age);
+        }
+        if (changed || (checkAge && (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(1))))
             throw new InputUnavailableException("输入前观察帧或游戏前台已失效，请重新开始。" + DescribeObservationFailure(frame, geometry, age));
         RequireForeground(target);
         return target;
@@ -810,6 +861,12 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         ValidateObservation(frame);
         var scan = checked((ushort)MapVirtualKey((uint)key, 0));
         if (scan == 0) throw new InvalidOperationException("无法映射移动按键。");
+        // A short movement pulse must not release a direction already held outside this lease.
+        if (GetAsyncKeyState((int)GameKey.Forward) < 0 || GetAsyncKeyState((int)GameKey.Backward) < 0 ||
+            GetAsyncKeyState((int)GameKey.Left) < 0 || GetAsyncKeyState((int)GameKey.Right) < 0)
+            throw new UserContentionException("检测到移动方向键仍被按住，未发送移动按键。");
+        RequireForeground(_target!);
+        token.ThrowIfCancellationRequested();
         try
         {
             if (SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
@@ -819,7 +876,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             while (clock.Elapsed < duration)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(Math.Clamp((duration - clock.Elapsed).TotalMilliseconds, 1, 25)), token);
-                ValidateObservation(frame);
+                ValidateObservation(frame, moving: true);
             }
         }
         catch (InputUnavailableException ex) when (_heldScans.Count > 0)
@@ -920,6 +977,20 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         public bool AllowsMountSelection => key == GameKey.Mount;
         private volatile bool _cruising;
         public void BeginFlightCruise() => _cruising = key == GameKey.Forward;
+        public void VerifyActive()
+        {
+            lock (owner._holdGate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (_fault is MovementFrameTimeoutException) throw new MovementFrameTimeoutException();
+                if (_fault is not null) throw new InputUnavailableException(_fault.Message);
+                if (_stopped || owner._continuous != this) throw new ObservationInvalidatedException();
+                if (WindowsGraphicsFrameSource.SystemNow - _frame.SystemTimestamp > FrameTimeout)
+                    throw new MovementFrameTimeoutException();
+                owner.ValidateObservation(_frame);
+            }
+        }
+        private TimeSpan FrameTimeout => TimeSpan.FromMilliseconds(_cruising ? 1000 : 800);
         private FrameSnapshot _frame = frame;
         private bool _stopped;
         private Exception? _fault;
@@ -970,6 +1041,61 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                         owner._heldScans.Remove(scan);
                     }
                 }
+            }
+        }
+
+        private FlightMotion _motion;
+        public Task SetFlightMotionAsync(FrameSnapshot observation, FlightMotion motion, CancellationToken cancellation)
+        {
+            lock (owner._holdGate)
+            {
+                if (_stopped || owner._continuous != this) throw new ObservationInvalidatedException();
+                try
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    token.ThrowIfCancellationRequested();
+                    if (key != GameKey.Forward || !_frame.SameViewport(observation) ||
+                        observation.SystemTimestamp < _frame.SystemTimestamp) throw new ObservationInvalidatedException();
+                    owner.ValidateHoldFrame(observation);
+                    void Change(GameKey changed, bool release)
+                    {
+                        var scan = checked((ushort)MapVirtualKey((uint)changed, 0));
+                        if (scan == 0 || owner._heldScans.Contains(scan) != release ||
+                            SendInput(1, [KeyboardEvent(scan, release)], Marshal.SizeOf<Input>()) != 1)
+                            throw new InputUnavailableException($"无法切换飞行按键 {changed}。");
+                        if (release) owner._heldScans.Remove(scan);
+                        else owner._heldScans.Add(scan);
+                    }
+                    switch (_motion, motion)
+                    {
+                        case (FlightMotion.Forward, FlightMotion.Backward):
+                            Change(GameKey.Forward, true);
+                            Change(GameKey.Backward, false);
+                            break;
+                        case (FlightMotion.Backward, FlightMotion.StrafeLeft or FlightMotion.StrafeRight):
+                            Change(GameKey.Backward, true);
+                            Change(motion == FlightMotion.StrafeLeft ? GameKey.Left : GameKey.Right, false);
+                            break;
+                        case (FlightMotion.StrafeLeft or FlightMotion.StrafeRight, FlightMotion.Forward):
+                            Change(_motion == FlightMotion.StrafeLeft ? GameKey.Left : GameKey.Right, true);
+                            Change(GameKey.Forward, false);
+                            break;
+                        case (FlightMotion.Backward, FlightMotion.Forward):
+                            Change(GameKey.Backward, true);
+                            Change(GameKey.Forward, false);
+                            break;
+                        case (FlightMotion.Forward, FlightMotion.Climb):
+                            Change(GameKey.Jump, false);
+                            break;
+                        case (FlightMotion.Climb, FlightMotion.Forward):
+                            Change(GameKey.Jump, true);
+                            break;
+                        default: throw new InvalidOperationException("飞行脱困按键顺序无效。");
+                    }
+                    _motion = motion;
+                    return Task.CompletedTask;
+                }
+                catch { owner.ReleaseAll(); throw; }
             }
         }
 
@@ -1040,7 +1166,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                     try
                     {
                         token.ThrowIfCancellationRequested();
-                        if (WindowsGraphicsFrameSource.SystemNow - _frame.SystemTimestamp > TimeSpan.FromMilliseconds(_cruising ? 1000 : 800))
+                        if (WindowsGraphicsFrameSource.SystemNow - _frame.SystemTimestamp > FrameTimeout)
                             throw new MovementFrameTimeoutException();
                         owner.ValidateObservation(_frame);
                     }

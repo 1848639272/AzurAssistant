@@ -75,11 +75,12 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         host.EnsureInputReady();
         if (frame.WindowHandle != host.SurfaceHandle || frame.ProcessId != Environment.ProcessId)
             throw new InvalidOperationException("观察帧不是来自当前云游戏画面，已停止输入。");
+        if (host.MinimizedStreamStalled) throw new ObservationInvalidatedException();
         var age = Now - frame.SystemTimestamp;
         if (age < TimeSpan.Zero || age > maxAge)
         {
             if (refreshOnExpiry) throw new ObservationInvalidatedException(expiredBeforeInput: true);
-            throw new InputUnavailableException("观察帧已过期，等待重新观察。");
+            throw new ExpiredInputFrameException();
         }
         if (host.IsScaleSettling) throw new InputUnavailableException("云游戏画面大小正在变化，等待重新观察。");
         if (host.KeepAliveBusy) throw new InputUnavailableException("防挂机按键进行中，等待重新观察。");
@@ -126,6 +127,17 @@ internal sealed partial class CloudGameInput(CloudGameHost host) : IGameInput, I
         // The user may have pressed Alt or a mouse button since the moves; check again right before pressing.
         modifiers = Coexist(CloudAssistAction.Click);
         await PressLeftAsync(target, modifiers, PressDuration, token, mountSelection);
+    }
+
+    public async Task MovePointerToAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
+    {
+        RequireNoHeldInput();
+        token.ThrowIfCancellationRequested();
+        RequireDrivenByAssistant("移动光标");
+        var target = Map(frame, point, TimeSpan.FromSeconds(1));
+        var modifiers = Coexist(CloudAssistAction.Click);
+        await host.MouseAsync("mouseMoved", target.X, target.Y, modifiers: modifiers);
+        host.NoteInput();
     }
 
     public async Task ClickCurrentAsync(FrameSnapshot frame, CancellationToken token)

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
+using AzurAssistant.Game.Combat;
 using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.Routes;
@@ -123,9 +124,9 @@ internal sealed class RouteEnemySweep(TaskContext context, INavigationRecognizer
     private async Task<FrameSnapshot?> ProbeAsync(FrameSnapshot initial, int generation, CancellationToken token)
     {
         var current = initial;
-        var prior = TargetLockMarker.Find(initial);
-        var pressed = prior is null;
-        if (pressed) await PressAsync(initial);
+        var probe = new TargetLockProbe();
+        probe.Observe(initial, TargetLockMarker.Find(initial));
+        if (probe.CanPress) await PressAsync(initial);
         var started = Now;
         var empty = 0;
         using var budget = context.Execution.CreateDeadline(token);
@@ -140,25 +141,20 @@ internal sealed class RouteEnemySweep(TaskContext context, INavigationRecognizer
                 CheckFrame(initial, current, generation);
                 if (current.Id <= before.Id || current.SystemTimestamp - before.SystemTimestamp > TimeSpan.FromMilliseconds(500))
                 {
-                    prior = null;
+                    probe.Observe(current, null);
                     empty = 0;
                     continue;
                 }
                 var marker = TargetLockMarker.Find(current);
-                if (marker is { } next)
-                {
-                    if (prior is { } previous && TargetLockMarker.Nearby(previous, next))
-                        return current;
-                    empty = 0;
-                }
-                else if (!pressed)
+                probe.Observe(current, marker);
+                if (probe.Confirmed) return current;
+                if (marker.HasValue) empty = 0;
+                else if (probe.CanPress)
                 {
                     await PressAsync(current);
-                    pressed = true;
                     started = Now;
                 }
                 else if (++empty >= 3 && Now - started >= TimeSpan.FromMilliseconds(550)) return null;
-                prior = marker;
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
@@ -167,7 +163,7 @@ internal sealed class RouteEnemySweep(TaskContext context, INavigationRecognizer
         async Task PressAsync(FrameSnapshot frame)
         {
             CheckFrame(initial, frame, generation);
-            try { await context.Input.ClickMiddleAsync(frame, token); }
+            try { await probe.PressAsync(context, frame, token); }
             catch (NotSupportedException ex) { throw new RouteCombatException(ex.Message); }
         }
     }

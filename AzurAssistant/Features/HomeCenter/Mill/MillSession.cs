@@ -155,7 +155,7 @@ internal sealed partial class MillSession
             if (action is not null) progress.Pending = action;
             try
             {
-                await context.Input.ClickAsync(fresh.Frame, point, token);
+                await context.Input.ClickMenuAsync(fresh.Frame, point, token);
             }
             catch (ObservationInvalidatedException)
             {

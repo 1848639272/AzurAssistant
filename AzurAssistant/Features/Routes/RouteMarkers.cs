@@ -22,50 +22,31 @@ internal sealed class RouteMarkerFound(NavigationObservation world, FrameSnapsho
 }
 
 internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
-    Func<RouteMarkerFound, RouteMarkerFound?>? onConfirmed = null, RouteMarkers.Counter? specialCount = null) : IDisposable
+    Func<RouteMarkerFound, RouteMarkerFound?>? onConfirmed = null, WorldMarkerCounter? specialCount = null,
+    TaskExecution? execution = null, CancellationToken token = default) : IDisposable
 {
-    internal sealed class Counter(TimeSpan clearDelay)
-    {
-        private int _confirmed, _candidate = -1;
-        private TimeSpan _since, _last;
-        private readonly object _gate = new();
-        public bool Observe(int current, TimeSpan time, bool newObservationSeries = false)
-        {
-            lock (_gate)
-            {
-                if (time <= _last && _candidate >= 0) return false;
-                var interrupted = time - _last >= TimeSpan.FromSeconds(2);
-                _last = time;
-                if (_candidate != current || interrupted || newObservationSeries)
-                {
-                    _candidate = current;
-                    _since = time;
-                    return false;
-                }
-                if (current < _confirmed && time - _since < clearDelay) return false;
-                var rose = current > _confirmed;
-                _confirmed = current;
-                return rose;
-            }
-        }
-    }
-    private readonly Counter _eggs = new(TimeSpan.Zero), _kibo = specialCount ?? new(TimeSpan.FromSeconds(10));
+    private readonly WorldMarkerCounter _eggs = new(TimeSpan.Zero), _kibo = specialCount ?? new(TimeSpan.FromSeconds(10));
     private readonly WorldMarkerReader _reader = new(eggs, kibo);
     private TimeSpan _last;
+    private int _generation;
+    private readonly TaskExecution _execution = execution ?? TaskExecution.Uncontrolled;
     private Task<(int Eggs, int Kibo)>? _reading;
     private NavigationObservation? _sample;
     public void Observe(NavigationObservation world)
     {
+        token.ThrowIfCancellationRequested();
         if (_reading is { IsCompleted: false }) return;
         if (_reading is not null)
         {
             var result = _reading.GetAwaiter().GetResult();
             _reading = null;
             var previous = _sample!;
-            if (previous.Frame.SameViewport(world.Frame) && world.Frame.SystemTimestamp - previous.Frame.SystemTimestamp < TimeSpan.FromSeconds(2))
+            if (_generation == _execution.Generation && _execution.IsObservationCurrent(world.Frame) &&
+                previous.Frame.SameViewport(world.Frame) && world.Frame.SystemTimestamp > previous.Frame.SystemTimestamp &&
+                world.Frame.SystemTimestamp - previous.Frame.SystemTimestamp < TimeSpan.FromSeconds(2))
             {
                 var egg = _eggs.Observe(result.Eggs, previous.Frame.SystemTimestamp);
-                var special = kibo && _kibo.Observe(result.Kibo, previous.Frame.SystemTimestamp);
+                var special = kibo && _kibo.Confirm(result.Kibo, previous.Frame, _generation);
                 if (egg || special)
                 {
                     var found = new RouteMarkerFound(world, previous.Frame, egg, special, previous.Position);
@@ -78,15 +59,16 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
         _last = world.Frame.SystemTimestamp;
         var frame = world.Frame;
         _sample = world;
-        _reading = Task.Run(() => _reader.Count(frame));
+        var generation = _generation = _execution.Generation;
+        _reading = Task.Run(() => _reader.Count(frame, generation, token));
     }
     internal sealed record Pictures(string Folder, string[] Stems);
-    private readonly string _root = Path.GetFullPath(logDirectory ?? Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs"));
+    private readonly string _root = Path.GetFullPath(logDirectory ?? AzurAssistant.Runtime.AssistantPaths.Current.DefaultLogDirectory);
 
     public Pictures SaveWorld(RouteMarkerFound found) => SaveWorldIn(_root, found);
 
     internal static Pictures SaveWorld(string? logDirectory, RouteMarkerFound found)
-        => SaveWorldIn(Path.GetFullPath(logDirectory ?? Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs")), found);
+        => SaveWorldIn(Path.GetFullPath(logDirectory ?? AzurAssistant.Runtime.AssistantPaths.Current.DefaultLogDirectory), found);
 
     private static Pictures SaveWorldIn(string root, RouteMarkerFound found)
     {
@@ -131,6 +113,11 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
                     _pending.Add(new(scene, found.Detected, generation));
                 return scene;
             }
+        }
+
+        public bool HasPending
+        {
+            get { lock (_gate) return _pending.Count != 0; }
         }
 
         public List<Pending>? Take()
@@ -293,48 +280,14 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
-    public void Dispose() { try { _reading?.GetAwaiter().GetResult(); } finally { _reader.Dispose(); } }
-}
-
-/// <summary>Samples gameplay independently of localization and reports a confirmed match to the route owner.</summary>
-internal sealed class RouteKiboMonitor(TaskContext context, Func<FrameSnapshot, bool> worldHud, Action<RouteMarkerFound> onFound)
-{
-    private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(450);
-    internal RouteMarkers.Counter Counter { get; } = new(TimeSpan.FromSeconds(10));
-    // In screenshot-only mode normal travel owns the observation so it can also capture the map.
-    internal volatile bool NavigationCapturesMap;
-
-    internal async Task RunAsync(CancellationToken token)
+    public void Dispose()
     {
-        using var reader = new WorldMarkerReader(false, true);
-        var after = System.Diagnostics.Stopwatch.GetElapsedTime(0);
-        var generation = context.Execution.Generation;
-        try
-        {
-            while (true)
-            {
-                await context.Execution.WaitAsync(token);
-                if (!NavigationCapturesMap)
-                {
-                    var frame = await context.Frames.ReadAfterAsync(after, token);
-                    after = frame.SystemTimestamp;
-                    var current = context.Execution.Generation;
-                    if (!NavigationCapturesMap && NavigationSession.Fresh(frame) && context.Execution.IsObservationCurrent(frame)
-                        && worldHud(frame))
-                    {
-                        var result = reader.Count(frame).Kibo;
-                        token.ThrowIfCancellationRequested();
-                        if (current == context.Execution.Generation && !NavigationCapturesMap)
-                        {
-                            if (Counter.Observe(result, after, current != generation))
-                                onFound(new RouteMarkerFound(new NavigationObservation(frame, NavigationPage.World), frame, false, true));
-                            generation = current;
-                        }
-                    }
-                }
-                await context.Execution.DelayAsync(Interval, token);
-            }
-        }
+        try { _reading?.GetAwaiter().GetResult(); }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { _reader.Dispose(); }
     }
 }
+
+internal sealed class RouteKiboMonitor(TaskContext context, Func<FrameSnapshot, bool> worldHud, Action<RouteMarkerFound> onFound)
+    : SpecialKiboMonitor(context, worldHud, frame => onFound(
+        new RouteMarkerFound(new NavigationObservation(frame, NavigationPage.World), frame, false, true)));

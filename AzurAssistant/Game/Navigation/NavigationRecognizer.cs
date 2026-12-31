@@ -108,6 +108,8 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     private enum MapPlayerRead { None, Marker, GroundAnchor, CoveredNode }
     public Task<NavigationObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.Marker);
     public Task<NavigationObservation> ObserveTeleportAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.None);
+    Task<NavigationObservation> INavigationRecognizer.ObserveLandingAsync(FrameSnapshot frame, CancellationToken token) =>
+        ObserveAsync(frame, token, MapPlayerRead.None, confirmLanding: true);
     Task<NavigationObservation> INavigationRecognizer.ObserveCoveredTeleportAsync(FrameSnapshot frame, CancellationToken token) =>
         ObserveAsync(frame, token, MapPlayerRead.CoveredNode);
     public Task<NavigationObservation> ObserveMapAnchorAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, MapPlayerRead.GroundAnchor);
@@ -137,6 +139,88 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
     private MapPosition? _ringPosition;
     private TimeSpan _ringReferenceAt;
     private FrameSnapshot? _ringFrame;
+
+    // 短步后的独立复核。只用起点约束可达范围，不把结果写入全局定位历史。
+    MapPosition? INavigationRecognizer.MatchObscuredMinimap(FrameSnapshot frame, MapPosition origin,
+        double maxTravel, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!(maxTravel > 0 && maxTravel <= 48) || _checkingLanding ||
+            !_detailTerrain.TryGetValue(origin.MapId, out var terrain)) return null;
+        var map = Maps.Single(m => m.Id == origin.MapId);
+        if (!map.Position(0, 0).SameMap(origin) ||
+            !(origin.X >= 0 && origin.X < map.Width && origin.Y >= 0 && origin.Y < map.Height)) return null;
+        _templates.ValidateFrame(frame);
+        if (!HasTravelHud(frame) || HasAdventureTitle(_templates, frame, _nodeTitles) ||
+            _templates.Match(frame, "world-map-title") is not null ||
+            _templates.Match(frame, "world-map-title-compact") is not null) return null;
+
+        var center = Layout.MinimapCenter;
+        var near = new Point2d(origin.X, origin.Y);
+        const double radius = 160;
+        var matcher = terrain.Value;
+        using var outer = new TerrainDetailMatcher.Query(frame, center, maskOverlays: true);
+        if (outer.Norm < 14) return null;
+        var original = matcher.Search(outer, token, near, radius);
+        var result = Verify(outer, 25, local: original);
+        if (result is not null || maxTravel is not (24 or 48)) return result;
+
+        // 只有原掩膜的全图峰唯一才能重试。扩大图标遮罩后仍须通过另一轮全图校验。
+        // 空中无可信局部峰时无需额外执行全图搜索。
+        if (maxTravel == 48 && !original.IsUnique(0)) return null;
+        var baseline = matcher.Search(outer, token);
+        if (!baseline.IsUnique(0)) return null;
+        if (maxTravel == 24)
+        {
+            using var wide = new TerrainDetailMatcher.Query(frame, center, maskOverlays: true, overlaySize: 35);
+            result = Verify(wide, 35, baseline);
+            if (result is not null) return result;
+        }
+
+        // 中等遮罩保留图标附近的地形。两种掩膜、内外环及独立分区都在各自原峰内细化。
+        if (!original.IsUnique(0) || baseline.Center.DistanceTo(original.Center) * TerrainDetailMatcher.Factor > 2.5)
+            return null;
+        using var masked = new TerrainDetailMatcher.Query(frame, center, maskOverlays: true, overlaySize: 31);
+        var referencePeak = matcher.RefinePeak(outer, baseline, token);
+        result = Verify(masked, 31, referencePeak, refine: true);
+        if (result is not null) return result;
+
+        // 只有原掩膜在局部和全图给出同一个唯一峰，才复核可能被蓝色背景误遮掉的区域。
+        // 至少恢复一个独立分区所需的样本量；仍须在新掩膜上重验双环、分区和全图唯一性。
+        using var recovered = new TerrainDetailMatcher.Query(frame, center, maskOverlays: true,
+            overlaySize: 31, preserveDimBlue: true);
+        if (recovered.Used.Count(v => v) - masked.Used.Count(v => v) < 240) return null;
+        return Verify(recovered, 31, referencePeak, refine: true, preserveDimBlue: true);
+
+        MapPosition? Verify(TerrainDetailMatcher.Query query, int overlaySize,
+            TerrainDetailMatcher.Peak? reference = null, bool refine = false, TerrainDetailMatcher.Peak? local = null,
+            bool preserveDimBlue = false)
+        {
+            if (query.Norm < 14) return null;
+            var raw = local ?? matcher.Search(query, token, near, radius);
+            if (refine && !raw.IsUnique(0, .54, .23)) return null;
+            var peak = refine ? matcher.RefinePeak(query, raw, token) : raw;
+            if (!peak.IsUnique(0, .67, .23) || reference is not null &&
+                reference.Center.DistanceTo(peak.Center) * TerrainDetailMatcher.Factor > 2.5) return null;
+            var position = PositionOrNull(map, new((peak.Center.X + .5) * TerrainDetailMatcher.Factor - .5,
+                (peak.Center.Y + .5) * TerrainDetailMatcher.Factor - .5));
+            if (position is null || position.DistanceTo(origin) > maxTravel) return null;
+
+            using var inner = new TerrainDetailMatcher.Query(frame, center, 67, maskOverlays: true,
+                overlaySize: overlaySize, preserveDimBlue: preserveDimBlue);
+            if (inner.Norm < 14) return null;
+            var core = matcher.Search(inner, token, near, radius);
+            if (refine && core.IsUnique(0, .54, .16)) core = matcher.RefinePeak(inner, core, token);
+            if (!core.IsUnique(0, .60, .16) || core.Center.DistanceTo(peak.Center) * TerrainDetailMatcher.Factor > 2.5 ||
+                matcher.VerifyTrackedRegions(query, peak, center, near, radius, token, includeDiagonals: reference is not null,
+                    refine: refine) is null)
+                return null;
+            var global = matcher.Search(query, token);
+            if (!global.IsUnique(0) || global.Center.DistanceTo(raw.Center) * TerrainDetailMatcher.Factor > 2.5) return null;
+            if (refine) global = matcher.RefinePeak(query, global, token);
+            return global.Center.DistanceTo(peak.Center) * TerrainDetailMatcher.Factor <= 2.5 ? position : null;
+        }
+    }
 
     public string? ProbeAnchorTerrain(FrameSnapshot frame, MapPosition anchor, CancellationToken token)
         => RingPosition(frame, anchor, 8, token, out _) is { } p ? $"双环带一致：({p.X:F1},{p.Y:F1})" : null;
@@ -177,7 +261,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             FacingDegrees: world ? ReadFacing(frame) : null));
     }
 
-    // A marker retry only needs to know whether M has already taken effect. This
+    // Recovery only needs to know whether M has already taken effect. This
     // observation never authorizes closing a map or supplies a player position.
     Task<NavigationObservation> INavigationRecognizer.ObserveMarkerPageAsync(FrameSnapshot frame, CancellationToken token)
     {
@@ -211,19 +295,23 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             FacingDegrees: daily.Page == DailyPage.World ? ReadFacing(frame) : null, Diagnostic: daily.Diagnostic);
     }
 
-    private async Task<NavigationObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, MapPlayerRead playerRead)
+    private async Task<NavigationObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, MapPlayerRead playerRead,
+        bool confirmLanding = false)
     {
         token.ThrowIfCancellationRequested();
         _templates.ValidateFrame(frame);
         if ((playerRead is MapPlayerRead.GroundAnchor or MapPlayerRead.CoveredNode) && _templates.Match(frame, "map-filter-heading") is not null)
         {
+            var background = playerRead == MapPlayerRead.GroundAnchor ? Register(frame, false, null, token) : null;
+            var panel = new NavigationObservation(frame, NavigationPage.MapFilter, Registration: background?.Match,
+                DisplayedMapId: background?.Map.Id);
             var selected = _templates.Match(frame, "map-filter-all-selected", out var checkedScore);
             var cleared = _templates.Match(frame, "map-filter-all-unselected", out var emptyScore);
             if (selected is not null && checkedScore > emptyScore)
-                return new(frame, NavigationPage.MapFilter, FilterButton: selected.Center, FilterSelection: MapFilterSelection.Selected);
+                return panel with { FilterButton = selected.Center, FilterSelection = MapFilterSelection.Selected };
             if (cleared is not null && emptyScore > checkedScore)
-                return new(frame, NavigationPage.MapFilter, FilterSelection: MapFilterSelection.Cleared);
-            return new(frame, NavigationPage.MapFilter);
+                return panel with { FilterSelection = MapFilterSelection.Cleared };
+            return panel;
         }
         if (_templates.Match(frame, "world-map-title") is not null || _templates.Match(frame, "world-map-title-compact") is not null)
         {
@@ -251,16 +339,17 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             var marker = playerRead switch
             {
                 MapPlayerRead.None => null,
-                MapPlayerRead.CoveredNode => ScanPlayerMarker(frame, coveredNode: true),
+                MapPlayerRead.CoveredNode => ScanPlayerMarker(frame, MapPlayerRead.CoveredNode),
+                MapPlayerRead.GroundAnchor => ScanPlayerMarker(frame, MapPlayerRead.GroundAnchor),
                 _ => FindPlayerMarker(frame)
             };
             var registration = Register(frame, false, marker?.Point, token);
             var world = _templates.Match(frame, "world-map-button")?.Center;
             if (registration is null)
             {
-                var overlap = await ReadOverlapAsync(frame, token);
-                return new(frame, overlap.Point is null ? NavigationPage.OtherMap : NavigationPage.OverlapChoices,
-                    OverlapChoice: overlap.Point, SelectedName: overlap.Name,
+                if (TeleportOverlap.FindAnchor(frame, _templates, out _) is not null)
+                    return new(frame, NavigationPage.Unknown, Diagnostic: "重叠列表所在地图尚未确认");
+                return new(frame, NavigationPage.OtherMap,
                     Diagnostic: "已进入地区地图，但可见地形或缩放不足以定位；请检查当前视口是否在未探索区域", WorldMapButton: world);
             }
             var (map, match) = registration.Value;
@@ -279,13 +368,22 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                 return new(frame, NavigationPage.TeleportDetail, position, match, TeleportButton: button.Center,
                     SelectedName: titles.Length == 1 ? titles[0].Name : null, FacingDegrees: facing, Diagnostic: Describe(match), DisplayedMapId: map.Id);
             }
-            var choice = await ReadOverlapAsync(frame, token);
-            if (choice.Point is not null)
-                return new(frame, NavigationPage.OverlapChoices, position, match, OverlapChoice: choice.Point,
-                    SelectedName: choice.Name, FacingDegrees: facing, Diagnostic: Describe(match), DisplayedMapId: map.Id);
-            if (playerRead == MapPlayerRead.CoveredNode && (_templates.Match(frame, "overlap-teleport-icon") is not null ||
-                _templates.Match(frame, "overlap-row-divider") is not null))
-                return new(frame, NavigationPage.Unknown, Diagnostic: "重叠列表未确认目标，未选择节点");
+            var overlap = await ReadOverlapAsync(frame, token);
+            if (overlap is not null)
+            {
+                // 采集交互也有同款分隔线。单独的非节点列表不应遮蔽地图定位，也不能授权点击底图。
+                if (!overlap.HasTeleportIcon && overlap.Rows.All(r => r.Node is null && r.Text.Length > 0) &&
+                    playerRead != MapPlayerRead.CoveredNode)
+                    return new(frame, NavigationPage.LocalMap, position, match, FacingDegrees: facing, DisplayedMapId: map.Id,
+                        Diagnostic: "列表未见传送节点");
+                if (map.Id != _targetMap)
+                    return new(frame, NavigationPage.OverlapChoices, position, match, DisplayedMapId: map.Id,
+                        Diagnostic: "重叠列表位于其他地区，不选择节点");
+                if (overlap.ForTarget(_targetTeleport) is { Node: { } node } choice)
+                    return new(frame, NavigationPage.OverlapChoices, position, match, OverlapChoice: choice.Point,
+                        SelectedName: node.Name, FacingDegrees: facing, Diagnostic: Describe(match), DisplayedMapId: map.Id);
+                return new(frame, NavigationPage.Unknown, Diagnostic: "重叠列表未确认唯一目标，未选择节点");
+            }
             var expected = map.Teleports.SingleOrDefault(t => !t.UsesHomePortal && map.Id == _targetMap && t.Id == _targetTeleport);
             ClientPoint? icon = null;
             CoveredTeleport? covered = null;
@@ -298,19 +396,29 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                     var search = new PixelRegion((int)projected.X - 40, (int)projected.Y - 48, 80, 96);
                     if (frame.DeferIfObscured(search.X, search.Y, search.Width, search.Height))
                         return new(frame, NavigationPage.OtherMap, Diagnostic: "传送点被提醒遮挡");
-                    var found = _templates.Match(frame, expected.IconTemplate, out var score, search)?.Center;
-                    iconDiagnostic = $"；目标图标得分 {score:F3}";
+                    var found = _templates.MatchWithCandidate(frame, expected.IconTemplate, out var primary, search)?.Center;
+                    iconDiagnostic = $"；目标图标得分 {primary.Score:F3}";
+                    TemplateMatch? simple = null;
                     if (found is null && expected.IconTemplate == "map-node-icon")
                     {
-                        found = _templates.Match(frame, "map-simple-node-icon", out var simpleScore, search)?.Center;
-                        iconDiagnostic += $"，简易节点 {simpleScore:F3}";
+                        found = _templates.MatchWithCandidate(frame, "map-simple-node-icon", out simple, search)?.Center;
+                        iconDiagnostic += $"，简易节点 {simple.Score:F3}";
                     }
                     if (found is { } p && Math.Abs(p.X - projected.X) < 30 && Math.Abs(p.Y - projected.Y) < 35) icon = p;
                     if (found is null && playerRead == MapPlayerRead.CoveredNode && marker is { } arrow &&
                         expected.IconTemplate == "map-node-icon" && MapDragPlanner.Plan(match, expected.X, expected.Y) is null &&
-                        ArrowCoversNode(frame, arrow.Point, new((int)Math.Round(projected.X), (int)Math.Round(projected.Y)), out var tip))
+                        ArrowCoversNode(frame, arrow.Point, new((int)Math.Round(projected.X), (int)Math.Round(projected.Y)),
+                            primary, simple, match, out var tip))
                         covered = new(map.Id, expected.Id, arrow.Point, tip);
-                    iconDiagnostic += icon is not null ? "，已确认" : found is null ? "，未通过图标匹配" : "，偏离预期位置";
+                    if (BehindWorldDifficulty(projected.X, projected.Y) ||
+                        (found is { } center && BehindWorldDifficulty(center.X, center.Y)))
+                    {
+                        icon = null;
+                        covered = null;
+                        iconDiagnostic += "，世界难度控件遮挡，需移图";
+                    }
+                    else iconDiagnostic += icon is not null ? "，已确认" : covered is not null ? "，箭头遮挡候选"
+                        : found is null ? "，未通过图标匹配" : "，偏离预期位置";
                 }
                 else iconDiagnostic = "；目标尚未进入可点击范围";
             }
@@ -318,7 +426,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                 DisplayedMapId: map.Id, WorldMapButton: world, FilterButton: playerRead == MapPlayerRead.GroundAnchor && position is null
                     ? _templates.Match(frame, "map-filter-button")?.Center : null) { CoveredNode = covered };
         }
-        var daily = playerRead == MapPlayerRead.GroundAnchor
+        var daily = confirmLanding || playerRead == MapPlayerRead.GroundAnchor
             ? await _daily.ObserveWithCompactWorldEscAsync(frame, token)
             : await _daily.ObserveAsync(frame, token);
         if (daily.Page != DailyPage.World && !_home.Value.HasHud(frame))
@@ -331,6 +439,10 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         return (await LocateMinimapAsync(frame, token)) with { Page = NavigationPage.World };
     }
 
+    // 地图上的图标可能透过世界难度控件可见，点击却会打开难度页。先拖到无遮挡区域再识别。
+    internal static bool BehindWorldDifficulty(double x, double y) =>
+        x is >= 40 and <= 344 && y is >= 132 and <= 212;
+
     public Task<NavigationObservation> ObserveMinimapAsync(FrameSnapshot frame, CancellationToken token) =>
         ObserveMovingAsync(frame, null, null, 0, null, null, token);
 
@@ -338,8 +450,13 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         MapPosition goal, double arrivalRadius, Action<string>? diagnostic, string? step, CancellationToken token) =>
         ObserveMovingAsync(frame, terrain, goal, arrivalRadius, diagnostic, step, token);
 
+    Task<NavigationObservation> INavigationRecognizer.ObserveWalkingFacingAsync(FrameSnapshot frame, TerrainComparison terrain,
+        MapPosition goal, double arrivalRadius, Action<string>? diagnostic, string? step, CancellationToken token) =>
+        ObserveMovingAsync(frame, terrain, goal, arrivalRadius, diagnostic, step, token, confirmWalkingFacing: true);
+
     private async Task<NavigationObservation> ObserveMovingAsync(FrameSnapshot frame, TerrainComparison? terrain,
-        MapPosition? goal, double arrivalRadius, Action<string>? diagnostic, string? step, CancellationToken token)
+        MapPosition? goal, double arrivalRadius, Action<string>? diagnostic, string? step, CancellationToken token,
+        bool confirmWalkingFacing = false)
     {
         token.ThrowIfCancellationRequested();
         _templates.ValidateFrame(frame);
@@ -373,8 +490,8 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                 if (TerrainComparison.UsableForMovement(point, goal, arrivalRadius))
                 {
                     token.ThrowIfCancellationRequested();
-                    var tracked = new NavigationObservation(frame, NavigationPage.World, point,
-                        FacingDegrees: ReadFacing(frame, terrain.Basis), Diagnostic: "小地图分区位移一致");
+                    var tracked = Located(frame, point, terrain.Basis, confirmWalkingFacing && point.SameMap(goal),
+                        "小地图分区位移一致", tracked: true);
                     Trace(sample, tracked);
                     return tracked;
                 }
@@ -387,7 +504,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             sample = new("patch_error");
         }
 
-        var original = await LocateMinimapAsync(frame, token);
+        var original = await LocateMinimapAsync(frame, token, confirmWalkingFacing ? goal : null);
         token.ThrowIfCancellationRequested();
         if (original.Position is { } location && location.SameMap(goal))
         {
@@ -399,7 +516,8 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         return original;
     }
 
-    private Task<NavigationObservation> LocateMinimapAsync(FrameSnapshot frame, CancellationToken token)
+    private Task<NavigationObservation> LocateMinimapAsync(FrameSnapshot frame, CancellationToken token,
+        MapPosition? walkingGoal = null)
     {
         var registration = Register(frame, true, null, token);
         if (registration is null)
@@ -422,8 +540,8 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                     if (_checkingLanding) _ringReferenceAt = frame.SystemTimestamp;
                     _ringPosition = ringPoint;
                     _ringFrame = frame;
-                    return Task.FromResult(new NavigationObservation(frame, NavigationPage.World, ringPoint,
-                        FacingDegrees: ReadFacing(frame), Diagnostic: independent ? "全图独立峰与分区地形一致" : "已复核锚点附近的双环带地形", IsAnchorRelative: !independent));
+                    return Task.FromResult(Located(frame, ringPoint, null, walkingGoal is not null && ringPoint.SameMap(walkingGoal),
+                        independent ? "全图独立峰与分区地形一致" : "已复核锚点附近的双环带地形", relative: !independent));
                 }
             }
             var pendingRegions = IsRegionCandidate(frame);
@@ -442,7 +560,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         _lastFixUsedTerrainBlocks = mini.UsesTerrainBlocks;
         _lastFixFrame = frame;
         var diagnostic = (mini.Inliers < 14 || mini.Inliers < mini.Matches * .60 ? "连续帧确认候选；" : "") + Describe(mini);
-        return Task.FromResult(new NavigationObservation(frame, NavigationPage.World, location, mini, FacingDegrees: ReadFacing(frame, mini), Diagnostic: diagnostic));
+        return Task.FromResult(Located(frame, location, mini, walkingGoal is not null && location?.SameMap(walkingGoal) == true, diagnostic));
     }
 
     public Task<MovementMode> ReadMovementModeAsync(FrameSnapshot frame, CancellationToken token) => _movementMode.ReadAsync(frame, token);
@@ -846,40 +964,15 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             && refined.Project(center.X, center.Y).DistanceTo(estimate) <= 6 ? refined : null;
     }
 
-    private async Task<(ClientPoint? Point, string? Name)> ReadOverlapAsync(FrameSnapshot frame, CancellationToken token)
-    {
-        var icon = _templates.Match(frame, "overlap-teleport-icon");
-        var divider = icon is null ? _templates.Match(frame, "overlap-row-divider")?.Center
-            : new ClientPoint(icon.Center.X + 23, icon.Center.Y);
-        if (divider is not { } anchor) return (null, null);
-        var expected = Maps.Single(m => m.Id == _targetMap).Teleports.FirstOrDefault(t => t.Id == _targetTeleport);
-        static string Letters(string s) => string.Concat(s.Where(char.IsLetterOrDigit));
-        (ClientPoint? Point, string? Name) other = (null,null);
-        foreach (var offset in new[] { 0, -1, 1, -2, 2, -3, 3 })
-        {
-            var y = anchor.Y + offset * 54;
-            if (y < 100 || y > frame.Height - 100 || anchor.X + 170 >= frame.Width) continue;
-            if (offset != 0 && _templates.Match(frame,"overlap-row-divider",new(anchor.X - 12, y - 24, 24, 48)) is null) continue;
-            var x = anchor.X + 6;
-            var roi = new PixelRegion(x, y - 22, Math.Min(350,frame.Width-x), 45);
-            if (frame.DeferIfObscured(roi.X, roi.Y, roi.Width, roi.Height)) return (null, null);
-            if (expected?.OverlapTemplate is { } label && _templates.Match(frame,label,roi) is { } match)
-                return (match.Center,expected.Name);
-            var text = await _ocr.ReadAsync(frame, token, roi, 2);
-            var name = Letters(string.Concat(text.Where(t => t.Confidence >= .80).OrderBy(t => t.X).Select(t => t.Text)));
-            var names = Maps.SelectMany(m => m.Teleports).Select(t => t.Name).Distinct().Where(s => Letters(s) == name).ToArray();
-            if (names.Length != 1) continue;
-            other = (new ClientPoint(x+75,y),names[0]);
-            if (names[0] == expected?.Name) return other;
-        }
-        return other;
-    }
+    private Task<TeleportOverlap?> ReadOverlapAsync(FrameSnapshot frame, CancellationToken token) =>
+        TeleportOverlap.ReadAsync(frame, _templates, _ocr, Maps.Single(m => m.Id == _targetMap).Teleports, token);
 
     private (ClientPoint Point, double? ImageAngle)? FindPlayerMarker(FrameSnapshot frame) =>
-        ScanPlayerMarker(frame, coveredNode: false);
+        ScanPlayerMarker(frame, MapPlayerRead.Marker);
 
-    private (ClientPoint Point, double? ImageAngle)? ScanPlayerMarker(FrameSnapshot frame, bool coveredNode)
+    private (ClientPoint Point, double? ImageAngle)? ScanPlayerMarker(FrameSnapshot frame, MapPlayerRead mode)
     {
+        var coveredNode = mode == MapPlayerRead.CoveredNode;
         using var color = MapImageMatcher.ReadRegion(frame, new(30, 95, 1750, 855));
         using var binary = ArrowMask(color);
         using var gold = ArrowMask(color, gold: true);
@@ -900,6 +993,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         CollectWindows(binary);
         CollectWindows(gold);
         var candidates = new List<(ClientPoint Point, double? ImageAngle)>();
+        HashSet<(ClientPoint Point, int Angle)>? nearMisses = null;
         foreach (var box in windows)
         {
             var x = box.X + box.Width / 2 - 32; var y = box.Y + box.Height / 2 - 32;
@@ -942,6 +1036,9 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                     return score.At<float>(0, 0) is >= .90f and <= 1.0001f;
                 }
                 matched = CoreMatches(bestAngle);
+                // Queue only a failed strong-core check at the outer edge of the fine search.
+                if (mode == MapPlayerRead.GroundAnchor && !matched && candidates.Count == 0 && bestAngle != coarse)
+                    (nearMisses ??= []).Add((center, NextMarkerAngle(coarse, bestAngle, _arrows.Count)));
                 // The strongest outline can be one rotation step away from the gold core.
                 // Both scores must pass for the same angle and center, and only for node selection.
                 if (coveredNode && !matched)
@@ -962,18 +1059,86 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             if (matched && !candidates.Any(c => Math.Abs(c.Point.X - center.X) <= 3 && Math.Abs(c.Point.Y - center.Y) <= 3))
                 candidates.Add((center, headingReliable ? _mapArrowAngle - 5 * bestAngle : null));
         }
-        if (candidates.Count != 1) return null;
-        return candidates[0];
+        if (candidates.Count == 1) return candidates[0];
+        if (candidates.Count != 0 || nearMisses is null) return null;
+
+        // The strongest coarse orientation need not be nearest to the actual peak.
+        // Check just the next angle at the same pixel, without searching for another centre.
+        (ClientPoint Point, double? ImageAngle)? recovered = null;
+        foreach (var (point, angle) in nearMisses)
+        {
+            using var edge = new Mat(binary, new Rect(point.X - 30 - 24, point.Y - 95 - 24, 49, 49));
+            using var score = new Mat();
+            Cv2.MatchTemplate(edge, _arrows[angle], score, TemplateMatchModes.CCorrNormed, _arrowMasks[angle]);
+            if (score.At<float>(0, 0) is not (>= .80f and <= 1.0001f)) continue;
+            var direction = _mapArrowAngle - 5 * angle;
+            if (recovered is { } other)
+            {
+                if (Math.Abs(point.X - other.Point.X) > 3 || Math.Abs(point.Y - other.Point.Y) > 3 ||
+                    direction != other.ImageAngle) return null;
+            }
+            else recovered = (point, direction);
+        }
+        return recovered;
+    }
+
+    internal static int NextMarkerAngle(int coarse, int refined, int count)
+    {
+        var step = refined == (coarse + 1) % count ? 1 : -1;
+        return (refined + count + step) % count;
     }
     // The brown outline stays opaque while the surrounding orange pulse expands and merges with terrain.
     // The blue node glyph is about 28 x 44 px. Require both the player's gold core inside
     // that footprint and exposed blue pixels at the intended click, below the arrow.
-    private static bool ArrowCoversNode(FrameSnapshot frame, ClientPoint arrow, ClientPoint node, out ClientPoint? tip)
+    private bool ArrowCoversNode(FrameSnapshot frame, ClientPoint arrow, ClientPoint node,
+        TemplateMatch primary, TemplateMatch? simple, MapImageMatch match, out ClientPoint? tip)
     {
         tip = null;
         var dx = node.X - arrow.X;
         var dy = node.Y - arrow.Y;
-        if (Math.Abs(dx) > 14 || dy is < 4 or > 21 || dx * dx + dy * dy > 21 * 21) return false;
+        if (Math.Abs(dx) > 14 || dx * dx + dy * dy > 27 * 27) return false;
+        if (dy < 4)
+        {
+            // 箭头从侧下方挡住尖端时，两个模板都必须指向投影上方的同一图案。
+            // 只把露出的蓝色分支交给遮挡复核，不作为普通可见图标。
+            if (dy < -14 || Math.Abs(dx) < 7 || simple is not { Score: >= .64 } ||
+                Math.Abs(primary.Center.X - node.X) > 3 || node.Y - primary.Center.Y is < 6 or > 14 ||
+                Math.Abs(simple.Center.X - primary.Center.X) > 5 || Math.Abs(simple.Center.Y - primary.Center.Y) > 4)
+                return false;
+            var branch = new ClientPoint(node.X + Math.Sign(dx) * 4, node.Y + 2);
+            if (primary.Score >= .60 && VisibleNodeBranch(frame, node, branch))
+            {
+                tip = branch;
+                return true;
+            }
+
+            // 只在可靠投影上复查。固定双模板选出的中心，不能搜索更有利的偏移。
+            if (match.Inliers < 40 || match.Inliers > match.Matches ||
+                !(match.Inliers >= .6 * match.Matches && match.Coverage >= .35 && match.MedianError is >= 0 and <= 1.5))
+                return false;
+            branch = new(node.X + Math.Sign(dx) * 5, node.Y + 2);
+            if (dy < 0 && VisibleNodeBranch(frame, node, branch, NodePart.OuterBranch))
+                tip = branch;
+            else if (Math.Abs(dy) <= 1 && Math.Abs(dx) >= 10)
+            {
+                // 正侧遮挡可能连分支都挡住。只取远离箭头、位于收拢尾尖内的蓝色实心点。
+                var tail = new ClientPoint(node.X + Math.Sign(dx), node.Y + 11);
+                if ((tail.X - arrow.X) * (tail.X - arrow.X) + (tail.Y - arrow.Y) * (tail.Y - arrow.Y) > 16 * 16 &&
+                    VisibleNodeBranch(frame, node, tail, NodePart.Tail))
+                    tip = tail;
+            }
+            if (tip is null) return false;
+            if (ExposedNodeMatches(frame, arrow, primary.Center)) return true;
+            // 脉冲光环会让主模板峰值偏向外侧。仅正侧露出完整尾尖时，允许用简易节点
+            // 自己的模板复核，中心必须在远离箭头的方向。不移动候选，也不改变普通图标门槛。
+            return tip != branch && primary.Score >= .55 &&
+                (simple.Center.X - node.X) * Math.Sign(dx) is >= 1 and <= 5 &&
+                node.Y - simple.Center.Y is >= 8 and <= 13 &&
+                ExposedNodeMatches(frame, arrow, simple.Center, simpleNode: true);
+        }
+        // The arrow can cover just the upper branch. In that case require both an intact
+        // blue center and a tapering stem, not just a patch of color near the projection.
+        bool upperBranch = dx * dx + dy * dy > 21 * 21;
         var pixels = frame.Pixels.Span;
         int gold = 0, blue = 0, center = 0, sides = 0;
         Span<int> widths = stackalloc int[13];
@@ -985,7 +1150,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             var index = (node.Y + y) * frame.Stride + (node.X + x) * 4;
             var b = pixels[index]; var g = pixels[index + 1]; var r = pixels[index + 2];
             if (y <= 12 && IsArrowGold(r, g, b)) gold++;
-            if (y < -2 || b - r <= 55 || b <= 145 || g <= 120) continue;
+            if (y < -2 || !IsNodeBlue(r, g, b)) continue;
             if (y > 12)
             {
                 if (y >= 15 && Math.Abs(x) <= 7) below++;
@@ -997,8 +1162,16 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             if (y >= 5) widths[y]++;
             if (x == 0 && y is >= 7 and <= 9) exposed++;
         }
-        if (gold < 45 || blue < 40 || sides >= blue / 2) return false;
-        if (center >= 8) return true;
+        if (blue < 40 || sides >= blue / 2) return false;
+        if (upperBranch)
+        {
+            if (gold < 20 || center < 15 || dy < 16) return false;
+        }
+        else
+        {
+            if (gold < 45) return false;
+            if (center >= 8) return true;
+        }
 
         // When the arrow hides the center, only click a visible part of the narrow
         // blue stem. Reject water, vertical bands, and a gap at the click itself.
@@ -1010,6 +1183,91 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         tip = new(node.X, node.Y + 8);
         return true;
     }
+
+    private bool ExposedNodeMatches(FrameSnapshot frame, ClientPoint arrow, ClientPoint center, bool simpleNode = false)
+    {
+        // 与主模板相同的红蓝差通道和归一化相关系数。金色箭芯外还有深色轮廓，
+        // 剔除已定位箭头的中心区域，保留至少三分之二的模板及足够的可见结构。
+        var image = _templates.GetImage(simpleNode ? "map-simple-node-icon" : "map-node-icon");
+        if (image.Channel != TemplateChannel.RedMinusBlue) return false;
+        var pixels = frame.Pixels.Span;
+        int count = 0, gold = 0;
+        double x = 0, y = 0, xx = 0, yy = 0, xy = 0;
+        for (var row = 0; row < image.Height; row++)
+        for (var col = 0; col < image.Width; col++)
+        {
+            var px = center.X - image.Width / 2 + col;
+            var py = center.Y - image.Height / 2 + row;
+            var index = py * frame.Stride + px * 4;
+            var dx = px - arrow.X;
+            var dy = py - arrow.Y;
+            if (dx * dx + dy * dy <= 16 * 16)
+            {
+                if (IsArrowGold(pixels[index + 2], pixels[index + 1], pixels[index])) gold++;
+                continue;
+            }
+            var a = image.ChannelPixels[row * image.Width + col];
+            var b = Math.Round(127.5 + .5 * (pixels[index + 2] - pixels[index]));
+            count++;
+            x += a;
+            y += b;
+            xx += a * a;
+            yy += b * b;
+            xy += a * b;
+        }
+        if (gold < 40 || count * 3 < image.ChannelPixels.Length * 2) return false;
+        var norm = Math.Sqrt((count * xx - x * x) * (count * yy - y * y));
+        return norm > 0 && (count * xy - x * y) / norm >= (simpleNode ? .72 : .65);
+    }
+
+    private enum NodePart { Branch, OuterBranch, Tail }
+
+    private static bool VisibleNodeBranch(FrameSnapshot frame, ClientPoint node, ClientPoint branch, NodePart part = NodePart.Branch)
+    {
+        var verifyStem = part != NodePart.Branch;
+        int wing = 0, shoulder = 0, end = 0;
+        var pixels = frame.Pixels.Span;
+        int upper = 0, lower = 0, below = 0, gold = 0, gap = 0;
+        int side = Math.Sign(branch.X - node.X);
+        for (var y = -17; y <= (verifyStem ? 20 : 14); y++)
+        for (var x = -12; x <= 12; x++)
+        {
+            var index = (node.Y + y) * frame.Stride + (node.X + x) * 4;
+            var b = pixels[index]; var g = pixels[index + 1]; var r = pixels[index + 2];
+            if (y is >= -2 and <= 14 && x * side < 0 && IsArrowGold(r, g, b)) gold++;
+            if (!IsNodeBlue(r, g, b))
+            {
+                if (Math.Abs(node.X + x - branch.X) <= 1 && Math.Abs(node.Y + y - branch.Y) <= 1)
+                    return false;
+                if (part == NodePart.OuterBranch && x * side == 7 && y is >= 1 and <= 3) return false;
+                continue;
+            }
+            // 上方主干和下方外露分支之间应有空隙，金色只在箭头所在一侧计入。
+            if (y <= -7) upper++;
+            if (y <= -10 && x * side is >= 4 and <= 8) gap++;
+            if (y is >= -2 and <= 4) lower++;
+            if (part == NodePart.Tail)
+            {
+                // 远侧蓝翼须弯向中心，点击框以下继续变窄，且不能向下延伸成光柱。
+                if (y is >= -2 and <= 4 && x * side >= 6) wing++;
+                if (y < 8) continue;
+                if (y > 14 || Math.Abs(x) > (y >= 12 ? 2 : y == 8 ? 5 : 4)) return false;
+                if (y <= 10) shoulder++;
+                if (y >= 12) end++;
+                continue;
+            }
+            if (y < 8) continue;
+            // 偏侧遮挡可能露出细长的尾尖。只允许在向中心收拢的窄带内延伸，尾尖之下必须干净。
+            if (verifyStem && (y > 16 || Math.Abs(x) > (y >= 12 ? 2 : 4))) return false;
+            below++;
+        }
+        if (gold < 40 || gap > 6 || upper is < 48 or > 165) return false;
+        if (part == NodePart.Tail)
+            return wing >= 20 && lower is >= 24 and <= 64 && shoulder >= 10 && end >= 5 && shoulder >= end + 3;
+        return lower is >= 34 and <= 100 && (verifyStem ? below <= 24 : below <= 12);
+    }
+
+    private static bool IsNodeBlue(byte r, byte g, byte b) => b - r > 55 && b > 145 && g > 120;
 
     private static bool IsArrowGold(byte r, byte g, byte b) => r >= 220 && g >= 145 && r - g >= 5 && g - b >= 55;
 
@@ -1030,12 +1288,23 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
         System.Runtime.InteropServices.Marshal.Copy(mask, 0, output.Data, mask.Length);
         return output;
     }
-    private double? ReadFacing(FrameSnapshot frame, MapImageMatch? map = null)
+    private NavigationObservation Located(FrameSnapshot frame, MapPosition? position, MapImageMatch? basis,
+        bool walking, string diagnostic, bool tracked = false, bool relative = false)
+    {
+        var facing = ReadMinimapFacing(frame, basis, walking, out var recovered);
+        return new(frame, NavigationPage.World, position, tracked ? null : basis, FacingDegrees: facing,
+            Diagnostic: diagnostic, IsAnchorRelative: relative) { RecoveredWalkingFacing = recovered };
+    }
+
+    private double? ReadFacing(FrameSnapshot frame, MapImageMatch? map = null) =>
+        ReadMinimapFacing(frame, map, false, out _);
+
+    private double? ReadMinimapFacing(FrameSnapshot frame, MapImageMatch? map, bool walking, out bool recovered)
     {
         var center = Layout.MinimapCenter;
         using var image = MapImageMatcher.ReadRegion(frame, new(center.X - 12, center.Y - 12, 25, 25));
         using var mask = Orange(image, minimap: true);
-        var angle = ArrowOrientation.Read(mask);
+        var angle = ArrowOrientation.Read(mask, walking, out recovered);
         var rotation = map is null ? 0 : Math.Atan2(map.B, map.A) * 180 / Math.PI;
         return angle is { } value ? ArrowOrientation.NorthClockwise((value + rotation) % 360) : null;
     }

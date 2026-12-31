@@ -60,6 +60,14 @@ public record DailyTaskSettings
     public bool HomeHatchery { get; init; } = true;
     public bool HomeCollectHatched { get; init; }
     public bool HomeStartHatching { get; init; }
+    // 孵化词条筛选：0=不限，1=概率增高（默认），2=必定；特殊蛋默认不勾，只孵普通蛋。
+    public int HomeHatchTraitQuality { get; init; } = 1;
+    public int HomeHatchTraitSunburst { get; init; } = 1;
+    public int HomeHatchTraitShine { get; init; } = 1;
+    public bool HomeHatchExcludeNoTrait { get; init; }
+    public bool HomeHatchSpecialSmooth { get; init; }
+    public bool HomeHatchSpecialEverglow { get; init; }
+    public bool HomeHatchSpecialDawn { get; init; }
     public bool HomeAddSeeds { get; init; } = false;
     public bool HomeBuySeeds { get; init; }
     public string[] HomeSeedsToBuy { get; init; } = [];
@@ -75,6 +83,8 @@ public record DailyTaskSettings
     public bool HomeCenter { get; init; }
     public bool AncestralWarSong { get; init; }
     public bool HomeOrderBoard { get; init; }
+    /// <summary>订单看板「刷新材料不足的订单」子开关，默认关闭。</summary>
+    public bool HomeOrderRefreshInsufficient { get; init; }
     public int HomeOrderMinAmount { get; init; } = HomeOrderPreferences.DefaultMinAmount;
     public IReadOnlyDictionary<string, IReadOnlyList<string>> HomeOrderForbiddenGoods { get; init; }
         = HomeOrderPreferences.Goods(null);
@@ -110,6 +120,13 @@ public record DailyTaskSettings
         HomeHatchery = HomeHatchery,
         HomeCollectHatched = HomeCollectHatched,
         HomeStartHatching = HomeStartHatching,
+        HomeHatchTraitQuality = HomeHatchTraitQuality,
+        HomeHatchTraitSunburst = HomeHatchTraitSunburst,
+        HomeHatchTraitShine = HomeHatchTraitShine,
+        HomeHatchExcludeNoTrait = HomeHatchExcludeNoTrait,
+        HomeHatchSpecialSmooth = HomeHatchSpecialSmooth,
+        HomeHatchSpecialEverglow = HomeHatchSpecialEverglow,
+        HomeHatchSpecialDawn = HomeHatchSpecialDawn,
         HomeAddSeeds = HomeAddSeeds,
         HomeBuySeeds = HomeBuySeeds,
         HomeSeedsToBuy = [.. HomeSeedsToBuy ?? []],
@@ -122,6 +139,7 @@ public record DailyTaskSettings
         HomeCenter = HomeCenter,
         AncestralWarSong = AncestralWarSong,
         HomeOrderBoard = HomeOrderBoard,
+        HomeOrderRefreshInsufficient = HomeOrderRefreshInsufficient,
         HomeOrderMinAmount = HomeOrderMinAmount,
         HomeOrderForbiddenGoods = HomeOrderForbiddenGoods,
         HomeShinyTreasure = HomeShinyTreasure,
@@ -139,10 +157,14 @@ public record DailyTaskSettings
     };
 }
 
-public sealed record DailyTaskGroup(string Name, DailyTaskSettings Tasks);
+public sealed record DailyTaskGroup(string Name, DailyTaskSettings Tasks)
+{
+    public string? Id { get; init; }
+}
 public sealed record AssistantSettings : DailyTaskSettings
 {
     public const string DefaultTaskGroup = "默认任务组";
+    public string? ActiveTaskGroupId { get; init; }
     public string ActiveTaskGroup { get; init; } = DefaultTaskGroup;
     public DailyTaskGroup[] InactiveTaskGroups { get; init; } = [];
 
@@ -154,12 +176,14 @@ public sealed record AssistantSettings : DailyTaskSettings
     public string ProtectedMirrorKey { get; init; } = "";
     public bool AutoRunDaily { get; init; }
     public bool RandomInteractionDelay { get; init; }
+    public bool SaveLogsInProgramDirectory { get; init; }
     public bool LowPerformanceMode { get; init; }
     public bool ShowPreview { get; init; } = true;
     public bool ShowGameStatusBorder { get; init; } = true;
     public bool ShowGameStatusLog { get; init; }
     public int GameStatusLogScalePercent { get; init; } = 100;
     public bool CloseToTray { get; init; }
+    public bool MinimizeToTray { get; init; }
     public bool DarkMode { get; init; }
     public string PauseHotkey { get; init; } = "F9";
     public string StopHotkey { get; init; } = "F10";
@@ -177,12 +201,15 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool AutoLogging { get; init; }
     public bool RealtimeFastMode { get; init; }
     public bool AutoTeleport { get; init; }
+    public bool PreferTeleportInList { get; init; }
     public bool HideUid { get; init; }
     public bool ScreenshotOnSpecialKibo { get; init; } = true;
     public bool StopOnSpecialKibo { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableHashSet<string>? RouteTraceFiles { get; init; }
     public DailyRouteList RouteQueue { get; init; } = new([]);
+    public bool RetryStandaloneRoute { get; init; }
+    public int StandaloneRouteRetries { get; init; } = 1;
     public bool LoopQueue { get; init; }
     public int QueueRounds { get; init; } = 2;
     public bool SaveWholeQueueTrace { get; init; }
@@ -206,6 +233,18 @@ public sealed record AssistantSettings : DailyTaskSettings
     public string BossPointIds { get; init; } = "";
     /// <summary>每日 Boss 速刷：整轮重复次数。</summary>
     public int BossCycles { get; init; } = 1;
+    /// <summary>自动奇波对决：运行模式（until-victory / single / repeat）。</summary>
+    public string KiboDuelGoalMode { get; init; } = "until-victory";
+    /// <summary>自动奇波对决：最大尝试/连打次数（1–99）。</summary>
+    public int KiboDuelMaxAttempts { get; init; } = 1;
+    /// <summary>自动奇波对决：完成后点击「退出挑战」并返回大世界。</summary>
+    public bool KiboDuelExitToWorld { get; init; } = true;
+    /// <summary>允许自动填充、调整并保存当前对决阵容。</summary>
+    public bool KiboDuelAllowLineupEdits { get; init; }
+    /// <summary>自动奇波对决：保存诊断帧与决策轨迹日志。</summary>
+    public bool KiboDuelSaveDiagnostics { get; init; }
+    /// <summary>自动奇波对决：仅观察不操作（Dry-Run 调试模式）。</summary>
+    public bool KiboDuelObserveOnly { get; init; }
     /// <summary>每日 Boss 速刷：使用的战斗模板名（留空=内置默认方案）。</summary>
     public string? BossCombatTemplate { get; init; }
     /// <summary>
@@ -213,6 +252,8 @@ public sealed record AssistantSettings : DailyTaskSettings
     /// 用来单独检验走位质量、找出需要补中转点的点位。
     /// </summary>
     public bool BossFarmWalkOnly { get; init; } = true;
+    public bool BossFarmStopOnSpecialKibo { get; init; }
+    public bool BossFarmCounterMobs { get; init; } = true;
     /// <summary>
     /// 兼容旧版的文字名单。勾选新名单后清除此字段。
     /// 「指定位置：菜鸡」= 从菜鸡开始往后跑；「指定boss：菜鸡,森境鹿;」= 只跑这几只。排除boss：菜鸡,森境鹿 可反选。

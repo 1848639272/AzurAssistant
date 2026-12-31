@@ -1,6 +1,6 @@
 {
   "schemaVersion": 5,
-  "name": "【内置】弗利斯城邦-采蛋测试",
+  "name": "【内置】弗利斯城邦-采蛋",
   "map": {
     "id": "101000",
     "floor": 0,
@@ -1215,8 +1215,10 @@
     },
     {
       "name": "途径点",
-      "x": 2143.48,
-      "y": 1914.76,
+      "preciseLanding": true,
+      "landingRadius": 2.2,
+      "x": 2150.30,
+      "y": 1904.35,
       "map": {
         "id": "101000",
         "floor": 0,
@@ -1679,8 +1681,9 @@
     },
     {
       "name": "途径点",
-      "x": 4331.29,
-      "y": 1704.36,
+      "preciseLanding": true,
+      "x": 4333,
+      "y": 1707.5,
       "map": {
         "id": "101000",
         "floor": 0,
@@ -3914,7 +3917,7 @@
     }
   ],
   "markKibo": true,
-  "description": "这是一条内置的弗利斯城邦的采蛋测试路线，期间默认打开特殊奇波扫描，注意1号坐骑放蝴蝶，预计时长60分钟",
+  "description": "覆盖 53 个采蛋点，默认开启采集和特殊奇波扫描。1 号坐骑推荐蝴蝶，约 60 分钟。",
   "characterSwitchSeconds": 20,
   "characterSwitchEnabled": true
 }

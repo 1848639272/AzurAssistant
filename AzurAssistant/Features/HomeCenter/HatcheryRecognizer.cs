@@ -61,7 +61,7 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
             var x = 585 + index % 5 * 127;
             var y = 250 + index / 5 * 149;
             var cell = new PixelRegion(x - 61, y - 67, 121, 128);
-            if (templates.Match(frame, "egg-nest", cell) is null)
+            if (templates.Match(frame, "egg-nest", cell) is not { } nest)
             {
                 if (EmptyCell(frame, x, y)) { targets["egg-list-end"] = new(x, y); break; }
                 // An unreadable earlier card cannot be skipped in favour of spending on a later one.
@@ -70,12 +70,29 @@ internal sealed class HatcheryRecognizer(IDailyUiRecognizer daily, TemplateCatal
             if (Badge(frame, "egg-ready", cell))
             { targets[$"ready-egg-{index}"] = new(x, y); continue; }
             if (Badge(frame, "egg-running", cell) || Badge(frame, "egg-queued", cell)) continue;
-            var point = new ClientPoint(x,y);
+            // 点击点用模板命中中心（比网格中心稳），网格中心只在模板没给出中心时兜底。
+            var point = nest.Center;
             candidates.Add((index, point, SelectedRim(frame, x, y)));
             // A running/queued badge is only painted by the owning pile; expose every candidate so a busy first card can be skipped.
             targets[$"egg-{index}"] = point;
         }
         if (candidates.Count == 0) return;
+        // 翻页后巢位整体纵向偏移。仅在多行巢位对齐、原网格没有唯一选中项时校正光圈位置。
+        if (candidates.Count >= 15 && candidates.Count(c => c.Selected) != 1
+            && candidates.All(c => Math.Abs(c.Point.X - (579 + c.Index % 5 * 127)) <= 5))
+        {
+            var offsets = candidates.Select(c => c.Point.Y - (289 + c.Index / 5 * 149)).Order().ToArray();
+            var shift = offsets[offsets.Length / 2];
+            if (Math.Abs(shift) is > 4 and <= 91 && offsets.All(y => Math.Abs(y - shift) <= 4))
+            {
+                for (var i = 0; i < candidates.Count; i++)
+                {
+                    var (index, point, _) = candidates[i];
+                    candidates[i] = (index, point, SelectedRim(frame,
+                        585 + index % 5 * 127, 250 + index / 5 * 149 + shift));
+                }
+            }
+        }
         if (targets.ContainsKey("cancel-egg"))
         {
             // "取消孵化" marks the selected egg as already incubating, possibly in another pile.
