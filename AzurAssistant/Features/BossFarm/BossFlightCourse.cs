@@ -6,6 +6,8 @@ namespace AzurAssistant.Features.BossFarm;
 // 每段航线独立记账，输入重试不重置纠偏次数。
 internal sealed class FlightCourse
 {
+    internal const int LocalProbeMs = 500;
+    internal const int CloudProbeMs = 600;
     private bool recovered;
     internal bool TryRecover()
     {
@@ -49,7 +51,8 @@ internal sealed class FlightCourse
     }
 
     internal static async Task<MapPosition?> VerifyAsync(MapPosition start, MapPosition target,
-        double radius, Func<int, Task<MapPosition>> probe, Func<double, Task> turn, Action<string> log)
+        double radius, Func<int, Task<MapPosition>> probe, Func<double, Task> turn, Action<string> log,
+        int extendedProbeMs = LocalProbeMs)
     {
         // 最多一次转向。若第一次位移太小，只加长一次探测，禁止凭噪声转向。
         var from = start;
@@ -59,9 +62,11 @@ internal sealed class FlightCourse
             var distance = from.DistanceTo(target);
             if (!from.SameMap(target) || !double.IsFinite(distance)) return null;
             if (distance <= radius) return from;
-            var to = await probe(longer ? 600 : 400);
+            var duration = longer ? extendedProbeMs : 400;
+            var to = await probe(duration);
             if (!to.SameMap(target)) return null;
             var moved = from.DistanceTo(to);
+            log($"航向复核第 {i + 1} 步，试飞 {duration} 毫秒，复测位移 {moved:F2}");
             var remaining = to.DistanceTo(target);
             if (!double.IsFinite(remaining) || !double.IsFinite(moved) || moved > 85) return null;
             if (remaining <= radius) return to;
@@ -88,6 +93,8 @@ internal sealed class FlightCourse
 
 public sealed partial class BossFlyMover
 {
+    internal int ExtendedProbeMs { get; init; } = FlightCourse.LocalProbeMs;
+
     private async Task<MapPosition> VerifyCourseAsync(NavigationSession session, MapPosition target,
         MapPosition start, CancellationToken token)
     {
@@ -107,7 +114,7 @@ public sealed partial class BossFlyMover
         try
         {
             var verified = await FlightCourse.VerifyAsync(start, target, DismountDistance,
-                ProbeAsync, error => TurnStoppedAsync(session, error, token), context.Log);
+                ProbeAsync, error => TurnStoppedAsync(session, error, token), context.Log, ExtendedProbeMs);
             if (verified is null) throw new LostApproachException("大地图试飞未确认航向，停止移动");
             context.Log($"大地图试飞复核完成，距目标 {verified.DistanceTo(target):F1}");
             return verified;

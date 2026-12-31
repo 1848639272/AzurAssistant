@@ -51,6 +51,9 @@ public sealed partial class CloudGameHost
     internal Task ArmKeyWatchdogAsync(CloudKey key, TimeSpan ttl) =>
         PostToPageAsync(new { type = "assist-hold", code = key.Code, key = key.Key, keyCode = key.VirtualKey, ttl = (int)ttl.TotalMilliseconds });
 
+    internal Task DisarmKeyWatchdogAsync(CloudKey key) =>
+        PostToPageAsync(new { type = "assist-release", code = key.Code });
+
     /// <summary>Cancels the page watchdog (the assistant releases the keys itself). Never blocks; any thread.</summary>
     internal void DisarmKeyWatchdogs()
     {

@@ -38,11 +38,17 @@ public sealed record RoutePoint([property: JsonRequired] string Name,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TeleportId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteLanding? Landing = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RouteAction? Action = null,
+    // 卡墙脱离的自动修正：该点位上次脱离成功用的是受阻动作第几步（0 基）。
+    // 写进点位本身、随路线保存与分享；非空时该点不并入巡航，逐点移动直接从这一步开始（null = 无记录，正常巡航）。
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? EscapeStep = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TerrainFlightLeg? Terrain = null)
 {
-    /// <summary>仅在紧接下骑的飞行坐标点收紧落脚范围，普通途径点沿用巡航容差。</summary>
+    /// <summary>仅在紧接下骑的飞行坐标点收紧落脚范围，普通途径点沿用巡航容差（上游 v1.0.9）。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool PreciseLanding { get; init; }
+    /// <summary>窄平台允许在巡航停止后再按地图像素复核落点。未指定时沿用原有下骑流程。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? LandingRadius { get; init; }
 }
 public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion, [property: JsonRequired] string Name,
     [property: JsonRequired] RouteMap Map, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AutoPickup,
@@ -59,6 +65,37 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
     internal const string SweepAction = "seek-and-clear";
     internal const string SweepNeedsCombat = "索敌清怪需要开启路线全局功能中的自动战斗";
     internal bool HasEnemySweep => Points.Any(point => point.Action?.Kind == SweepAction);
+
+    // JSON 将 IReadOnlyList 读为 List；从中途启动的路线也可能使用数组。
+    internal IList<RoutePoint>? MutablePoints => Points switch
+    {
+        RoutePoint[] array => array,
+        List<RoutePoint> list => list,
+        _ => null
+    };
+
+    /// <summary>卡墙脱离成功后把脱离步骤写进对应点位（按地图 + 坐标 ±1px 匹配，与旧 autofix 匹配方式一致）。
+    /// 只改内存中的点位对象；持久化由 PersistEscape 回调（RouteStore.TryWriteEscapeSteps）负责。</summary>
+    internal bool TryMarkEscapeStep(MapPosition target, int step)
+    {
+        if (step < 0 || MutablePoints is not { } points) return false;
+        var found = false;
+        for (var i = 0; i < points.Count; i++)
+        {
+            var p = points[i];
+            if (p.X is not { } x || p.Y is not { } y) continue;
+            var map = p.Map;
+            if (map is null || map.Id != target.MapId || map.Floor != target.Floor || map.CoordinateVersion != target.CoordinateVersion) continue;
+            if (Math.Abs(x - target.X) > 1 || Math.Abs(y - target.Y) > 1) continue;
+            points[i] = p with { EscapeStep = step };
+            found = true;
+        }
+        return found;
+    }
+    /// <summary>扫图标记默认开启：路线未显式写 markEggs:false 时都标记神秘的蛋。</summary>
+    [JsonIgnore] public bool ScansEggs => MarkEggs != false;
+    /// <summary>扫图标记默认开启：路线未显式写 markKibo:false 时都标记特殊奇波。</summary>
+    [JsonIgnore] public bool ScansKibo => MarkKibo != false;
     private string? _description;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Description
@@ -75,10 +112,20 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
         for (var i = 0; i < Points.Count; i++)
         {
             var point = Points[i];
+            if (point.LandingRadius is { } radius && (!double.IsFinite(radius) || radius is < 2 or > 7 ||
+                !point.PreciseLanding || mount != "flying" || point.X is null || point.Y is null ||
+                point.TeleportId is not null || point.Action is not null || i + 1 >= Points.Count ||
+                Points[i + 1].Action?.Kind != "dismount" ||
+                (Points[i + 1].Map ?? Map).Id != (point.Map ?? Map).Id))
+            {
+                errors[i] = "落点半径须为 2～7 像素，仅适用于飞行下骑前的精确落点";
+                continue;
+            }
             if (point.TeleportId is not null)
             {
                 map = (point.Landing?.Map ?? point.Map ?? Map).Id;
-                if (TerrainFlight is not null || map == "200000") mount = null;
+                // 传送会换落点重新加载场景：后续是否骑乘由传送后的动作决定（允许紧接着再写上坐骑，自动路线每条短线都这样写）。
+                mount = null;
                 continue;
             }
             if (point.Action is not { } action) continue;
@@ -104,8 +151,7 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
                 SweepAction => null,
                 "mount" when map == "200000" => "夏露露村无法骑乘",
                 "mount" when mount is not null => "请先结束当前骑乘",
-                "mount" when action.MountType is not ("ground" or "flying") || action.Slot is < 1 or > 8 ||
-                    (action.Slot is null && action.MountType != "flying") => "骑乘类型或栏位无效",
+                "mount" when action.MountType is not ("ground" or "flying") || (action.Slot is { } slot && slot is (< 1 or > 8)) => "骑乘类型或栏位无效",
                 "dismount" when mount is null => "当前没有骑乘",
                 "ascend" or "descend" when mount != "flying" => "此步骤需要飞行坐骑",
                 "ascend" or "descend" when action.Seconds is not (> 0 and <= 180) => "升降时长须在 0 至 180 秒之间",
@@ -131,6 +177,8 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
     public const int TerrainFlightSchema = 6;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TerrainFlightSettings? TerrainFlight { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? WorldMapSourceId { get; init; }
     public const int MaxCharacterSwitchSeconds = 3600;
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -300,6 +348,53 @@ public sealed class RouteStore(string directory, IReadOnlyList<NavigationMap> ma
         return fullPath;
     }
     public void Delete(string path) => File.Delete(OwnedPath(path));
+
+    /// <summary>卡墙脱离自动修正的持久化：在路线库里按名称找到该路线的源文件（内置路线不在此目录、自然跳过），
+    /// 只把运行中标记的 escapeStep 写进对应点位（按地图 + 坐标 ±1px 匹配），其余内容一律不动，原子写回。
+    /// 找不到源文件或读取失败时返回 false（修正仍保留在内存中，本次运行有效）。</summary>
+    public bool TryWriteEscapeSteps(RouteDefinition marked)
+    {
+        try
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            using var escapeWriteLock = LockLibrary();
+            foreach (var path in Directory.EnumerateFiles(DirectoryPath, "*.json"))
+            {
+                if (new FileInfo(path).Length > 2 * 1024 * 1024) continue;
+                try
+                {
+                    var current = JsonSerializer.Deserialize<RouteDefinition>(File.ReadAllText(path), Json);
+                    if (current is null || !string.Equals(current.Name?.Trim(), marked.Name.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (current.MutablePoints is not { } points) continue;
+                    var changed = false;
+                    var matched = false;
+                    foreach (var markedPoint in marked.Points)
+                    {
+                        if (markedPoint.EscapeStep is not { } step || markedPoint.Map is not { } markMap
+                            || markedPoint.X is not { } mx || markedPoint.Y is not { } my) continue;
+                        for (var i = 0; i < points.Count; i++)
+                        {
+                            var p = points[i];
+                            if (p.Map is not { } m || m.Id != markMap.Id || m.Floor != markMap.Floor || m.CoordinateVersion != markMap.CoordinateVersion
+                                || p.X is not { } x || p.Y is not { } y
+                                || Math.Abs(x - mx) > 1 || Math.Abs(y - my) > 1) continue;
+                            matched = true;
+                            if (p.EscapeStep == step) break;
+                            points[i] = p with { EscapeStep = step };
+                            changed = true;
+                            break;
+                        }
+                    }
+                    if (!changed) return matched;
+                    WriteAtomic(current, path, WriteMode.Update);
+                    return true;
+                }
+                catch (JsonException) { } // 无关的坏文件不阻塞。
+            }
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException) { return false; }
+    }
     public void Update(string path, RouteDefinition original, RouteDefinition edited)
     {
         path = OwnedPath(path);
