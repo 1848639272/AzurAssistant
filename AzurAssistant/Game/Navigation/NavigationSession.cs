@@ -10,13 +10,21 @@ public enum NavigationStability { Page, Position, Stationary, Facing, Target, Re
 public sealed partial class NavigationSession(TaskContext context, INavigationRecognizer recognizer,
     Action<NavigationObservation>? report = null)
 {
+    internal Features.Routes.CruiseAltitude? Altitude { get; set; }
+    internal double? FlightAcceptancePixels { get; set; }
+    internal double ArrivalRadiusFor(MapPosition target) => ArrivalRadius;
+    internal Func<double>? CruiseSpeed { get; init; }
+    internal async ValueTask<IDisposable?> SuspendAmbientAsync(CancellationToken token)
+        => SuspendAmbientInput is { } pause ? await pause(token) : null;
+    internal string? RecoveryMapId { get; set; }
+    private bool _recovering;
     internal const double GroundArrivalRadius = 5;
     internal const double FlightArrivalRadius = 15;
     internal double WalkingArrivalRadius { get; init; } = GroundArrivalRadius;
     internal bool PreciseFlightLanding { get; set; }
     private const double PreciseLandingRadius = 7;
     internal double ArrivalRadius => Flying
-        ? (PreciseFlightLanding ? PreciseLandingRadius : FlightArrivalRadius)
+        ? FlightAcceptancePixels ?? (PreciseFlightLanding ? PreciseLandingRadius : FlightArrivalRadius)
         : Mounted ? GroundArrivalRadius : WalkingArrivalRadius;
     internal bool Mounted { get; private set; }
     internal bool Flying { get; private set; }
@@ -82,6 +90,7 @@ public sealed partial class NavigationSession(TaskContext context, INavigationRe
     }
 
     internal void SetMount(bool mounted, bool flying = false) { Mounted = mounted; Flying = mounted && flying; }
+    internal Action? BeforeTravel { get; set; }
     internal Action<NavigationObservation>? ObserveRouteWorld { get; set; }
     internal Action<FrameSnapshot>? ObserveDepartureMap { get; set; }
     internal Action<MapPosition>? ObserveConfirmedPosition { get; init; }

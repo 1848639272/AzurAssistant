@@ -2,3 +2,6 @@
 /AzurAssistant/licenses/DotNetRuntime-ThirdPartyNotices.txt text eol=crlf whitespace=-blank-at-eof
 /AzurAssistant/models/** -text
 /AzurAssistant/licenses/WebView2-LICENSE.txt text whitespace=-blank-at-eol
+/AzurAssistant/assets/map/terrain/*.json -text
+/AzurAssistant/assets/map/terrain/*.gz -text
+/AzurAssistant/assets/map/obstacles/*.gz -text

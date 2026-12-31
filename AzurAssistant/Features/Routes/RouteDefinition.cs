@@ -45,6 +45,10 @@ public sealed record RoutePoint([property: JsonRequired] string Name,
     /// <summary>窄平台允许在巡航停止后再按地图像素复核落点。未指定时沿用原有下骑流程。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? LandingRadius { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TerrainFlightLeg? Terrain { get; init; }
+    [JsonIgnore]
+    internal int? EscapeStep { get; init; }
 }
 public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion, [property: JsonRequired] string Name,
     [property: JsonRequired] RouteMap Map, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AutoPickup,
@@ -138,6 +142,34 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
     public const int LandingSchema = 3;
     public const int CurrentSchema = 4;
     public const int CharacterSwitchSchema = 5;
+    internal IList<RoutePoint>? MutablePoints => Points switch
+    {
+        RoutePoint[] array => array,
+        List<RoutePoint> list => list,
+        _ => null
+    };
+
+    /// <summary>卡墙脱离成功后把脱离步骤写进对应点位（按地图 + 坐标 ±1px 匹配，与旧 autofix 匹配方式一致）。
+    /// 只改内存中的点位对象；持久化由 PersistEscape 回调（RouteStore.TryWriteEscapeSteps）负责。</summary>
+    internal bool TryMarkEscapeStep(MapPosition target, int step)
+    {
+        if (step < 0 || MutablePoints is not { } points) return false;
+        var found = false;
+        for (var i = 0; i < points.Count; i++)
+        {
+            var p = points[i];
+            if (p.X is not { } x || p.Y is not { } y) continue;
+            var map = p.Map;
+            if (map is null || map.Id != target.MapId || map.Floor != target.Floor || map.CoordinateVersion != target.CoordinateVersion) continue;
+            if (Math.Abs(x - target.X) > 1 || Math.Abs(y - target.Y) > 1) continue;
+            points[i] = p with { EscapeStep = step };
+            found = true;
+        }
+        return found;
+    }
+    internal const int TerrainFlightSchema = 6;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TerrainFlightSettings? TerrainFlight { get; init; }
     public const int MaxCharacterSwitchSeconds = 3600;
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -146,6 +178,8 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
     public bool? CharacterSwitchEnabled { get; init; }
     public NavigationMap Validate(IReadOnlyList<NavigationMap> maps)
     {
+        if (TerrainFlight is not null || Points?.Any(point => point?.Terrain is not null) == true)
+            throw new InvalidDataException("此版本不支持导入专用地形航线，请使用普通路线。");
         if (SchemaVersion is < 1 or > CharacterSwitchSchema) throw new InvalidDataException("不支持的路线文件版本，请使用蔚蓝助手路线 JSON。");
         if (SchemaVersion < CharacterSwitchSchema && (CharacterSwitchEnabled.HasValue || CharacterSwitchSeconds.HasValue)
             || CharacterSwitchSeconds is < 1 or > MaxCharacterSwitchSeconds

@@ -4,12 +4,46 @@ namespace AzurAssistant.Game.Navigation;
 
 public sealed record LocalMapAnchor(MapPosition Position, FrameSnapshot MapFrame, NavigationObservation World, double? FacingDegrees = null, int Generation = 0)
 {
+
+
+    internal NavigationObservation ConfirmWorldPose(MapPosition target, int generation)
+    {
+        if (Generation != generation || !MapFrame.SameViewport(World.Frame)
+            || World.Frame.SystemTimestamp <= MapFrame.SystemTimestamp || !NavigationSession.Fresh(MapFrame,15000)
+            || !NavigationSession.Fresh(World.Frame) || World.Page != NavigationPage.World || World.IsInHome
+            || World.HasPendingPosition || World.IsAnchorRelative || World.Frame.IsJapaneseClient)
+            throw new ObservationInvalidatedException();
+        if (!Position.SameMap(target) || !double.IsFinite(Position.X) || !double.IsFinite(Position.Y)
+            || World.Position is {} seen && (!Position.SameMap(seen) || !(Position.DistanceTo(seen) <= 8)))
+            throw new MinimapUnavailableException("关图后位置与地区地图矛盾");
+        return World with { Position = Position, FacingDegrees = World.FacingDegrees ?? FacingDegrees,
+            Diagnostic = "采用地区地图独立定位" };
+    }
+
     internal bool HasConfirmedHeading => FacingDegrees is { } map && World.FacingDegrees is { } hud
         && Math.Abs(CameraSteering.Difference(map, hud)) <= 12;
 }
 
 public sealed partial class NavigationSession
 {
+    internal async Task ReturnFromCruiseMapAsync(CancellationToken token)
+    {
+        var generation = context.Execution.Generation;
+        var page = await RecoveryPageAsync("巡航定位超时后确认页面", 3, 120, token);
+        CheckMapEpoch(page.Frame, generation);
+        if (page.Page == NavigationPage.World) return;
+        if (page.Page != NavigationPage.LocalMap)
+            throw new NavigationWaitTimeoutException("地区地图尚有其他面板，保留断点");
+        bool PlainMap(NavigationObservation o) => o.Page == NavigationPage.LocalMap && page.Frame.SameViewport(o.Frame)
+            && context.Input.HasObservationFocus(o.Frame) != false && !o.Frame.DeferIfObscured(30,95,1750,855);
+        var fresh = await WaitAsync(PlainMap,"退出前复核地区地图",token,2,0,requestFreshFrame:true,observe:recognizer.ObserveMarkerPageAsync);
+        CheckMapEpoch(page.Frame,generation,fresh.Frame);
+        await context.Input.PressKeyAsync(fresh.Frame,GameKey.Escape,token);
+        _after = Now;
+        var world = await WaitAsync(o => o.Page == NavigationPage.World && HasTravelHud(o.Frame),
+            "巡航超时后确认大世界",token,4,200,NavigationStability.Page,requestFreshFrame:true,observe:recognizer.ObserveWorldPageAsync);
+        CheckMapEpoch(page.Frame,generation,world.Frame);
+    }
     public async Task<NavigationObservation> LocateNearAnchorAsync(LocalMapAnchor anchor, CancellationToken token)
     {
         var generation = context.Execution.Generation;
