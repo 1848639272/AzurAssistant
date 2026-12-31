@@ -12,6 +12,10 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
 {
     internal string? MonitorStopReason { get; set; }
 
+    // 同一次启动的重连副本共用这份记录。断线时战斗结果可能未知，不能重新发起挑战。
+    private int singleBattleClaimed;
+    internal bool TryClaimSingleBattle() => Interlocked.Exchange(ref singleBattleClaimed, 1) == 0;
+
     internal sealed class Row(BossFarmPoint point)
     {
         public string Id => point.Id;
@@ -19,6 +23,29 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
         public string Status { get; internal set; } = "未开始";
         public int Visits { get; internal set; }
         public int Kills { get; internal set; }
+        public int TakeoverKills { get; internal set; }
+        public int UnconfirmedDeductions { get; private set; }
+        private int? previousRemaining;
+        private int killsAtRead;
+
+        // 只比较同一次到访内相邻的可信面板。接管时不知道目标归属，不能抵扣本点的差额。
+        internal int RecordPanel(int? remaining)
+        {
+            if (remaining is not (>= 0 and <= 5))
+            {
+                previousRemaining = null;
+                return 0;
+            }
+            var read = remaining.Value;
+            var missing = previousRemaining is { } previous && read < previous
+                ? Math.Max(0, previous - read - (Kills - killsAtRead)) : 0;
+            previousRemaining = read;
+            killsAtRead = Kills;
+            PanelReads.Add(read);
+            UnconfirmedDeductions += missing;
+            return missing;
+        }
+
         public int Retries { get; internal set; }
         public int Defeats { get; internal set; }
         public int Heals { get; internal set; }
@@ -44,7 +71,13 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
     internal string EnvironmentName { get; set; } = "离线测试";
     internal int Pass { get; private set; } = 1;
     internal Row? Current { get; private set; }
-    internal int UnassignedKills { get; set; }
+    internal int UnassignedKills { get; private set; }
+    internal void RecordTakeover()
+    {
+        UnassignedKills++;
+        if (Current is { } row) row.TakeoverKills++;
+    }
+
     internal int Completed => Rows.Count(r => r.Complete);
     internal string[] Unfinished => Rows.Where(r => !r.Complete)
         .Select(r => $"{r.Name}（{(r.LastResult.Length == 0 ? r.Status : r.LastResult)}）").ToArray();
@@ -58,6 +91,7 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
     internal void Begin()
     {
         Current = Rows[cursor];
+        Current.RecordPanel(null);
         Current.Status = "进行中";
         Current.Visits++;
         visitStart = Stopwatch.GetTimestamp();
@@ -107,25 +141,27 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
         try
         {
             var end = DateTimeOffset.Now;
-            string dir = directory ?? Path.Combine(AssistantPaths.Current.UserDirectory,"logs","BossFarm","Reports");
+            string dir = directory ?? Path.Combine(AssistantPaths.Current.DefaultLogDirectory, "BossFarm", "Reports");
             Directory.CreateDirectory(dir);
             string file = Path.Combine(dir, $"BossFarm-{started:yyyyMMdd-HHmmss}-{key}");
             string mode = walkOnly ? "纯跑图" : "速刷";
             var data = new { Version = typeof(BossRunJournal).Assembly.GetName().Version?.ToString(),
-                EnvironmentName, Mode = mode, Start = started, End = end, Reason = reason, Pass, Completed, UnassignedKills, Rows };
+                EnvironmentName, Mode = mode, Start = started, End = end, Reason = reason, Pass, Completed, UnassignedKills,
+                Kills = Rows.Sum(r => r.Kills), UnconfirmedDeductions = Rows.Sum(r => r.UnconfirmedDeductions), Rows };
             var md = new StringBuilder("# Boss " + mode + "统计\n\n")
-                .AppendLine($"{EnvironmentName} · {data.Version} · 确认击杀 {Rows.Sum(r => r.Kills)} 次 · 战败 {Rows.Sum(r => r.Defeats)} 次")
+                .AppendLine($"{EnvironmentName} · {data.Version} · 确认击杀 {data.Kills} 次 · 战败 {Rows.Sum(r => r.Defeats)} 次")
                 .AppendLine().AppendLine($"{started:yyyy-MM-dd HH:mm:ss} 至 {end:yyyy-MM-dd HH:mm:ss}，完成 {Completed}/{Rows.Length}，{reason}")
                 .AppendLine().AppendLine("耗时为各次到访累计。面板列按顺序列出实际读到的剩余次数。击杀只统计明确确认的本点战斗。")
-                .AppendLine($"现场接管且未归属目标的击杀共 {UnassignedKills} 次，单独记录。")
-                .AppendLine().AppendLine("| Boss | 状态 | 累计耗时 | 确认击杀 | 面板 | 到访 | 重试 | 战败 | 回血传送 | 异常及次数 | 最后结果 |")
-                .AppendLine("|---|---|---|---:|---|---:|---:|---:|---:|---|---|");
+                .AppendLine($"现场接管且未归属目标的击杀共 {UnassignedKills} 次，按接管时正在处理的点位列出，不计入本点击杀。")
+                .AppendLine($"面板扣次但未确认本点击杀共 {data.UnconfirmedDeductions} 次，可能与现场接管重叠，不累加为击杀。")
+                .AppendLine().AppendLine("| Boss | 状态 | 累计耗时 | 确认击杀 | 现场接管 | 未确认扣次 | 面板 | 到访 | 重试 | 战败 | 回血传送 | 异常及次数 | 最后结果 |")
+                .AppendLine("|---|---|---|---:|---:|---:|---|---:|---:|---:|---:|---|---|");
             static string Cell(string s) => s.Replace('|','／').ReplaceLineEndings(" ");
             foreach (var row in Rows)
             {
                 string issues = string.Join("、", row.Issues.Select(e => $"{e.Key} ×{e.Value}"));
                 string reads = string.Join("→",row.PanelReads.Select(v => $"{v}/5"));
-                md.AppendLine($"| {Cell(row.Name)} | {row.Status} | {row.Duration:hh\\:mm\\:ss} | {row.Kills} | {reads} | {row.Visits} | {row.Retries} | {row.Defeats} | {row.Heals} | {Cell(issues)} | {Cell(row.LastResult)} |");
+                md.AppendLine($"| {Cell(row.Name)} | {row.Status} | {row.Duration:hh\\:mm\\:ss} | {row.Kills} | {row.TakeoverKills} | {row.UnconfirmedDeductions} | {reads} | {row.Visits} | {row.Retries} | {row.Defeats} | {row.Heals} | {Cell(issues)} | {Cell(row.LastResult)} |");
             }
             File.WriteAllText(file+".md",md.ToString(),Encoding.UTF8);
             File.WriteAllText(file+".json",JsonSerializer.Serialize(data,new JsonSerializerOptions
@@ -135,7 +171,7 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
         catch (Exception ex) { log("Boss 统计保存失败，任务结果不变。"+ex.Message); }
     }
 
-    internal sealed class ReportingTask(IGameTask inner, BossRunJournal journal) : IGameTask
+    internal sealed class ReportingTask(IGameTask inner, BossRunJournal journal, string? logDirectory = null) : IGameTask
     {
         public string Id => inner.Id;
         public string Name => inner.Name;
@@ -158,7 +194,7 @@ internal sealed class BossRunJournal(IReadOnlyList<BossFarmPoint> points, bool w
             finally
             {
                 journal.Interrupt(reason);
-                journal.Save(context.Log,reason);
+                journal.Save(context.Log, reason, logDirectory is null ? null : Path.Combine(logDirectory, "BossFarm", "Reports"));
             }
         }
     }

@@ -71,12 +71,16 @@ internal sealed class CloudPageDriver(CloudGameHost host, Action<string> log)
 
     public bool IsShop(CloudPageScan scan) => T.ShopPaths.Any(p => scan.Path.Contains(p, StringComparison.OrdinalIgnoreCase));
 
+    internal bool HasLoginForm(CloudPageScan scan) =>
+        Has(string.Join("\n", scan.Dialogs), T.LoginFormTexts) ||
+        scan.InputHints.Any(h => Has(h, T.LoginFormTexts) || h.Contains("手机", StringComparison.Ordinal));
+
     public CloudStartPage Classify(CloudPageScan scan)
     {
         if (IsShop(scan)) return CloudStartPage.Shop;
         var dialogs = string.Join("\n", scan.Dialogs);
         var page = scan.Buttons.Where(b => b.Dialog is null).ToArray();
-        if (Has(dialogs, T.LoginFormTexts) || scan.InputHints.Any(h => Has(h, T.LoginFormTexts) || h.Contains("手机", StringComparison.Ordinal)))
+        if (HasLoginForm(scan))
             return CloudStartPage.LoginRequired;
         // A large embedded page (captcha, login widget) counts only when it covers the start button.
         var startOnTop = FindStart(scan)?.Top == true;

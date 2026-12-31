@@ -23,14 +23,14 @@ public static class JourneyAssets
                 throw new InvalidDataException("适龄标识模板校验失败。");
         daily ??= new DailyUiRecognizer(new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "daily")), new WorldHudReader(ocr));
         async Task<JourneyPage> ReadGamePage(FrameSnapshot frame, CancellationToken token) =>
-            (await daily.ObserveWithCompactWorldEscAsync(frame, token)).Page switch
+            (await daily.ObserveJourneyAsync(frame, token)).Page switch
         {
             DailyPage.World => JourneyPage.InGame,
             DailyPage.Menu => JourneyPage.Menu,
             _ => JourneyPage.Unknown
         };
         return new StartJourneyRecognizer(Load("age-rating.png"), settings, ReadGamePage,
-            new JourneyRewardRecognizer(directory), new JourneyUpdateRecognizer(new TemplateCatalog(directory, "update.json")));
+            new JourneyRewardRecognizer(directory), new JourneyUpdateRecognizer(new TemplateCatalog(directory, "update.json"), ocr), ocr);
     }
     public static ImageTemplate Load(string name)
     {

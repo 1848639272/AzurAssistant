@@ -23,6 +23,7 @@ public interface IDailyUiRecognizer
 {
     Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token);
     Task<DailyUiObservation> ObserveWithCompactWorldEscAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token);
+    Task<DailyUiObservation> ObserveJourneyAsync(FrameSnapshot frame, CancellationToken token) => ObserveWithCompactWorldEscAsync(frame, token);
 }
 
 public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader hudReader, PpOcrReader? ocr = null) : IDailyUiRecognizer
@@ -35,8 +36,10 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
 
     public Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, false);
     public Task<DailyUiObservation> ObserveWithCompactWorldEscAsync(FrameSnapshot frame, CancellationToken token) => ObserveAsync(frame, token, true);
+    public Task<DailyUiObservation> ObserveJourneyAsync(FrameSnapshot frame, CancellationToken token) =>
+        ObserveAsync(frame, token, compactEscFallback: true, journeyContrast: true);
 
-    private async Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, bool compactEscFallback)
+    private async Task<DailyUiObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, bool compactEscFallback, bool journeyContrast = false)
     {
         token.ThrowIfCancellationRequested();
         var (observed, worldCandidate) = await ObserveTemplatesAsync(frame, token);
@@ -52,7 +55,11 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
             key = "world-tab";
         }
         if (compactEscFallback && secondary.Point is not null && esc.Point is null)
+        {
             esc = await hudReader.RetryCompactEscAsync(frame, esc, token);
+            if (journeyContrast && esc.Point is null)
+                esc = await hudReader.RetryJourneyEscAsync(frame, esc, token);
+        }
         token.ThrowIfCancellationRequested();
         return observed with
         {

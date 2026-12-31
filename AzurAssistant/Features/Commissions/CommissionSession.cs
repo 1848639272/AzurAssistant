@@ -148,7 +148,7 @@ internal sealed partial class CommissionSession(TaskContext context, ICommission
         if (source.Ui.Page == CommissionPage.Menu && target is not null)
             source = await WaitAsync("核对主菜单入口", ui => ui.Page == CommissionPage.Menu && ui.Targets.ContainsKey(target), token);
         var sent = await PerformAsync(source, step, token, current => target is null
-            ? context.Input.PressKeyAsync(current.Frame, GameKey.Escape, token)
+            ? context.Input.PressMenuKeyAsync(current.Frame, GameKey.Escape, token)
             : ClickTargetAsync(current, target, step, token));
         if (recovery is null || sent.Generation != context.Execution.Generation)
         {
@@ -167,7 +167,7 @@ internal sealed partial class CommissionSession(TaskContext context, ICommission
     private Task ClickTargetAsync(CommissionFrame source, string target, string step, CancellationToken token)
     {
         if (!source.Ui.Targets.TryGetValue(target, out var point)) throw new CommissionStepException(step + "：按钮缺失");
-        return context.Input.ClickAsync(source.Frame, point, token);
+        return context.Input.ClickMenuAsync(source.Frame, point, token);
     }
 
     public async Task ClickAsync(CommissionFrame source, string target, string step, CancellationToken token, TimeSpan? settleDelay = null)
@@ -177,7 +177,9 @@ internal sealed partial class CommissionSession(TaskContext context, ICommission
     }
     public async Task KeyAsync(CommissionFrame source, GameKey key, string step, CancellationToken token)
     {
-        await PerformAsync(source, step, token, current => context.Input.PressKeyAsync(current.Frame, key, token));
+        await PerformAsync(source, step, token, current => key == GameKey.Escape
+            ? context.Input.PressMenuKeyAsync(current.Frame, key, token)
+            : context.Input.PressKeyAsync(current.Frame, key, token));
         await SettleAsync(token);
     }
     public async Task<(CommissionFrame Source, bool Dragged)> DragAsync(CommissionFrame source, string path,
@@ -228,7 +230,7 @@ internal sealed partial class CommissionSession(TaskContext context, ICommission
                 to = to with { X = to.X + offset };
                 Log($"从「{card.Key}」卡片拖动：({start.X}, {start.Y}) → ({to.X}, {to.Y})");
             }
-            return context.Input.DragAsync(current.Frame, start, to, token);
+            return context.Input.DragMenuAsync(current.Frame, start, to, token, dragFrameAge);
         }
         var sent = await PerformAsync(fresh, step, token, Drag, dragFrameAge);
         await SettleAsync(token);
@@ -237,11 +239,13 @@ internal sealed partial class CommissionSession(TaskContext context, ICommission
     private async Task<(CommissionFrame Source, long Generation)> PerformAsync(CommissionFrame source, string step, CancellationToken token, Func<CommissionFrame, Task> action,
         TimeSpan? maximumAge = null)
     {
+        var refreshExpired = false;
         while (true)
         {
             await context.Execution.WaitAsync(token);
-            if (!context.Execution.IsObservationCurrent(source.Frame))
+            if (refreshExpired || !context.Execution.IsObservationCurrent(source.Frame))
             {
+                refreshExpired = false;
                 var expected = source.Ui;
                 var check = source.Read == CommissionRead.WeeklyExit ? "：继续前确认页面及返回按钮" : "：继续前复核副本、资源和按钮";
                 source = await WaitAsync(step + check, ui => Same(expected, ui), token, source.Read,
@@ -252,7 +256,7 @@ internal sealed partial class CommissionSession(TaskContext context, ICommission
             var generation = context.Execution.Generation;
             _menu.Clear();
             try { context.Log(step); await action(source); return (source, generation); }
-            catch (ObservationInvalidatedException) { /* Re-observe only when the input gate confirms nothing was sent. */ }
+            catch (ObservationInvalidatedException error) { refreshExpired = error.ExpiredBeforeInput; }
         }
     }
     private async Task SettleAsync(CancellationToken token, TimeSpan? delay = null)

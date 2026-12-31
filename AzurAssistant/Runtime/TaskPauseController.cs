@@ -6,6 +6,8 @@ namespace AzurAssistant.Runtime;
 /// <summary>Coordinates one run's pause clock, short actions and resume observation boundary.</summary>
 public sealed class TaskPauseController : TaskExecution, IDisposable
 {
+    // Lives with one run, including reconstructed observation contexts after a stream restart.
+    internal DailyRunReport? DailyReport { get; init; }
     private readonly object _gate = new();
     private readonly SemaphoreSlim _action = new(1, 1);
     private readonly SemaphoreSlim _transition = new(1, 1);
@@ -144,8 +146,15 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
         }
     }
 
-    internal async Task<PauseToggleResult> ToggleAsync(Action releaseInput,
-        Func<CancellationToken, Task> activateOnResume, CancellationToken token)
+    internal Task<PauseToggleResult> PauseOnlyAsync(Action releaseInput, CancellationToken token) =>
+        TransitionAsync(releaseInput, null, token);
+
+    internal Task<PauseToggleResult> ToggleAsync(Action releaseInput,
+        Func<CancellationToken, Task> activateOnResume, CancellationToken token) =>
+        TransitionAsync(releaseInput, activateOnResume, token);
+
+    private async Task<PauseToggleResult> TransitionAsync(Action releaseInput,
+        Func<CancellationToken, Task>? activateOnResume, CancellationToken token)
     {
         await _transition.WaitAsync(token).ConfigureAwait(false);
         try
@@ -156,6 +165,7 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
                 token.ThrowIfCancellationRequested();
                 if (_ended || _finishing) return PauseToggleResult.None;
                 resume = _pauseRequested;
+                if (resume && activateOnResume is null) return PauseToggleResult.Paused;
                 if (!resume)
                 {
                     _activeTime = ElapsedLocked();
@@ -178,7 +188,7 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
                     ObservationInterrupted?.Invoke();
                     return PauseToggleResult.Paused;
                 }
-                await activateOnResume(token).ConfigureAwait(false);
+                await activateOnResume!(token).ConfigureAwait(false);
                 lock (_gate)
                 {
                     token.ThrowIfCancellationRequested();

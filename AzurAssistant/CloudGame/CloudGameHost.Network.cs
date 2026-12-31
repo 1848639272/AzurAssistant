@@ -46,7 +46,7 @@ public sealed partial class CloudGameHost
         DisarmKeyWatchdogs();
         PostRelease(calls =>
         {
-            foreach (var key in new[] { GameKey.Forward, GameKey.Left, GameKey.Backward, GameKey.Right, GameKey.Jump, GameKey.Sprint })
+            foreach (var key in new[] { GameKey.Forward, GameKey.Left, GameKey.Backward, GameKey.Right, GameKey.Jump })
                 calls.Add(KeyUpCall(CloudKeyMap.For(key)));
             if (LastPointer is { } at) calls.Add(MouseReleaseCall(at.X, at.Y));
         });

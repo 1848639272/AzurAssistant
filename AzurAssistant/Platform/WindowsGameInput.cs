@@ -861,6 +861,12 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         ValidateObservation(frame);
         var scan = checked((ushort)MapVirtualKey((uint)key, 0));
         if (scan == 0) throw new InvalidOperationException("无法映射移动按键。");
+        // A short movement pulse must not release a direction already held outside this lease.
+        if (GetAsyncKeyState((int)GameKey.Forward) < 0 || GetAsyncKeyState((int)GameKey.Backward) < 0 ||
+            GetAsyncKeyState((int)GameKey.Left) < 0 || GetAsyncKeyState((int)GameKey.Right) < 0)
+            throw new UserContentionException("检测到移动方向键仍被按住，未发送移动按键。");
+        RequireForeground(_target!);
+        token.ThrowIfCancellationRequested();
         try
         {
             if (SendInput(1, [KeyboardEvent(scan, false)], Marshal.SizeOf<Input>()) != 1)
@@ -890,6 +896,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         return Task.CompletedTask;
     }
 
+    /// <summary>只移动光标，不点击。滚轮事件落在光标当前位置，滚动弹窗前需先移入弹窗。</summary>
     public Task MovePointerAsync(FrameSnapshot frame, ClientPoint point, CancellationToken token)
     {
         RequireNoContinuousHold();
@@ -912,7 +919,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         move.Value.Mouse.X = (int)((long)(desktop.X - GetSystemMetrics(76)) * 65535 / Math.Max(1, GetSystemMetrics(78) - 1));
         move.Value.Mouse.Y = (int)((long)(desktop.Y - GetSystemMetrics(77)) * 65535 / Math.Max(1, GetSystemMetrics(79) - 1));
         if (SendInput(1, [move], Marshal.SizeOf<Input>()) != 1)
-            throw new InvalidOperationException($"Windows 拒绝鼠标移动输入（错误 {Marshal.GetLastWin32Error()}）。");
+            throw new InvalidOperationException($"Windows 拒绝鼠标移动输入（错误 {Marshal.GetLastWin32Error()}），请检查助手与游戏的运行权限。");
         return Task.CompletedTask;
     }
 
@@ -971,6 +978,20 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         public bool AllowsMountSelection => key == GameKey.Mount;
         private volatile bool _cruising;
         public void BeginFlightCruise() => _cruising = key == GameKey.Forward;
+        public void VerifyActive()
+        {
+            lock (owner._holdGate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (_fault is MovementFrameTimeoutException) throw new MovementFrameTimeoutException();
+                if (_fault is not null) throw new InputUnavailableException(_fault.Message);
+                if (_stopped || owner._continuous != this) throw new ObservationInvalidatedException();
+                if (WindowsGraphicsFrameSource.SystemNow - _frame.SystemTimestamp > FrameTimeout)
+                    throw new MovementFrameTimeoutException();
+                owner.ValidateObservation(_frame);
+            }
+        }
+        private TimeSpan FrameTimeout => TimeSpan.FromMilliseconds(_cruising ? 1000 : 800);
         private FrameSnapshot _frame = frame;
         private bool _stopped;
         private Exception? _fault;
@@ -1024,15 +1045,63 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
             }
         }
 
-        /// <summary>按住 W 期间长按另一个键（飞行受阻时长按空格抬升）：按住期间每 60 ms 取新帧续期，到时长再松开。</summary>
-        public async Task LongPressAsync(FrameSnapshot observation, GameKey key, TimeSpan hold,
-            Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken cancellation)
+        private FlightMotion _motion;
+        public Task SetFlightMotionAsync(FrameSnapshot observation, FlightMotion motion, CancellationToken cancellation)
         {
-            try { await LongPressCoreAsync(observation, key, hold, renew, cancellation); }
-            catch { owner.ReleaseAll(); throw; }
+            lock (owner._holdGate)
+            {
+                if (_stopped || owner._continuous != this) throw new ObservationInvalidatedException();
+                try
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    token.ThrowIfCancellationRequested();
+                    if (key != GameKey.Forward || !_frame.SameViewport(observation) ||
+                        observation.SystemTimestamp < _frame.SystemTimestamp) throw new ObservationInvalidatedException();
+                    owner.ValidateHoldFrame(observation);
+                    void Change(GameKey changed, bool release)
+                    {
+                        var scan = checked((ushort)MapVirtualKey((uint)changed, 0));
+                        if (scan == 0 || owner._heldScans.Contains(scan) != release ||
+                            SendInput(1, [KeyboardEvent(scan, release)], Marshal.SizeOf<Input>()) != 1)
+                            throw new InputUnavailableException($"无法切换飞行按键 {changed}。");
+                        if (release) owner._heldScans.Remove(scan);
+                        else owner._heldScans.Add(scan);
+                    }
+                    switch (_motion, motion)
+                    {
+                        case (FlightMotion.Forward, FlightMotion.Backward):
+                            Change(GameKey.Forward, true);
+                            Change(GameKey.Backward, false);
+                            break;
+                        case (FlightMotion.Backward, FlightMotion.StrafeLeft or FlightMotion.StrafeRight):
+                            Change(GameKey.Backward, true);
+                            Change(motion == FlightMotion.StrafeLeft ? GameKey.Left : GameKey.Right, false);
+                            break;
+                        case (FlightMotion.StrafeLeft or FlightMotion.StrafeRight, FlightMotion.Forward):
+                            Change(_motion == FlightMotion.StrafeLeft ? GameKey.Left : GameKey.Right, true);
+                            Change(GameKey.Forward, false);
+                            break;
+                        case (FlightMotion.Backward, FlightMotion.Forward):
+                            Change(GameKey.Backward, true);
+                            Change(GameKey.Forward, false);
+                            break;
+                        case (FlightMotion.Forward, FlightMotion.Climb):
+                            Change(GameKey.Jump, false);
+                            break;
+                        case (FlightMotion.Climb, FlightMotion.Forward):
+                            Change(GameKey.Jump, true);
+                            break;
+                        default: throw new InvalidOperationException("飞行脱困按键顺序无效。");
+                    }
+                    _motion = motion;
+                    return Task.CompletedTask;
+                }
+                catch { owner.ReleaseAll(); throw; }
+            }
         }
 
-        private async Task LongPressCoreAsync(FrameSnapshot observation, GameKey key, TimeSpan hold,
+        /// <summary>按住 W 期间长按另一个键（飞行受阻时长按空格抬升）：按住期间每 60 ms 取新帧续期，到时长再松开。</summary>
+        public async Task LongPressAsync(FrameSnapshot observation, GameKey key, TimeSpan hold,
             Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken cancellation)
         {
             var scan = checked((ushort)MapVirtualKey((uint)key, 0));
@@ -1083,13 +1152,6 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
         public async Task BackpedalAsync(FrameSnapshot observation, TimeSpan hold,
             Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken cancellation)
         {
-            try { await BackpedalCoreAsync(observation, hold, renew, cancellation); }
-            catch { owner.ReleaseAll(); throw; }
-        }
-
-        private async Task BackpedalCoreAsync(FrameSnapshot observation, TimeSpan hold,
-            Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken cancellation)
-        {
             if (key != GameKey.Forward) throw new InvalidOperationException("后退脱离需要前进键长按。");
             var forward = checked((ushort)MapVirtualKey((uint)GameKey.Forward, 0));
             var backward = checked((ushort)MapVirtualKey((uint)GameKey.Backward, 0));
@@ -1122,10 +1184,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                     current = await renew(current, cancellation).ConfigureAwait(false);
                     await RefreshAsync(current, cancellation).ConfigureAwait(false);
                 }
-                cancellation.ThrowIfCancellationRequested();
-                token.ThrowIfCancellationRequested();
             }
-            catch { owner.ReleaseAll(); throw; }
             finally
             {
                 lock (owner._holdGate)
@@ -1205,6 +1264,8 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                     if (observation.WindowHandle != _frame.WindowHandle || observation.ProcessId != _frame.ProcessId
                         || observation.ViewportVersion != _frame.ViewportVersion || observation.SystemTimestamp < _frame.SystemTimestamp)
                         throw new InputUnavailableException("持续移动必须由同一视口的新定位帧续期。");
+                    // 两个续期方（W 主循环 / 长按补键）共用同一 _frame 水位：另一路可能已经把帧推得更新，
+                    // 这一路拿到的同一帧（时间戳相等）是合法续期而不是失效，否则会误判「前进输入帧已失效」把侧偏整段打断重来。
                     if (observation.SystemTimestamp > _frame.SystemTimestamp) _frame = observation;
                     return Task.CompletedTask;
                 }
@@ -1222,7 +1283,7 @@ public sealed class WindowsGameInput(Func<GameWindow> findWindow) : IGameInput, 
                     try
                     {
                         token.ThrowIfCancellationRequested();
-                        if (WindowsGraphicsFrameSource.SystemNow - _frame.SystemTimestamp > TimeSpan.FromMilliseconds(_cruising ? 1000 : 800))
+                        if (WindowsGraphicsFrameSource.SystemNow - _frame.SystemTimestamp > FrameTimeout)
                             throw new MovementFrameTimeoutException();
                         owner.ValidateObservation(_frame);
                     }

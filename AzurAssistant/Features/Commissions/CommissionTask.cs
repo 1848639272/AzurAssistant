@@ -49,7 +49,11 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
         options.Validate();
-        if (EntrySkipReason is { } reason) return new(true, reason);
+        if (EntrySkipReason is { } reason)
+            return new(true, reason)
+            {
+                ReportDetail = new(kind == CommissionKind.Weekly ? "本周已确认领取 3 次" : "未勾选讨伐副本", Skipped: true)
+            };
         var session = new CommissionSession(context, recognizer, layout, timing ?? DailyUiTiming.Default);
         try
         {
@@ -66,10 +70,16 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         var isWeekly = kind == CommissionKind.Weekly;
         var preparation = kind == CommissionKind.Story ? await PrepareStoryAsync(s, context, token)
             : await PrepareSoloAsync(s, context, token, updateWeeklyProgress: true);
-        if (preparation.Ready is null) return new(true, preparation.SkipReason!);
+        if (preparation.Ready is null)
+        {
+            var reason = isWeekly && preparation.WeeklyRemaining == 0 ? "本周剩余次数不足" : "体力不足";
+            return new(true, preparation.SkipReason!) { ReportDetail = new(reason, Skipped: true) };
+        }
         var cost = preparation.UnitCost;
         var claims = PriorClaims(null, context);
-        if (cloud is not null && SoloClaimLimit is { } priorLimit && claims >= priorLimit) return new(true, $"{Name}断开前已领取 {claims} 份，达到上限，跳过");
+        if (cloud is not null && SoloClaimLimit is { } priorLimit && claims >= priorLimit)
+            return new(true, $"{Name}断开前已领取 {claims} 份，达到上限，跳过")
+                { ReportDetail = new($"断开前已领取 {claims} 份，已达上限", Skipped: true) };
         await s.ClickAsync(preparation.Ready, "start", "开始委托", token);
         int? lastRemainingStamina = null;
         int? lastWeeklyRemaining = null;
@@ -97,7 +107,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                 var noClaim = await ResultReadyAsync(s, "等待不领取结算", token, CommissionPage.Result);
                 await s.ClickAsync(noClaim, "return", "返回委托菜单", token);
                 await FinishAtBoundaryAsync(s, token, afterWeeklyResult: isWeekly);
-                return new(true, $"{Name}完成，已领取 {claims} 次；剩余资源不足");
+                return new(true, $"{Name}完成，已领取 {claims} 次；剩余资源不足")
+                    { ReportDetail = new($"已确认领取 {claims} 份，剩余资源不足，本场未领取") };
             }
             reward = await SelectMultiplierAsync(s, reward, multiplier, cost, RewardResource.Stamina, isWeekly, token);
             if (IsDirectStaminaResult(reward.Ui)) return await FinishDirectStaminaResultAsync(s, reward, claims, token);
@@ -115,7 +126,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             {
                 await s.ClickAsync(result, "return", "返回委托菜单", token);
                 var endpoint = await FinishAtBoundaryAsync(s, token, afterWeeklyResult: isWeekly);
-                return new(true, $"{Name}完成，已确认领取 {claims} 次，{endpoint}");
+                return new(true, $"{Name}完成，已确认领取 {claims} 次，{endpoint}")
+                    { ReportDetail = new($"已确认领取 {claims} 份") };
             }
             await s.ClickAsync(result, "again", "剩余资源可领取，继续挑战", token);
         }
@@ -397,7 +409,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         else
             await s.ClickAsync(result, "return", "返回委托菜单", token);
         var endpoint = await FinishAtBoundaryAsync(s, token, afterWeeklyResult: kind == CommissionKind.Weekly);
-        return new(true, $"{Name}已结算并结束，本场领取未核实，此前已确认领取 {previousClaims} 份，{endpoint}");
+        return new(true, $"{Name}已结算并结束，本场领取未核实，此前已确认领取 {previousClaims} 份，{endpoint}")
+            { ReportDetail = new($"本场领取未核实，此前已确认领取 {previousClaims} 份") };
     }
 
     // 加载预算覆盖过场和网络等待。周本已出现单人目标后，只需要给原生托管保留独立的观察期。
