@@ -273,6 +273,55 @@ public sealed partial class MainViewModel
             SaveSettings(Settings with { QueueRounds = value });
         }
     }
+    private RouteResumeState? _savedResume;
+    private bool _resumeLoaded;
+    public bool HasRouteResume => _savedResume is not null;
+    public string RouteResumeText => _savedResume is { } state
+        ? $"继续“{state.Route}”第 {state.PointIndex + 1} 步，断点坐标 X {state.X:F1}、Y {state.Y:F1}，保存于 {state.SavedAt.LocalDateTime:MM-dd HH:mm}"
+        : "单独运行已保存的路线时，中断后可从上次确认的位置继续。队列和编辑试跑不记录断点。";
+
+    // Only read the file when the route library opens or a run ends, not on every preview tick.
+    private void RefreshResume()
+    {
+        if (!CanBeginRoute) { _resumeLoaded = false; return; }
+        if (_resumeLoaded) return;
+        _resumeLoaded = true;
+        _savedResume = RouteResumeStore.ForCurrentUser().Read();
+        Notify(nameof(HasRouteResume));
+        Notify(nameof(RouteResumeText));
+    }
+
+    public void RunResume(Func<SavedRoute, bool>? confirmBuiltIn = null)
+    {
+        if (automation is null || !CanBeginRoute || !ValidRetryCount()) return;
+        var previous = _savedResume;
+        _resumeLoaded = false;
+        RefreshResume();
+        if (_savedResume is not { } state) { SetRouteMessage("没有可继续的断点。"); return; }
+        if (previous is not null && previous != state) { SetRouteMessage("断点已变化，请检查后再继续。"); return; }
+        try
+        {
+            foreach (var item in SavedRoutes.Where(row => row.Name == state.Route))
+            {
+                // A route with the same display name may have been edited or imported again.
+                var route = Routes.ForSaving(Routes.Read(item.Path));
+                if (!state.Matches(route, NavigationMaps)) continue;
+                if (!CanRunRouteDefinition(route)) return;
+                if (item.IsBuiltIn && (confirmBuiltIn?.Invoke(item with { Route = route }) != true || !CanBeginRoute)) return;
+                if (automation.StartRouteResume(route, state, item.SavesTrace, RouteRetryCount))
+                {
+                    SelectedRoute = item;
+                    SetRouteMessage($"正在继续“{route.Name}”第 {state.PointIndex + 1} 步。");
+                }
+                Refresh();
+                return;
+            }
+            SetRouteMessage("未找到与断点一致的路线。请检查路线是否已修改或删除。");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException)
+        { SetRouteMessage(ex.Message); }
+    }
+
     public void RunQueue()
     {
         if (!CanBeginRoute || RouteQueue.Count == 0 || !ValidRetryCount()) return;
@@ -454,6 +503,8 @@ public sealed partial class MainViewModel
     public void LoadRoutes()
     {
         if (IsRouteDraftOpen || _capturingPoint) return;
+        _resumeLoaded = false;
+        RefreshResume();
         var previous = SelectedRoute;
         SavedRoutes.Clear();
         Notify(nameof(DailyRouteHint));
@@ -801,7 +852,7 @@ public sealed partial class MainViewModel
         try
         {
             if (automation.IsRecording) await automation.CancelRecordingAsync();
-            if (CanConfigure && automation.StartRoute(run, DraftSaveTrace))
+            if (CanConfigure && automation.StartRoute(run, DraftSaveTrace, checkpoint: false))
                 SetRouteMessage($"正在试跑 {points.Length} 个点位。");
         }
         finally { _capturingPoint = false; Refresh(); }
@@ -814,6 +865,7 @@ public sealed partial class MainViewModel
     private void SetRouteMessage(string value) { RouteMessage = value; Notify(nameof(RouteMessage)); }
     private void RefreshRouteState()
     {
+        RefreshResume();
         if (IsRouteDraftOpen && RecordedPoints.Count > 0 && (RecordedPoints[0].Point.Map ?? _editing?.Route.Map) is { } map)
         {
             var errors = new RouteDefinition(4, RouteName, map, null, RecordedPoints.Select(p => p.Point).ToArray(),

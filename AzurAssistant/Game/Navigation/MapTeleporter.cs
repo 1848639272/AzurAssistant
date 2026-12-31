@@ -15,6 +15,8 @@ internal sealed class TeleportAttempt(bool previouslyIssued = false, Action? iss
 {
     internal TeleportPhase Phase { get; private set; } = previouslyIssued ? TeleportPhase.Sent : TeleportPhase.NotSent;
 
+    internal LoadingScreenWait? LandingWait { get; set; }
+
     internal async Task DispatchAsync(Func<Task> click)
     {
         if (Phase != TeleportPhase.NotSent) throw new TeleportRecoveryException("传送可能已生效，禁止重复点击。");
@@ -76,7 +78,7 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
             // The same detail may remain visible during a delayed transfer. It is never permission to send again.
             context.Log($"传送{(attempt.Phase == TeleportPhase.Uncertain ? "可能已发出" : "已发出")}，仅复核{target.Name}落点");
             session.RestartMovementTracking();
-            await ConfirmLandingAsync(target, destination, map, token);
+            await ConfirmLandingAsync(target, destination, map, attempt, token);
             attempt.Landed();
             return;
         }
@@ -195,7 +197,7 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         await ActAsync(current, o => o.Page == NavigationPage.TeleportDetail && Displayed(o) == mapId && o.SelectedName == target.Name && o.TeleportButton is not null,
             (o, ct) => attempt.DispatchAsync(() => context.Input.ClickAsync(o.Frame, o.TeleportButton!.Value, ct)), "传送", token);
         await context.Execution.DelayAsync(TimeSpan.FromSeconds(1), token);
-        await ConfirmLandingAsync(target, destination, map, token);
+        await ConfirmLandingAsync(target, destination, map, attempt, token);
         attempt.Landed();
     }
 
@@ -276,7 +278,7 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
                 current = await Read(Prompt, "确认进入家园弹窗");
             }
             if (!Prompt(current)) throw new NavigationException("未确认进入家园提示，停止家园传送。");
-            await session.ActAsync(current, Prompt, (o, ct) => context.Input.ClickAsync(o.Frame, o.TeleportButton!.Value, ct),
+            await session.ActAsync(current, Prompt, (o, ct) => context.Input.ClickMenuAsync(o.Frame, o.TeleportButton!.Value, ct, FrameSnapshot.NavigationInputMaxAge),
                 "确认进入家园", token, observeForInput: recognizer.ObserveHomePortalAsync);
             issued?.Invoke();
             await context.Execution.DelayAsync(timing.ActionSettle, token);
@@ -285,17 +287,21 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         context.Log("已传送到家园");
     }
 
-    private async Task ConfirmLandingAsync(NavigationTeleport target, NavigationMap destination, NavigationMap map, CancellationToken token)
+    private async Task ConfirmLandingAsync(NavigationTeleport target, NavigationMap destination, NavigationMap map,
+        TeleportAttempt attempt, CancellationToken token)
     {
         var landing = target.LandingX is { } lx && target.LandingY is { } ly ? destination.Position(lx, ly)
             : target.ArrivalMapId == map.Id ? map.Position(target.X, target.Y) : null;
         recognizer.BeginLocalization(landing);
         try
         {
-            var arrived = await WaitAsync(o => o.Page == NavigationPage.World && o.Position is { } p && destination.Contains(p)
-                && (landing is null || p.DistanceTo(landing) <= target.ArrivalRadius), "验证传送后地图与落点", token,
-                recognizer.TeleportArrivalTimeout?.TotalSeconds ?? 60, 700,
-                NavigationStability.Stationary);
+            // A replacement session resumes the same local attempt, including any time already spent.
+            var timeout = recognizer.TeleportArrivalTimeout;
+            if (timeout is null) attempt.LandingWait ??= new(context.Execution, TimeSpan.FromSeconds(60));
+            var arrived = await session.WaitForLandingAsync(o => o.Page == NavigationPage.World && o.Position is { } p
+                && destination.Contains(p) && (landing is null || p.DistanceTo(landing) <= target.ArrivalRadius),
+                timeout, attempt.LandingWait, token);
+            if (attempt.LandingWait is { } wait) context.Log($"传送落点确认完成，{wait.Timing}");
             context.Log($"传送到达 {destination.Name} ({arrived.Position!.X:F1}, {arrived.Position.Y:F1})");
         }
         finally { recognizer.FinishLanding(); }
@@ -316,8 +322,7 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
         Func<NavigationObservation, bool> correctMap, CancellationToken token)
     {
         var origin = 0;
-        var originsTried = 1;
-        var unmoved = 0;
+        var failedStarts = new List<ClientPoint>(2 * MapDragPlanner.OriginCount);
         var noProgress = 0;
         for (var drag = 0; current.Page == NavigationPage.LocalMap && current.TeleportIcon is null; drag++)
         {
@@ -325,12 +330,16 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
             var gesture = MapDragPlanner.Plan(transform, target.X, target.Y, origin);
             if (gesture is null) break;
             MapImageMatch? beforeDrag = null;
+            ClientPoint actualStart = default;
+            NavigationObservation? found = null;
             var generation = context.Execution.Generation;
             await ActAsync(current, o => o.Page == NavigationPage.LocalMap && correctMap(o) && o.Registration is not null,
                 async (o, ct) =>
                 {
-                    var fresh = MapDragPlanner.Plan(o.Registration!, target.X, target.Y, origin)
-                        ?? throw new NavigationException("拖动前目标位置已变化，请重新确认。");
+                    if (o.TeleportIcon is not null) { found = o; return; }
+                    var fresh = MapDragPlanner.PlanOrdinary(o.Registration!, target.X, target.Y, origin, failedStarts)
+                        ?? throw new NavigationException("目标位置已变化或没有安全的拖动起点，停止拖动。");
+                    actualStart = fresh.From;
                     beforeDrag = o.Registration;
                     context.Log($"寻找{target.Name}：第 {drag + 1} 次拖动，起点 {origin + 1} ({fresh.From.X},{fresh.From.Y}) → ({fresh.To.X},{fresh.To.Y})");
                     try { await context.Input.DragAsync(o.Frame, fresh.From, fresh.To, ct); }
@@ -342,12 +351,13 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
                         context.Log("地图拖动期间观察帧到期，鼠标已松开，重新确认实际视口");
                     }
                 }, "向目标移动地图视口", token, NavigationStability.Registration);
+            if (found is not null) return found;
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token);
             current = await WaitAsync(o => o.Page == NavigationPage.LocalMap && correctMap(o) && o.Registration is not null,
                 "拖动后重新定位地图", token, stability: NavigationStability.Registration);
             if (current.TeleportIcon is not null) break;
             if (generation != context.Execution.Generation)
-            { unmoved = noProgress = 0; originsTried = 1; continue; }
+            { failedStarts.Clear(); noProgress = origin = 0; continue; }
             var displacement = MapDragPlanner.Displacement(beforeDrag!, current.Registration!);
             var remaining = MapDragPlanner.TargetDistance(current.Registration!, target.X, target.Y);
             var progress = MapDragPlanner.TargetDistance(beforeDrag!, target.X, target.Y) - remaining;
@@ -355,18 +365,16 @@ public sealed class MapTeleporter(TaskContext context, INavigationRecognizer rec
             if (displacement < 4)
             {
                 noProgress = 0;
-                if (++unmoved < 2) continue;
-                if (originsTried == MapDragPlanner.OriginCount)
-                    throw new NavigationException("已尝试3个拖动起点（每处连续2次），地图仍未移动；可能已到边界或交互遮挡。");
+                failedStarts.Add(actualStart);
+                if (failedStarts.Count >= 2 * MapDragPlanner.OriginCount)
+                    throw new NavigationException("连续6次拖动地图仍未移动，可能已到边界或交互遮挡。");
+                // 底图移动时沿用成功的基础起点，避免长距离拖图反复返回受阻的屏幕位置。
                 origin = (origin + 1) % MapDragPlanner.OriginCount;
-                originsTried++;
-                unmoved = 0;
-                context.Log($"连续两次拖动后底图未移动，更换为起点 {origin + 1}，保持朝目标的拖动方向");
+                context.Log($"连续 {failedStarts.Count} 次底图未移动，改用起点 {origin + 1}");
             }
             else
             {
-                unmoved = 0;
-                originsTried = 1;
+                failedStarts.Clear();
                 noProgress = progress < 8 ? noProgress + 1 : 0;
                 if (noProgress >= 2)
                     throw new NavigationException("底图已移动，但连续两次未接近目标；请检查地图边界或缩放状态。");
@@ -383,6 +391,28 @@ public static class MapDragPlanner
 
     public static (ClientPoint From, ClientPoint To)? Plan(MapImageMatch transform, double x, double y, int origin = 0)
         => Plan(transform, x, y, origin, 640, 420);
+
+    // 贴边时不同编号可能落在同一点。按实际拖过的坐标避让，平移整段手势而不裁剪向量。
+    internal static (ClientPoint From, ClientPoint To)? PlanOrdinary(MapImageMatch transform, double x, double y,
+        int origin, IReadOnlyList<ClientPoint> failedStarts)
+    {
+        if (Plan(transform, x, y, origin) is not { } plan) return null;
+        bool Available(ClientPoint from) => !failedStarts.Any(p =>
+            Math.Abs(p.X - from.X) < 64 && Math.Abs(p.Y - from.Y) < 64);
+        if (failedStarts.Count < OriginCount && Available(plan.From)) return plan;
+
+        static bool Inside(ClientPoint p) => p.X is >= 120 and <= 1420 && p.Y is >= 170 and <= 880;
+        ReadOnlySpan<(int X, int Y)> offsets =
+            [(96, 0), (-96, 0), (0, 96), (0, -96), (96, 96), (-96, -96), (96, -96), (-96, 96),
+             (192, 0), (-192, 0), (192, 96), (-192, -96), (192, -96), (-192, 96)];
+        foreach (var (dx, dy) in offsets)
+        {
+            var from = new ClientPoint(plan.From.X + dx, plan.From.Y + dy);
+            var to = new ClientPoint(plan.To.X + dx, plan.To.Y + dy);
+            if (Inside(from) && Inside(to) && Available(from)) return (from, to);
+        }
+        return null;
+    }
 
     internal static (ClientPoint From, ClientPoint To)? PlanBoss(MapImageMatch transform, double x, double y, int origin)
         => Plan(transform, x, y, origin, 768, 504);

@@ -77,6 +77,7 @@ internal sealed class RouteCombat(TaskContext owner, CombatTemplate template, Fu
                 {
                     previous = frame;
                     var world = worldHud(frame);
+                    if (!world) rotation.SuspendStrategy();
                     var fighting = world && await rotation.ObserveAsync(frame, owner, ct);
                     var pending = world && rotation.ConfirmingTarget;
                     var clearWorld = world && (!fighting || pending) && _signals.Value.Match(frame, "combat-combo") is null;

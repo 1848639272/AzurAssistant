@@ -34,14 +34,14 @@ public partial class MainWindow
         CaptureBorderPermissionButton.IsEnabled = false;
         CaptureBorderPermissionText.Text = "云游戏模式不使用 Windows 窗口捕获，无需此权限。";
         CloseToTrayOption.IsEnabled = ViewModel.CloseToTray;
-        CloseToTrayOption.ToolTip = "云游戏模式下请使用最小化或隐藏控制台，已停用；如已勾选可在此取消。";
+        CloseToTrayOption.ToolTip = "云游戏模式下关闭窗口会退出助手。需要保留任务时，请使用最小化收至托盘。";
         ChooseGameExecutableButton.IsEnabled = false;
         ChooseGameExecutableButton.ToolTip = "云游戏模式不需要游戏启动器。";
         var notice = new TextBlock
         {
             Text = "云游戏模式：勾选「启动游戏」后，助手会自己点网页上的「开始游戏」（只走免费通道，免费时长不足时不启动）；" +
                    "「关闭游戏」会点悬浮球里的「退出游戏」结束云游戏。没勾「启动游戏」时，请先在云游戏窗口进入游戏。" +
-                   "「自定义路线」在云游戏模式下可用，路线运行时同样屏蔽手动操作，运行中不能收起或全屏。" +
+                   "「自定义路线」在云游戏模式下可用，路线运行时同样屏蔽手动操作，运行中可隐藏云游戏，不能切换全屏。" +
                    "任务运行中 90 秒没有操作时，助手会短按一次 Alt 防止被踢（约 5 分钟无操作会被踢）。",
             TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new Thickness(0, 0, 0, 10)
         };

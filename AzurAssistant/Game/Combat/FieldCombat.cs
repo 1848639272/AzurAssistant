@@ -8,7 +8,7 @@ using AzurAssistant.Vision;
 namespace AzurAssistant.Game.Combat;
 
 /// <summary>Executes the configured rotation using only the caller's input and fresh fight observations.</summary>
-internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, bool>? worldHud = null,
+internal sealed partial class FieldCombat(CombatTemplate template, Func<FrameSnapshot, bool>? worldHud = null,
     bool resetAfterGap = true, bool followLock = false, bool confirmedBoss = false, SwitchMonitor? switches = null)
 {
     internal bool AttackIssued => LastAttackAt.HasValue;
@@ -21,23 +21,23 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "preview-actions")));
     private TimeSpan? _clearSince, _lastClear;
     private int _step, _generation = -1;
+    private bool _skipUntilSwitch;
     private TimeSpan _next, _last = TimeSpan.MinValue;
     private long _lastId;
     private FrameSnapshot? _surface;
-    private ClientPoint? _marker;
-    private TimeSpan? _lockOnlySince, _lastMarkerAt;
-    private bool _lostTarget;
+    private readonly FieldTargetTracker _targets = new();
     internal bool ConfirmingTarget { get; private set; }
 
-    public async Task<bool> ObserveAsync(FrameSnapshot frame, TaskContext context, CancellationToken token)
+    public async Task<bool> ObserveAsync(FrameSnapshot frame, TaskContext context, CancellationToken token, bool pickupPending = false)
     {
         token.ThrowIfCancellationRequested();
         ConfirmingTarget = false;
+        if (template.Strategy != null) return await ObserveStrategyAsync(frame, context, token, pickupPending);
         if (!context.Execution.IsObservationCurrent(frame)) return true;
         var newSurface = _generation != context.Execution.Generation || _surface is null || !_surface.SameViewport(frame);
         if (!newSurface && (frame.Id <= _lastId || frame.SystemTimestamp <= _last)) return true;
         var shield = CombatHud.BreakPrompt(frame);
-        if (newSurface || shield) ResetTarget();
+        if (newSurface || shield) _targets.Reset();
         if (!shield && !HasTarget(frame))
         {
             if (!resetAfterGap || _surface is null) return false;
@@ -63,9 +63,11 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
             _generation = context.Execution.Generation;
             _surface = frame;
             _step = 0;
+            _skipUntilSwitch = false;
             _nextBreak = TimeSpan.Zero;
             _slots?.Reset();
-            switches?.Reset();
+            if (resetAfterGap) switches?.Reset();
+            else switches?.Interrupt();
             _next = TimeSpan.Zero;
             _last = frame.SystemTimestamp;
             _lastId = frame.Id;
@@ -76,10 +78,11 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
         _lastId = frame.Id;
         if (shield) { await BreakAsync(frame, context, token); return true; }
         var panel = _slots != null || switches != null ? CombatHud.Read(frame) : default;
-        switches?.Observe(panel.Slot, context.Execution.Elapsed, context.Log);
+        switches?.Observe(panel.Slot, context.Execution.Elapsed, context.Log,
+            panel.Slot == 0 ? 0 : CombatHud.HealthBars(frame));
         if (_slots is not null)
         {
-            var action = _slots.Observe(panel, context.Execution.Elapsed, context.Log);
+            var action = _slots.Observe(panel, context.Execution.Elapsed, context.Log, switches?.BlockedMask ?? 0);
             if (action is CombatAction.Attack) await context.Input.HoldCurrentMouseAsync(frame, TimeSpan.FromMilliseconds(30), token);
             else if (action is { } key) await context.Input.PressKeyAsync(frame, Enum.Parse<GameKey>(key.ToString()), token);
             if (action is { } issued) switches?.Issued(issued, context.Execution.Elapsed);
@@ -88,6 +91,19 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
         }
         if (context.Execution.Elapsed < _next) return true;
         var move = template.Steps[_step];
+        if (switches != null)
+        {
+            // 顺序连招跳过不可用位及其所属动作，至下一次可用切人为止。
+            for (int i = 0; i < template.Steps.Length; i++)
+            {
+                int slot = SwitchMonitor.Destination(move.Action);
+                if (slot != 0) _skipUntilSwitch = slot != panel.Slot && switches.Blocked(slot);
+                if (!_skipUntilSwitch) break;
+                _step = (_step + 1) % template.Steps.Length;
+                move = template.Steps[_step];
+            }
+            if (_skipUntilSwitch) return true;
+        }
         if (move.Action == CombatAction.Attack)
         {
             var start = context.Execution.Elapsed;
@@ -141,50 +157,13 @@ internal sealed class FieldCombat(CombatTemplate template, Func<FrameSnapshot, b
         _nextLook = frame.SystemTimestamp + TimeSpan.FromMilliseconds(180);
     }
 
-    private void ResetTarget()
-    {
-        _lostTarget = false;
-        _marker = null;
-        _lastMarkerAt = _lockOnlySince = null;
-    }
-
     private bool HasTarget(FrameSnapshot frame)
     {
-        var stamp = frame.SystemTimestamp;
-        if (confirmedBoss ? EnemyHealthBars.BossGauge(frame) : EnemyHealthBars.Visible(frame))
-        {
-            // After a gap a single returning bar can be a flash. Wait for another target observation.
-            ConfirmingTarget = _lostTarget;
-            ResetTarget();
-            return true;
-        }
-
-        var marker = followLock ? TargetLockMarker.Find(frame) : null;
-        if (marker is null)
-        {
-            _marker = null;
-            _lostTarget = true;
-            return false;
-        }
-
-        var continuous = _lastMarkerAt is { } previous && stamp > previous &&
-            stamp - previous <= TimeSpan.FromMilliseconds(500) && _marker is { } last &&
-            TargetLockMarker.Nearby(last, marker.Value);
-        _lastMarkerAt = stamp;
-        _marker = marker;
-        _lostTarget = false;
-        _lockOnlySince ??= stamp;
-        ConfirmingTarget = !continuous;
-
-        // Stop feeding skill effects back into detection. Only a stable reticle in fresh, quiet frames can rearm.
-        var elapsed = stamp - _lockOnlySince.Value;
-        if (elapsed >= TimeSpan.FromSeconds(2))
-        {
-            ConfirmingTarget = true;
-            if (elapsed >= TimeSpan.FromMilliseconds(2600) && continuous)
-                _lockOnlySince = stamp;
-        }
-        return true;
+        var bar = confirmedBoss ? EnemyHealthBars.BossGauge(frame) : EnemyHealthBars.Visible(frame);
+        var marker = !bar && followLock ? TargetLockMarker.Find(frame) : null;
+        var state = _targets.Observe(frame.SystemTimestamp, bar, marker);
+        ConfirmingTarget = state == FieldTargetState.Pending;
+        return state != FieldTargetState.Absent;
     }
 
     private async Task BreakAsync(FrameSnapshot frame, TaskContext context, CancellationToken token)

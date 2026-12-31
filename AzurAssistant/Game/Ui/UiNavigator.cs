@@ -105,7 +105,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                     source = await WaitAsync(step + "前确认页面", deadline.Token, null, page);
                 try
                 {
-                    await context.Input.DragAsync(source.Frame, from, to, deadline.Token);
+                    await context.Input.DragMenuAsync(source.Frame, from, to, deadline.Token);
                     break;
                 }
                 catch (ObservationInvalidatedException) { source = await WaitAsync(step + "前重新确认页面", deadline.Token, null, page); }
@@ -301,7 +301,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                 if (target is null)
                 {
                     context.Log(action);
-                    await context.Input.PressKeyAsync(source.Frame, GameKey.Escape, token);
+                    await context.Input.PressMenuKeyAsync(source.Frame, GameKey.Escape, token);
                     LastSendClickIssued = true;
                     LastSendFrame = source.Frame;
                 }
@@ -311,7 +311,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                         throw new UiStepException("识别帧已过期或按钮不存在，未发送点击");
                     point = point with { Y = point.Y + offsetY };
                     context.Log(action);
-                    await context.Input.ClickAsync(source.Frame, point, token);
+                    await context.Input.ClickMenuAsync(source.Frame, point, token);
                     LastSendClickIssued = true;
                     LastSendTarget = target;
                     LastSendPoint = point;

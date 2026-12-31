@@ -104,7 +104,7 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
                 }
                 else if (session.Flying && turn == 0)
                 {
-                    var budget = FlightSegmentBudget(distance, flightSpeed);
+                    var budget = FlightSegmentBudget(distance, flightSpeed, ArrivalTolerance);
                     // The independent map check includes room for inertial drift after W is released.
                     reachable = 90;
                     var segment = await FlyStraightAsync(anchor, world, target, bearing, budget, token);
@@ -228,11 +228,13 @@ internal sealed class MapAssistedTravel(TaskContext context, NavigationSession s
         }
     }
 
-    internal static TimeSpan FlightSegmentBudget(double distance, double? measuredSpeed)
+    internal static TimeSpan FlightSegmentBudget(double distance, double? measuredSpeed,
+        double arrivalRadius = NavigationSession.FlightArrivalRadius)
     {
         // Start with a short speed measurement if this mount has no recent travel samples.
         var speed = measuredSpeed is >= 4 and <= 180 ? measuredSpeed.Value : 180;
-        var advance = Math.Clamp(distance - NavigationSession.FlightArrivalRadius * .75, 0, 56);
+        // Match the active flight arrival check so a precise landing cannot stall inside the normal braking margin.
+        var advance = Math.Clamp(distance - arrivalRadius * .75, 0, 56);
         return TimeSpan.FromSeconds(Math.Min(measuredSpeed is >= 4 and <= 180 ? 2 : .30, advance / speed));
     }
 

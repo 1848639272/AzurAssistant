@@ -108,15 +108,57 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool IsDailyPage => SelectedPage == "daily";
     public bool IsRealtimePage => SelectedPage == "realtime";
     public bool IsRouteLibraryPage => SelectedPage == "routes";
-    internal string MarkerLogDirectory => log?.DirectoryPath ?? System.IO.Path.Combine(AzurAssistant.Runtime.AssistantPaths.Current.UserDirectory, "logs");
+    internal LogLocation LogPaths { get; init; } = new(AssistantPaths.Current);
+    internal bool InitialProgramLogs { get; init; }
+    public string ActiveLogPath => log?.DirectoryPath ?? AssistantPaths.Current.DefaultLogDirectory;
+    internal string MarkerLogDirectory => ActiveLogPath;
+    public bool UseProgramLogs => Settings.SaveLogsInProgramDirectory;
+    public bool UseUserLogs => !UseProgramLogs;
+    public bool CanChangeLogLocation { get; private set; } = true;
+    private string? _logLocationError;
+    public string LogLocationHint => string.Join(Environment.NewLine, new[]
+    {
+        log?.LocationWarning,
+        _logLocationError,
+        UseProgramLogs ? "程序目录可能由多位 Windows 用户共用，日志和截图可能对其他用户可见。" : null,
+        UseProgramLogs != InitialProgramLogs ? "重启助手后生效，历史日志保留在原位置。" : null
+    }.Where(x => !string.IsNullOrEmpty(x)));
+
+    internal async Task SelectLogLocationAsync(bool program)
+    {
+        if (!CanChangeLogLocation || UseProgramLogs == program) return;
+        CanChangeLogLocation = false;
+        _logLocationError = "正在检查日志目录…";
+        Notify(nameof(CanChangeLogLocation));
+        Notify(nameof(LogLocationHint));
+        try
+        {
+            _logLocationError = await Task.Run(() => LogPaths.Check(program));
+            if (_logLocationError is null)
+            {
+                if (automation is not null) _logLocationError = automation.SaveLogLocation(program);
+                else _localSettings = _localSettings with { SaveLogsInProgramDirectory = program };
+            }
+            if (_logLocationError is not null) log?.Write(_logLocationError, LogLevel.Warning);
+        }
+        finally
+        {
+            CanChangeLogLocation = true;
+            Notify(nameof(UseProgramLogs));
+            Notify(nameof(UseUserLogs));
+            Notify(nameof(CanChangeLogLocation));
+            Notify(nameof(LogLocationHint));
+        }
+    }
     public bool IsRouteEditorPage => SelectedPage == "route-editor";
     public bool IsRoutesPage => IsRouteLibraryPage || IsRouteEditorPage;
     public bool IsCloudPage => SelectedPage == "cloud";
     public bool IsToolsPage => SelectedPage == "tools";
-    public bool IsSettingsPage => SelectedPage == "settings";
     public bool IsMapPage => SelectedPage == "map";
-    private static bool IsAvailablePage(string page) => page is "home" or "daily" or "realtime" or "routes" or "route-editor" or "map" or "cloud" or "tools" or "settings";
-    public string PageTitle => SelectedPage switch { "daily" => "一条龙", "realtime" => "实时辅助", "routes" => "路线运行", "route-editor" => "路线编辑", "map" => "地图", "cloud" => "云游戏", "tools" => "实用工具", "settings" => "设置", _ => "控制台" };
+    public bool IsGachaPage => SelectedPage == "gacha";
+    public bool IsSettingsPage => SelectedPage == "settings";
+    private static bool IsAvailablePage(string page) => page is "home" or "daily" or "realtime" or "routes" or "route-editor" or "cloud" or "tools" or "map" or "gacha" or "settings";
+    public string PageTitle => SelectedPage switch { "daily" => "一条龙", "realtime" => "实时辅助", "routes" => "路线运行", "route-editor" => "路线编辑", "cloud" => "云游戏", "tools" => "实用工具", "map" => "地图", "gacha" => "抽卡分析", "settings" => "设置", _ => "控制台" };
     public bool CanConfigure => !IsBusy && !IsRestarting && !IsUpdateBusy;
     public bool IsUpdateBusy { get; private set; }
     public string UpdateStatus { get; private set; } = "GitHub 更新仓库尚未配置";
@@ -411,8 +453,12 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         var snapshot = System.Text.Json.JsonSerializer.SerializeToElement<DailyTaskSettings>(current)
             .Deserialize<DailyTaskSettings>()! with { GroupCommission = System.Text.Json.JsonSerializer.SerializeToElement(CommissionOptions) };
         if (target is not null) groups.Remove(target);
-        if (!removeCurrent) groups.Add(new(current.ActiveTaskGroup, snapshot));
-        var next = (target?.Tasks ?? new DailyTaskSettings { EnterGame = false, HomeDining = false, HomeHatchery = false, GroupCommission = System.Text.Json.JsonSerializer.SerializeToElement(new CommissionOptions()) }).ApplyTo(current) with { ActiveTaskGroup = name, InactiveTaskGroups = groups.ToArray() };
+        if (!removeCurrent) groups.Add(new(current.ActiveTaskGroup, snapshot) { Id = current.ActiveTaskGroupId });
+        var next = (target?.Tasks ?? new DailyTaskSettings { EnterGame = false, HomeDining = false, HomeHatchery = false, GroupCommission = System.Text.Json.JsonSerializer.SerializeToElement(new CommissionOptions()) }).ApplyTo(current) with
+        {
+            ActiveTaskGroup = name, ActiveTaskGroupId = create ? Guid.NewGuid().ToString("N") : target?.Id,
+            InactiveTaskGroups = groups.ToArray()
+        };
         if (!SaveSettings(next)) return "任务组未能保存。";
         _commissionDraft = null;
         _dailyEntryRows = null;
@@ -467,7 +513,9 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         get => Settings.GameStatusLogScalePercent;
         set { if (value != Settings.GameStatusLogScalePercent && value is >= 50 and <= 200) SaveSettings(Settings with { GameStatusLogScalePercent = value }); }
     }
+    public bool MinimizeToTray { get => Settings.MinimizeToTray; set => SaveSettings(Settings with { MinimizeToTray = value }); }
     public bool CloseToTray { get => Settings.CloseToTray; set => SaveSettings(Settings with { CloseToTray = value }); }
+    public bool HideNavigationSidebar { get => Settings.HideNavigationSidebar; set => SaveSettings(Settings with { HideNavigationSidebar = value }); }
     private GameStatusColor IndicatorColor(DateTimeOffset now, DateTimeOffset errorUntil, bool active) =>
         active && IsPaused ? GameStatusColor.Paused : now < errorUntil ? GameStatusColor.Error : active ? GameStatusColor.Active : GameStatusColor.Idle;
 
@@ -764,7 +812,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             message = CombatTemplateDeletionBlock(name);
             if (message is not null) return false;
 
-            CombatTemplates.DeleteCustom(name);
+            CombatLibrary.Delete(name);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
@@ -776,7 +824,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
 
     private string? CombatTemplateDeletionBlock(string name)
     {
-        if (!CombatTemplates.CustomNames().Contains(name, StringComparer.OrdinalIgnoreCase))
+        if (!CombatLibrary.CustomNames().Contains(name, StringComparer.OrdinalIgnoreCase))
             return "请选择已经保存的自定义战斗模板。";
         if (UsesTemplate(CombatTemplateName))
             return "实时辅助正在选用这个模板。请先切换到其他方案，再删除。";
@@ -861,12 +909,14 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
 
     public void Connect() { if (IsRestarting || IsBusy) return; preview.Start(); Refresh(); }
     public async Task StopAsync() { await StopTaskAsync(); var stop = preview.StopAsync(); Refresh(); await stop; Refresh(); }
+    internal Task WaitForDailyReportOnCloseAsync() => automation?.WaitForDailyReportOnCloseAsync() ?? Task.CompletedTask;
     public bool CanStartTask => Runner is not null && !IsBusy && !IsRestarting;
     public bool CanStopTask => Runner?.IsRunning == true;
     public bool IsPaused => Runner?.IsPaused == true;
     public bool RequiresElevation => Runner?.RequiresElevation == true;
     public void RestartElevated() => restartElevated?.Invoke();
     public void Report(string message) { log?.Write(message); Refresh(); }
+    internal void WriteLog(string message) => log?.Write(message);
     public string TaskStatus => IsPaused ? $"功能已暂停；按 {EffectivePauseHotkey} 继续" : Runner?.Status ?? "等待开始";
     public string? LogError => log?.StorageError;
     public bool HasLogError => !string.IsNullOrEmpty(LogError);
@@ -880,6 +930,18 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         return result;
     }
     internal string? DiagnosticDirectory => log?.DirectoryPath;
+
+    internal string? DailyReportRoot { get; init; }
+
+    public void OpenDailyReports()
+    {
+        try
+        {
+            var path = DailyRunReport.ReadableDirectory(DailyReportRoot ?? AssistantPaths.Current.UserDirectory);
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex) { log?.Write($"无法打开一条龙报告文件夹：{ex.Message}"); }
+    }
 
     public void OpenLogs()
     {
@@ -908,6 +970,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         }
         foreach (var choice in OrderedDailyTasks) choice.Refresh();
         RefreshBackgroundMill();
+        RefreshKiboDuel();
         var current = preview.Current;
         // A busy UI must not show a previously received frame as live after it ages out.
         var now = TimeSpan.FromSeconds((double)System.Diagnostics.Stopwatch.GetTimestamp() / System.Diagnostics.Stopwatch.Frequency);

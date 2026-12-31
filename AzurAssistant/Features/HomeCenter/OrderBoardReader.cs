@@ -61,6 +61,7 @@ public sealed record OrderBoardSnapshot(
     int? OrderLimitCount,
     string OrderLimitText)
 {
+    public int? OrderLimitCapacity { get; init; }
     public bool HasClippedCards => Cards.Any(card => !card.FullyVisible);
 
     // 诊断信息只用于日志回溯（每轮 OCR 的原文与解析路径），不参与判定。
@@ -68,7 +69,10 @@ public sealed record OrderBoardSnapshot(
     public string OrderLimitDiagnostic { get; init; } = "";
 }
 
-public sealed record BoardCountRead(int? Count, string Text, string Diagnostic);
+public sealed record BoardCountRead(int? Count, string Text, string Diagnostic)
+{
+    public int? Capacity { get; init; }
+}
 
 /// <summary>订单看板的纯视觉读取：OCR 文本给出卡位/类型/金额/按钮，模板匹配给出刷新键与禁用货物图标。</summary>
 public sealed class OrderBoardReader(TemplateCatalog templates, PpOcrReader ocr)
@@ -121,6 +125,7 @@ public sealed class OrderBoardReader(TemplateCatalog templates, PpOcrReader ocr)
         {
             RefreshCountDiagnostic = refreshRead.Diagnostic,
             OrderLimitDiagnostic = limitRead.Diagnostic,
+            OrderLimitCapacity = limitRead.Capacity,
         };
     }
 
@@ -177,12 +182,16 @@ public sealed class OrderBoardReader(TemplateCatalog templates, PpOcrReader ocr)
     {
         ValidateFrame(frame);
         var regions = await ocr.ReadAsync(frame, token, new PixelRegion(1080, 75, 330, 65));
-        var text = JoinRegions(regions);
+        return ParseOrderLimit(JoinRegions(regions));
+    }
+
+    internal static BoardCountRead ParseOrderLimit(string text)
+    {
         var compact = RemoveSpaces(text);
         var match = OrderLimitPattern.Match(compact);
         if (match.Success && int.TryParse(match.Groups[1].Value, out var count) && count >= 0
             && int.TryParse(match.Groups[2].Value, out var capacity) && capacity > 0 && count <= capacity)
-            return new(count, text, $"1x/Original 正则命中；原文=[{compact}] 解析={count}/{capacity}");
+            return new(count, text, $"1x/Original 正则命中；原文=[{compact}] 解析={count}/{capacity}") { Capacity = capacity };
         return new(null, text, $"1x/Original 正则未命中或超出容量；原文=[{compact}]");
     }
 

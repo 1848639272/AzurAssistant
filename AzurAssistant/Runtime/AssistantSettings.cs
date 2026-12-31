@@ -157,10 +157,14 @@ public record DailyTaskSettings
     };
 }
 
-public sealed record DailyTaskGroup(string Name, DailyTaskSettings Tasks);
+public sealed record DailyTaskGroup(string Name, DailyTaskSettings Tasks)
+{
+    public string? Id { get; init; }
+}
 public sealed record AssistantSettings : DailyTaskSettings
 {
     public const string DefaultTaskGroup = "默认任务组";
+    public string? ActiveTaskGroupId { get; init; }
     public string ActiveTaskGroup { get; init; } = DefaultTaskGroup;
     public DailyTaskGroup[] InactiveTaskGroups { get; init; } = [];
 
@@ -172,12 +176,16 @@ public sealed record AssistantSettings : DailyTaskSettings
     public string ProtectedMirrorKey { get; init; } = "";
     public bool AutoRunDaily { get; init; }
     public bool RandomInteractionDelay { get; init; }
+    public bool SaveLogsInProgramDirectory { get; init; }
     public bool LowPerformanceMode { get; init; }
     public bool ShowPreview { get; init; } = true;
     public bool ShowGameStatusBorder { get; init; } = true;
     public bool ShowGameStatusLog { get; init; }
     public int GameStatusLogScalePercent { get; init; } = 100;
     public bool CloseToTray { get; init; }
+    public bool MinimizeToTray { get; init; }
+    /// <summary>全局隐藏左侧导航侧边栏：所有页面共用，隐藏后内容区占满整窗（顶栏按钮随时恢复）。</summary>
+    public bool HideNavigationSidebar { get; init; }
     public bool DarkMode { get; init; }
     public string PauseHotkey { get; init; } = "F9";
     public string StopHotkey { get; init; } = "F10";
@@ -227,6 +235,18 @@ public sealed record AssistantSettings : DailyTaskSettings
     public string BossPointIds { get; init; } = "";
     /// <summary>每日 Boss 速刷：整轮重复次数。</summary>
     public int BossCycles { get; init; } = 1;
+    /// <summary>自动奇波对决：运行模式（until-victory / single / repeat）。</summary>
+    public string KiboDuelGoalMode { get; init; } = "until-victory";
+    /// <summary>自动奇波对决：最大尝试/连打次数（1–99）。</summary>
+    public int KiboDuelMaxAttempts { get; init; } = 1;
+    /// <summary>自动奇波对决：完成后点击「退出挑战」并返回大世界。</summary>
+    public bool KiboDuelExitToWorld { get; init; } = true;
+    /// <summary>允许自动填充、调整并保存当前对决阵容。</summary>
+    public bool KiboDuelAllowLineupEdits { get; init; }
+    /// <summary>自动奇波对决：保存诊断帧与决策轨迹日志。</summary>
+    public bool KiboDuelSaveDiagnostics { get; init; }
+    /// <summary>自动奇波对决：仅观察不操作（Dry-Run 调试模式）。</summary>
+    public bool KiboDuelObserveOnly { get; init; }
     /// <summary>每日 Boss 速刷：使用的战斗模板名（留空=内置默认方案）。</summary>
     public string? BossCombatTemplate { get; init; }
     /// <summary>
@@ -235,6 +255,7 @@ public sealed record AssistantSettings : DailyTaskSettings
     /// </summary>
     public bool BossFarmWalkOnly { get; init; } = true;
     public bool BossFarmStopOnSpecialKibo { get; init; }
+    public bool BossFarmCounterMobs { get; init; } = true;
     /// <summary>
     /// 兼容旧版的文字名单。勾选新名单后清除此字段。
     /// 「指定位置：菜鸡」= 从菜鸡开始往后跑；「指定boss：菜鸡,森境鹿;」= 只跑这几只。排除boss：菜鸡,森境鹿 可反选。

@@ -23,6 +23,7 @@ using AzurAssistant.Features.Routes;
 using AzurAssistant.Features.BossFarm;
 using AzurAssistant.Features.KiboFarm;
 using AzurAssistant.Features.KiboAtlas;
+using AzurAssistant.Features.KiboDuel;
 using AzurAssistant.Game.Kibo;
 using AzurAssistant.Game.Interaction;
 using AzurAssistant.Platform;
@@ -104,6 +105,9 @@ public sealed class FeatureCatalog : IDisposable
     public bool IsSpecialDungeonNoticeVisible(FrameSnapshot frame) => _specialDungeonNotice.Value.IsVisible(frame);
     public System.Drawing.Rectangle? LocateSpecialDungeonNotice(FrameSnapshot frame) => _specialDungeonNotice.Value.Locate(frame);
 
+    public IGameTask WithWorldRecovery(IGameTask task, bool watch = true) =>
+        new WorldRecoveryTask(task, frame => _realtimeAssets.Value.HasWorldHud(frame), watch);
+
     public IGameTask WithExtraRewards(IGameTask task, AssistantSettings? settings = null, bool daily = false)
     {
         if (settings is null) return new ExtraRewardTask(task, _dailyTemplates.Value);
@@ -153,7 +157,8 @@ public sealed class FeatureCatalog : IDisposable
             : new CommissionOptions();
         if (settings.EnterGame) tasks.Add(new StartJourneyTask(_journey.Value,
             recognitionTimeout: response.Scale(StartJourneyTask.InitialPageTimeout), entryTimeout: response.Scale(_cloud?.EnterGameTimeout ?? TimeSpan.FromSeconds(60)),
-            timing: timing, updateTimeout: StartJourneyTask.UpdateTimeout, reconnect: _reconnect?.Invoke(settings), windowClosed: WindowClosed));
+            timing: timing, updateTimeout: StartJourneyTask.UpdateTimeout, reconnect: _reconnect?.Invoke(settings), windowClosed: WindowClosed)
+            { LocalLoading = _cloud is null && !settings.IsCloudMode });
         var menuTasks = DailyFeatureOrder.Resolve(settings.DailyTaskOrder).Where(c => c.Selected(settings))
             .SelectMany(c => c.Id == "daily-commissions"
                 ? commissionOptions.DailyEntries.Select((entry, index) => (Id: c.Id, Entry: (DailyCommissionEntry?)entry, Index: index))
@@ -204,7 +209,7 @@ public sealed class FeatureCatalog : IDisposable
                 tasks.Add(new RouteTask(Navigation, definition, _ => { },
                     definition.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist)) : null,
                     definition.AutoPickup == true, settings.RetryDailyRoute ? Math.Clamp(settings.DailyRouteRetries, 1, 99) : 0, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
-                    combat: definition.AutoCombat == true ? CombatTemplates.Load(definition.CombatTemplateName ?? settings.CombatTemplateName) : null)
+                    combat: CombatTemplateSelection.Route(definition.AutoCombat, definition.CombatTemplateName, settings.CombatTemplateName))
                 { FlightCalibration = _flightCalibration, ScreenshotOnSpecialKibo = settings.ScreenshotOnSpecialKibo, StopOnSpecialKibo = settings.StopOnSpecialKibo });
             }
         }
@@ -253,7 +258,7 @@ public sealed class FeatureCatalog : IDisposable
         }
         return new RealtimeTask(recognizer, settings.AutoSkipDialogue, settings.AutoPickup, timing,
             autoMining: settings.AutoMining, autoLogging: settings.AutoLogging, autoTeleport: settings.AutoTeleport, preferTeleportInList: settings.PreferTeleportInList,
-            combatTemplate: settings.AutoCombat ? CombatTemplates.Load(settings.CombatTemplateName) : null, miniGames: miniGames);
+            combatTemplate: CombatTemplateSelection.Realtime(settings.AutoCombat, settings.CombatTemplateName), miniGames: miniGames);
     }
 
     private HomeCenterTask CreateHomeCenter(AssistantSettings settings, DailyUiTiming timing, bool keepMenuOpen, CombatMenuRecovery combat)
@@ -304,18 +309,23 @@ public sealed class FeatureCatalog : IDisposable
     public IGameTask CreateNavigation(NavigationTestRequest request, Action<NavigationStatus> report)
         => new NavigationTestTask(Navigation, request, report);
     public IGameTask CreateRoute(RouteDefinition route, Action<NavigationStatus> report, Func<PickupPreferences>? preferences = null,
-        string? combatTemplateName = null, AssistantSettings? markerSettings = null, RouteTraceRecording? trace = null, int tracePointOffset = 0, int retryCount = 0)
+        string? combatTemplateName = null, AssistantSettings? markerSettings = null, RouteTraceRecording? trace = null, int tracePointOffset = 0, int retryCount = 0,
+        RouteDefinition? checkpointRoute = null, RouteResumeState? resume = null)
         => new RouteTask(Navigation, route, report,
             route.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? preferences) : null, route.AutoPickup == true, retryCount: retryCount, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
-            combat: route.AutoCombat == true ? CombatTemplates.Load(route.CombatTemplateName ?? combatTemplateName ?? CombatTemplates.Default.Name) : null)
+            combat: CombatTemplateSelection.Route(route.AutoCombat, route.CombatTemplateName, combatTemplateName))
         {
             FlightCalibration = _flightCalibration,
             ScreenshotOnSpecialKibo = markerSettings?.ScreenshotOnSpecialKibo ?? true,
             StopOnSpecialKibo = markerSettings?.StopOnSpecialKibo ?? false,
             Trace = trace,
-            TracePointOffset = tracePointOffset
+            TracePointOffset = tracePointOffset,
+            CheckpointRoute = checkpointRoute,
+            Resume = resume
         };
     public RouteRecordingTask CreateRouteRecording(Action<NavigationStatus> report) => new(Navigation, report);
+    /// <summary>「地图」页专用的小地图定位识别器（独立实例，不与任务中的导航会话共用状态）。</summary>
+    public NavigationRecognizer CreateMapNavigationRecognizer() => new(_daily.Value, _ocr);
 
     private readonly Lazy<KiboFarmLayout> _kiboLayout = new(() =>
         KiboFarmLayout.Load(Path.Combine(AppContext.BaseDirectory, "assets", "kibo")));
@@ -365,7 +375,8 @@ public sealed class FeatureCatalog : IDisposable
                 : null;
 
         return new KiboFarmTask(
-            context => new KiboFarmScreenDriver(context, templates, layout, _ocr),
+            context => new KiboFarmScreenDriver(context, templates, layout, _ocr, _logDirectory,
+                localMode: _cloud is null && !settings.IsCloudMode),
             settings.KiboStartPage, settings.KiboStartSlot, settings.KiboEndPage, settings.KiboEndSlot,
             settings.KiboRounds, onBatchDone, pageCount: layout.PageCount, prepareAtlasFilter: prepareAtlasFilter,
             progressStore: progressStore, prepareHistory: prepareHistory);
@@ -375,6 +386,61 @@ public sealed class FeatureCatalog : IDisposable
         KiboAtlasLayout.Load(Path.Combine(AppContext.BaseDirectory, "assets", "kibo-atlas")));
     private readonly Lazy<TemplateCatalog> _kiboAtlasTemplates = new(() =>
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "kibo-atlas")));
+
+    private readonly Lazy<KiboDuelLayout> _kiboDuelLayout = new(() =>
+        KiboDuelLayout.Load(Path.Combine(AppContext.BaseDirectory, "assets", "kibo-duel")));
+    private readonly Lazy<TemplateCatalog> _kiboDuelTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "kibo-duel")));
+
+    /// <summary>创建可复用的奇波对决服务（供实用工具与未来自动寻路/连打流程共用）。</summary>
+    public IKiboDuelService CreateKiboDuelService(
+        AssistantSettings settings,
+        KiboDuelStrategySet? strategies = null,
+        bool? saveDiagnosticsOverride = null,
+        bool? observeOnlyOverride = null)
+    {
+        var layout = _kiboDuelLayout.Value;
+        var templates = _kiboDuelTemplates.Value;
+        var response = ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode);
+        var timing = KiboDuelTiming.ForMode(response, _cloud is not null);
+        var recognizer = new KiboDuelRecognizer(
+            templates,
+            layout,
+            _ocr,
+            isWorldPageAsync: async (frame, ct) =>
+            {
+                var obs = await _daily.Value.ObserveAsync(frame, ct).ConfigureAwait(false);
+                return obs.Page == DailyPage.World;
+            },
+            cloud: _cloud,
+            thresholdOffset: timing.TemplateThresholdOffset);
+        var observeOnly = observeOnlyOverride ?? settings.KiboDuelObserveOnly;
+        IKiboDuelExecutor executor = observeOnly
+            ? new DryRunKiboDuelExecutor()
+            : new KiboDuelScreenExecutor(layout, timing, recognizer);
+        var saveDiag = saveDiagnosticsOverride ?? settings.KiboDuelSaveDiagnostics;
+        var diagnostics = saveDiag ? new KiboDuelDiagnostics(_logDirectory) : null;
+        return new KiboDuelRunner(recognizer, executor, strategies ?? KiboDuelStrategySet.CreateDefault(layout), timing, diagnostics);
+    }
+
+    public IGameTask CreateKiboDuel(AssistantSettings settings)
+    {
+        var goal = settings.KiboDuelGoalMode switch
+        {
+            "single" => DuelMatchGoalKind.SingleMatch,
+            "repeat" => DuelMatchGoalKind.RepeatCount,
+            _ => DuelMatchGoalKind.UntilVictory
+        };
+        var request = new KiboDuelRequest(
+            GoalKind: goal,
+            MaxAttempts: goal == DuelMatchGoalKind.SingleMatch ? 1 : Math.Clamp(settings.KiboDuelMaxAttempts, 1, 99),
+            LineupMode: DuelLineupMode.KeepIfReady,
+            ExitToWorldWhenDone: settings.KiboDuelExitToWorld,
+            SaveDiagnostics: settings.KiboDuelSaveDiagnostics,
+            ObserveOnly: settings.KiboDuelObserveOnly,
+            AllowLineupEdits: settings.KiboDuelAllowLineupEdits);
+        return new KiboDuelTask(CreateKiboDuelService(settings), request);
+    }
 
     /// <summary>星临图志扫描：进入星临图志逐条读取解锁状态与技能任务剩余次数，落盘单一 JSON。</summary>
     public IGameTask CreateKiboAtlasScan(
@@ -387,7 +453,7 @@ public sealed class FeatureCatalog : IDisposable
         if (layout.MissingTemplates(templates) is { Count: > 0 } missing)
             throw new InvalidDataException($"星临图志素材缺失：{string.Join("、", missing)}。");
         return new KiboAtlasScanTask(
-            context => new KiboAtlasScreenDriver(context, templates, layout, _ocr),
+            context => new KiboAtlasScreenDriver(context, templates, layout, _ocr, _logDirectory),
             store,
             layout.SkillMaxCount,
             onCompleted,
@@ -420,12 +486,13 @@ public sealed class FeatureCatalog : IDisposable
     public IGameTask CreateBossFarm(AssistantSettings settings)
     {
         var points = BossFarmPoints.Select(BossFarmPoints.Load(), Navigation.Maps, settings.BossPointIds);
-        var combat = string.IsNullOrWhiteSpace(settings.BossCombatTemplate)
-            ? CombatTemplates.Default
-            : CombatTemplates.Load(settings.BossCombatTemplate!);
+        var combat = CombatTemplateSelection.Boss(settings.BossFarmWalkOnly, settings.BossCombatTemplate);
         points = ApplyRunSpec(points, settings.BossRunSpec);
-        return new BossFarmTask(Navigation, points, combat, null, _ocr, settings.BossFarmWalkOnly)
+        return new BossFarmTask(Navigation, points, combat, null, _ocr, settings.BossFarmWalkOnly, _logDirectory)
         {
+            ExtendedProbeMs = _cloud is null ? FlightCourse.LocalProbeMs : FlightCourse.CloudProbeMs,
+            CentreStepLimitMs = _cloud is null ? CentrePlan.LocalLimitMs : CentrePlan.CloudLimitMs,
+            CounterMobs = !settings.BossFarmWalkOnly && settings.BossFarmCounterMobs,
             StopOnSpecialKibo = settings.BossFarmStopOnSpecialKibo
         };
     }
