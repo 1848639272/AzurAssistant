@@ -116,20 +116,40 @@ public sealed class MapCanvas : FrameworkElement
         if (ReferenceEquals(_sweep, sweep)) return;
         if (_sweep is not null) _sweep.Changed -= OnSweepChanged;
         _sweep = sweep;
-        if (_sweep is not null) _sweep.Changed += OnSweepChanged;
+        if (IsVisible && _sweep is not null) _sweep.Changed += OnSweepChanged;
         _sweepVersion = -1;
         _sweepBitmap = null;
         InvalidateVisual();
     }
 
+    private int _sweepPending;
+
     private void OnSweepChanged()
     {
-        if (Dispatcher.CheckAccess()) InvalidateVisual();
-        else Dispatcher.BeginInvoke(new Action(InvalidateVisual));
+        if (Dispatcher.CheckAccess())
+        {
+            if (_showRangeRing && IsVisible) InvalidateVisual();
+            return;
+        }
+        if (System.Threading.Interlocked.Exchange(ref _sweepPending, 1) != 0) return;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+        {
+            System.Threading.Interlocked.Exchange(ref _sweepPending, 0);
+            if (_showRangeRing && IsVisible) InvalidateVisual();
+        }));
     }
 
     public MapCanvas()
     {
+        IsVisibleChanged += (_, _) =>
+        {
+            if (_sweep is not null)
+            {
+                _sweep.Changed -= OnSweepChanged;
+                if (IsVisible) _sweep.Changed += OnSweepChanged;
+            }
+            if (IsVisible) InvalidateVisual();
+        };
         ClipToBounds = true;
         Focusable = false;
         SnapsToDevicePixels = true;
@@ -152,8 +172,11 @@ public sealed class MapCanvas : FrameworkElement
         }
         foreach (var canvas in targets)
         {
-            if (canvas.Dispatcher.CheckAccess()) canvas.InvalidateVisual();
-            else canvas.Dispatcher.BeginInvoke(new Action(canvas.InvalidateVisual));
+            if (canvas.Dispatcher.CheckAccess())
+            {
+                if (canvas.IsVisible) canvas.InvalidateVisual();
+            }
+            else canvas.Dispatcher.BeginInvoke(new Action(() => { if (canvas.IsVisible) canvas.InvalidateVisual(); }));
         }
     }
 
@@ -213,6 +236,7 @@ public sealed class MapCanvas : FrameworkElement
     /// <summary>追踪视觉：当前指向的目标（视野内写名字，视野外画贴边箭头）与已到达冷却中的勾标。</summary>
     public void SetTracking(WorldMapTrackView? active, IReadOnlyList<(WorldMapPoi Poi, double Remain)> arrived)
     {
+        if (active is null && _activeTrack is null && _arrivedTracks.Count == 0 && arrived is not { Count: > 0 }) return;
         _activeTrack = active;
         _arrivedTracks = arrived ?? [];
         InvalidateVisual();
@@ -220,6 +244,7 @@ public sealed class MapCanvas : FrameworkElement
 
     public void SetPlayer((double X, double Y)? player, double? facing)
     {
+        if (Player == player && Facing == facing) return;
         Player = player;
         Facing = facing;
         InvalidateVisual();
@@ -300,7 +325,9 @@ public sealed class MapCanvas : FrameworkElement
 
     public void CenterOn(double mapX, double mapY)
     {
-        Center = new Point(Math.Clamp(mapX, 0, WorldMapRegion.CanvasSize), Math.Clamp(mapY, 0, WorldMapRegion.CanvasSize));
+        var next = new Point(Math.Clamp(mapX, 0, WorldMapRegion.CanvasSize), Math.Clamp(mapY, 0, WorldMapRegion.CanvasSize));
+        if (Center == next) return;
+        Center = next;
         InvalidateVisual();
     }
 
@@ -547,13 +574,24 @@ public sealed class MapCanvas : FrameworkElement
                 foreach (var track in trackSegments)
                 {
                     if (track.Count < 2) continue;
-                    ctx.BeginFigure(MapToScreen(track[0].X, track[0].Y), false, false);
+                    var drawing = false;
+                    var previous = track[0];
                     for (var i = 1; i < track.Count; i++)
                     {
-                        var p = MapToScreen(track[i].X, track[i].Y);
-                        ctx.LineTo(p, true, false);
+                        var current = track[i];
+                        var outside = (previous.X < left - 2 / scale && current.X < left - 2 / scale)
+                            || (previous.X > right + 2 / scale && current.X > right + 2 / scale)
+                            || (previous.Y < top - 2 / scale && current.Y < top - 2 / scale)
+                            || (previous.Y > bottom + 2 / scale && current.Y > bottom + 2 / scale);
+                        if (!outside)
+                        {
+                            if (!drawing) ctx.BeginFigure(new Point((previous.X - left) * scale, (previous.Y - top) * scale), false, false);
+                            ctx.LineTo(new Point((current.X - left) * scale, (current.Y - top) * scale), true, false);
+                            any = true;
+                        }
+                        drawing = !outside;
+                        previous = current;
                     }
-                    any = true;
                 }
             }
             if (any)
@@ -568,11 +606,15 @@ public sealed class MapCanvas : FrameworkElement
         var showLandmarkLabels = scale >= 0.55;
         var pinSize = PinSize * ui;
         var half = pinSize / 2;
-        var cull = half + 4;
+        var cull = (half + 4) / scale;
+        left -= cull;
+        right += cull;
+        top -= cull;
+        bottom += cull;
         foreach (var poi in Pois)
         {
-            var p = MapToScreen(poi.X, poi.Y);
-            if (p.X < -cull || p.Y < -cull || p.X > w + cull || p.Y > h + cull) continue;
+            if (poi.X < left || poi.X > right || poi.Y < top || poi.Y > bottom) continue;
+            var p = new Point((poi.X - Center.X) * scale + w / 2, (poi.Y - Center.Y) * scale + h / 2);
             var completed = Completed.Contains(poi.Id);
             var category = WorldMapPoiLoader.CategoryOf(poi.CategoryLabel);
             var icon = completed ? "check" : category.Icon;
