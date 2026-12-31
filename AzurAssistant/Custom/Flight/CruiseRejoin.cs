@@ -37,11 +37,29 @@ internal static class CruiseRejoin
             if (t<=0 || progress>650) continue;
             var hit=a with {X=a.X+t*dx,Y=a.Y+t*dy};
             var distance=fix.DistanceTo(hit);
-            if (distance > (straightOnly ? CruiseSteering.ArrivalRadius : 240)) continue;
+            if (distance > (straightOnly ? CoordinateMover.FlightCruiseArrivalRadius : 240)) continue;
             if (distance+.5 < best.Distance) best=new(i+1,hit,distance);
         }
         return best;
     }
+
+    internal static bool OnTurnExit(IReadOnlyList<MapPosition> points, int index, MapPosition fix)
+    {
+        double travelled = 0;
+        for (int i = index - 1; i > 0 && travelled <= 90; i--)
+        {
+            var a = points[i-1]; var b = points[i]; var c = points[i+1];
+            if (!a.SameMap(fix) || !b.SameMap(fix) || !c.SameMap(fix)) break;
+            if (b.DistanceTo(fix) <= 120 && b.DistanceTo(c) > .01 && a.DistanceTo(b) > .01
+                && Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(b,c), CameraSteering.Bearing(a,b))) >= 30)
+                return true;
+            travelled += a.DistanceTo(b);
+        }
+        return false;
+    }
+
+    internal static bool NeedsIntercept(double along, double cross, double bend) =>
+        along is > 0 and <= 650 && cross > CoordinateMover.FlightCruiseArrivalRadius && cross <= 200 && bend <= 12;
 
     internal static int PassedIndex(IReadOnlyList<MapPosition> points,int current,MapPosition fix)
     {

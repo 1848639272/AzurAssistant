@@ -22,6 +22,7 @@
     <TextBlock Text="账号风险提示" FontSize="16" FontWeight="Bold" Margin="0,4,0,6" />
     <TextBlock Text="模拟操作仍可能被游戏检测到，并可能导致账号受限或封禁。请根据自身情况决定是否使用，并自行承担使用本工具的风险及相应责任。" />
     <TextBlock Margin="0,2,0,0">B 站账号：<Bold>o柴v柴o</Bold></TextBlock>
+    <TextBlock Margin="0">项目官网：<Hyperlink NavigateUri="https://azurassistant.com/" RequestNavigate="OpenProject" Foreground="{DynamicResource NavigationSelectedInk}">azurassistant.com</Hyperlink></TextBlock>
     <TextBlock>项目地址：<Hyperlink NavigateUri="https://github.com/1848639272/AzurAssistant" RequestNavigate="OpenProject" Foreground="{DynamicResource NavigationSelectedInk}">github.com/1848639272/AzurAssistant</Hyperlink></TextBlock>
    </StackPanel>
   </ScrollViewer>

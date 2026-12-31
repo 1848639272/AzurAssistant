@@ -7,7 +7,7 @@ public partial class MainWindow
 {
     private DateTime _lastLayoutLockToast;
 
-    /// <summary>True (and the user is told why) while a navigating run is busy: collapse / full screen would stop it.</summary>
+    /// <summary>True (and the user is told why) while a navigating run is busy: resizing for full screen would stop it.</summary>
     private bool CloudLayoutLockedForNavigation()
     {
         if (_cloud is null || _cloudSelfTestRunning) return false;
@@ -16,9 +16,9 @@ public partial class MainWindow
         if (DateTime.UtcNow - _lastLayoutLockToast > TimeSpan.FromSeconds(2))
         {
             _lastLayoutLockToast = DateTime.UtcNow;
-            const string text = "路线运行中切换显示会中断导航，请等结束或按停止快捷键后再切换";
+            const string text = "路线运行中切换全屏会中断导航，请等结束或按停止快捷键后再切换";
             _shield?.ShowToast($"{text}（{ViewModel.EffectiveStopHotkey}）", TimeSpan.FromSeconds(3));
-            LogCloud(text + "（收起 / 全屏已忽略）");
+            LogCloud(text + "（全屏已忽略）");
         }
         return true;
     }
@@ -27,7 +27,7 @@ public partial class MainWindow
     private void AddCloudRoutesNotice()
     {
         RouteMountHint.TextWrapping = TextWrapping.Wrap;
-        RouteMountHint.Text += "\n云游戏模式：运行路线和导航测试时屏蔽手动操作（和一条龙一样），运行中不能收起或全屏。" +
+        RouteMountHint.Text += "\n云游戏模式：运行路线和导航测试时屏蔽手动操作（和一条龙一样），运行中可隐藏云游戏，不能切换全屏。" +
             $"录制时可以照常游玩，按 {ViewModel.CloudRecordPointHotkeyText} 记录当前点（普通、收起、全屏都可以），画面上会提示结果；" +
             "「前往目标传送点」时助手接管几秒，完成后交还。";
     }

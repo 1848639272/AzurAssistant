@@ -36,6 +36,14 @@ internal static class CruiseTests
     {
         MapPosition[] line = [P(100), P(200), P(300), P(400)];
         MapPosition[] back = [P(100), P(200), P(300), P(200, 110), P(100, 110)];
+        check("distinguish turn exits and straight intercept limits", () =>
+        {
+            Assert(CruiseRejoin.OnTurnExit(back, 3, P(310)));
+            Assert(!CruiseRejoin.OnTurnExit(line, 3, P(310)));
+            Assert(CruiseRejoin.NeedsIntercept(650, 200, 12));
+            Assert(!CruiseRejoin.NeedsIntercept(651, 200, 12));
+            Assert(!CruiseRejoin.NeedsIntercept(100, CruiseSteering.ArrivalRadius, 0));
+        });
         check("nearest rejoin uses segment projection and forward endpoint", () =>
         {
             var hit = CruiseRejoin.Nearest(line, 0, P(215, 120));

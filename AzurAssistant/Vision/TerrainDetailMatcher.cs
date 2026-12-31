@@ -78,6 +78,30 @@ internal sealed class TerrainDetailMatcher : IDisposable
         return new(new((float)(area.X+x+Size/2),(float)(area.Y+y+Size/2)),best,other);
     }
 
+    // 每格地形覆盖 6 个地图像素。仅在已经分离的峰所在半格内按像素重采样，
+    // 使用同一掩膜重新计算归一化相关度，不能从相邻格替换全图峰。
+    internal Peak RefinePeak(Query query, Peak peak, CancellationToken token)
+    {
+        using var patch = new Mat();
+        using var masked = new Mat();
+        var x = MathF.Round(peak.Center.X);
+        var y = MathF.Round(peak.Center.Y);
+        var best = peak;
+        for (var row = -Factor / 2; row <= Factor / 2; row++)
+        {
+            token.ThrowIfCancellationRequested();
+            for (var col = -Factor / 2; col <= Factor / 2; col++)
+            {
+                var center = new Point2f(x + (float)col / Factor, y + (float)row / Factor);
+                Cv2.GetRectSubPix(_terrain, new Size(Size, Size), center, patch);
+                Cv2.Multiply(patch, query.Mask, masked);
+                var score = patch.Dot(query.Descriptor) / (Math.Max(1, Cv2.Norm(masked)) * query.Norm);
+                if (score > best.Score) best = new(center, score, peak.Alternative);
+            }
+        }
+        return best;
+    }
+
     internal MapImageMatch? Verify(Query query, Peak peak, ClientPoint center, double otherMapScore = 0)
     {
         using var window = new Mat();
@@ -106,12 +130,14 @@ internal sealed class TerrainDetailMatcher : IDisposable
     // Two opposite parts of the disk each search the complete reachable neighborhood.
     // Leave a gap between them so a single icon or contour at the center cannot vote twice.
     internal MapImageMatch? VerifyTrackedRegions(Query query, Peak peak, ClientPoint center,
-        Point2d near, double radius, CancellationToken token, double minimumScore = .60, double minimumMargin = .16)
+        Point2d near, double radius, CancellationToken token, double minimumScore = .60, double minimumMargin = .16, bool includeDiagonals = false, bool refine = false)
     {
-        foreach (var divideX in new[] { true, false })
+        for (int axis = 0; axis < (includeDiagonals ? 4 : 2); axis++)
         {
-            using var first = new Query(query, divideX, false, gap: 5);
-            using var second = new Query(query, divideX, true, gap: 5);
+            var divideX = axis % 2 == 0;
+            var diagonal = axis >= 2;
+            using var first = new Query(query, divideX, false, gap: 5, diagonal: diagonal);
+            using var second = new Query(query, divideX, true, gap: 5, diagonal: diagonal);
             if (first.Norm < 14 || second.Norm < 14 || first.Used.Count(v => v) < 240 || second.Used.Count(v => v) < 240) continue;
             var error1 = Error(first);
             if (error1 > 8) continue;
@@ -122,7 +148,7 @@ internal sealed class TerrainDetailMatcher : IDisposable
             {
                 double sum = 0; var count = 0;
                 for (var i = 0; i < half.Used.Length; i++)
-                    if (half.Used[i]) { sum += divideX ? i % Size : i / Size; count++; }
+                    if (half.Used[i]) { sum += ProjectAxis(i % Size, i / Size, divideX, diagonal); count++; }
                 return sum / count;
             }
             var span = (Centroid(second) - Centroid(first)) / Size;
@@ -136,6 +162,7 @@ internal sealed class TerrainDetailMatcher : IDisposable
         double Error(Query half)
         {
             var own = Search(half, token, near, radius, excludeBins: 4);
+            if (refine && own.IsUnique(0, .54, minimumMargin)) own = RefinePeak(half, own, token);
             return own.Score >= minimumScore && own.Score - own.Alternative >= minimumMargin
                 ? Factor * double.Hypot(own.Center.X - peak.Center.X, own.Center.Y - peak.Center.Y)
                 : double.PositiveInfinity;
@@ -239,6 +266,15 @@ internal sealed class TerrainDetailMatcher : IDisposable
         return Factor * double.Hypot((yy * xe - xy * ye) / determinant, (xx * ye - xy * xe) / determinant);
     }
 
+    // 两块地形之间的留白和质心间距均按垂直于分割线的距离计算。
+    private static double ProjectAxis(int x, int y, bool divideX, bool diagonal)
+    {
+        x -= Size / 2;
+        y -= Size / 2;
+        if (!diagonal) return divideX ? x : y;
+        return (divideX ? x + y : x - y) / Math.Sqrt(2);
+    }
+
     internal sealed class Query : IDisposable
     {
         public Mat Descriptor { get; } = new();
@@ -247,14 +283,14 @@ internal sealed class TerrainDetailMatcher : IDisposable
         internal float[] Values { get; } = new float[Size*Size];
         public double Norm { get; }
 
-        internal Query(Query source, bool divideX, bool positive, int gap = 0)
+        internal Query(Query source, bool divideX, bool positive, int gap = 0, bool diagonal = false)
         {
             var mask = new float[Size * Size];
             for (var y = 0; y < Size; y++)
             for (var x = 0; x < Size; x++)
             {
                 var i = y * Size + x;
-                var axis = (divideX ? x : y) - Size / 2;
+                var axis = ProjectAxis(x, y, divideX, diagonal);
                 if (!source.Used[i] || (positive ? axis < gap : axis >= -gap)) continue;
                 Used[i] = true;
                 Values[i] = source.Values[i];
@@ -267,7 +303,8 @@ internal sealed class TerrainDetailMatcher : IDisposable
             Norm = Cv2.Norm(Descriptor);
         }
 
-        internal Query(FrameSnapshot frame, ClientPoint center, int outerRadius = 83)
+        internal Query(FrameSnapshot frame, ClientPoint center, int outerRadius = 83, bool maskOverlays = false, int overlaySize = 25,
+            bool preserveDimBlue = false)
         {
             using var input=MapImageMatcher.ReadRegion(frame,new(center.X-92,center.Y-92,185,185));
             using var gray=new Mat(); Cv2.CvtColor(input,gray,ColorConversionCodes.BGRA2GRAY);
@@ -276,9 +313,18 @@ internal sealed class TerrainDetailMatcher : IDisposable
             Cv2.CvtColor(input,color,ColorConversionCodes.BGRA2BGR); Cv2.CvtColor(color,hsv,ColorConversionCodes.BGR2HSV);
             using var bright=new Mat(); using var blue=new Mat();
             Cv2.InRange(color,Scalar.All(181),Scalar.All(255),bright);
-            Cv2.InRange(hsv,new Scalar(87,113,0),new Scalar(144,255,255),blue);
+            // 半透明小地图下方的暗蓝背景可能连片染色。仅独立遮挡复核可保留这部分地形。
+            Cv2.InRange(hsv,new Scalar(87,113,maskOverlays && preserveDimBlue ? 128 : 0),new Scalar(144,255,255),blue);
             Cv2.BitwiseOr(bright,blue,bright);
-            using var kernel=Cv2.GetStructuringElement(MorphShapes.Rect,new Size(9,9));
+            // 亮色图标周围的描边和阴影也会进入地形对比度。仅在遮挡复核时扩大排除区。
+            if (maskOverlays)
+            {
+                using var icons = new Mat();
+                Cv2.InRange(hsv, new Scalar(0, 0, 148), new Scalar(179, 255, 255), icons);
+                Cv2.BitwiseOr(bright, icons, bright);
+            }
+            var size = maskOverlays ? overlaySize : 9;
+            using var kernel=Cv2.GetStructuringElement(MorphShapes.Rect,new Size(size,size));
             Cv2.Dilate(bright,bright,kernel);
             using var affine=new Mat(2,3,MatType.CV_64FC1,Scalar.All(0));
             var inverse=Factor/Scale;

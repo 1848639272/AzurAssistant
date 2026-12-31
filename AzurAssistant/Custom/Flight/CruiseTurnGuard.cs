@@ -16,8 +16,6 @@ internal sealed class CruiseTurnGuard
         var distance=target.DistanceTo(fix);
         if (_index!=index || _last is null || !_last.SameMap(fix))
         {
-            _bestCross = double.PositiveInfinity;
-            _furthest = 0;
             _index=index; _last=fix; _best=distance; _arc=_turn=_commands=0; _course=null; _packets=0;
             return false;
         }
@@ -40,28 +38,33 @@ internal sealed class CruiseTurnGuard
     }
 
     private double _bestCross = double.PositiveInfinity, _furthest;
-
     internal bool ObserveLeg(IReadOnlyList<MapPosition> points, int index, MapPosition fix)
     {
-        var target = points[index];
-        var exhausted = Observe(index, target, fix);
-        if (index + 1 >= points.Count || !fix.SameMap(target) || !fix.SameMap(points[index + 1])) return exhausted;
-        var next = points[index + 1];
-        var length = target.DistanceTo(next);
-        if (length < 1 || !double.IsFinite(length)) return exhausted;
-        var ux = (next.X - target.X) / length;
-        var uy = (next.Y - target.Y) / length;
-        var along = (fix.X - target.X) * ux + (fix.Y - target.Y) * uy;
-        var cross = Math.Abs((fix.X - target.X) * uy - (fix.Y - target.Y) * ux);
-        if (!(along > _furthest && along <= 650 && cross <= 200)) return exhausted;
-        _furthest = along;
-        if (cross + 4 >= _bestCross || Math.Abs(_arc) >= 210) return exhausted;
-
-        // Closing on the outgoing leg earns a fresh turn budget, but preserves the orbit arc.
-        _bestCross = cross;
-        _turn = _commands = 0;
-        _packets = 0;
-        return false;
+        var target=points[index];
+        if (index!=_index) { _bestCross=double.PositiveInfinity; _furthest=0; }
+        var exhausted=Observe(index,target,fix);
+        if (exhausted && CruiseRejoin.OnTurnExit(points,index,fix) && Math.Abs(_arc)<210
+            && Math.Abs(_turn)<225 && _commands<240 && _packets<16) exhausted=false;
+        if (index+1>=points.Count || !fix.SameMap(target) || !fix.SameMap(points[index+1])) return exhausted;
+        var next=points[index+1];
+        var len=target.DistanceTo(next);
+        if (len<1 || !double.IsFinite(len)) return exhausted;
+        var ux=(next.X-target.X)/len;
+        var uy=(next.Y-target.Y)/len;
+        var along=(fix.X-target.X)*ux+(fix.Y-target.Y)*uy;
+        var cross=Math.Abs((fix.X-target.X)*uy-(fix.Y-target.Y)*ux);
+        var bend = index > 0 && points[index-1].SameMap(target)
+            ? Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(target,next),CameraSteering.Bearing(points[index-1],target))) : 0;
+        if (!CruiseRejoin.NeedsIntercept(along,cross,bend) || along<=_furthest) return exhausted;
+        _furthest=along;
+        if (cross+4<_bestCross && Math.Abs(_arc)<210)
+        {
+            _bestCross=cross;
+            _turn=_commands=0;
+            _packets=0;
+            return false;
+        }
+        return exhausted;
     }
 
     internal void Sent(double degrees)

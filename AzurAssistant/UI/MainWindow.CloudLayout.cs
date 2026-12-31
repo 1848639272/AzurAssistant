@@ -13,6 +13,10 @@ public partial class MainWindow
     private bool CloudWorkspaceActive => IsActive || CloudWindowActive;
     private bool _cloudCollapsed;
     private bool _cloudFullscreen;
+    private bool _cloudGameParked;
+    private bool _cloudRestorePending;
+    private int _cloudSwitcherStyle;
+    private WindowState _cloudRestoreState;
     private CloudNative.WindowPlacement _fullscreenPlacement;
     private bool _fullscreenWasMaximized;
     private WindowStyle _fullscreenStyle;
@@ -39,6 +43,13 @@ public partial class MainWindow
             if (_shield is not null) ThemePalette.Apply(_shield, dark);
         };
         // Keep both windows independent in the taskbar. Closing either uses the controller's orderly shutdown.
+        CloudWindow.StateChanged += (_, _) =>
+        {
+            if (CloudWindow.WindowState == WindowState.Minimized) return;
+            _cloudRestoreState = CloudWindow.WindowState;
+            if (_cloudGameParked && !_closing) ReturnCloudToTaskbar();
+            else if (_cloudRestorePending) SetCloudRestorePending(false);
+        };
         CloudWindow.Closing += (_, e) =>
         {
             if (_closedCleanly) return;
@@ -73,11 +84,87 @@ public partial class MainWindow
     private void SetCloudCollapsed(bool collapsed, bool save = true)
     {
         if (_closing || _cloud is null) return;
+        if (collapsed && _cloudGameParked && (!TryShowTrayIcon() || !TryReserveConsoleShortcut())) return;
         _cloudCollapsed = collapsed;
         if (collapsed) Hide();
-        else { Show(); if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); }
+        else
+        {
+            Show();
+            ReleaseConsoleShortcut();
+            if (WindowState == WindowState.Minimized) WindowState = _restoreState;
+            Activate();
+            RemoveUnusedTrayIcon();
+        }
         if (save) ViewModel.SaveCloudSidebarCollapsed(collapsed);
         UpdateCloudLayoutUi();
+    }
+
+    private void OnToggleCloudGame(object sender, RoutedEventArgs e)
+    {
+        if (_cloudGameParked || _cloudRestorePending) RestoreCloudGame();
+        else ParkCloudGame();
+    }
+
+    // Keep the same visible HWND and browser. Ordinary minimization retains all stream and input guards.
+    internal bool ParkCloudGame()
+    {
+        if (_closing || _cloud is null || !CloudWindow.IsVisible) return false;
+        if (_cloudGameParked) return true;
+        var handle = new WindowInteropHelper(CloudWindow).Handle;
+        if (handle == 0) return false;
+        var trayReady = TryShowTrayIcon();
+        _cloudSwitcherStyle = CloudNative.GetWindowLong(handle, CloudNative.GwlExStyle);
+        if (CloudWindow.WindowState != WindowState.Minimized)
+        {
+            _cloudRestoreState = CloudWindow.WindowState;
+            CloudWindow.WindowState = WindowState.Minimized;
+        }
+        if (!trayReady || (!IsVisible && !TryReserveConsoleShortcut())) return false;
+        if (CloudWindow.WindowState != WindowState.Minimized || _cloud.IsHostHidden ||
+            !CloudNative.SetSwitcherStyle(handle, CloudNative.WsExToolWindow) || !CloudNative.SetTaskbarEntry(handle, false))
+        {
+            if (ReturnCloudToTaskbar())
+                ViewModel.Report("无法从任务栏和窗口切换列表隐藏云游戏，已保留普通最小化。");
+            else ViewModel.Report("任务栏入口暂时不可用，请在助手中点击「显示云游戏」。");
+            return false;
+        }
+        _cloudGameParked = true;
+        SetCloudRestorePending(false);
+        LogCloud("云游戏已最小化至托盘，保留串流与停帧保护");
+        return true;
+    }
+
+    private void SetCloudRestorePending(bool pending)
+    {
+        _cloudRestorePending = pending;
+        ToggleCloudGameButton.Content = _cloudGameParked || pending ? "显示云游戏" : "隐藏云游戏";
+    }
+
+    // A stalled stream must never restore or activate the browser on its own.
+    private bool ReturnCloudToTaskbar(bool stalled = false)
+    {
+        var handle = new WindowInteropHelper(CloudWindow).Handle;
+        var restored = handle != 0 && CloudNative.SetSwitcherStyle(handle, _cloudSwitcherStyle);
+        if (CloudWindow.ShowInTaskbar && handle != 0)
+            restored &= CloudNative.SetTaskbarEntry(handle, true);
+        var minimized = CloudWindow.WindowState == WindowState.Minimized;
+        _cloudGameParked = !restored && minimized;
+        SetCloudRestorePending(minimized && (stalled || !restored));
+        if (!_cloudGameParked)
+        {
+            ReleaseConsoleShortcut();
+            RemoveUnusedTrayIcon();
+        }
+        return restored;
+    }
+
+    internal void RestoreCloudGame()
+    {
+        if (_closing || _cloud is null) return;
+        if (_cloudGameParked) ReturnCloudToTaskbar();
+        if (CloudWindow.WindowState == WindowState.Minimized) CloudWindow.WindowState = _cloudRestoreState;
+        if (_cloudFullscreen) FitFullscreen();
+        CloudWindow.Activate();
     }
 
     private void UpdateCloudLayoutUi()
@@ -91,7 +178,7 @@ public partial class MainWindow
 
     internal void SetCloudFullscreen(bool on)
     {
-        if (on == _cloudFullscreen || _cloud is null || CloudLayoutLockedForNavigation()) return;
+        if (on == _cloudFullscreen || _cloud is null || _cloudGameParked || CloudLayoutLockedForNavigation()) return;
         var handle = new WindowInteropHelper(CloudWindow).Handle;
         if (handle == 0) return;
         var gameFocused = IsGameFocused();
@@ -134,7 +221,7 @@ public partial class MainWindow
     private void FitFullscreen(nint monitor)
     {
         var handle = new WindowInteropHelper(CloudWindow).Handle;
-        if (!_cloudFullscreen || handle == 0) return;
+        if (!_cloudFullscreen || _cloudGameParked || handle == 0) return;
         if (monitor == 0) monitor = CloudNative.MonitorFromWindow(handle, CloudNative.MonitorDefaultToNearest);
         var info = new CloudNative.MonitorInfo { Size = System.Runtime.InteropServices.Marshal.SizeOf<CloudNative.MonitorInfo>() };
         if (!CloudNative.GetMonitorInfo(monitor, ref info)) return;

@@ -373,7 +373,13 @@ public sealed class HomeCenterTask(IDailyUiRecognizer recognizer, IDiningSatiety
         var orderOutcome = "";
         if (orderBoardSettings is { Enabled: true })
         {
-            if (orderBoardReader is null)
+            if (OrderBoardWorkflow.AlreadyAttempted(context))
+            {
+                orderOutcome = "当前运行已请求过订单提交，恢复后跳过看板，请核对结果";
+                incomplete.Add(orderOutcome);
+                context.Log($"[订单看板] WARN {orderOutcome}");
+            }
+            else if (orderBoardReader is null)
             {
                 orderOutcome = "订单看板已开启但未配置识别器，跳过";
                 Sub("订单看板");

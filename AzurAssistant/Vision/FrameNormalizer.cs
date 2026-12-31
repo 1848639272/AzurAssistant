@@ -30,4 +30,23 @@ internal static class FrameNormalizer
             return resized;
         }
     }
+
+    // The borrowed client area can start inside a wider capture surface. Neither Mat owns its data.
+    internal static unsafe byte[] ResizeClient(ReadOnlySpan<byte> source, int width, int height, int stride)
+    {
+        if (width <= 0 || height <= 0 || stride < checked(width * 4) ||
+            source.Length < checked((height - 1) * stride + width * 4))
+            throw new InvalidOperationException("客户区裁剪数据或行跨度异常。");
+        var pixels = new byte[ReferenceWidth * ReferenceHeight * 4];
+        fixed (byte* origin = source)
+        fixed (byte* destination = pixels)
+        {
+            using var image = Mat.FromPixelData(height, width, MatType.CV_8UC4, (nint)origin, stride);
+            using var target = Mat.FromPixelData(ReferenceHeight, ReferenceWidth, MatType.CV_8UC4, (nint)destination);
+            Cv2.Resize(image, target, Reference, 0, 0,
+                width < ReferenceWidth ? InterpolationFlags.Linear : InterpolationFlags.Area);
+            if (target.Data != (nint)destination) throw new InvalidOperationException("客户区缩放输出地址异常。");
+        }
+        return pixels;
+    }
 }
