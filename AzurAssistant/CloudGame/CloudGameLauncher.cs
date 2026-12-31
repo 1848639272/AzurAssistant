@@ -20,6 +20,15 @@ internal sealed class CloudGameLauncher(CloudGameHost host, Func<int> minimumFre
     private readonly Action<string> _log = CloudLog.WithPrefix(log);
     private readonly CloudPageDriver _page = new(host, log);
 
+    // 已保存的账号在网页初始化时可能先显示登录按钮。仅在首次启动、尚未发起游戏且无表单时短暂观察。
+    internal static bool WaitForAccount(CloudStartPage state, bool loginForm, bool hasStarted,
+        TimeSpan elapsed, ref TimeSpan? firstLogin)
+    {
+        if (state != CloudStartPage.LoginRequired || loginForm || hasStarted) return false;
+        firstLogin ??= elapsed;
+        return elapsed - firstLogin.Value < TimeSpan.FromSeconds(12);
+    }
+
     public async Task RunAsync(CancellationToken token)
     {
         var watch = Stopwatch.StartNew();
@@ -39,7 +48,7 @@ internal sealed class CloudGameLauncher(CloudGameHost host, Func<int> minimumFre
 
         var clicks = 0;
         TimeSpan? lastStartClick = null, nodeSince = null, dialogSince = null, noButtonSince = null;
-        TimeSpan? lastQueueLog = null;
+        TimeSpan? lastQueueLog = null, firstLogin = null;
         var dismissed = 0;
         var balanceChecked = false;
         var lastState = (CloudStartPage)(-1);
@@ -77,6 +86,12 @@ internal sealed class CloudGameLauncher(CloudGameHost host, Func<int> minimumFre
                     await FailAsync("云游戏网页跳到了商城页面，助手已停止（助手不会购买任何东西）。");
                     break;
                 case CloudStartPage.LoginRequired:
+                    if (WaitForAccount(state, _page.HasLoginForm(scan), clicks != 0 || balanceChecked,
+                        now, ref firstLogin))
+                    {
+                        if (now == firstLogin) _log("启动游戏：网页仅显示登录按钮，等待账号状态恢复，期间不操作网页");
+                        break;
+                    }
                     await FailAsync("云游戏登录已失效：请在右侧面板手动登录（手机验证码）后再运行一条龙。");
                     break;
                 case CloudStartPage.Verification:

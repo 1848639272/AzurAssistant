@@ -11,7 +11,7 @@ internal sealed record RoutePreviewGeometry(IReadOnlyList<RoutePreviewVertex> Ve
     internal static bool IsHeightSample(RoutePoint point, RoutePoint? next)
     {
         if (point is not { Terrain: { } leg, X: { } x, Y: { } y, Action: null, TeleportId: null,
-                Landing: null, PreciseLanding: false }
+                Landing: null, EscapeStep: null, PreciseLanding: false }
             || next is not { Terrain: { } outgoing, X: { } nx, Y: { } ny, Action: null, TeleportId: null }
             || point.Map != next.Map || DistanceSquared(x, y, outgoing.FromX, outgoing.FromY) > 1e-12)
             return false;

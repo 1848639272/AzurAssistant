@@ -13,6 +13,24 @@ internal sealed record AssistantPaths(string ProgramDirectory, string UserDirect
 
     // Source builds historically keep editable libraries beside their own binaries.
     internal string LibraryDirectory => Installed ? UserDirectory : ProgramDirectory;
+    internal string DefaultLogDirectory => Path.Combine(UserDirectory, "logs");
+    internal const string SharedLogMarker = ".program-logs";
+
+    internal static bool IsOrdinaryLogTree(string root)
+    {
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.TryPop(out var directory))
+        {
+            if (File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint)) return false;
+            foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+            {
+                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+                if (entry is DirectoryInfo child) pending.Push(child.FullName);
+            }
+        }
+        return true;
+    }
 
     internal static AssistantPaths Resolve(string program, string localAppData)
     {
@@ -52,7 +70,17 @@ internal sealed record AssistantPaths(string ProgramDirectory, string UserDirect
         foreach (var name in new[] { "routes", "combat-templates", "logs" })
         {
             var source = Path.Combine(ProgramDirectory, name);
-            if (Exists(source)) ImportDirectory(source, Path.Combine(UserDirectory, name), token);
+            if (!Exists(source)) continue;
+            if (name == "logs")
+            {
+                // 只迁移旧版普通日志，其他用户选用的共享目录不属于旧版数据。
+                try
+                {
+                    if (!IsOrdinaryLogTree(source) || File.Exists(Path.Combine(source, SharedLogMarker))) continue;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+            }
+            ImportDirectory(source, Path.Combine(UserDirectory, name), token);
         }
         token.ThrowIfCancellationRequested();
         using var done = new FileStream(receipt, FileMode.CreateNew, FileAccess.Write);

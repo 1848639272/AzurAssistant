@@ -37,14 +37,19 @@ public sealed class AutomationController(
     KiboAtlasStore? kiboAtlasStore = null,
     Func<AssistantSettings, IGameTask>? createBackgroundMill = null,
     KiboFarmProgressStore? kiboFarmProgressStore = null,
-    KiboFarmHistoryStore? kiboFarmHistoryStore = null)
+    KiboFarmHistoryStore? kiboFarmHistoryStore = null,
+    Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, int, RouteResumeState?, IGameTask>? createStandaloneRoute = null,
+    Func<AssistantSettings, IGameTask>? createKiboDuel = null, string? startupBossOnce = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
+    internal string? DailyReportRoot { get; init; }
+    internal Func<TaskResult, Task<TaskResult>>? FinishDailySession { get; init; }
     private string? ModeError(string kind) => validateStart?.Invoke(kind, Settings);
 
     private readonly object _completionGate = new();
     private bool _dailyCompletionPending;
+    private DailyPublication? _dailyPublication;
     private Task<TaskResult>? _realtimeRun;
     private AssistantSettings? _realtimeSelection;
     internal bool IsDailyRunning { get { lock (_completionGate) return _dailyCompletionPending; } }
@@ -74,6 +79,8 @@ public sealed class AutomationController(
         catch (Exception ex) { log.Write("周本记录重置失败：" + ex.Message); return false; }
     }
     public string? SettingsError => settings.Error ?? _orderError ?? ValidateOrder(Settings);
+    internal string? SaveLogLocation(bool program) => SettingsError ?? settings.SaveLogLocation(program);
+
     public bool SaveSettings(AssistantSettings value)
     {
         _orderError = ValidateOrder(value);
@@ -95,18 +102,19 @@ public sealed class AutomationController(
         _initialized = true;
         if (!enableStartupActions) return;
         if (runDailyFromCommandLine || _runDailyOnStartup) StartupCompletion = log.WithTaskSource(DailyRunSource,
-            () => RunConfiguredDailyAsync(runDailyFromCommandLine ? startupTaskGroup ?? AssistantSettings.DefaultTaskGroup : null));
+            () => RunConfiguredDailyAsync(runDailyFromCommandLine ? startupTaskGroup ?? AssistantSettings.DefaultTaskGroup : null,
+                runDailyFromCommandLine ? startupBossOnce : null));
         else if (SettingsError is { } error) log.Write(error, LogLevel.Error);
         else if (_connectOnStartup) preview.Start();
     }
 
-    private async Task<TaskResult?> RunConfiguredDailyAsync(string? groupName)
+    private async Task<TaskResult?> RunConfiguredDailyAsync(string? groupName, string? bossOnce)
     {
         log.Write("自动运行：开始执行已保存的一条龙配置");
         Task<TaskResult> completion;
         lock (_completionGate)
         {
-            if (StartDailyCore(groupName)) completion = DailyCompletion;
+            if (StartDailyCore(groupName, bossOnce)) completion = DailyCompletion;
             else
             {
                 var result = new TaskResult(false, _startError ?? "一条龙未能启动");
@@ -134,7 +142,28 @@ public sealed class AutomationController(
         lock (_completionGate) return log.WithTaskSource(DailyRunSource, () => StartDailyCore(null));
     }
 
-    private bool StartDailyCore(string? groupName)
+    internal static string? SingleBattleError(AssistantSettings snapshot, string id)
+    {
+        if (!StartupOptions.IsPointId(id) || snapshot.BossFarmWalkOnly ||
+            !string.Equals(snapshot.BossPointIds, id, StringComparison.Ordinal) ||
+            !string.IsNullOrWhiteSpace(snapshot.BossRunSpec))
+            return "单场 Boss 要求战斗模式、仅勾选指定点位且不使用临时名单。";
+        if (!snapshot.LaunchGame || !snapshot.EnterGame || snapshot.ExitGame ||
+            snapshot.CustomRoutes || DailyFeatureOrder.Choices.Any(c => c.Selected(snapshot)))
+            return "单场 Boss 的前置任务组只能勾选启动游戏和进入游戏。";
+        return null;
+    }
+
+    // 冷启动要先由登录任务建立云游戏画面，交接时再检查战斗所需的实时输入和显示状态。
+    internal static IGameTask SequenceWithBoss(IGameTask login, IGameTask boss, Func<string?> checkReady) =>
+        new TaskSequence([login, boss], beforeTask: (task, _, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            var error = ReferenceEquals(task, boss) ? checkReady() : null;
+            return Task.FromResult(new TaskResult(error is null, error ?? "起点检查通过"));
+        });
+
+    private bool StartDailyCore(string? groupName, string? bossOnce = null)
     {
         _startError = null;
         if (IsBusy) return RejectStart("已有功能正在运行或收尾，请等待完成。");
@@ -144,10 +173,15 @@ public sealed class AutomationController(
         {
             var group = snapshot.InactiveTaskGroups.FirstOrDefault(g => string.Equals(g.Name, groupName, StringComparison.OrdinalIgnoreCase));
             if (group is null) return RejectStart($"找不到一条龙任务组“{groupName}”。");
-            snapshot = group.Tasks.ApplyTo(snapshot) with { ActiveTaskGroup = group.Name };
+            snapshot = group.Tasks.ApplyTo(snapshot) with { ActiveTaskGroup = group.Name, ActiveTaskGroupId = group.Id };
         }
         if (((groupName is null ? _orderError : null) ?? ValidateOrder(snapshot)) is { } error) return RejectStart(error);
         if (validateStart?.Invoke("daily", snapshot) is { } modeError) return RejectStart(modeError);
+        if (bossOnce is not null)
+        {
+            if (SingleBattleError(snapshot, bossOnce) is { } invalid) return RejectStart(invalid);
+            log.Write($"单场 Boss：{bossOnce}，确认一次击败后停止，结果不明不再发起战斗。");
+        }
         if (groupName is not null) log.Write($"一条龙任务组：{snapshot.ActiveTaskGroup}");
         if (snapshot.CustomRoutes && snapshot.DailyRoutes.Count == 0) return RejectStart("请先为自定义路线添加至少一条已保存的路线。");
         var requiresGameInput = snapshot.CustomRoutes || snapshot.LaunchGame || snapshot.EnterGame || DailyFeatureOrder.Choices.Any(c => c.Selected(snapshot));
@@ -166,17 +200,29 @@ public sealed class AutomationController(
         if (snapshot.LaunchGame && launchGameBudget is { } launchBudget) timeout += launchBudget;
         if (resumeBudget is { } resume) timeout += resume;
         _dailyCompletionPending = true;
-        var started = Start(() => createDaily(snapshot), new TaskRunOptions(timeout,
+        // 两段共享一次输入会话。登录失败、取消或停止后不能进入战斗，也不能在断线重进时重新创建单场额度。
+        if (bossOnce != null) timeout += TimeSpan.FromMinutes(30);
+        IGameTask Prepare()
+        {
+            if (bossOnce is null) return createDaily(snapshot);
+            var boss = PrepareBossFarm(snapshot, bossOnce);
+            return SequenceWithBoss(createDaily(snapshot), boss, () => validateStart?.Invoke("boss-farm", snapshot));
+        }
+        // 普通一条龙只给本次启动传递报告。启动被拒时，后续独立功能不会取到它。
+        var report = bossOnce is null ? CreateDailyReport(snapshot) : null;
+        var started = Start(Prepare, new TaskRunOptions(timeout,
             RequiresGameInput: requiresGameInput, ResponseTiming: response, RecoverForeground: requiresGameInput,
-            RandomInteractionDelay: snapshot.RandomInteractionDelay,
             MinimumClickInterval: response.Scale(DailyUiTiming.MinimumClickInterval),
             PrepareWithExecutionAsync: snapshot.LaunchGame ? (execution, input, token) => launchGame is not null
                 ? launchGame(snapshot.GameExecutablePath, log.Write, token)
                 : (launcherPreparation ?? throw new InvalidOperationException("游戏启动器尚未配置。"))
                     .RunAsync(snapshot.GameExecutablePath, log.Write, execution, input,
-                        response.Scale(TimeSpan.FromMinutes(2)), response.Scale(TimeSpan.FromMilliseconds(250)), token) : null));
+                        response.Scale(TimeSpan.FromMinutes(2)), response.Scale(TimeSpan.FromMilliseconds(250)), token) : null)
+            { DailyReport = report });
         if (!started) { _dailyCompletionPending = false; return false; }
-        DailyCompletion = CompleteDailyAsync(runner.Completion);
+        var completion = runner.Completion;
+        _dailyPublication = report is null ? null : new(report, completion);
+        DailyCompletion = CompleteDailyAsync(completion, _dailyPublication);
         return true;
     }
 
@@ -200,21 +246,99 @@ public sealed class AutomationController(
         return true;
     }
 
-    private async Task<TaskResult> CompleteDailyAsync(Task<TaskResult> completion)
+    private DailyRunReport? CreateDailyReport(AssistantSettings snapshot)
+    {
+        if (DailyReportRoot is null) return null;
+        try
+        {
+            var group = DailyCommands.Group(snapshot.ActiveTaskGroup, snapshot.ActiveTaskGroupId, true);
+            var report = DailyRunReport.Create(DailyReportRoot);
+            report.SetGroup(group.Id, group.Name);
+            return report;
+        }
+        catch (Exception)
+        {
+            log.Write("本次一条龙报告无法创建，请检查任务组及报告目录。任务仍将继续。", LogLevel.Warning);
+            return null;
+        }
+    }
+
+    private sealed class DailyPublication(DailyRunReport report, Task<TaskResult> execution)
+    {
+        private int _claimed;
+        public DailyRunReport Report { get; } = report;
+        public Task<TaskResult> Execution { get; } = execution;
+        public TaskCompletionSource Published { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool TryClaim() => Interlocked.Exchange(ref _claimed, 1) == 0;
+    }
+
+    // 只在关窗已停止输入后等报告。自动退出回调也会停止助手，不能等待包含该回调的 DailyCompletion。
+    internal async Task WaitForDailyReportOnCloseAsync()
+    {
+        DailyPublication? pending;
+        lock (_completionGate) pending = _dailyPublication;
+        if (pending is null) return;
+        try { await pending.Published.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        catch (TimeoutException)
+        {
+            log.Write("关闭助手时等待一条龙收尾超时，请检查云游戏窗口。", LogLevel.Warning);
+            if (pending.Execution.IsCompletedSuccessfully)
+                CompleteDailyReport(pending, await pending.Execution, "cloud_cleanup_timeout");
+        }
+    }
+
+    private bool CompleteDailyReport(DailyPublication? pending, TaskResult result, string? cleanupError = null)
+    {
+        if (pending is null) return true;
+        if (!pending.TryClaim()) return false;
+        try
+        {
+            var report = pending.Report;
+            report.Complete(result, result.Success && cleanupError is null ? 0 : 1, cleanupError, cleanupError is null);
+            log.Write(report.Summary);
+            if (report.ReadablePath is { } path) log.Write($"一条龙报告：{path}");
+            else log.Write("一条龙中文报告未能保存，已保留 JSON 报告。", LogLevel.Warning);
+        }
+        catch (Exception)
+        {
+            log.Write("本次一条龙报告保存失败，请检查报告目录。任务结果以日志为准。", LogLevel.Warning);
+        }
+        finally { pending.Published.TrySetResult(); }
+        return true;
+    }
+
+    private async Task<TaskResult> CompleteDailyAsync(Task<TaskResult> completion, DailyPublication? publication = null)
     {
         // Defer completion handling until the starting call has published this run's task.
         await Task.Yield();
         try
         {
             var result = await completion;
-            if (dailyCompleted is not null)
+            var final = result;
+            try
             {
-                try { await dailyCompleted(result); }
-                catch (Exception ex) { log.Write($"一条龙收尾处理失败，助手保持打开：{ex.Message}", LogLevel.Error); }
+                if (FinishDailySession is not null) final = await FinishDailySession(result);
             }
+            catch (Exception ex)
+            {
+                if (CompleteDailyReport(publication, result, "cloud_cleanup_failed"))
+                    log.Write($"一条龙收尾处理失败，助手保持打开：{ex.Message}", LogLevel.Error);
+                return result;
+            }
+            // 云端收尾结束后写入，自动退出回调可能直接关闭应用。
+            if (!CompleteDailyReport(publication, final)) return result;
+            try { if (dailyCompleted is not null) await dailyCompleted(final); }
+            catch (Exception ex) { log.Write($"一条龙收尾处理失败，助手保持打开：{ex.Message}", LogLevel.Error); }
             return result;
         }
-        finally { lock (_completionGate) _dailyCompletionPending = false; }
+        finally
+        {
+            lock (_completionGate)
+            {
+                _dailyPublication = null;
+                _dailyCompletionPending = false;
+            }
+        }
     }
 
     public bool StartNavigation(NavigationTestRequest request)
@@ -235,22 +359,44 @@ public sealed class AutomationController(
     private bool Start(Func<IGameTask> create, TaskRunOptions options)
     {
         if (SettingsError is { } error) return RejectStart(error);
-        try { return runner.Start(create(), options); }
+        // 所有入口共用启动时的设置快照，具体交互由输入调用方标记。
+        var configured = options with { RandomInteractionDelay = Settings.RandomInteractionDelay };
+        try { return runner.Start(create(), configured); }
         catch (Exception ex) { return RejectStart($"无法启动功能：{ex.Message}"); }
     }
 
     public Task StopAsync() => runner.StopAsync();
 
-    public bool StartRoute(RouteDefinition route, bool saveTrace = false, int retryCount = 0)
+    public bool StartRoute(RouteDefinition route, bool saveTrace = false, int retryCount = 0, bool checkpoint = true)
+        => StartRouteCore(route, saveTrace, retryCount, checkpoint, null);
+
+    internal bool StartRouteResume(RouteDefinition route, RouteResumeState resume, bool saveTrace = false, int retryCount = 0)
+        => StartRouteCore(route, saveTrace, retryCount, true, resume);
+
+    private bool StartRouteCore(RouteDefinition route, bool saveTrace, int retryCount, bool checkpoint, RouteResumeState? resume)
     {
         lock (_completionGate)
         {
             if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
-            if (createRoute is null && createTrackedRoute is null) return RejectStart("路线功能未装配。");
+            var standalone = checkpoint ? createStandaloneRoute : null;
+            if (standalone is null && createRoute is null && createTrackedRoute is null) return RejectStart("路线功能未装配。");
+            if (resume is not null)
+            {
+                if (standalone is null) return RejectStart("路线续跑功能未装配。");
+                try
+                {
+                    route.Validate(NavigationMaps);
+                    route.RequireRunnable();
+                    if (!resume.Matches(route, NavigationMaps) || RouteResumeStore.ForCurrentUser().Read() != resume)
+                        return RejectStart("路线或断点已变化，请重新检查路线。");
+                }
+                catch (Exception ex) when (ex is InvalidDataException or ArgumentException) { return RejectStart(ex.Message); }
+            }
             if (ModeError("route") is { } modeError) return RejectStart(modeError);
             Volatile.Write(ref _navigationStatus, new NavigationStatus(null, DateTimeOffset.Now, "正在启动路线"));
-            var trace = saveTrace && createTrackedRoute is not null ? new RouteTraceRecording([route], 1) : null;
-            var started = Start(() => BuildRoute(route, trace, retryCount),
+            var trace = saveTrace && (standalone is not null || createTrackedRoute is not null) ? new RouteTraceRecording([route], 1) : null;
+            var started = Start(() => standalone is null ? BuildRoute(route, trace, retryCount)
+                : standalone(route, status => Volatile.Write(ref _navigationStatus, status), trace, Math.Clamp(retryCount, 0, 99), resume),
                 new TaskRunOptions(TimeSpan.FromMinutes(Math.Min(180, RouteBudgetMinutes(route) + 1)) + (resumeBudget ?? TimeSpan.Zero), RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));
             if (started && trace is not null) StartTraceExport(trace);
@@ -379,7 +525,7 @@ public sealed class AutomationController(
             _startError = null;
             if (!Start(() => createBackgroundMill(snapshot),
                 new TaskRunOptions(null, RequiresGameInput: true, ResponseTiming: response,
-                    RecoverForeground: true, RandomInteractionDelay: snapshot.RandomInteractionDelay,
+                    RecoverForeground: true,
                     MinimumClickInterval: response.Scale(DailyUiTiming.MinimumClickInterval)))) return false;
             _millRun = runner.Completion;
             return true;
@@ -391,11 +537,69 @@ public sealed class AutomationController(
         lock (_completionGate) return IsBackgroundMillRunning ? runner.StopAsync() : Task.CompletedTask;
     }
 
+    private Task<TaskResult>? _kiboDuelRun;
+    public bool IsKiboDuelRunning
+    {
+        get { lock (_completionGate) return _kiboDuelRun is { IsCompleted: false } && runner.Completion == _kiboDuelRun; }
+    }
+
+    public bool StartKiboDuel()
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createKiboDuel is null) return RejectStart("自动奇波对决未装配。");
+            var snapshot = Settings;
+            if (SettingsError is { } readError) return RejectStart(readError);
+            if (snapshot.KiboDuelGoalMode is not ("single" or "until-victory" or "repeat")) return RejectStart("奇波对决目标无效，请重新选择。");
+            if (snapshot.KiboDuelMaxAttempts is < 1 or > 99) return RejectStart("最大尝试次数应在 1–99 之间。");
+            if (ModeError("kibo-duel") is { } modeError) return RejectStart(modeError);
+            var response = ResponseTiming.FromLowPerformanceMode(snapshot.LowPerformanceMode);
+            _startError = null;
+            // 断线后无法确认结算是否生效，不用新任务从零场重新开始。
+            IGameTask task;
+            try { task = createKiboDuel(snapshot); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
+            {
+                return RejectStart("自动奇波对决初始化失败：" + ex.Message);
+            }
+            var attempts = snapshot.KiboDuelGoalMode == "single" ? 1 : snapshot.KiboDuelMaxAttempts;
+            var budget = TimeSpan.FromMinutes(attempts * 8 + 10);
+            if (!Start(() => task,
+                new TaskRunOptions(budget, RequiresGameInput: true, ResponseTiming: response,
+                    RecoverForeground: !snapshot.KiboDuelObserveOnly, RandomInteractionDelay: snapshot.RandomInteractionDelay,
+                    MinimumClickInterval: response.Scale(TimeSpan.FromMilliseconds(80))))) return false;
+            _kiboDuelRun = runner.Completion;
+            return true;
+        }
+    }
+
+    public Task StopKiboDuelAsync()
+    {
+        lock (_completionGate) return IsKiboDuelRunning ? runner.StopAsync() : Task.CompletedTask;
+    }
+
     /// <summary>整轮含所有补跑和云端恢复，暂停时间沿用任务框架的处理。</summary>
     public static TimeSpan BossFarmBudget => TimeSpan.FromHours(12);
 
     private Task<TaskResult>? _bossRun;
     public bool IsBossRunning => _bossRun is { IsCompleted: false } && _bossRun == runner.Completion;
+    private IGameTask PrepareBossFarm(AssistantSettings snapshot, string? singlePoint = null)
+    {
+        if (createBossFarm is null) throw new InvalidDataException("每日 Boss 速刷未装配。");
+        var first = createBossFarm(snapshot);
+        var farm = first as BossFarmTask;
+        if (singlePoint is not null)
+        {
+            if (farm is null) throw new InvalidDataException("当前任务不支持单场 Boss。");
+            farm.LimitToSingleBattle(singlePoint);
+        }
+        IGameTask Resume() => farm?.Restart() ?? createBossFarm(snapshot);
+        var task = superviseBossFarm is null ? first : superviseBossFarm(first, Resume);
+        return farm?.WithReport(task, snapshot.IsCloudMode) ?? task;
+    }
+
     public bool StartBossFarm()
     {
         lock (_completionGate)
@@ -404,14 +608,7 @@ public sealed class AutomationController(
             if (createBossFarm is null) return RejectStart("每日 Boss 速刷未装配。");
             if (ModeError("boss-farm") is { } modeError) return RejectStart(modeError);
             var snapshot = Settings;
-            IGameTask first;
-            try { first = createBossFarm(snapshot); }
-            catch (Exception ex) when (ex is System.IO.InvalidDataException or System.IO.IOException or ArgumentException or UnauthorizedAccessException) { return RejectStart(ex.Message); }
-            var farm = first as BossFarmTask;
-            IGameTask Resume() => farm?.Restart() ?? createBossFarm(snapshot);
-            var task = superviseBossFarm is null ? first : superviseBossFarm(first, Resume);
-            if (farm != null) task = farm.WithReport(task, snapshot.IsCloudMode);
-            var started = Start(() => task,
+            var started = Start(() => PrepareBossFarm(snapshot),
                 new TaskRunOptions(BossFarmBudget,
                     RecoverForeground: true,
                     ResponseTiming: ResponseTiming.FromLowPerformanceMode(Settings.LowPerformanceMode)));

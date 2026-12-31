@@ -532,9 +532,10 @@
         "floor": 0,
         "coordinateVersion": "map-pixel-v1"
       },
-      "x": 3567.69,
-      "y": 5909.67,
-      "facingDegrees": 0
+      "x": 3569.0,
+      "y": 5897.5,
+      "facingDegrees": 0,
+      "preciseLanding": true
     },
     {
       "name": "下坐骑",
@@ -556,28 +557,6 @@
       },
       "x": 3568.65,
       "y": 5900.55,
-      "facingDegrees": 0
-    },
-    {
-      "name": "途径点",
-      "map": {
-        "id": "100000",
-        "floor": 0,
-        "coordinateVersion": "map-pixel-v1"
-      },
-      "x": 3567.0,
-      "y": 5887.0,
-      "facingDegrees": 0
-    },
-    {
-      "name": "途径点",
-      "map": {
-        "id": "100000",
-        "floor": 0,
-        "coordinateVersion": "map-pixel-v1"
-      },
-      "x": 3576.0,
-      "y": 5877.0,
       "facingDegrees": 0
     },
     {

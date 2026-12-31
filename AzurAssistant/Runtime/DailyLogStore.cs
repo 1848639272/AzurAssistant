@@ -37,6 +37,7 @@ public sealed class DailyLogStore
         System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
     private long _sequence;
     public string DirectoryPath { get; }
+    internal string? LocationWarning { get; init; }
     public int RetentionDays { get; }
     public string? StorageError { get; private set; }
 

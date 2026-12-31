@@ -31,6 +31,7 @@ internal sealed class CloudGameComposition
         "recording",
         "kibo-farm",
         "kibo-atlas",
+        "kibo-duel",
         "background-mill",
         "boss-farm",
     ];
@@ -175,6 +176,15 @@ internal sealed class CloudGameComposition
                 return ValidateFixedDisplayTool("自动磨坊");
             case "kibo-farm" or "kibo-atlas":
                 return ValidateFixedDisplayTool(kind == "kibo-atlas" ? "星临图志扫描" : "星临图志速刷");
+            case "kibo-duel":
+                if (!settings.KiboDuelObserveOnly) return ValidateFixedDisplayTool("自动奇波对决");
+                if (!_host.IsInitialized) return "云游戏面板尚未就绪，请稍候再观察奇波对决。";
+                try { _host.EnsureInputReady(); }
+                catch (InvalidOperationException ex) { return ex.Message; }
+                _host.NextRunMode = CloudControlMode.Coexist;
+                _host.NavigationRun = false;
+                Log("奇波对决仅观察模式：可以手动游玩，助手不操作。");
+                return null;
         }
         _lastRun = null;
         _host.NextRunMode = CloudControlMode.Automation;
@@ -218,6 +228,7 @@ internal sealed class CloudGameComposition
             "route" => [(true, kind, "运行路线")],
             "recording" => [(true, kind, "路线录制")],
             "kibo-farm" => [(true, kind, "星临图志速刷")],
+            "kibo-duel" => [(true, kind, "自动奇波对决")],
             "boss-farm" => [(true, kind, "每日 Boss 速刷")],
             "kibo-atlas" => [(true, kind, "星临图志扫描")],
             "background-mill" => [(true, kind, "自动磨坊")],
