@@ -233,6 +233,49 @@
                Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,12,0,0" />
    </StackPanel>
   </DataTemplate>
+  <DataTemplate x:Key="CharacterGiftSettingsTemplate">
+   <StackPanel Margin="0,12,0,2" IsEnabled="{Binding CanConfigure}">
+    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,10" />
+    <TextBlock Text="目标角色优先级列表（按顺序送礼，达上限或满级后自动切下一位）" FontWeight="SemiBold" Margin="0,0,0,6" TextWrapping="Wrap" />
+    <DockPanel Margin="0,0,0,8">
+     <Button DockPanel.Dock="Right" Content="添加角色" Click="OnAddCharacterGiftTarget" IsEnabled="{Binding CanAddCharacterGiftTarget}" Padding="10,5" Margin="8,0,0,0" AutomationProperties.Name="添加送礼目标角色" />
+     <ComboBox ItemsSource="{Binding CharacterGiftCandidates}" SelectedItem="{Binding SelectedCharacterGiftCandidate}" AutomationProperties.Name="选择内置候选角色" />
+    </DockPanel>
+    <TextBlock Text="尚未添加目标角色，请从上方候选列表添加。" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,0,0,8" Visibility="{Binding HasNoCharacterGiftTargets, Converter={StaticResource BoolVisibility}}" />
+    <ItemsControl ItemsSource="{Binding CharacterGiftTargetRows}" Visibility="{Binding HasCharacterGiftTargets, Converter={StaticResource BoolVisibility}}" Margin="0,0,0,8">
+     <ItemsControl.ItemTemplate><DataTemplate>
+      <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,6">
+       <DockPanel LastChildFill="False">
+        <TextBlock Text="{Binding DisplayLabel}" VerticalAlignment="Center" FontWeight="SemiBold" />
+        <Button DockPanel.Dock="Right" Content="移除" Click="OnRemoveCharacterGiftTarget" Padding="8,3" />
+        <Button DockPanel.Dock="Right" Content="下移" Click="OnMoveCharacterGiftTargetDown" IsEnabled="{Binding CanMoveDown}" Padding="8,3" Margin="0,0,6,0" />
+        <Button DockPanel.Dock="Right" Content="上移" Click="OnMoveCharacterGiftTargetUp" IsEnabled="{Binding CanMoveUp}" Padding="8,3" Margin="0,0,6,0" />
+       </DockPanel>
+      </Border>
+     </DataTemplate></ItemsControl.ItemTemplate>
+    </ItemsControl>
+    <TextBlock Text="礼物偏好策略" FontWeight="SemiBold" Margin="0,4,0,4" />
+    <WrapPanel Margin="0,0,0,6">
+     <RadioButton Content="仅喜爱（推荐，防误消耗）" IsChecked="{Binding CharacterGiftPreferenceFavoriteOnly}" Margin="0,0,14,4" />
+     <RadioButton Content="先喜爱后普通" IsChecked="{Binding CharacterGiftPreferenceFavoriteThenNormal}" Margin="0,0,14,4" />
+     <RadioButton Content="仅普通" IsChecked="{Binding CharacterGiftPreferenceNormalOnly}" Margin="0,0,14,4" />
+    </WrapPanel>
+    <WrapPanel Margin="0,4,0,4" VerticalAlignment="Center">
+     <StackPanel Orientation="Horizontal" Margin="0,0,18,6">
+      <TextBlock Text="每角色每日目标" VerticalAlignment="Center" FontSize="12" Margin="0,0,6,0" />
+      <TextBox Style="{StaticResource CompactTextBox}" Width="52" Height="28" Padding="4,2" MaxLength="2" TextAlignment="Center" Text="{Binding CharacterGiftLimitText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="每角色每日送礼目标数" />
+      <TextBlock Text="个（1–10）" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource Muted}" Margin="6,0,0,0" />
+     </StackPanel>
+     <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+      <TextBlock Text="全局库存保留线" VerticalAlignment="Center" FontSize="12" Margin="0,0,6,0" />
+      <TextBox Style="{StaticResource CompactTextBox}" Width="64" Height="28" Padding="4,2" MaxLength="4" TextAlignment="Center" Text="{Binding CharacterGiftReserveText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="单种礼物全局库存保留线" />
+      <TextBlock Text="个（0–9999，默认 0）" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource Muted}" Margin="6,0,0,0" />
+     </StackPanel>
+    </WrapPanel>
+    <TextBlock Text="每种礼物至少各自保留设定数量不动，只送超出部分；背包全空直接结束，当前角色无可用礼物/已达上限/好感满级则自动跳到下一位。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" />
+    <TextBlock Text="{Binding CharacterGiftInputError}" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding HasCharacterGiftInputError, Converter={StaticResource BoolVisibility}}" />
+   </StackPanel>
+  </DataTemplate>
   <DataTemplate x:Key="DailyCommissionSettingsTemplate">
 <StackPanel Margin="0,16,0,2">
               <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,14" />
@@ -533,6 +576,7 @@
               <ContentControl Content="{Binding Owner}" Visibility="{Binding IsExpanded, Converter={StaticResource BoolVisibility}}">
                <ContentControl.Style><Style TargetType="ContentControl"><Style.Triggers>
                 <DataTrigger Binding="{Binding Id}" Value="home-center"><Setter Property="ContentTemplate" Value="{StaticResource HomeCenterSettingsTemplate}" /></DataTrigger>
+                <DataTrigger Binding="{Binding Id}" Value="character-gift"><Setter Property="ContentTemplate" Value="{StaticResource CharacterGiftSettingsTemplate}" /></DataTrigger>
                 <DataTrigger Binding="{Binding Id}" Value="daily-commissions"><Setter Property="ContentTemplate" Value="{StaticResource DailyCommissionSettingsTemplate}" /></DataTrigger>
                 <DataTrigger Binding="{Binding Id}" Value="ancestral-war-song"><Setter Property="ContentTemplate" Value="{StaticResource AncestralWarSongSettingsTemplate}" /></DataTrigger>
                 <DataTrigger Binding="{Binding Id}" Value="weekly-echoes"><Setter Property="ContentTemplate" Value="{StaticResource WeeklyCommissionSettingsTemplate}" /></DataTrigger>
@@ -894,6 +938,22 @@
           </StackPanel>
           <TextBlock Text="{Binding KiboDuelInputError}" Foreground="#E5484D" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
                      Visibility="{Binding HasKiboDuelInputError, Converter={StaticResource BoolVisibility}}" />
+         </StackPanel>
+        </Border>
+        <Border x:Name="CharacterGiftCard" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel>
+          <DockPanel>
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="StartCharacterGiftButton" Content="开始" Click="OnRunCharacterGift" IsEnabled="{Binding CanRunCharacterGift}" Style="{StaticResource PrimaryAction}" MinWidth="72" AutomationProperties.Name="开始角色送礼" />
+            <Button x:Name="StopCharacterGiftButton" Content="停止" IsEnabled="{Binding IsCharacterGiftRunning}" Click="OnStopCharacterGift" MinWidth="60" Margin="8,0,0,0" />
+            <ToggleButton x:Name="CharacterGiftSettingsToggle" IsChecked="False" Style="{StaticResource TaskSettingsToggleStyle}" Margin="8,0,0,0" ToolTip="展开或收起角色送礼参数" AutomationProperties.Name="展开或收起角色送礼参数" />
+           </StackPanel>
+           <StackPanel>
+            <TextBlock Text="角色送礼" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding CharacterGiftMessage}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+           </StackPanel>
+          </DockPanel>
+          <ContentControl Content="{Binding}" ContentTemplate="{StaticResource CharacterGiftSettingsTemplate}" Visibility="{Binding IsChecked, ElementName=CharacterGiftSettingsToggle, Converter={StaticResource BoolVisibility}}" />
          </StackPanel>
         </Border>
        </StackPanel>

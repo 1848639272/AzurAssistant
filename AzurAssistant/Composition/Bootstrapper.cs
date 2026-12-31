@@ -173,6 +173,7 @@ public static class Bootstrapper
                 return cloudDaily is null ? mill : cloudDaily.SuperviseFeature(mill, () => mill, createDaily, enterAfterRelaunch: true);
             },
             createKiboDuel: snapshot => features.CreateKiboDuel(snapshot),
+            createCharacterGift: snapshot => features.CreateCharacterGift(snapshot),
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>
             {

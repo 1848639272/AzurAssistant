@@ -560,6 +560,21 @@ public partial class MainWindow : Window
     private async void OnStopBackgroundMill(object sender, RoutedEventArgs e) => await ViewModel.StopBackgroundMillAsync();
     private void OnRunKiboDuel(object sender, RoutedEventArgs e) => ViewModel.RunKiboDuel();
     private async void OnStopKiboDuel(object sender, RoutedEventArgs e) => await ViewModel.StopKiboDuelAsync();
+    private void OnRunCharacterGift(object sender, RoutedEventArgs e) => ViewModel.RunCharacterGift();
+    private async void OnStopCharacterGift(object sender, RoutedEventArgs e) => await ViewModel.StopCharacterGiftAsync();
+    private void OnAddCharacterGiftTarget(object sender, RoutedEventArgs e) => ViewModel.AddCharacterGiftTarget();
+    private void OnMoveCharacterGiftTargetUp(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CharacterGiftTargetRow row }) ViewModel.MoveCharacterGiftTarget(row.Name, -1);
+    }
+    private void OnMoveCharacterGiftTargetDown(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CharacterGiftTargetRow row }) ViewModel.MoveCharacterGiftTarget(row.Name, 1);
+    }
+    private void OnRemoveCharacterGiftTarget(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CharacterGiftTargetRow row }) ViewModel.RemoveCharacterGiftTarget(row.Name);
+    }
     private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute(route =>
         new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private async void OnTestRoutePoints(object sender, RoutedEventArgs e) => await ViewModel.TestDraftAsync(route =>

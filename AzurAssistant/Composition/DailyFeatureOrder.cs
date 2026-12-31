@@ -12,6 +12,7 @@ public static class DailyFeatureOrder
         new("claim-mail", "领取邮件", s => s.ClaimMail, (s, v) => s with { ClaimMail = v }),
         new("shop", "商城", s => s.Shop, (s, v) => s with { Shop = v }),
         new("home-center", "家园中枢", s => s.HomeCenter, (s, v) => s with { HomeCenter = v }),
+        new("character-gift", "角色送礼", s => s.CharacterGift, (s, v) => s with { CharacterGift = v }),
         new("ancestral-war-song", "祖灵战歌【限时】", s => s.AncestralWarSong, (s, v) => s with { AncestralWarSong = v }),
         new("claim-activity", "日常周常领取", s => s.ClaimActivity, (s, v) => s with { ClaimActivity = v }),
         new("claim-battle-pass", "通行证领取", s => s.ClaimBattlePass, (s, v) => s with { ClaimBattlePass = v }),

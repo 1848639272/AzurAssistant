@@ -25,6 +25,7 @@ internal static class CloudKeyMap
         GameKey.Right => new("d", "KeyD", 68),
         GameKey.Mount => new("t", "KeyT", 84),
         GameKey.HomePortal => new("h", "KeyH", 72),
+        GameKey.Character => new("c", "KeyC", 67),
         GameKey.MovementMode => new("Control", "ControlLeft", 17, Location: 1, Modifiers: 2),
         GameKey.Jump => new(" ", "Space", 32),
         _ => throw new ArgumentOutOfRangeException(nameof(key), $"云游戏模式没有为按键 {key} 配置映射。")

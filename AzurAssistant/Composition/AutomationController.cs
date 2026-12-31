@@ -1,6 +1,7 @@
 using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.BossFarm;
+using AzurAssistant.Features.CharacterGift;
 using AzurAssistant.Platform;
 using AzurAssistant.Runtime;
 using AzurAssistant.Features.Commissions;
@@ -39,7 +40,8 @@ public sealed class AutomationController(
     KiboFarmProgressStore? kiboFarmProgressStore = null,
     KiboFarmHistoryStore? kiboFarmHistoryStore = null,
     Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, int, RouteResumeState?, IGameTask>? createStandaloneRoute = null,
-    Func<AssistantSettings, IGameTask>? createKiboDuel = null, string? startupBossOnce = null)
+    Func<AssistantSettings, IGameTask>? createKiboDuel = null, string? startupBossOnce = null,
+    Func<AssistantSettings, IGameTask>? createCharacterGift = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -578,6 +580,40 @@ public sealed class AutomationController(
     public Task StopKiboDuelAsync()
     {
         lock (_completionGate) return IsKiboDuelRunning ? runner.StopAsync() : Task.CompletedTask;
+    }
+
+    private Task<TaskResult>? _characterGiftRun;
+    public bool IsCharacterGiftRunning
+    {
+        get { lock (_completionGate) return _characterGiftRun is { IsCompleted: false } && runner.Completion == _characterGiftRun; }
+    }
+
+    public bool StartCharacterGift()
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createCharacterGift is null) return RejectStart("角色送礼未装配。");
+            var snapshot = Settings;
+            if (SettingsError is { } readError) return RejectStart(readError);
+            var giftSettings = CharacterGiftSettings.From(snapshot);
+            if (giftSettings.Targets.Count == 0) return RejectStart("请先至少选择一个目标角色。");
+            if (ModeError("character-gift") is { } modeError) return RejectStart(modeError);
+            var response = ResponseTiming.FromLowPerformanceMode(snapshot.LowPerformanceMode);
+            _startError = null;
+            var budget = TimeSpan.FromMinutes(Math.Clamp(giftSettings.Targets.Count * 3 + 5, 8, 60));
+            if (!Start(() => createCharacterGift(snapshot),
+                new TaskRunOptions(budget, RequiresGameInput: true, ResponseTiming: response,
+                    RecoverForeground: true, RandomInteractionDelay: snapshot.RandomInteractionDelay,
+                    MinimumClickInterval: response.Scale(TimeSpan.FromMilliseconds(180))))) return false;
+            _characterGiftRun = runner.Completion;
+            return true;
+        }
+    }
+
+    public Task StopCharacterGiftAsync()
+    {
+        lock (_completionGate) return IsCharacterGiftRunning ? runner.StopAsync() : Task.CompletedTask;
     }
 
     /// <summary>整轮含所有补跑和云端恢复，暂停时间沿用任务框架的处理。</summary>

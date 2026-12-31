@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AzurAssistant.Features.CharacterGift;
 using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.KiboFarm;
 
@@ -81,6 +82,12 @@ public record DailyTaskSettings
     public const int MinHomeRecipeLimit = 0;
     public const int MaxHomeRecipeLimit = 99_999;
     public bool HomeCenter { get; init; }
+    /// <summary>一条龙「角色送礼」任务总开关，默认关闭。</summary>
+    public bool CharacterGift { get; init; }
+    public IReadOnlyList<string> CharacterGiftTargets { get; init; } = [];
+    public int CharacterGiftPerCharacterLimit { get; init; } = CharacterGiftPreferences.DefaultPerCharacterLimit;
+    public string CharacterGiftPreference { get; init; } = CharacterGiftPreferences.PreferenceFavoriteOnly;
+    public int CharacterGiftReserveCount { get; init; } = CharacterGiftPreferences.DefaultReserveCount;
     public bool AncestralWarSong { get; init; }
     public bool HomeOrderBoard { get; init; }
     /// <summary>订单看板「刷新材料不足的订单」子开关，默认关闭。</summary>
@@ -137,6 +144,11 @@ public record DailyTaskSettings
         HomeDisabledRecipes = HomeDisabledRecipes,
         HomeRecipeLimits = HomeRecipeLimits,
         HomeCenter = HomeCenter,
+        CharacterGift = CharacterGift,
+        CharacterGiftTargets = [.. CharacterGiftTargets ?? []],
+        CharacterGiftPerCharacterLimit = CharacterGiftPerCharacterLimit,
+        CharacterGiftPreference = CharacterGiftPreference,
+        CharacterGiftReserveCount = CharacterGiftReserveCount,
         AncestralWarSong = AncestralWarSong,
         HomeOrderBoard = HomeOrderBoard,
         HomeOrderRefreshInsufficient = HomeOrderRefreshInsufficient,

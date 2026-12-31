@@ -6,6 +6,7 @@ using AzurAssistant.Features.Shop;
 using AzurAssistant.Features.Commissions;
 using AzurAssistant.Features.ActivityClaims;
 using AzurAssistant.Features.BattlePass;
+using AzurAssistant.Features.CharacterGift;
 using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.Realtime;
 using AzurAssistant.Features.StartJourney;
@@ -37,6 +38,8 @@ public sealed class FeatureCatalog : IDisposable
     private readonly PpOcrReader _ocr = new();
     private readonly Lazy<TemplateCatalog> _dailyTemplates = new(() =>
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "daily")));
+    private readonly Lazy<TemplateCatalog> _characterGiftTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "character-gift")));
     private readonly Lazy<DailyUiRecognizer> _daily;
     private readonly Lazy<SpecialDungeonNoticeReader> _specialDungeonNotice;
     private readonly Lazy<ShopRecognizer> _shop;
@@ -130,6 +133,16 @@ public sealed class FeatureCatalog : IDisposable
         return new BackgroundMillTask(recognizer, _buildingReader.Value, _ocr, timing, combat, options);
     }
 
+    public IGameTask CreateCharacterGift(AssistantSettings settings, DailyUiTiming? timing = null, bool keepMenuOpen = false,
+        CombatMenuRecovery? combat = null)
+    {
+        var resolvedTiming = timing ?? DailyTiming(ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode));
+        var resolvedCombat = combat ?? CombatMenuRecovery.ForVillage(new CombatRestrictionReader(_ocr), _daily.Value, resolvedTiming, () => Navigation);
+        var recognizer = new CharacterGiftRecognizer(_daily.Value, _characterGiftTemplates.Value, _ocr);
+        return new CharacterGiftTask(_daily.Value, recognizer, CharacterGiftSettings.From(settings),
+            resolvedTiming, keepMenuOpen, resolvedCombat, _logDirectory);
+    }
+
     private static DailyUiTiming DailyTiming(ResponseTiming response)
     {
         var defaults = DailyUiTiming.Default;
@@ -179,6 +192,7 @@ public sealed class FeatureCatalog : IDisposable
                 "claim-mail" => new ClaimMailTask(_daily.Value, timing, keepMenuOpen, combat.Value, _ocr),
                 "shop" => new ShopTask(_shop.Value, timing, keepMenuOpen, combat.Value),
                 "home-center" => CreateHomeCenter(settings, timing, keepMenuOpen, combat.Value),
+                "character-gift" => CreateCharacterGift(settings, timing, keepMenuOpen, combat.Value),
                 "ancestral-war-song" => new AncestralWarSongTask(
                     new AncestralWarSongRecognizer(_commissions.Value, _commissionTemplates.Value, _ocr, _commissionLayout.Value),
                     _commissionLayout.Value, timing, actionTiming, loadingTimeout, battleTimeout, keepMenuOpen, combat.Value,
