@@ -58,7 +58,7 @@ internal static class EggPickupReward
                 worldSince = null;
                 sawShowcase |= page == EggPickupPage.Showcase;
                 if (page != EggPickupPage.Showcase || context.Execution.Elapsed < allowClickAt || clicks >= 3) continue;
-                try { await context.Input.ClickAsync(frame, new(960, 935), deadline.Token); }
+                try { await context.Input.ClickMenuAsync(frame, new(960, 935), deadline.Token, TimeSpan.FromMilliseconds(650), retry: clicks > 0); }
                 catch (ObservationInvalidatedException) { continue; }
                 clicks++;
                 context.Log("点击空白处关闭蛋的获得页面");

@@ -1,12 +1,16 @@
 using System.IO;
+using System.IO.Compression;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using AzurAssistant.Game.Navigation;
 
 namespace AzurAssistant.Features.WorldMap;
 
+/// <summary>地图页的完成记录（data/map-state.json）：每张图一组已标记完成的点位 Id。</summary>
 public sealed class WorldMapStateStore
 {
-    public const int TrackLimit = 600;
     private readonly string _path;
     private static readonly object SaveGate = new();
     private JsonObject _baseline = new();
@@ -16,6 +20,24 @@ public sealed class WorldMapStateStore
     private readonly Dictionary<string, List<string>> _tracked = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _individualTracked = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _trackArrived = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, KiboResult> _kiboResults = new(StringComparer.Ordinal);
+    internal static DateOnly CaptureDay(DateTimeOffset at) => DateOnly.FromDateTime(at.UtcDateTime.AddHours(4));
+    internal sealed record KiboResult(int Count, DateTimeOffset LastAt, int DayCount = 1, DateTimeOffset[]? Times = null)
+    {
+        internal int CountOn(DateOnly day) => Times?.Count(t => CaptureDay(t) == day) ?? (CaptureDay(LastAt) == day ? DayCount : 0);
+    }
+    internal IEnumerable<(string Key, DateTimeOffset At)> CatchHistory => _kiboResults.SelectMany(pair =>
+        (pair.Value.Times ?? [pair.Value.LastAt]).Select(at => (pair.Key, at)));
+    internal int KiboCaptureCount => _kiboResults.Values.Sum(r => r.Count);
+    internal int KiboCaptureCountOn(DateOnly day) => _kiboResults.Values.Sum(r => r.CountOn(day));
+    internal KiboResult? KiboCaptureFor(string regionKey, string id) => _kiboResults.GetValueOrDefault(regionKey + ":" + id);
+    internal KiboResult? KiboCaptureFor(string regionKey, string id, DateOnly day)
+    {
+        var result = KiboCaptureFor(regionKey,id);
+        if (result is null || result.CountOn(day)==0) return null;
+        var latest = result.Times?.Last(t=>CaptureDay(t)==day) ?? result.LastAt;
+        return result with { Count=result.CountOn(day), LastAt=latest };
+    }
     private readonly Dictionary<string, Dictionary<string, double>> _trackCooldowns = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<WorldMapMarker>> _markers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<WorldMapEggMark>> _eggMarks = new(StringComparer.Ordinal);
@@ -33,10 +55,10 @@ public sealed class WorldMapStateStore
     /// <summary>地图工具侧栏是否隐藏（地图全宽显示），跨启动保留。</summary>
     public bool SidebarCollapsed { get; private set; }
 
-    /// <summary>区域选择："auto"（跟随游戏画面自动切换）或某个区域 Key；默认自动。</summary>
+    /// <summary>区域选择："auto"（跟随游戏画面自动切换）或某个区域 Key；默认自动，与 APbetterMap 一致。</summary>
     public string RegionChoice { get; private set; } = "auto";
 
-    /// <summary>图层页「隐藏已完成」开关（跨启动保留）。</summary>
+    /// <summary>图层页「隐藏已完成」开关（跨启动保留，与 APbetterMap 一致）。</summary>
     public bool HideDone { get; private set; }
 
     /// <summary>「只看追踪」：地图/小地图只显示追踪队列里的点位。</summary>
@@ -51,7 +73,7 @@ public sealed class WorldMapStateStore
     /// <summary>「范围轨迹」开关：显示并记录跑图扫过的范围（暖黄覆盖）与当前范围圈（默认开，100 米）。</summary>
     public bool RangeRing { get; private set; } = true;
 
-    /// <summary>范围轨迹/范围圈半径（米，5–200；骑乘/地图默认 100 米，步行约 35 米）。</summary>
+    /// <summary>范围轨迹/范围圈半径（米，5–200；骑乘/扫图默认 100 米，步行约 35 米）。</summary>
     public double RangeMeters { get; private set; } = 100;
 
     public WorldMapStateStore(string? path = null)
@@ -60,6 +82,7 @@ public sealed class WorldMapStateStore
         Load();
     }
 
+    /// <summary>丢弃内存状态并从磁盘重新读取（图志页「一键追踪」等外部写入后，地图页重新显示时调用）。</summary>
     public void Reload()
     {
         _completed.Clear();
@@ -68,6 +91,7 @@ public sealed class WorldMapStateStore
         _tracked.Clear();
         _individualTracked.Clear();
         _trackArrived.Clear();
+        _kiboResults.Clear();
         _trackCooldowns.Clear();
         _markers.Clear();
         _eggMarks.Clear();
@@ -95,6 +119,42 @@ public sealed class WorldMapStateStore
 
     public bool IsTrackArrived(string regionKey, string id) =>
         _trackArrived.TryGetValue(regionKey, out var set) && set.Any(existing => SamePoi(existing, id));
+
+    // 在保存锁内重读最新队列，避免旧的地图实例把已取消的追踪写回来。
+    internal bool RecordKiboCapture(string regionKey, string? markerId, DateTimeOffset capturedAt)
+    {
+        if (WorldMapRegion.ByKey(regionKey) is null || capturedAt == default
+            || (markerId is not null && !WorldMapMarkerPoi.IsKiboMark(markerId))) return false;
+        var recorded = false;
+        Save(() =>
+        {
+            var key = regionKey + ":" + markerId;
+            var previous = _kiboResults.GetValueOrDefault(key);
+            if (previous is not null && previous.LastAt >= capturedAt) return false;
+            var day = CaptureDay(capturedAt);
+            DateTimeOffset[] history = previous is null ? [] : previous.Times ?? [previous.LastAt];
+            _kiboResults[key] = new((previous?.Count ?? 0) + 1, capturedAt, (previous?.CountOn(day) ?? 0) + 1, [..history, capturedAt]);
+            if (markerId is not null)
+            {
+                if (_tracked.TryGetValue(regionKey, out var queue))
+                {
+                    foreach (var queued in queue.Where(id => SamePoi(id, markerId)).ToArray())
+                    {
+                        queue.Remove(queued);
+                        ClearTrackingState(regionKey, queued);
+                    }
+                    if (queue.Count == 0) _tracked.Remove(regionKey);
+                }
+                ClearTrackingState(regionKey, markerId);
+                if (!_trackArrived.TryGetValue(regionKey, out var arrived))
+                    _trackArrived[regionKey] = arrived = new(StringComparer.Ordinal);
+                arrived.Add(markerId);
+            }
+            recorded = true;
+            return true;
+        });
+        return recorded && Error is null;
+    }
 
     public bool MarkTrackArrived(string regionKey, string id)
     {
@@ -142,6 +202,23 @@ public sealed class WorldMapStateStore
             ReadTracked(doc.RootElement, _tracked);
             ReadSets(doc.RootElement, "IndividualTracked", _individualTracked);
             ReadSets(doc.RootElement, "TrackArrived", _trackArrived);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("KiboResults", out var results)
+                && results.ValueKind == JsonValueKind.Object)
+                foreach (var item in results.EnumerateObject())
+                    if (item.Value.ValueKind == JsonValueKind.Object
+                        && item.Value.TryGetProperty("Count", out var count) && count.ValueKind == JsonValueKind.Number
+                        && count.TryGetInt32(out var n) && n > 0
+                        && item.Value.TryGetProperty("LastAt", out var at) && at.ValueKind == JsonValueKind.String
+                        && at.TryGetDateTimeOffset(out var stamp))
+                    {
+                        var history = new SortedSet<DateTimeOffset> { stamp };
+                        if (item.Value.TryGetProperty("Times", out var times) && times.ValueKind == JsonValueKind.Array)
+                            foreach (var t in times.EnumerateArray())
+                                if (t.ValueKind == JsonValueKind.String && t.TryGetDateTimeOffset(out var moment)
+                                    && moment != default && moment <= stamp) history.Add(moment);
+                        var known = history.TakeLast(n).ToArray();
+                        _kiboResults[item.Name] = new(n, stamp, known.Count(t => CaptureDay(t) == CaptureDay(stamp)), known);
+                    }
             ReadCooldowns(doc.RootElement, _trackCooldowns);
             ReadMarkers(doc.RootElement, _markers);
             ReadEggMarks(doc.RootElement, _eggMarks);
@@ -209,7 +286,7 @@ public sealed class WorldMapStateStore
             {
                 if (item.ValueKind != JsonValueKind.String || item.GetString() is not { Length: > 0 } id) continue;
                 if (seen.Add(id)) list.Add(id);
-                if (list.Count >= TrackLimit) break;
+                if (list.Count >= WorldMapTracks.Limit) break;
             }
             if (list.Count > 0) target[region.Name] = list;
         }
@@ -300,6 +377,7 @@ public sealed class WorldMapStateStore
             ["Layers"] = _layers.ToDictionary(p => p.Key, p => p.Value.OrderBy(x => x, StringComparer.Ordinal).ToArray()),
             ["Tracked"] = _tracked.ToDictionary(p => p.Key, p => p.Value.ToArray()),
             ["IndividualTracked"] = _individualTracked.ToDictionary(p => p.Key, p => p.Value.OrderBy(id => id, StringComparer.Ordinal).ToArray()),
+            ["KiboResults"] = _kiboResults,
             ["TrackArrived"] = _trackArrived.ToDictionary(p => p.Key, p => p.Value.OrderBy(id => id, StringComparer.Ordinal).ToArray()),
             ["TrackCooldowns"] = _trackCooldowns.ToDictionary(p => p.Key, p => p.Value.ToDictionary(c => c.Key, c => c.Value)),
             ["Markers"] = _markers.ToDictionary(p => p.Key, p => p.Value.Select(m => new Dictionary<string, object>
@@ -320,6 +398,7 @@ public sealed class WorldMapStateStore
         {
             lock (SaveGate)
             {
+                // 扫图可能由不同实例同时保存。读取最新标记、判重、分配编号和落盘共用同一把锁。
                 if (prepare is not null)
                 {
                     Reload();
@@ -331,7 +410,7 @@ public sealed class WorldMapStateStore
                 var merged = WorldMapStateMerge.Merge(_baseline, local, remote);
                 merged["SchemaVersion"] = 8;
                 NormalizeTrackingState(merged);
-                var directory = Path.GetDirectoryName(Path.GetFullPath(_path))!;
+                var directory = Path.GetDirectoryName(_path)!;
                 Directory.CreateDirectory(directory);
                 var temp = _path + ".tmp";
                 File.WriteAllText(temp, merged.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
@@ -352,7 +431,7 @@ public sealed class WorldMapStateStore
             foreach (var region in tracked.ToArray())
                 if (region.Value is JsonArray queueIds)
                     tracked[region.Key] = new JsonArray(queueIds.Select(id => id!.GetValue<string>())
-                        .Distinct(StringComparer.Ordinal).Take(TrackLimit)
+                        .Distinct(StringComparer.Ordinal).Take(WorldMapTracks.Limit)
                         .Select(id => (JsonNode?)JsonValue.Create(id)).ToArray());
         var individual = state["IndividualTracked"] as JsonObject;
         if (individual is not null)
@@ -458,12 +537,13 @@ public sealed class WorldMapStateStore
     public bool IsIndividualTracked(string regionKey, string id) =>
         IsTracked(regionKey, id) && _individualTracked.TryGetValue(regionKey, out var ids) && ids.Contains(id);
 
+    /// <summary>扫图发现的目标逐点追踪，到达只移除该点，不清理同名或其它地图上的点。</summary>
     public string AddIndividualTracked(string regionKey, string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         if (!_tracked.TryGetValue(regionKey, out var list)) _tracked[regionKey] = list = [];
         var existing = list.Contains(id);
-        if (!existing && list.Count >= TrackLimit) return "full";
+        if (!existing && list.Count >= WorldMapTracks.Limit) return "full";
         if (!existing) list.Add(id);
         if (!_individualTracked.TryGetValue(regionKey, out var individual))
             _individualTracked[regionKey] = individual = new(StringComparer.Ordinal);
@@ -490,7 +570,7 @@ public sealed class WorldMapStateStore
             Save();
             return "removed";
         }
-        if (list.Count >= TrackLimit) return "full";
+        if (list.Count >= WorldMapTracks.Limit) return "full";
         list.Add(id);
         if (_trackArrived.TryGetValue(regionKey, out var arrivedSet))
         {
@@ -519,7 +599,7 @@ public sealed class WorldMapStateStore
         {
             if (string.IsNullOrEmpty(id) || !seen.Add(id)) continue;
             next.Add(id);
-            if (next.Count >= TrackLimit) break;
+            if (next.Count >= WorldMapTracks.Limit) break;
         }
         var current = Tracked(regionKey);
         var changed = !current.SequenceEqual(next, StringComparer.Ordinal);
@@ -689,12 +769,18 @@ public sealed class WorldMapStateStore
         return true;
     }
 
+    // ---------------- 已标记奇波蛋（路线扫图时按前进方向 + 画面距离反推，自动加入追踪队列） ----------------
+
     /// <summary>同一张地图内两只蛋标记相距小于该米数视为同一只，不重复标记。</summary>
     public const double EggMarkDedupeMeters = 30;
 
     public IReadOnlyList<WorldMapEggMark> EggMarks(string regionKey) =>
         _eggMarks.TryGetValue(regionKey, out var list) ? list : [];
 
+    /// <summary>
+    /// 标记一只奇波蛋：同一张地图 30 米内已有标记则跳过并返回 null；名称「奇波蛋 N」全局递增唯一
+    /// （避免追踪单个到达时按同名误清别的蛋）；同时自动加入该地图追踪队列（队列满时只保留标记不入队）。
+    /// </summary>
     public WorldMapEggMark? AddEggMark(string regionKey, double x, double y, string? at = null, string? remark = null)
     {
         var region = WorldMapRegion.ByKey(regionKey);
@@ -711,12 +797,13 @@ public sealed class WorldMapStateStore
                 $"奇波蛋 {next}", x, y, at, remark);
             if (!_eggMarks.TryGetValue(regionKey, out var list)) _eggMarks[regionKey] = list = [];
             list.Add(marker);
-            EggMarksRevision++;
+            QueueDiscovery(regionKey, marker.Id);
             return true;
         });
         return Error is null ? marker : null;
     }
 
+    /// <summary>未匹配特殊奇波只与同类发现点去重，保留旧版名称识别，新标记改名后仍能按 ID 识别。</summary>
     internal const double KiboAreaMeters = 50;
     public WorldMapMarker? AddKiboMark(string regionKey, double x, double y, bool reuse = false, (double X, double Y)? projection = null,
         double confirmedRadius = KiboAreaMeters, IReadOnlySet<string>? excluded = null)
@@ -741,7 +828,7 @@ public sealed class WorldMapStateStore
             marker = new WorldMapMarker(prefix + Guid.NewGuid().ToString("N")[..8], name, x, y);
             if (!_markers.TryGetValue(regionKey, out var list)) _markers[regionKey] = list = [];
             list.Add(marker);
-            EggMarksRevision++;
+            QueueDiscovery(regionKey, marker.Id);
             return true;
         });
         return Error is null ? marker : null;
@@ -752,6 +839,17 @@ public sealed class WorldMapStateStore
         var dx = otherX - x;
         var dy = otherY - y;
         return Math.Sqrt(dx * dx + dy * dy) * region.MetersPerPixel < EggMarkDedupeMeters;
+    }
+
+    private void QueueDiscovery(string regionKey, string id)
+    {
+        EggMarksRevision++;
+        if (!_tracked.TryGetValue(regionKey, out var tracked)) _tracked[regionKey] = tracked = [];
+        if (tracked.Count >= WorldMapTracks.Limit || tracked.Contains(id)) return;
+        tracked.Add(id);
+        if (!_individualTracked.TryGetValue(regionKey, out var individual))
+            _individualTracked[regionKey] = individual = new(StringComparer.Ordinal);
+        individual.Add(id);
     }
 
     /// <summary>删除蛋标记，并同步清掉它的追踪队列、冷却与完成记录。</summary>

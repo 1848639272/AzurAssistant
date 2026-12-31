@@ -9,7 +9,50 @@ public static class WorldMapStateMerge
     {
         if (JsonNode.DeepEquals(baseline, remote)) return local.DeepClone().AsObject();
         if (JsonNode.DeepEquals(baseline, local)) return remote.DeepClone().AsObject();
-        return MergeObjects(baseline, local, remote);
+        var merged = MergeObjects(baseline, local, remote);
+        // 旧快照可能早于该目标首次入队，普通集合合并会把迟到的加入当作新增。
+        // 仅在快照之后发生捕获时沿用磁盘状态，也保留捕获之后用户主动恢复的追踪。
+        if (remote["KiboResults"] is JsonObject captures)
+        {
+            var previous = baseline["KiboResults"] as JsonObject;
+            foreach (var (key, result) in captures)
+            {
+                var split = key.IndexOf(':');
+                if (split <= 0 || !WorldMapMarkerPoi.IsKiboMark(key[(split + 1)..]) || result is not JsonObject capture
+                    || JsonNode.DeepEquals((previous?[key] as JsonObject)?["LastAt"], capture["LastAt"])) continue;
+                PreserveCapturedTracking(merged, remote, key[..split], key[(split + 1)..]);
+            }
+        }
+        return merged;
+    }
+
+    private static void PreserveCapturedTracking(JsonObject merged, JsonObject remote, string region, string marker)
+    {
+        bool Matches(string id) => id[(id.LastIndexOf(':') + 1)..] == marker;
+        foreach (var field in new[] { "Tracked", "IndividualTracked", "TrackArrived" })
+        {
+            var current = (merged[field] as JsonObject)?[region] as JsonArray;
+            var latest = (remote[field] as JsonObject)?[region] as JsonArray;
+            var keep = latest?.Select(node => node!.GetValue<string>()).Where(Matches).ToArray() ?? [];
+            if (current is not null)
+                for (var i = current.Count - 1; i >= 0; i--)
+                {
+                    var id = current[i]!.GetValue<string>();
+                    if (Matches(id) && !keep.Contains(id)) current.RemoveAt(i);
+                }
+            foreach (var id in keep)
+            {
+                var groups = (JsonObject)(merged[field] ??= new JsonObject());
+                current ??= (JsonArray)(groups[region] ??= new JsonArray());
+                if (!current.Any(node => node!.GetValue<string>() == id)) current.Add(id);
+            }
+        }
+        if ((merged["TrackCooldowns"] as JsonObject)?[region] is JsonObject cooldowns)
+        {
+            var latest = (remote["TrackCooldowns"] as JsonObject)?[region] as JsonObject;
+            foreach (var id in cooldowns.Select(p => p.Key).Where(Matches).ToArray())
+                if (latest?[id] is null) cooldowns.Remove(id);
+        }
     }
 
     private static JsonObject MergeObjects(JsonObject baseline, JsonObject local, JsonObject remote)

@@ -7,7 +7,10 @@ namespace AzurAssistant.Runtime;
 [JsonConverter(typeof(JsonStringEnumConverter<CombatAction>))]
 public enum CombatAction { Slot1, Slot2, Slot3, Attack, E, Q, R, HeavyAttack }
 public sealed record CombatMove(CombatAction Action, int DelayMs);
-public sealed record CombatTemplate(string Name, CombatMove[] Steps, int Version = 1);
+public sealed record CombatTemplate(string Name, CombatMove[] Steps, int Version = 1)
+{
+    [JsonIgnore] internal CombatStrategy? Strategy { get; init; }
+}
 
 public static class CombatTemplates
 {
@@ -17,21 +20,21 @@ public static class CombatTemplates
     public static readonly CombatTemplate Default = new(BuiltInName, [], Version: 2);
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
+    internal static bool ValidName(string? name) =>
+        !string.IsNullOrWhiteSpace(name) && name.Length <= 48 &&
+        name == name.Trim() && !name.EndsWith('.') && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
+        !System.Text.RegularExpressions.Regex.IsMatch(name, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
     public static void Validate(CombatTemplate? value)
     {
         if (value is { Version: 2, Name: BuiltInName, Steps.Length: 0 }) return;
-        if (value is null || value.Version != 1 || string.IsNullOrWhiteSpace(value.Name) || value.Name.Length > 48 ||
-            value.Name != value.Name.Trim() || value.Name.EndsWith('.') || value.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-            System.Text.RegularExpressions.Regex.IsMatch(value.Name, @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)",System.Text.RegularExpressions.RegexOptions.IgnoreCase) ||
+        if (value is null || value.Version != 1 || !ValidName(value.Name) ||
             value.Steps is not { Length: >= 1 and <= MaxSteps } || value.Steps.Any(x => x == null || !Enum.IsDefined(x.Action) || x.DelayMs is < 80 or > 10000))
             throw new InvalidDataException($"请填写有效名称，每个动作间隔须在 80–10000 毫秒之间，最多 {MaxSteps} 步。");
     }
-    public static CombatTemplate Read(string path)
-    {
-        if (new FileInfo(path).Length > 65536) throw new InvalidDataException("模板文件过大。");
-        var value = JsonSerializer.Deserialize<CombatTemplate>(File.ReadAllText(path), Json);
-        Validate(value); return value!;
-    }
+    public static CombatTemplate Read(string path) =>
+        CombatStrategyFiles.Read(path).Legacy ?? throw new InvalidDataException("条件策略不能作为顺序连招导入。");
+
     public static string[] Names() => CustomNames().Prepend(BuiltInName).Order().ToArray();
 
     internal static string[] CustomNames() =>
@@ -71,8 +74,9 @@ public static class CombatTemplates
     {
         Validate(value);
         if (value.Version == 2) return;
+        if (CombatStrategyFiles.Exists(value.Name)) throw new IOException("已有同名高级策略。");
         Directory.CreateDirectory(DirectoryPath);
-        if (!overwrite && string.Equals(value.Name,Default.Name,StringComparison.OrdinalIgnoreCase)) throw new IOException("已有同名模板。");
+        if (string.Equals(value.Name,Default.Name,StringComparison.OrdinalIgnoreCase)) throw new IOException("已有同名模板。");
         var dest=Path.Combine(DirectoryPath,value.Name+".json");
         var tmp=dest+"."+Guid.NewGuid().ToString("N")+".tmp";
         try { File.WriteAllText(tmp,JsonSerializer.Serialize(value,Json)); File.Move(tmp,dest,overwrite); }

@@ -486,7 +486,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
         if(frame==null || !NavigationSession.Fresh(frame) || !context.Execution.IsObservationCurrent(frame) || BossSignals.DailyLabel(frame)==null || BossSignals.ActionButton(frame,yellow) is not { } action)
             throw new BossPanelChanged("未确认 Boss 面板及操作按钮，不点击");
         context.Log($"已确认面板，点击{(yellow?"追踪":"传送")} ({action.X},{action.Y})，帧 {frame.Id}");
-        await context.Input.ClickAsync(frame,action,token);
+        await context.Input.ClickMenuAsync(frame, action, token, FrameSnapshot.NavigationInputMaxAge);
         if(yellow)
         {
             var until=Stopwatch.StartNew();
@@ -514,7 +514,17 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                     sawDialog=true;
                     if (++hits<2 || clicks>=2 || clicks>0 && until.Elapsed-lastClick<TimeSpan.FromSeconds(2)) continue;
                     Guard();
-                    await context.Input.ClickAsync(shot,confirm,token);
+                    try
+                    {
+                        await context.Input.ClickMenuAsync(shot, confirm, token, FrameSnapshot.NavigationInputMaxAge, retry: clicks > 0);
+                    }
+                    catch (ObservationInvalidatedException) when (!token.IsCancellationRequested && _generation == context.Execution.Generation)
+                    {
+                        // 点击间隔可能使确认帧失效。保留原弹窗的超时和点击上限，只接受两张新的有效帧。
+                        hits=gone=unchanged=0;
+                        context.Log("传送确认画面已失效，重新核对弹窗，不重复追踪");
+                        continue;
+                    }
                     context.Log($"确认传送：地图面板和双按钮已连续识别，点击 ({confirm.X},{confirm.Y})");
                     lastClick=until.Elapsed;
                     hits=0;
@@ -538,7 +548,7 @@ public sealed class BossPanelStep(TaskContext context, INavigationRecognizer rec
                         Guard();
                         BossDiagnostics.Save(context,"追踪未响应，补点前",shot);
                         context.Log($"追踪后详情未变化，重新识别到追踪 ({retry.X},{retry.Y})，仅补点一次");
-                        await context.Input.ClickAsync(shot,retry,token);
+                        await context.Input.ClickMenuAsync(shot, retry, token, FrameSnapshot.NavigationInputMaxAge, retry: true);
                         retried=true;
                     }
                     else unchanged=0;
