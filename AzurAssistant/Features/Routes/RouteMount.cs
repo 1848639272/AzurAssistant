@@ -3,6 +3,8 @@ using AzurAssistant.Game.Navigation;
 
 namespace AzurAssistant.Features.Routes;
 
+internal sealed class LandingAlignmentException(string message) : NavigationException(message);
+
 internal sealed class RouteMount(TaskContext context, NavigationSession session)
 {
     private static readonly TimeSpan TransitionDelay = TimeSpan.FromSeconds(3);
@@ -45,7 +47,8 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
     }
 
     public async Task ExecuteAsync(RouteAction action, string map, CancellationToken token, NavigationObservation? prepared = null,
-        Action<TimeSpan>? liftProgress = null, bool mountSelected = false, Action? selected = null)
+        Action<TimeSpan>? liftProgress = null, bool mountSelected = false, Action? selected = null,
+        (MapPosition Target, double Radius, MapPosition? Ground)? landing = null)
     {
         var recovering = action.Kind == "mount" && _wheelRecovery != WheelRecovery.None;
         if (recovering)
@@ -59,7 +62,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         var ct = budget.Token;
         if (action.Kind == "dismount")
         {
-            await DismountAsync(world, ct);
+            await DismountAsync(world, ct, landing);
             return;
         }
         if (action.Kind == "mount") await context.Execution.DelayAsync(TransitionDelay, ct);
@@ -111,6 +114,48 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             }
             finally { liftProgress?.Invoke(context.Execution.Elapsed - start); }
         }
+    }
+
+    internal async Task<bool> ResetFlightHeightAsync(string mapId, CancellationToken token, RouteAction? activeMount = null)
+    {
+        // Reuse the selected route slot and the normal mount wheel checks. A missing HUD cannot authorize a toggle.
+        if (activeMount is not { Kind: "mount", MountType: "flying", Slot: not null }) return false;
+        using var suspended = session.SuspendAmbientInput is { } suspend ? await suspend(token) : null;
+        using var budget = context.Execution.CreateDeadline(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(45));
+        var ct = budget.Token;
+        try
+        {
+            var world = await session.PrepareRouteAsync(ct, mapId, recoveringStep: true);
+            var now = await ResolveHudAsync(await session.WorldForInputAsync(world.Frame, ct), ct);
+            switch (_hud.Read(now.Frame))
+            {
+                case MountHud.State.Flying:
+                case MountHud.State.Ground:
+                    context.Log("已确认离开障碍，切换为步行以重置飞行高度");
+                    await DismountAsync(now, ct);
+                    break;
+                case MountHud.State.OnFoot:
+                    session.SetMount(false);
+                    break;
+                default:
+                    context.Log("未确认骑乘状态，跳过高度重置。");
+                    return false;
+            }
+            await ExecuteAsync(activeMount, mapId, ct);
+            return session.Flying;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            context.Log("飞行高度重置超时，已释放按键。");
+            return false;
+        }
+        catch (Exception e) when (e is NavigationException or InputUnavailableException or ObservationInvalidatedException)
+        {
+            context.Log("未能确认飞行高度重置：" + e.Message);
+            return false;
+        }
+        finally { context.Input.ReleaseAll(); }
     }
 
     private async Task RecoverWheelAsync(CancellationToken token)
@@ -201,7 +246,94 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         }
     }
 
-    internal async Task DismountAsync(NavigationObservation world, CancellationToken token)
+    // A flight waypoint can be reached on the near edge of its cruise radius. Before releasing
+    // the mount over a narrow platform, measure the remaining displacement while hovering.
+    private async Task<FrameSnapshot> CenterLandingAsync(MapPosition target, double radius, MapPosition? ground,
+        FrameSnapshot reference, CancellationToken token)
+    {
+        var generation = context.Execution.Generation;
+        var after = reference.SystemTimestamp;
+        // WASD follows the camera. A pulse turns the mount independently of the camera.
+        double? camera = null;
+        double? lastHeading = null;
+        double? lastCommand = null;
+        int turningSamples = 0;
+        var best = double.PositiveInfinity;
+        var stalls = 0;
+        for (var step = 0; ; step++)
+        {
+            var pose = await session.WaitAsync(o => o.Page == NavigationPage.World &&
+                !o.IsAnchorRelative && !o.HasPendingPosition && o.Position is { } p && p.SameMap(target) &&
+                (o.FacingDegrees.HasValue || p.DistanceTo(target) <= radius) && _hud.IsFlying(o.Frame), "下骑前复核悬停落点", token,
+                3, 350, NavigationStability.Stationary, minimapOnly: true, requestFreshFrame: true, capturedAfter: after);
+            var fix = pose.Position!;
+            var distance = fix.DistanceTo(target);
+            var frame = await session.ShortStepFrameAsync(pose, token);
+            if (context.Execution.Generation != generation || !frame.SameViewport(reference) ||
+                !_hud.IsFlying(frame) || !context.Execution.IsObservationCurrent(frame))
+                throw new ObservationInvalidatedException();
+            // Missing heading may not authorize movement. A centered, stationary mount needs no pulse.
+            if (pose.FacingDegrees is not { } arrow)
+            {
+                if (distance > radius) throw new ObservationInvalidatedException();
+                context.Log($"悬停落点已停稳，距目标 {distance:F1} 像素，未读取到朝向，不再微调");
+                return frame;
+            }
+            var heading = arrow - 90;
+            var origin = fix;
+            var aim = target;
+            if (distance <= radius && ground is not null && target.DistanceTo(ground) <= radius)
+            {
+                // Dismounting carries the rider forward. Only use this estimate to decide whether
+                // another hover adjustment is needed. The ground waypoint still requires a fresh fix.
+                const double forward = 1.8;
+                var radians = heading * Math.PI / 180;
+                origin = fix with { X = fix.X + forward * Math.Cos(radians), Y = fix.Y + forward * Math.Sin(radians) };
+                aim = ground;
+                distance = origin.DistanceTo(aim);
+            }
+            context.Log($"悬停落点复核 ({fix.X:F1}, {fix.Y:F1})，悬停偏差 {fix.DistanceTo(target):F1}，复核偏差 {distance:F1} 像素，朝向 {heading:F0}°");
+            if (distance <= radius) return frame;
+            camera ??= heading;
+            var turnImproved = lastCommand is { } command && lastHeading is { } prior &&
+                Math.Abs(CameraSteering.Difference(command, heading)) + 15 < Math.Abs(CameraSteering.Difference(command, prior));
+            // The first pulses can rotate a mount through the opposite heading before it translates.
+            // Give only measurable turns a bounded allowance. Keep the absolute platform limit.
+            var approaching = distance < best - .4;
+            if (approaching) turningSamples = 0;
+            var turning = turnImproved && distance < best + 2.5 && turningSamples < 4;
+            if (turning) turningSamples++;
+            stalls = approaching || turning ? 0 : stalls + 1;
+            if (distance > 12 || step >= 10 || stalls >= 2)
+                throw new LandingAlignmentException("未能在平台落点范围内停稳，已停止下骑。");
+            best = Math.Min(best, distance);
+            var bearing = CameraSteering.Bearing(origin, aim);
+            var angle = CameraSteering.Difference(bearing, camera.Value);
+            var (key, offset) = Math.Abs(angle) <= 45 ? (GameKey.Forward, 0) : Math.Abs(angle) >= 135
+                ? (GameKey.Backward, 180) : angle > 0 ? (GameKey.Right, 90) : (GameKey.Left, -90);
+            // At a near reversal the mount can swing through either side. Start the
+            // turn on the target side before committing to a backward pulse.
+            var reverse = step == 0 && key == GameKey.Backward && Math.Abs(angle) >= 135;
+            if (reverse)
+            {
+                key = angle > 0 ? GameKey.Right : GameKey.Left;
+                offset = angle > 0 ? 90 : -90;
+            }
+            lastCommand = camera.Value + offset;
+            lastHeading = heading;
+            var turn = Math.Abs(CameraSteering.Difference(lastCommand.Value, heading));
+            var along = distance * Math.Cos((angle - offset) * Math.PI / 180);
+            var ms = (int)Math.Clamp(110 + along * 15 + turn * 1.1, 125, 315);
+            if (reverse) ms = 200;
+            else if (turn >= 55) ms = Math.Min(ms, 215);
+            context.Log($"悬停微调 {step + 1}，{key} {ms}ms，待转 {turn:F0}°");
+            await context.Input.HoldKeyAsync(frame, key, TimeSpan.FromMilliseconds(ms), token);
+            after = System.Diagnostics.Stopwatch.GetElapsedTime(0);
+        }
+    }
+
+    internal async Task DismountAsync(NavigationObservation world, CancellationToken token,
+        (MapPosition Target, double Radius, MapPosition? Ground)? landing = null)
     {
         await context.Execution.DelayAsync(TransitionDelay, token);
         var fresh = await session.WorldForInputAsync(world.Frame, token);
@@ -212,10 +344,12 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             session.SetMount(false);
             return;
         }
+        if (landing is { } site)
+            frame = await CenterLandingAsync(site.Target, site.Radius, site.Ground, frame, token);
         await context.Input.PressKeyAsync(frame, GameKey.Mount, token);
         await context.Execution.DelayAsync(TransitionDelay, token);
-        await session.WaitAsync(o => o.Page == NavigationPage.World && OnFoot(o.Frame),
-            "确认结束骑乘", token, 7, 200, NavigationStability.Page, observationOnly: true);
+        await session.WaitAsync(o => o.Page == NavigationPage.World && _hud.ConfirmDismount(o.Frame),
+            "确认结束骑乘", token, 7, 200, NavigationStability.Page, observationOnly: true, requestFreshFrame: true);
         session.SetMount(false);
     }
 

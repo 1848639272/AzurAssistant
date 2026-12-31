@@ -102,7 +102,8 @@ internal sealed class OrderBoardHost(
                 if (_decisionFrame is not { } previous || !context.Execution.IsObservationCurrent(previous) ||
                     !HomeActionCheck.Matches(previous, observed.Frame, point))
                     throw new OrderBoardLostException("画面或操作目标已变化，取消本次点击");
-                await context.Input.ClickAsync(observed.Frame, point, token);
+                await context.Input.ClickMenuAsync(observed.Frame, point, token);
+                _decisionFrame = observed.Frame;
                 return true;
             }
             catch (ObservationInvalidatedException)
@@ -125,7 +126,7 @@ internal sealed class OrderBoardHost(
         {
             var observed = await navigator.ObserveFreshAsync("移开订单看板光标前确认页面", token);
             if (observed.Ui.Page != DailyPage.OrderBoard) return;
-            await context.Input.MovePointerToAsync(observed.Frame, ParkPoint, token);
+            await context.Input.MoveMenuPointerToAsync(observed.Frame, ParkPoint, token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(ParkSettleMilliseconds), token);
             if (!_parkLogged)
             {
@@ -152,7 +153,7 @@ internal sealed class OrderBoardHost(
                 throw PageLost(observed.Ui);
             try
             {
-                await context.Input.DragAsync(observed.Frame, from, to, token);
+                await context.Input.DragMenuAsync(observed.Frame, from, to, token);
                 await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
                 return;
             }
@@ -184,7 +185,7 @@ internal sealed class OrderBoardHost(
                 throw PageLost(observed.Ui);
             try
             {
-                await context.Input.ScrollAsync(observed.Frame, Math.Sign(notches), token);
+                await context.Input.ScrollMenuAsync(observed.Frame, Math.Sign(notches), token);
                 await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(300), token);
                 return;
             }
@@ -208,6 +209,7 @@ internal sealed class OrderBoardHost(
         var observed = await navigator.ObserveFreshAsync("关闭订单看板前确认页面", token);
         if (observed.Ui.Page != DailyPage.OrderBoard) return;
         await navigator.TransitionAsync(observed, "order-close", "关闭订单看板", token, pages: [DailyPage.HomeCenter]);
+        context.Log("[订单看板] 已关闭订单看板并确认回到家园中枢");
     }
 
     /// <summary>页面丢失异常携带最近一次画面识别信息，供提交确认阶段区分 Unknown/过渡态与明确其他页面。</summary>
@@ -300,6 +302,21 @@ internal sealed class OrderBoardWorkflow(
     private string? _stopRefreshReason;
     private string? _stopInsufficientReason;
     private string? _stopSubmitReason;
+    private bool _submissionPending;
+    private readonly HashSet<OrderIdentity> _confirmed = [];
+    private (int Limit, int Capacity, int Refresh)? _confirmedCounts;
+
+    // 云端重进时会重建家园步骤，但同一次 TaskRunner 运行沿用原执行控制器。
+    // 仅标记已请求过提交的运行，避免重建时从刷新阶段重放，不跨运行或账号保存。
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<TaskExecution, object> Attempted = new();
+
+    internal static bool AlreadyAttempted(TaskContext context) =>
+        context.Execution != TaskExecution.Uncontrolled && Attempted.TryGetValue(context.Execution, out _);
+
+    private static void MarkSubmissionAttempt(TaskContext context)
+    {
+        if (context.Execution != TaskExecution.Uncontrolled) Attempted.GetOrCreateValue(context.Execution);
+    }
 
     public async Task<OrderBoardOutcome> RunAsync(CancellationToken token)
     {
@@ -308,6 +325,10 @@ internal sealed class OrderBoardWorkflow(
             + $"已勾禁用物={OrderBoardGoods.Describe(settings.ForbiddenGoods)} 禁用物列表版本={OrderBoardGoods.ListVersion}");
         if (!settings.Enabled)
             return Outcome(started, "总开关关闭，跳过订单看板", completed: true);
+
+        token.ThrowIfCancellationRequested();
+        if (_submissionPending || _submitted > 0 || AlreadyAttempted(context))
+            return Outcome(started, "当前运行已请求过提交，恢复后不重做订单", completed: false);
 
         string endReason;
         try
@@ -365,6 +386,13 @@ internal sealed class OrderBoardWorkflow(
                 }
                 catch (OrderBoardResetException reset)
                 {
+                    if (_submissionPending || _submitted > 0 || _restarts >= MaxWorldRestarts)
+                    {
+                        endReason = _submissionPending ? "提交结果不确定，盘面重置"
+                            : _submitted > 0 ? "已提交后盘面异常，不重新提交" : "盘面重扫次数达到上限";
+                        context.Log($"[订单看板] WARN {endReason}，停止本轮：{reset.Message}");
+                        break;
+                    }
                     _restarts++;
                     context.Log($"[订单看板] WARN 检测到盘面重置信号（{reset.Message}），丢弃旧盘面结果，从顶部重新读取（第{_restarts}次）");
                     _lastRefreshCount = null;
@@ -395,8 +423,8 @@ internal sealed class OrderBoardWorkflow(
 
         try
         {
+            token.ThrowIfCancellationRequested();
             await host.CloseAsync(token);
-            context.Log("[订单看板] 已关闭订单看板并确认回到家园中枢");
         }
         catch (OperationCanceledException)
         {
@@ -442,19 +470,19 @@ internal sealed class OrderBoardWorkflow(
     /// </summary>
     private async Task<OrderBoardSnapshot> VerifyWorldChangeAsync(OrderBoardSnapshot snapshot, CancellationToken token)
     {
+        // 提交阶段没有其他应改变计数的动作。某笔确认后，不能把额外扣减或容量变化当成下一笔的基线。
+        if (_confirmedCounts is { } expected &&
+            (snapshot.OrderLimitCount != expected.Limit || snapshot.OrderLimitCapacity != expected.Capacity ||
+             snapshot.RefreshCount != expected.Refresh))
+            throw new OrderBoardResetException($"已确认后计数发生变化或缺失，预期 {expected.Limit}/{expected.Capacity} 刷新={expected.Refresh}，{DescribeWorldCounts(snapshot)}");
+        if (ContainsConfirmedOrder(snapshot))
+            throw new OrderBoardResetException("已确认的同名订单再次出现，无法区分是否为新订单");
         var signal = DescribeWorldIncrease(snapshot);
         if (signal is null)
         {
             RememberWorldCounts(snapshot);
             return snapshot;
         }
-        if (_restarts >= MaxWorldRestarts)
-        {
-            context.Log($"[订单看板] WARN {signal}，但重扫次数已达上限，本次忽略该信号");
-            RememberWorldCounts(snapshot);
-            return snapshot;
-        }
-
         context.Log($"[订单看板] 疑似盘面重置信号（{signal}），先隔离等待 {ResetConfirmDelayMilliseconds}ms 后复核，单帧读数不直接重扫");
         OrderBoardSnapshot confirm = snapshot;
         var confirmed = 0;
@@ -899,7 +927,7 @@ internal sealed class OrderBoardWorkflow(
                     context.Log($"[订单看板] WARN 按钮状态未识别，不盲点，跳过该卡：{card.ButtonText}");
                     continue;
                 }
-                var end = await SubmitCardAsync(row.Top, column, card, token);
+                var end = await SubmitCardAsync(snapshot, card, token);
                 if (end) return RowOutcome.EndPhase;
             }
         }
@@ -1246,60 +1274,144 @@ internal sealed class OrderBoardWorkflow(
         TrySaveOrderBoardFailureFrame("提交后页面未恢复",
             $"{lost.Page}{(lost.SuspectedTransition ? "-过渡态" : "")}", "");
 
-    private async Task<bool> SubmitCardAsync(int rowTop, int column, OrderBoardCard? card, CancellationToken token)
+    private readonly record struct OrderIdentity(string Title, OrderCardType Type, int Amount);
+
+    // 列号和按钮状态可能在交付动画中变化，不能用它们区分两笔同名同价的订单。
+    private static OrderIdentity? Identity(OrderBoardCard card) =>
+        !string.IsNullOrWhiteSpace(card.Title) && card.Type != OrderCardType.Unknown && card.Amount is > 0
+            ? new(card.Title.Trim(), card.Type, card.Amount.Value) : null;
+
+    // 金额可能因多读或漏读一位而改变。同名同类型的卡不能仅凭金额不同就判为另一单。
+    private static bool CouldBeSame(OrderBoardCard card, OrderIdentity identity) =>
+        card.Title.Trim() == identity.Title && (card.Type == identity.Type || card.Type == OrderCardType.Unknown);
+
+    private bool ContainsConfirmedOrder(OrderBoardSnapshot page) =>
+        _confirmed.Count > 0 && page.Cards.Any(card => _confirmed.Any(previous => CouldBeSame(card, previous)));
+
+    private bool CanSubmit(OrderBoardSnapshot page, OrderBoardCard card, OrderIdentity identity) =>
+        card.FullyVisible && card.Button == OrderButtonState.SubmitOrder && card.ButtonPoint is not null &&
+        Identity(card) == identity && page.Cards.Count(other => CouldBeSame(other, identity)) == 1 &&
+        page.Cards.Count(other => other.Column == card.Column && Math.Abs(other.Top - card.Top) <= 28) == 1 &&
+        OrderBoardRules.Evaluate(card, settings, out _) == OrderVerdict.Compliant;
+
+    private static bool NewerInSameView(FrameSnapshot previous, FrameSnapshot current) =>
+        current.SameViewport(previous) && current.Id > previous.Id && current.SystemTimestamp > previous.SystemTimestamp;
+
+    // 返回 true 让扫描立即结束，不能继续处理下一列或拖动列表。
+    private bool StopSubmitting(string reason)
     {
-        token.ThrowIfCancellationRequested();
-        if (card is null || !card.FullyVisible)
-        {
-            context.Log($"[订单看板] WARN 行顶{rowTop} 列{column + 1}：提交前卡片不完整可见，不点击");
-            return false;
-        }
-        var verdict = OrderBoardRules.Evaluate(card, settings, out var reason);
-        if (verdict != OrderVerdict.Compliant)
-        {
-            context.Log($"[订单看板] WARN 提交前判定变化为{verdict}（{reason}），不点击，停止处理此卡");
-            return false;
-        }
-        if (card.Button != OrderButtonState.SubmitOrder || card.ButtonPoint is null)
-        {
-            context.Log($"[订单看板] 提交前按钮状态为[{card.ButtonText}]，不点击");
-            return false;
-        }
-        var limit = _lastOrderLimit;
-        context.Log($"[订单看板] 点击提交合规卡：{card.Describe()} 合规判定=合规（{reason}） "
-            + $"点击=({card.ButtonPoint.Value.X},{card.ButtonPoint.Value.Y})");
-        var clicked = await host.ClickAsync(card.ButtonPoint.Value, token);
-        if (!clicked)
-        {
-            _stopSubmitReason = "提交点击未能发到游戏";
-            context.Log("[订单看板] WARN 提交点击未能发出，停止提交阶段");
-            return true;
-        }
-        await host.ParkPointerAsync(token);
-        await host.WaitAsync(TimeSpan.FromSeconds(2), token);
-        var absent = 0;
-        for (var check = 0; check < 3; check++)
-        {
-            if (check > 0) await host.WaitAsync(TimeSpan.FromMilliseconds(450), token);
-            var snapshot = await TryObserveSubmitConfirmationAsync(token);
-            if (snapshot is null) return true;
-            var missing = FindCard(snapshot, rowTop, column) is null &&
-                snapshot.Cards.Any(item => item.FullyVisible && Math.Abs(item.Top - rowTop) <= 28);
-            absent = missing ? absent + 1 : 0;
-            if ((limit is int before && snapshot.OrderLimitCount is int after && after < before) || absent >= 2)
-            {
-                _submitted++;
-                context.Log($"[订单看板] 提交已确认（累计{_submitted}）");
-                return false;
-            }
-        }
-        _stopSubmitReason = "提交结果无法确认";
-        context.Log("[订单看板] 提交后多次复核仍无法确认，停止提交，不重复点击");
+        _stopSubmitReason = reason;
+        context.Log($"[订单看板] WARN {reason}，停止本轮，不追加提交、刷新或滚动");
         return true;
     }
 
+    private async Task<bool> SubmitCardAsync(OrderBoardSnapshot first, OrderBoardCard card, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var generation = context.Execution.Generation;
+        if (_submissionPending || host.LastFrame is not { } firstFrame || !context.Execution.IsObservationCurrent(firstFrame)
+            || first.OrderLimitCount is not int limit || limit <= 0
+            || first.OrderLimitCapacity is not int capacity || capacity < limit
+            || first.RefreshCount is not int refresh || refresh < 0
+            || Identity(card) is not { } identity || !CanSubmit(first, card, identity))
+            return StopSubmitting("提交前次数、容量或卡片身份不足以确认");
+
+        await host.WaitAsync(TimeSpan.FromMilliseconds(ReobserveDelayMilliseconds), token);
+        // 读取紧邻的下一张看板。通用重置复核可能返回更晚的页面，不能替代第二次读数。
+        var second = await host.ObserveAsync(token);
+        token.ThrowIfCancellationRequested();
+        LogObservation(second);
+        if (host.LastFrame is not { } baseline || !NewerInSameView(firstFrame, baseline)
+            || generation != context.Execution.Generation || !context.Execution.IsObservationCurrent(firstFrame)
+            || !context.Execution.IsObservationCurrent(baseline))
+            return StopSubmitting("提交前画面过期、重复或视口改变");
+        if (second.OrderLimitCount != limit || second.OrderLimitCapacity != capacity || second.RefreshCount != refresh)
+        {
+            if (DescribeWorldIncrease(second) is not null)
+                await VerifyWorldChangeAsync(second, token);
+            return StopSubmitting("提交前两次读取的次数或容量不同");
+        }
+        var current = FindCard(second, card.Top, card.Column);
+        if (ContainsConfirmedOrder(second) || current is null
+            || Math.Abs(current.Top - card.Top) > LayoutJitter || !CanSubmit(second, current, identity)
+            || current.ButtonPoint is not { } point || card.ButtonPoint is not { } priorPoint
+            || Math.Abs(point.X - priorPoint.X) > 24 || Math.Abs(point.Y - priorPoint.Y) > 24)
+            return StopSubmitting("提交前卡片位置、身份、按钮或合规状态变化");
+
+        token.ThrowIfCancellationRequested();
+        context.Log($"[订单看板] 点击提交合规卡：{current.Describe()} 上限={limit}/{capacity} 刷新={refresh} 点击=({point.X},{point.Y})");
+        _submissionPending = true;
+        MarkSubmissionAttempt(context);
+        if (!await host.ClickAsync(point, token))
+        {
+            _submissionPending = false;
+            return StopSubmitting("宿主未能发出提交点击");
+        }
+
+        // 此后只读看板。以输入宿主实际使用的帧为起点，不移动鼠标，不进入重置重扫。
+        var lastFrame = host.LastFrame ?? baseline;
+        await host.WaitAsync(TimeSpan.FromSeconds(2), token);
+        OrderBoardCard[]? previousWitness = null;
+        var sawDecrease = false;
+        for (var check = 0; check < 3; check++)
+        {
+            if (check > 0) await host.WaitAsync(TimeSpan.FromMilliseconds(450), token);
+            var (page, recovered) = await TryObserveSubmitConfirmationAsync(baseline, token);
+            if (page is null) return true;
+            token.ThrowIfCancellationRequested();
+            if (host.LastFrame is not { } frame || !NewerInSameView(lastFrame, frame)
+                || !baseline.SameViewport(frame) || generation != context.Execution.Generation
+                || !context.Execution.IsObservationCurrent(frame))
+                return StopSubmitting("提交后帧失效或视口改变，结果不确定");
+            lastFrame = frame;
+            if ((page.OrderLimitCapacity is int cap && cap != capacity) ||
+                (page.RefreshCount is int value && value != refresh) ||
+                (page.OrderLimitCount is int count && (count > limit || count < limit - 1 || sawDecrease && count == limit)))
+                return StopSubmitting("提交后次数或容量异常，结果不确定");
+
+            if (ContainsConfirmedOrder(page))
+                return StopSubmitting("已确认的旧订单重新出现，本单结果不确定");
+            sawDecrease |= page.OrderLimitCount == limit - 1;
+            if (recovered) previousWitness = null;
+            var witness = page.OrderLimitCount == limit - 1 && page.OrderLimitCapacity == capacity && page.RefreshCount == refresh
+                ? SubmissionWitness(page, current, identity) : null;
+            if (witness is not null && previousWitness is not null && StableWitness(previousWitness, witness))
+            {
+                _submitted++;
+                _confirmed.Add(identity);
+                _confirmedCounts = (limit - 1, capacity, refresh);
+                _submissionPending = false;
+                RememberWorldCounts(page);
+                context.Log($"[订单看板] 提交已确认（累计{_submitted}），上限={limit - 1}/{capacity}，刷新={refresh}");
+                return false;
+            }
+            previousWitness = witness;
+        }
+        return StopSubmitting("提交结果不确定，未连续两次确认次数与卡片变化");
+    }
+
+    private static OrderBoardCard[]? SubmissionWitness(OrderBoardSnapshot page, OrderBoardCard original, OrderIdentity identity)
+    {
+        if (page.Cards.Any(c => CouldBeSame(c, identity))) return null;
+        var row = page.Cards.Where(c => Math.Abs(c.Top - original.Top) <= 28).OrderBy(c => c.Column).ToArray();
+        if (row.Length == 0 || row.Any(c => !c.FullyVisible || Identity(c) is null)
+            || row.Select(c => c.Column).Distinct().Count() != row.Length) return null;
+
+        // 同列的卡片若仍在移动，不能把旁边未动的卡片单独作为提交成功的依据。
+        if (page.Cards.Any(c => c.Column == original.Column &&
+            Math.Abs(c.Top - original.Top) is > 28 and < OrderBoardReader.CardHeight)) return null;
+        var replacement = row.FirstOrDefault(c => c.Column == original.Column);
+        return replacement is not null ? [replacement] : row;
+    }
+
+    private static bool StableWitness(OrderBoardCard[] previous, OrderBoardCard[] current) =>
+        previous.Length == current.Length && previous.Zip(current).All(pair =>
+            pair.First.Column == pair.Second.Column && Identity(pair.First) == Identity(pair.Second) &&
+            Math.Abs(pair.First.Top - pair.Second.Top) <= LayoutJitter);
+
     /// <summary>提交确认阶段对 Unknown/过渡态做短轮询等待恢复；明确其他页面仍按页面丢失抛出；超时返回 null 由调用方 fail-closed 停提交阶段。</summary>
-    private async Task<OrderBoardSnapshot?> TryObserveSubmitConfirmationAsync(CancellationToken token)
+    private async Task<(OrderBoardSnapshot? Page, bool Recovered)> TryObserveSubmitConfirmationAsync(
+        FrameSnapshot baseline, CancellationToken token)
     {
         var waited = TimeSpan.Zero;
         var polls = 0;
@@ -1309,13 +1421,16 @@ internal sealed class OrderBoardWorkflow(
             token.ThrowIfCancellationRequested();
             try
             {
-                var snapshot = await ObserveAsync(token);
+                var snapshot = await host.ObserveAsync(token);
+                LogObservation(snapshot);
                 if (polls > 0)
                     context.Log($"[订单看板] 提交后页面已恢复：画面=OrderBoard，短轮询={polls}次，等待={waited.TotalMilliseconds:F0}ms，继续原有提交确认检查");
-                return snapshot;
+                return (snapshot, polls > 0);
             }
-            catch (OrderBoardLostException lost) when (lost.Page == DailyPage.Unknown || lost.SuspectedTransition)
+            catch (OrderBoardLostException lost) when (lost.Page == DailyPage.Unknown || lost.Page is null && lost.SuspectedTransition)
             {
+                if (host.LastFrame is { } transition && !baseline.SameViewport(transition))
+                    throw new OrderBoardLostException("提交后过渡期间视口改变，结果不确定");
                 firstTransitionAt ??= host.Elapsed;
                 polls++;
                 if (waited >= SubmitPageRecoveryMaxWait || host.Elapsed - firstTransitionAt.Value >= SubmitPageRecoveryMaxWait)
@@ -1324,7 +1439,7 @@ internal sealed class OrderBoardWorkflow(
                     TrySaveSubmitFailureFrame(lost);
                     context.Log($"[订单看板] WARN 提交后页面未恢复，停止提交阶段（不重试点击提交）：画面={lost.Page}，过渡态={lost.SuspectedTransition}，"
                         + $"轮询={polls}次，已等待={waited.TotalMilliseconds:F0}ms，最长={SubmitPageRecoveryMaxWait.TotalMilliseconds:F0}ms，诊断={lost.Diagnostic}");
-                    return null;
+                    return (null, true);
                 }
                 var remaining = SubmitPageRecoveryMaxWait - waited;
                 var delay = remaining < SubmitPageRecoveryPollInterval ? remaining : SubmitPageRecoveryPollInterval;

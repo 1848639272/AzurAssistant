@@ -1,0 +1,412 @@
+{
+  "SchemaVersion": 1,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Lobby": {
+    "StartDuelButton": {
+      "X": 964,
+      "Y": 1019
+    },
+    "StartDuelSampleRegion": {
+      "X": 770,
+      "Y": 996,
+      "Width": 390,
+      "Height": 46
+    },
+    "EditLineupButton": {
+      "X": 1834,
+      "Y": 1038
+    },
+    "CloseButton": {
+      "X": 1868,
+      "Y": 44
+    },
+    "OpponentNameRegion": {
+      "X": 1500,
+      "Y": 540,
+      "Width": 320,
+      "Height": 56
+    },
+    "PlayerSlots": [
+      {
+        "X": 555,
+        "Y": 686,
+        "Width": 128,
+        "Height": 212
+      },
+      {
+        "X": 705,
+        "Y": 686,
+        "Width": 128,
+        "Height": 212
+      },
+      {
+        "X": 855,
+        "Y": 686,
+        "Width": 128,
+        "Height": 212
+      },
+      {
+        "X": 1005,
+        "Y": 686,
+        "Width": 128,
+        "Height": 212
+      },
+      {
+        "X": 1155,
+        "Y": 686,
+        "Width": 128,
+        "Height": 212
+      },
+      {
+        "X": 1310,
+        "Y": 686,
+        "Width": 126,
+        "Height": 212
+      },
+      {
+        "X": 1461,
+        "Y": 686,
+        "Width": 121,
+        "Height": 212
+      },
+      {
+        "X": 1609,
+        "Y": 686,
+        "Width": 119,
+        "Height": 212
+      }
+    ],
+    "EnemySlots": [
+      { "X": 195, "Y": 113, "Width": 98, "Height": 212 },
+      { "X": 324, "Y": 108, "Width": 104, "Height": 217 },
+      { "X": 458, "Y": 102, "Width": 110, "Height": 223 },
+      { "X": 597, "Y": 97, "Width": 116, "Height": 228 },
+      { "X": 742, "Y": 90, "Width": 126, "Height": 235 },
+      { "X": 901, "Y": 84, "Width": 128, "Height": 241 },
+      { "X": 1057, "Y": 77, "Width": 138, "Height": 248 },
+      { "X": 1227, "Y": 71, "Width": 142, "Height": 254 }
+    ]
+  },
+  "Editor": {
+    "SaveButton": {
+      "X": 1670,
+      "Y": 995
+    },
+    "BackButton": {
+      "X": 1868,
+      "Y": 44
+    },
+    "CostRegion": {
+      "X": 1715,
+      "Y": 890,
+      "Width": 175,
+      "Height": 64
+    },
+    "ToastRegion": {
+      "X": 600,
+      "Y": 108,
+      "Width": 730,
+      "Height": 56
+    },
+    "BoxTitleRegion": {
+      "X": 55,
+      "Y": 985,
+      "Width": 290,
+      "Height": 58
+    },
+    "PrevBoxArrow": {
+      "X": 26,
+      "Y": 540
+    },
+    "NextBoxArrow": {
+      "X": 646,
+      "Y": 540
+    },
+    "LeftPanelBounds": {
+      "X": 42,
+      "Y": 112,
+      "Width": 590,
+      "Height": 822
+    },
+    "LeftColCenters": [
+      116,
+      259,
+      403,
+      548
+    ],
+    "LeftCardWidth": 136,
+    "LeftCardHeight": 178,
+    "LeftSwipeFrom": {
+      "X": 334,
+      "Y": 780
+    },
+    "LeftSwipeTo": {
+      "X": 334,
+      "Y": 240
+    },
+    "RightSlots": [
+      {
+        "X": 1077,
+        "Y": 240,
+        "Width": 189,
+        "Height": 294
+      },
+      {
+        "X": 1284,
+        "Y": 240,
+        "Width": 189,
+        "Height": 294
+      },
+      {
+        "X": 1491,
+        "Y": 240,
+        "Width": 189,
+        "Height": 294
+      },
+      {
+        "X": 1702,
+        "Y": 240,
+        "Width": 180,
+        "Height": 294
+      },
+      {
+        "X": 1077,
+        "Y": 564,
+        "Width": 189,
+        "Height": 304
+      },
+      {
+        "X": 1284,
+        "Y": 564,
+        "Width": 189,
+        "Height": 304
+      },
+      {
+        "X": 1491,
+        "Y": 564,
+        "Width": 189,
+        "Height": 304
+      },
+      {
+        "X": 1702,
+        "Y": 564,
+        "Width": 180,
+        "Height": 304
+      }
+    ],
+    "RemoveOffsetFromRight": -16,
+    "RemoveOffsetFromTop": 20
+  },
+  "Starter": {
+    "ConfirmButton": {
+      "X": 959,
+      "Y": 1004
+    },
+    "CountdownRegion": {
+      "X": 895,
+      "Y": 28,
+      "Width": 130,
+      "Height": 62
+    },
+    "CardTop": 720,
+    "CardHeight": 212,
+    "CardWidth": 136,
+    "CardCentersX": [
+      401,
+      559,
+      718,
+      879,
+      1039,
+      1196,
+      1356,
+      1517
+    ]
+  },
+  "Battle": {
+    "TimerRegion": {
+      "X": 905,
+      "Y": 16,
+      "Width": 110,
+      "Height": 60
+    },
+    "PlayerHpBar": {
+      "X": 273,
+      "Y": 45,
+      "Width": 602,
+      "Height": 18
+    },
+    "EnemyHpBar": {
+      "X": 1044,
+      "Y": 45,
+      "Width": 602,
+      "Height": 18
+    },
+    "PlayerActiveStartX": 335,
+    "ActiveSlotPitch": 81,
+    "ActiveSlotWidth": 74,
+    "ActivePortraitY": 68,
+    "ActivePortraitHeight": 23,
+    "ActiveMiniHpY": 92,
+    "ActiveMiniHpHeight": 6,
+    "PlayerDiamondBaseX": 345,
+    "DiamondPitch": 35.5,
+    "DiamondY": 74,
+    "DiamondSize": 22,
+    "EnergyDigitRegion": {
+      "X": 1070,
+      "Y": 574,
+      "Width": 34,
+      "Height": 38
+    },
+    "EnergyCardSlots": [
+      {
+        "X": 1113,
+        "Y": 572,
+        "Width": 25,
+        "Height": 33
+      },
+      {
+        "X": 1143,
+        "Y": 572,
+        "Width": 25,
+        "Height": 33
+      },
+      {
+        "X": 1173,
+        "Y": 572,
+        "Width": 25,
+        "Height": 33
+      }
+    ],
+    "HandCenterX": 960,
+    "HandClickY": 945,
+    "HandCardPitch": 135,
+    "HandBandRegion": {
+      "X": 460,
+      "Y": 820,
+      "Width": 1000,
+      "Height": 255
+    },
+    "DeployFrontlinePoints": [
+      {
+        "X": 820,
+        "Y": 610
+      },
+      {
+        "X": 740,
+        "Y": 635
+      },
+      {
+        "X": 900,
+        "Y": 635
+      }
+    ],
+    "DeployBacklinePoints": [
+      {
+        "X": 660,
+        "Y": 720
+      },
+      {
+        "X": 760,
+        "Y": 740
+      },
+      {
+        "X": 860,
+        "Y": 725
+      }
+    ],
+    "ReplaceSlots3": [
+      {
+        "X": 788,
+        "Y": 888
+      },
+      {
+        "X": 966,
+        "Y": 888
+      },
+      {
+        "X": 1144,
+        "Y": 888
+      }
+    ],
+    "ReplaceSlots2": [
+      {
+        "X": 966,
+        "Y": 888
+      },
+      {
+        "X": 1145,
+        "Y": 888
+      }
+    ],
+    "ReplaceRingRadius": 74,
+    "CutInLeftRegion": {
+      "X": 240,
+      "Y": 20,
+      "Width": 420,
+      "Height": 85
+    },
+    "CutInRightRegion": {
+      "X": 1260,
+      "Y": 20,
+      "Width": 420,
+      "Height": 85
+    },
+    "AbandonCancelButton": {
+      "X": 949,
+      "Y": 668
+    },
+    "NeutralParkPoint": {
+      "X": 240,
+      "Y": 420
+    }
+  },
+  "Result": {
+    "TitleRegion": {
+      "X": 1300,
+      "Y": 50,
+      "Width": 540,
+      "Height": 175
+    },
+    "LevelUpDismissPoint": {
+      "X": 960,
+      "Y": 950
+    },
+    "DefeatTitleRegion": {
+      "X": 700,
+      "Y": 260,
+      "Width": 520,
+      "Height": 95
+    },
+    "DefeatRematchButton": {
+      "X": 1211,
+      "Y": 800
+    },
+    "DefeatExitButton": {
+      "X": 800,
+      "Y": 799
+    }
+  },
+  "Templates": {
+    "lobbyEdit": "lobby-edit",
+    "editorSave": "editor-save",
+    "starterConfirm": "starter-confirm",
+    "starterConfirmHover": "starter-confirm-hover",
+    "battlePause": "battle-pause",
+    "battleRotate": "battle-rotate",
+    "battleCancelSummon": "battle-cancel-summon",
+    "battleReplaceBottom": "battle-replace-bottom",
+    "battleReplaceEsc": "battle-replace-esc",
+    "battleAbandon": "battle-abandon",
+    "resultLevelUp": "result-levelup",
+    "resultDefeatRematch": "result-defeat-rematch",
+    "resultDefeatExit": "result-defeat-exit",
+    "resultRematch": "result-rematch",
+    "resultExit": "result-exit",
+    "energy0": "energy-0",
+    "energy1": "energy-1",
+    "energy2": "energy-2",
+    "energy3": "energy-3"
+  }
+}

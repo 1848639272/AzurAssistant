@@ -3,7 +3,7 @@ using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.StartJourney;
 
-public enum JourneyPage { Unknown, Start, InGame, LoginReward, MonthlyPending, Reward, Menu, UpdatePrompt, Updating, RestartPrompt, PossibleGiftReward }
+public enum JourneyPage { Unknown, Start, InGame, LoginReward, MonthlyPending, Reward, Menu, UpdatePrompt, Updating, RestartPrompt, PossibleGiftReward, HardwareWarning }
 public sealed record JourneyObservation(JourneyPage Page, ClientPoint? StartPoint = null,
     ClientPoint? ClaimPoint = null, int? ClaimCardIndex = null, IReadOnlyList<int>? ClaimedCards = null,
     bool LoginRewardComplete = false, ClientPoint? ClosePoint = null, ClientPoint? ConfirmPoint = null,
@@ -15,7 +15,7 @@ public interface IJourneyRecognizer
 
 public sealed class StartJourneyRecognizer(ImageTemplate ageRating, JourneySettings settings,
     Func<FrameSnapshot, CancellationToken, Task<JourneyPage>> readGamePage, JourneyRewardRecognizer? rewards = null,
-    JourneyUpdateRecognizer? updates = null) : IJourneyRecognizer, IDisposable
+    JourneyUpdateRecognizer? updates = null, PpOcrReader? ocr = null) : IJourneyRecognizer, IDisposable
 {
     public void Dispose() { }
     public async Task<JourneyObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, FrameSnapshot? giftPanel = null)
@@ -23,7 +23,15 @@ public sealed class StartJourneyRecognizer(ImageTemplate ageRating, JourneySetti
         if (frame.Width != settings.ReferenceWidth || frame.Height != settings.ReferenceHeight)
             throw new InvalidOperationException("进入游戏功能当前仅支持 1920×1080 客户区。");
         token.ThrowIfCancellationRequested();
-        if (updates?.Observe(frame) is { } update) return update;
+        if (ocr is not null && MayShowHardwareWarning(frame))
+        {
+            // 硬件提示的正文也会提及更新和重启。只核对标题及按钮文案，绝不把它们作为点击目标。
+            var title = await HasLabelAsync(new(539, 411, 173, 68), "硬件兼容性提示");
+            var button = await HasLabelAsync(new(1180, 625, 136, 93), "继续游戏");
+            if (title && button) return new(JourneyPage.HardwareWarning);
+            if (title || button) return new(JourneyPage.Unknown);
+        }
+        if (updates is not null && await updates.ObserveAsync(frame, token) is { } update) return update;
         var reward = rewards?.Observe(frame);
         if (reward is not null && (giftPanel is null || reward.Page != JourneyPage.Unknown)) return reward;
         var roi = settings.AgeSearch;
@@ -36,5 +44,34 @@ public sealed class StartJourneyRecognizer(ImageTemplate ageRating, JourneySetti
         if (giftPanel is not null && rewards?.FindSpecialGiftBlank(frame, giftPanel) is { } blank)
             return new(JourneyPage.PossibleGiftReward, ClosePoint: blank);
         return reward ?? new(JourneyPage.Unknown, InitialPageScore: match.Score);
+
+        async Task<bool> HasLabelAsync(PixelRegion region, string text)
+        {
+            var lines = await ocr!.ReadAsync(frame, token, region);
+            return lines.Any(line => line.Confidence >= 0.85 &&
+                string.Concat(line.Text.Where(c => !char.IsWhiteSpace(c))) == text);
+        }
+    }
+
+    private static bool MayShowHardwareWarning(FrameSnapshot frame)
+    {
+        // 归一化弹窗两侧浅色留白，长标题墨迹伸出普通“提示”范围，单按钮文字位于右下偏中。
+        var pixels = frame.Pixels.Span;
+        for (int y = 480; y <= 600; y += 40)
+            if (!LightPanel(pixels, y * frame.Stride + 540 * 4) ||
+                !LightPanel(pixels, y * frame.Stride + 1380 * 4)) return false;
+
+        static bool LightPanel(ReadOnlySpan<byte> pixels, int i) =>
+            pixels[i] >= 190 && pixels[i + 1] >= 190 && pixels[i + 2] >= 190;
+        var dark = 0;
+        for (int y = 426; y < 474; y += 2)
+        for (int x = 605; x < 670; x += 2)
+            if (pixels[y * frame.Stride + x * 4 + 1] < 110 && ++dark >= 18) return true;
+        // 标题不完整时，按钮区仍可用于阻止点穿，不足以确认硬件提示。
+        var bright = 0;
+        for (int y = 630; y < 686; y += 2)
+        for (int x = 1210; x < 1280; x += 2)
+            if (pixels[y * frame.Stride + x * 4 + 1] >= 246 && ++bright >= 24) return true;
+        return false;
     }
 }

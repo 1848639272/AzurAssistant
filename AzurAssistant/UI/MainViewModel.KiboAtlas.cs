@@ -1,5 +1,6 @@
 using System.IO;
 using AzurAssistant.Features.KiboAtlas;
+using AzurAssistant.Features.WorldMap;
 
 namespace AzurAssistant.UI;
 
@@ -107,12 +108,72 @@ public sealed partial class MainViewModel
 
     public bool HasKiboAtlasMissing => AtlasProgress() is { IncompleteSpecies: > 0 };
 
+    public bool CanTrackMissingKibo => HasKiboAtlasMissing;
+
+    private string _kiboAtlasTrackMessage = string.Empty;
+    public string KiboAtlasTrackMessage
+    {
+        get => _kiboAtlasTrackMessage;
+        private set
+        {
+            if (_kiboAtlasTrackMessage == value) return;
+            _kiboAtlasTrackMessage = value;
+            Notify(nameof(KiboAtlasTrackMessage));
+        }
+    }
+
+    public void TrackMissingKibo()
+    {
+        var progress = AtlasProgress();
+        if (progress is null || progress.IncompleteSpecies == 0)
+        {
+            KiboAtlasTrackMessage = progress is null ? "请先扫描星临图志。" : "没有未完成的奇波了。";
+            return;
+        }
+
+        var store = new WorldMapStateStore();
+        var result = WorldMapMissing.TrackAll(store, progress.IncompleteNames);
+        if (result.TotalPoints == 0)
+        {
+            store.SetTrackOnly(false);
+            store.SetTrackSingle(false);
+        }
+        if (store.Error is { } error)
+        {
+            KiboAtlasTrackMessage = "写入地图追踪失败：" + error;
+            return;
+        }
+        var message = $"已追踪 {result.TotalPoints} 个点位，覆盖 {result.SpeciesMatched}/{progress.IncompleteSpecies} 种未完成奇波。";
+        if (result.TotalPoints > 0) message += "已打开「只看追踪」和「追踪单个」。";
+        if (result.SharedPointSpecies.Count > 0)
+            message += $"使用共用点位：{string.Join("、", result.SharedPointSpecies)}。";
+        if (result.MissingSpecies.Count > 0)
+            message += $"未找到可捕捉点位：{string.Join("、", result.MissingSpecies)}。";
+        KiboAtlasTrackMessage = message;
+    }
+
     private void NotifyKiboAtlasProgress()
     {
         Notify(nameof(HasKiboAtlasResult));
         Notify(nameof(KiboAtlasSummary));
         Notify(nameof(KiboAtlasMissingText));
         Notify(nameof(HasKiboAtlasMissing));
+        Notify(nameof(CanTrackMissingKibo));
+
+        if (AtlasProgress() is not { } progress) return;
+        var store = new WorldMapStateStore();
+        var pruned = WorldMapMissing.PruneCompleted(store, progress.CompleteNames);
+        if (pruned == 0) return;
+        var cleared = WorldMapRegion.All.All(region => store.Tracked(region.Key).Count == 0);
+        if (cleared)
+        {
+            store.SetTrackOnly(false);
+            store.SetTrackSingle(false);
+        }
+        KiboAtlasTrackMessage = store.Error is { } error
+            ? "同步地图追踪失败：" + error
+            : $"已移除 {pruned} 个已完成的追踪点，还剩 {progress.IncompleteSpecies} 种未完成。"
+              + (cleared ? "追踪队列已清空，地图已恢复正常显示。" : string.Empty);
     }
 
     internal void ApplyKiboAtlasSnapshot(KiboAtlasSnapshot snapshot, string? statusMessage = null) => RunOnUi(() =>

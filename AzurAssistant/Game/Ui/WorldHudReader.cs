@@ -46,14 +46,24 @@ public sealed class WorldHudReader
         return ReadAsync(frame, _settings.Esc with { Region = compact, Region900 = null }, "Esc", token);
     }
 
-    private async Task<WorldHudEvidence> ReadAsync(FrameSnapshot frame, Label label, string expected, CancellationToken token)
+    // 登录淡入时半透明底色变化大。仅在同帧已有辅助键证据后，补读一次完整 Esc。
+    internal Task<WorldHudEvidence> RetryJourneyEscAsync(FrameSnapshot frame, WorldHudEvidence previous, CancellationToken token)
+    {
+        if (_settings.Esc.Region900 is not { } compact || previous.Point is not null)
+            return Task.FromResult(previous);
+        return ReadAsync(frame, _settings.Esc with { Region = compact, Region900 = null, Scales = [3] },
+            "Esc", token, [OcrPreprocessing.LocalContrast]);
+    }
+
+    private async Task<WorldHudEvidence> ReadAsync(FrameSnapshot frame, Label label, string expected, CancellationToken token,
+        OcrPreprocessing[]? modes = null)
     {
         if (frame.Width != _settings.Width || frame.Height != _settings.Height)
             throw new InvalidOperationException("大世界识别当前仅支持1920×1080客户区。");
         PixelRegion[] regions = frame.ContentWidth == 1600 && frame.ContentHeight == 900 && label.Region900 is { } compact
             ? [compact, label.Region] : [label.Region];
         foreach (var region in regions)
-        foreach (var preprocessing in new[] { OcrPreprocessing.Original, OcrPreprocessing.WhiteText })
+        foreach (var preprocessing in modes ?? [OcrPreprocessing.Original, OcrPreprocessing.WhiteText])
         foreach (var scale in label.Scales)
         {
             var text = await _ocr.ReadAsync(frame, token, region, scale, preprocessing);

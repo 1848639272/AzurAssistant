@@ -36,8 +36,13 @@ public static class WorldMapTracks
         var tracked = single || store.TrackOnly ? store.Tracked(regionKey).ToHashSet(StringComparer.Ordinal) : null;
         var hidden = store.HideDone ? store.Completed(regionKey) : null;
         var arrived = store.TrackArrived(regionKey);
-        bool FinishedScan(WorldMapPoi p) => arrived.Contains(p.Id) && !store.IsTracked(regionKey, p.Id)
-            && (WorldMapMarkerPoi.IsKiboMark(p.Id) || WorldMapEggMarkPoi.IsEggMark(p.Id));
+        bool FinishedScan(WorldMapPoi p)
+        {
+            var kibo = WorldMapMarkerPoi.IsKiboMark(p.Id);
+            if (!kibo && !WorldMapEggMarkPoi.IsEggMark(p.Id)) return false;
+            if (store.IsTracked(regionKey, p.Id)) return false;
+            return arrived.Contains(p.Id) || kibo && store.KiboCaptureFor(regionKey, p.Id) is not null;
+        }
         return points.Where(p => !FinishedScan(p) && hidden?.Contains(p.Id) != true && (tracked is null
             ? enabledLabels.Contains(p.CategoryLabel)
             : IsTrackable(p) && tracked.Contains(p.Id) && (!single || p.Id == activeId))).ToList();

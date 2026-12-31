@@ -29,7 +29,7 @@ internal sealed class SlotRotation
         _previous = default;
     }
 
-    public CombatAction? Observe(CombatPanel panel, TimeSpan now, Action<string>? report = null)
+    public CombatAction? Observe(CombatPanel panel, TimeSpan now, Action<string>? report = null, int blockedSlots = 0)
     {
         var previous = _previous;
         _previous = panel;
@@ -85,7 +85,7 @@ internal sealed class SlotRotation
             return skill;
         }
 
-        if (!checkingReadiness && now >= _nextSwitch && TrySwitch(now) is { } action) return action;
+        if (!checkingReadiness && now >= _nextSwitch && TrySwitch(now, blockedSlots) is { } action) return action;
         _nextAction = now + TimeSpan.FromMilliseconds(190);
         return CombatAction.Attack;
     }
@@ -100,12 +100,12 @@ internal sealed class SlotRotation
         _nextSwitch = now + AttackWindow;
     }
 
-    private CombatAction? TrySwitch(TimeSpan now)
+    private CombatAction? TrySwitch(TimeSpan now, int blockedSlots)
     {
         for (int offset = 1; offset < SwitchActions.Length; offset++)
         {
             var index = (_slot - 1 + offset) % SwitchActions.Length;
-            if (now < _canEnterAt[index]) continue;
+            if (now < _canEnterAt[index] || (blockedSlots & (1 << (index + 1))) != 0) continue;
             _switchTarget = index + 1;
             _switchDeadline = now + SwitchTimeout;
             return SwitchActions[index];

@@ -92,7 +92,7 @@ internal sealed class ShinyTreasureHost(
                 if (_decisionFrame is not { } previous || !context.Execution.IsObservationCurrent(previous) ||
                     !HomeActionCheck.Matches(previous, observed.Frame, point))
                     throw new ShinyTreasureException("画面或操作目标已变化，取消本次点击");
-                await context.Input.ClickAsync(observed.Frame, point, token);
+                await context.Input.ClickMenuAsync(observed.Frame, point, token);
                 return true;
             }
             catch (ObservationInvalidatedException)
@@ -117,7 +117,7 @@ internal sealed class ShinyTreasureHost(
             try
             {
                 var observed = await navigator.ObserveFreshAsync("滚动闪亮奇珍前确认画面", token);
-                await context.Input.DragAsync(observed.Frame, from, to, token);
+                await context.Input.DragMenuAsync(observed.Frame, from, to, token);
                 await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(400), token);
                 return true;
             }
@@ -148,7 +148,7 @@ internal sealed class ShinyTreasureHost(
             try
             {
                 var observed = await navigator.ObserveFreshAsync("按 ESC 前确认闪亮奇珍画面", token);
-                await context.Input.PressKeyAsync(observed.Frame, GameKey.Escape, token);
+                await context.Input.PressMenuKeyAsync(observed.Frame, GameKey.Escape, token);
                 return true;
             }
             catch (ObservationInvalidatedException)

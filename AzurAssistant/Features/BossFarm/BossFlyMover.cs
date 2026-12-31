@@ -385,20 +385,52 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
         return await OnFootConfirmedAsync(session, token);
     }
 
-    /// <summary>
-    /// 按完 T 之后**等落地这件事真的结束**：每隔 <see cref="MountKeySettleStep"/> 读一次骑乘状态，
-    /// 最多等 <see cref="MountKeySettleWindow"/>（15 秒）。
-    /// **提前收工的条件只有两个**：连续两次读到 OnFoot（人下来了）、或连续两次读到 Mounted（落在地上了还骑着）。
-    /// **读到 Flying 一律继续等**（坐骑快的时候俯冲落地要 6~10 秒），等满窗口还是 Flying 才认为这记 T 没生效。
-    /// </summary>
+    internal readonly record struct HeadingProbe(double Heading, double Error, double Moved, double Progress)
+    {
+        private bool Reliable => Moved is >= MotionNoiseFloor and <= 35;
+        private bool Approaching => Reliable && Progress >= Moved * .85;
 
+        // 鼠标指令有阻尼和单次位移上限，只能按实际发出的像素及实测航向变化估算。
+        internal double? TurnGain(HeadingProbe next, int pixels)
+        {
+            if (!Reliable || !next.Reliable || Math.Abs(pixels) < 150 || Math.Abs(Error) < 30 ||
+                Error * pixels <= 0 || Error * next.Error <= 0 || Math.Abs(Error) - Math.Abs(next.Error) < 15)
+                return null;
+            var change = CameraSteering.Difference(next.Heading, Heading);
+            var measured = change / pixels;
+            return Math.Abs(change) >= 15 && measured is > .04 and < .16 ? measured : null;
+        }
 
+        // 三个短步持续接近，中间只有一次轻微偏航，纠偏后必须回到半个容差内。
+        internal bool ConfirmsCorrection(HeadingProbe first, HeadingProbe middle)
+        {
+            if (!first.Approaching || !middle.Approaching || !Approaching ||
+                Math.Abs(first.Error) > AlignTolerance || Math.Abs(middle.Error) is <= AlignTolerance or > 25 ||
+                Math.Abs(Error) > AlignTolerance / 2) return false;
+            var weighted = Math.Abs(first.Error) * first.Moved + Math.Abs(middle.Error) * middle.Moved + Math.Abs(Error) * Moved;
+            return weighted <= AlignTolerance * (first.Moved + middle.Moved + Moved);
+        }
+    }
 
     private async Task<MapPosition?> AlignByMotionAsync(NavigationSession session, string mapId, MapPosition target, CancellationToken token)
     {
-        double? lastError = null;
+        HeadingProbe? earlier = null, previous = null;
         int? lastTurn = null;
         var gainUpdates = 0;
+
+        void ResetProbes()
+        {
+            earlier = previous = null;
+            lastTurn = null;
+        }
+
+        void Remember(HeadingProbe probe, int? turn)
+        {
+            earlier = previous;
+            previous = probe;
+            lastTurn = turn;
+        }
+
         // 连续无法完成位移测量时，改用大地图短步验证。
         var locateMisses = 0;
         var minimapDead = false;
@@ -412,9 +444,15 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
         }
 
         // 一旦在这次对准里丢过定位，后面的定位都改成"短等待、不做完整识别兜底"
-        async Task<NavigationObservation?> AlignLocateAsync() => minimapDead
-            ? await TryLocateAsync(session, mapId, token, allowFullFallback: false, timeoutSeconds: 1)
-            : await TryLocateAsync(session, mapId, token);
+        async Task<NavigationObservation?> AlignLocateAsync()
+        {
+            var observation = minimapDead
+                ? await TryLocateAsync(session, mapId, token, allowFullFallback: false, timeoutSeconds: 1)
+                : await TryLocateAsync(session, mapId, token);
+            if (_epoch != context.Execution.Generation)
+                throw new NavigationException("暂停后丢弃起飞测向结果，重新确认位置");
+            return observation;
+        }
 
         for (var attempt = 1; attempt <= AlignMaxAttempts; attempt++)
         {
@@ -426,8 +464,9 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
                 return lastKnown;
             }
             var before = await AlignLocateAsync();
-            if (before?.Position is not { } from)
+            if (before?.Position is not { } from || before.HasPendingPosition || !from.SameMap(target))
             {
+                ResetProbes();
                 // 丢定位不算"对准了一次"：丢满 2 次就开图，别在这里原地悬停。
                 minimapDead = true;
                 if (++locateMisses < 2) continue;
@@ -439,20 +478,25 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
             await PressForAsync(session, mapId, GameKey.Forward, ProbeStep, token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(150), token);
             var after = await AlignLocateAsync();
-            if (after?.Position is not { } to)
+            if (after?.Position is not { } to || after.HasPendingPosition || !to.SameMap(target) ||
+                !before.Frame.SameViewport(after.Frame))
             {
+                ResetProbes();
                 minimapDead = true;
                 if (++locateMisses < 2) continue;
                 return await ConfirmCourseAsync("探测后");
             }
             var moved = from.DistanceTo(to);
-            if (moved < 6)
+            var longProbe = moved < 6;
+            if (longProbe)
             {
+                ResetProbes();
                 context.Log($"对准第 {attempt} 次：短按只移动 {moved:F1}px，用长一点的探测再量");
                 await PressForAsync(session, mapId, GameKey.Forward, ProbeStepLong, token);
                 await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(150), token);
                 var after2 = await AlignLocateAsync();
-                if (after2?.Position is not { } to2)
+                if (after2?.Position is not { } to2 || after2.HasPendingPosition || !to2.SameMap(target) ||
+                    !after.Frame.SameViewport(after2.Frame))
                 {
                     minimapDead = true;
                     if (++locateMisses < 2) continue;
@@ -475,38 +519,34 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
             var wanted = CameraSteering.Bearing(to, target);
             var error = CameraSteering.Difference(wanted, actualHeading);
             context.Log($"对准第 {attempt} 次：位移 {moved:F1}px，实测前进方向 {actualHeading:F0}°，目标方位 {wanted:F0}°，偏差 {error:F0}°");
-            if (gainUpdates < 2 && lastError is { } lastErr && lastTurn is { } lastPixels
-                && Math.Abs(lastPixels) >= 150 && Math.Abs(lastErr) >= 30 && Math.Sign(lastErr) == Math.Sign(error))
+            var probe = new HeadingProbe(actualHeading, error, moved, from.DistanceTo(target) - to.DistanceTo(target));
+            if (gainUpdates < 2 && previous is { } prior && lastTurn is { } pixels &&
+                prior.TurnGain(probe, pixels) is double measured)
             {
-                var achieved = Math.Abs(lastErr) - Math.Abs(error);
-                if (achieved >= 15)
-                {
-                    var measured = _gain * achieved / Math.Abs(lastErr);
-                    if (measured is > .04 and < .16)
-                    {
-                        _gain = .5 * _gain + .5 * measured;
-                        gainUpdates++;
-                    }
-                }
+                _gain = .5 * (_gain + measured);
+                gainUpdates++;
             }
             if (Math.Abs(error) <= AlignTolerance)
             {
-                // 二次确认：连续两次都在容差内才算真的对准。
-                if (lastError is { } previous && Math.Abs(previous) <= AlignTolerance)
+                if (previous is { } last && Math.Abs(last.Error) <= AlignTolerance)
                 {
-                    context.Log($"已对准并二次确认（上一次 {previous:F0}°，这次 {error:F0}°），开始长按飞行");
+                    context.Log($"已对准并二次确认（上一次 {last.Error:F0}°，这次 {error:F0}°），开始长按飞行");
                     return lastKnown;
                 }
-                lastError = error;
-                lastTurn = null;
+                if (earlier is { } first && previous is { } middle && lastTurn is not null &&
+                    probe.ConfirmsCorrection(first, middle))
+                {
+                    context.Log($"已对准，连续三步靠近并确认纠偏（{first.Error:F0}°、{middle.Error:F0}°、{error:F0}°），开始长按飞行");
+                    return lastKnown;
+                }
+                if (!longProbe) Remember(probe, null);
                 context.Log("  这一轮已在容差内，再量一次确认");
                 continue;
             }
-            lastError = error;
             var dx = Math.Clamp((int)Math.Round(error / _gain * .8), -CorrectionMaxPixels, CorrectionMaxPixels);
-            lastTurn = dx;
             context.Log($"  转视角：鼠标 {dx} 像素（当前灵敏度 {_gain:F3}°/px）");
-            if (!await RotateAsync(session, after.Frame, dx, token)) lastTurn = null;
+            if (await RotateAsync(session, after.Frame, dx, token) && !longProbe) Remember(probe, dx);
+            else ResetProbes();
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(180), token);
         }
         return await ConfirmCourseAsync("多次试飞后仍未确认方向");
@@ -582,10 +622,22 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
         async Task<bool> RecheckAsync(bool drifting)
         {
             hold.Dispose();
-            var fix = (await MapFixAsync(session, target, lastFixDistance, token, speed)).Position;
+            // Reuse the mandatory map cooldown after a short flight leg. Movement has
+            // already stopped. Only two independent local fixes can replace a map check.
+            MapPosition? nearby = null;
+            if (final && !drifting && lastFixDistance <= 145 && mapClosedAt is { } closed &&
+                BossApproach.MapInterval(lastFixDistance, speed) - (context.Execution.Elapsed - closed) >= TimeSpan.FromMilliseconds(900))
+            {
+                await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(260), token);
+                var sample = await ReadApproachAsync(session, target, position, false, token, pairedOnly: true);
+                if (sample is { HasPendingPosition: false, Position: { } point } && point.SameMap(position) &&
+                    point.DistanceTo(position) <= 48 && point.DistanceTo(target) < lastFixDistance - 5)
+                    nearby = point;
+            }
+            var fix = nearby ?? (await MapFixAsync(session, target, lastFixDistance, token, speed)).Position;
             var distance = fix.DistanceTo(target);
             var radius = final ? BossApproach.Brake(speed) : DismountDistance;
-            context.Log($"大地图确认距离 {distance:F1}");
+            context.Log(nearby is null ? $"大地图确认距离 {distance:F1}" : $"松键后小地图双帧确认距离 {distance:F1}");
             if (distance <= radius)
             {
                 _brakePosition = fix;
@@ -626,30 +678,6 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
             return false;
         }
 
-        async Task WiggleAsync(int taps)
-        {
-            for (var i = 0; i < taps; i++)
-            {
-                token.ThrowIfCancellationRequested();
-                var key = i % 2 == 0 ? GameKey.Left : GameKey.Right;
-                var fresh = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
-                if (fresh is not null && fresh.Id > renewed.Id && renewed.SameViewport(fresh))
-                {
-                    try { await hold.RefreshAsync(fresh, token); renewed = fresh; }
-                    catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException)
-                    {
-                        context.Log("摆头续期失败：" + ex.Message);
-                        return;
-                    }
-                }
-                try { await hold.TapAsync(renewed, key, token, WiggleTap); }
-                catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException or NotSupportedException)
-                {
-                    context.Log($"摆头按 {key} 没成功：{ex.Message}");
-                }
-                await context.Execution.DelayAsync(WiggleGap, token);
-            }
-        }
         try
         {
             while (true)
@@ -788,21 +816,7 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
                     climbs++;
                     if (climbs == 1) stallAnchor = position;
                     context.Log($"连续 {StuckWindow.TotalSeconds:0} 秒没靠近（剩 {distance:F0}），按住 W + 按住空格爬升，同时快速左右摆头蹭（第 {climbs} 次）");
-                    // 摆头的同时**一直按住空格爬升**（不是先摆头、失败了再抬）。
-                    // 空格按下后不 await，让它和 A/D 交替同时进行；松手由 TapAsync 自己按预计时长处理。
-                    Task climbWhileWiggle;
-                    try { climbWhileWiggle = hold.TapAsync(renewed, GameKey.Jump, token, WiggleClimbHold); }
-                    catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException or NotSupportedException)
-                    {
-                        context.Log("摆头时按空格没成功：" + ex.Message);
-                        climbWhileWiggle = Task.CompletedTask;
-                    }
-                    await WiggleAsync(WiggleTaps);
-                    try { await climbWhileWiggle; }
-                    catch (Exception ex) when (ex is ObservationInvalidatedException or InvalidOperationException or NotSupportedException)
-                    {
-                        context.Log("摆头时空格松手异常：" + ex.Message);
-                    }
+                    renewed = await WiggleAsync(hold, renewed, token);
                     var afterWiggle = await TryLocateAsync(session, mapId, token);
                     var progressed = afterWiggle?.Position is { } moved2 && moved2.DistanceTo(target) < distance - 3;
                     if (afterWiggle?.Position is { } stuckAt)
@@ -889,12 +903,47 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
         }
     }
 
+    private async Task<FrameSnapshot> WiggleAsync(IContinuousKeyHold hold, FrameSnapshot renewed, CancellationToken token)
+    {
+        async Task RefreshAsync()
+        {
+            var next = await context.Frames.ReadForInputCheckAsync(renewed.SystemTimestamp, token);
+            if (next is null || next.Id <= renewed.Id || next.SystemTimestamp <= renewed.SystemTimestamp ||
+                !renewed.SameViewport(next) || !context.Execution.IsObservationCurrent(next))
+                throw new ObservationInvalidatedException();
+            CheckBar(next);
+            await hold.RefreshAsync(next, token);
+            renewed = next;
+        }
+
+        // 用同一长按切换到 W + 空格，避免长时间的空格点按占用串行输入通道。
+        await RefreshAsync();
+        await hold.SetFlightMotionAsync(renewed, FlightMotion.Climb, token);
+        var timer = Stopwatch.StartNew();
+        for (var i = 0; i < WiggleTaps; i++)
+        {
+            await RefreshAsync();
+            if (timer.Elapsed + WiggleTap >= WiggleClimbHold) break;
+            await hold.TapAsync(renewed, i % 2 == 0 ? GameKey.Left : GameKey.Right, token, WiggleTap);
+            await context.Execution.DelayAsync(WiggleGap, token);
+        }
+        while (timer.Elapsed < WiggleClimbHold)
+        {
+            await RefreshAsync();
+            var left = WiggleClimbHold - timer.Elapsed;
+            if (left > TimeSpan.Zero) await context.Execution.DelayAsync(left < WiggleGap ? left : WiggleGap, token);
+        }
+        await RefreshAsync();
+        await hold.SetFlightMotionAsync(renewed, FlightMotion.Forward, token);
+        return renewed;
+    }
+
     private MapPosition? _brakePosition;
 
     private async Task ApproachAboveTargetAsync(NavigationSession session,string mapId,MapPosition target,CancellationToken token)
     {
         await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(900),token);
-        var from = await ConfirmAirPositionAsync(session,target,token);
+        var from = await ConfirmAirPositionAsync(session, target, _brakePosition, token);
         var corrected=false;
         async Task<MapPosition> RecheckDriftAsync(MapPosition before,double distance)
         {
@@ -948,13 +997,13 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
             // 没有小地图时保留上次已复核的起点，避免每步重复开图两次。
             if (!BossApproach.AllowStep(step, gains, distance, ExtraTime())) break;
             var duration=retrying ? TimeSpan.FromMilliseconds(220) : BossApproach.AirStep(distance);
-            if(airMapOnly && gains>=2 && distance>=65 && !corrected)
+            if(!retrying && airMapOnly && gains>=2 && distance>=65 && !corrected)
                 duration=TimeSpan.FromMilliseconds(Math.Min(400,duration.TotalMilliseconds+90));
             var interrupted = await InterruptedStepAsync(frame, GameKey.Forward, duration, token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(800),token);
             var to = retrying || interrupted
                 ? (await MapFixAsync(session,target,distance,token)).Position
-                : await ConfirmAirPositionAsync(session,target,token);
+                : await ConfirmAirPositionAsync(session, target, from, token);
             var remaining = to.DistanceTo(target);
             context.Log($"降落前短步 {step+1}，距离 {distance:F1} → {remaining:F1}");
             if (retrying)
@@ -979,17 +1028,31 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
                 if (gains >= 2 && remaining is >= 54 and <= 66)
                     await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(500),token);
                 var verified = await MapFixAsync(session,target,remaining,token);
-                if (verified.Position.DistanceTo(target)<=55) return;
-                if (BossApproach.AllowStep(step+1,gains,verified.Position.DistanceTo(target),ExtraTime()) &&
-                    recovery.TryDirection(from,to,verified.Position,target,gains) is double offset)
+                var checkedDistance = verified.Position.DistanceTo(target);
+                if (checkedDistance <= 55) return;
+                if (interrupted || !frame.SameViewport(verified.World.Frame))
+                    throw new LostApproachException("短步中断或复核视口发生变化，取消补步");
+                if (!BossApproach.AllowStep(step + 1, gains, checkedDistance, ExtraTime()))
+                    throw new LostApproachException("大地图复核仍未靠近，停止前进");
+                if (step == 0 && !airMapOnly && !corrected && recovery.TryFirstStep(from, to, verified, target))
                 {
-                    context.Log($"降落边界停滞，停稳复核距离 {verified.Position.DistanceTo(target):F1}，航向偏差 {offset:F1}°，只补一步");
-                    if (Math.Abs(offset)>12) await TurnStoppedAsync(session,offset,token);
-                    from = verified.Position;
-                    retrying = true;
-                    continue;
+                    context.Log($"降落首步接近边界，复核距离 {checkedDistance:F1}，朝向已确认，沿当前方向只补一步");
                 }
-                throw new LostApproachException("大地图复核仍未靠近，停止前进");
+                else if (recovery.TryDirection(from,to,verified.Position,target,gains) is double offset)
+                {
+                    context.Log($"降落边界停滞，停稳复核距离 {checkedDistance:F1}，航向偏差 {offset:F1}°，只补一步");
+                    if (Math.Abs(offset)>12) await TurnStoppedAsync(session,offset,token);
+                }
+                else if (!corrected && (airMapOnly || step == 1) &&
+                    recovery.TryVerifiedStep(from, to, verified, target, gains, airMapOnly) is double turn)
+                {
+                    context.Log($"降落短步复核距离 {checkedDistance:F1}，稳定箭头确认朝向，只补一步");
+                    if (Math.Abs(turn) > 12) await TurnStoppedAsync(session, turn, token);
+                }
+                else throw new LostApproachException("大地图复核仍未靠近，停止前进");
+                from = verified.Position;
+                retrying = true;
+                continue;
             }
             recovery.RecordGain(from);
             gains++;
