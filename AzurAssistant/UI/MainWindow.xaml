@@ -1082,11 +1082,24 @@
           <TextBlock Text="次" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
          </StackPanel>
         </WrapPanel>
-        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-         <TextBlock Text="路线全局功能" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
+        <WrapPanel IsEnabled="{Binding CanConfigure}">
+         <TextBlock Text="路线全局功能" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,8"/>
          <CheckBox x:Name="QueueSaveTrace" Content="保存整队轨迹报告" IsChecked="{Binding SaveWholeQueueTrace}" Style="{StaticResource FeatureOption}"
-                   VerticalAlignment="Center" ToolTip="开启后记录本次队列中的所有路线。默认按各路线保存的设置记录。"/>
-        </StackPanel>
+                   Margin="0,0,14,8" ToolTip="开启后记录本次队列中的所有路线。默认按各路线保存的设置记录。"/>
+         <CheckBox Content="记录蛋" IsChecked="{Binding RecordRouteEggs, Mode=TwoWay}" Style="{StaticResource FeatureOption}"
+                   Margin="0,0,14,8" ToolTip="按路线设置记录奇波蛋截图和坐标。关闭后保留已有记录，不再新增蛋记录。"/>
+         <CheckBox Content="特殊奇波截图" IsChecked="{Binding ScreenshotOnSpecialKibo, Mode=TwoWay}" Style="{StaticResource FeatureOption}"
+                   Margin="0,0,0,8" ToolTip="识别到特殊奇波时保存现场截图。"/>
+        </WrapPanel>
+        <WrapPanel IsEnabled="{Binding CanConfigure}">
+         <CheckBox Content="沿用上次坐骑" IsChecked="{Binding ReuseRouteMount}" Style="{StaticResource FeatureOption}" Margin="0,0,14,8"
+                   ToolTip="3D 路线沿用上次测得的巡航和升降速度。首次使用或取消勾选时，在传送前试飞。换坐骑请先在游戏里选择，再取消勾选重测。"/>
+         <CheckBox x:Name="RouteAutoCatchKibo" Content="自动捕捉特殊奇波并返航" Style="{StaticResource FeatureOption}" Margin="0,0,0,8"
+                   IsChecked="{Binding AutoCatchSpecialKibo, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                   ToolTip="跑图时自动接近特殊奇波，仅在确认选中金色星结卡后投卡。缺金卡时本航线停捕，继续跑图。"/>
+         <Button Style="{StaticResource PickupSettingsGear}" Margin="8,0,0,8" Click="OnSpecialKiboSettings"
+                 ToolTip="特殊奇波设置" AutomationProperties.Name="特殊奇波设置"/>
+        </WrapPanel>
         <WrapPanel>
          <Button Content="运行所选路线" Style="{StaticResource RouteAction}" Click="OnRunRoute"/>
          <Button Content="运行路线队列" Style="{StaticResource RoutePrimary}" Click="OnRunQueue" Margin="8,0,0,0"/>
@@ -1240,7 +1253,7 @@
                       IsEnabled="{Binding CanChangeDraft}" ToolTip="选择或编辑战斗模板" AutomationProperties.Name="路线战斗模板设置" Click="OnRouteCombatSettings"/>
               <CheckBox Content="自动战斗" ToolTip="使用所选战斗模板，确认脱战后继续路线" IsChecked="{Binding DraftCombat}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="34"/>
              </DockPanel>
-             <CheckBox Content="标记神秘的蛋" IsChecked="{Binding DraftEggs}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="34" Margin="0,0,0,4"/>
+             <CheckBox Content="标记神秘的蛋" ToolTip="所有路线默认开启（扫图识别后按小地图方位与距离匹配奇波蛋刷新点并加入追踪）；取消勾选可关闭此路线的蛋标记" IsChecked="{Binding DraftEggs}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="34" Margin="0,0,0,4"/>
              <DockPanel Margin="0,0,0,4">
               <Button x:Name="SpecialKiboSettings" DockPanel.Dock="Right" Style="{StaticResource PickupSettingsGear}" VerticalAlignment="Center"
                       IsEnabled="{Binding CanChangeDraft}" ToolTip="特殊奇波识别后的动作" AutomationProperties.Name="特殊奇波设置" Click="OnSpecialKiboSettings"/>

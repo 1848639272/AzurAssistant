@@ -203,6 +203,7 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool AutoTeleport { get; init; }
     public bool PreferTeleportInList { get; init; }
     public bool HideUid { get; init; }
+    public bool RecordRouteEggs { get; init; } = true;
     public bool ScreenshotOnSpecialKibo { get; init; } = true;
     public bool StopOnSpecialKibo { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
