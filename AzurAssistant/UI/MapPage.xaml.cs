@@ -163,7 +163,21 @@ public partial class MapPage : UserControl
         _syncingRangeRing = true;
         try { RangeRingBox.IsChecked = _store.RangeRing; } finally { _syncingRangeRing = false; }
         ApplyRangeRing();
-        ApplyRegion(_region, keepView: true);
+        var selectedId = Canvas.Selected?.Id;
+        var pois = AllPois(_region);
+        EnsureEnabled(_region, pois);
+        Canvas.SetCompleted(_store.Completed(_region.Key));
+        ApplyVisible();
+        BuildLayers(_region, pois);
+        BuildRoutes(_region);
+        if (selectedId is not null)
+        {
+            Canvas.SetSelected(pois.FirstOrDefault(p => p.Id == selectedId));
+            if (Canvas.Selected is null) ClearSelection();
+            else UpdateSelectionCard();
+        }
+        RefreshTracking();
+        RefreshSearchFromQuery();
         _mini?.RefreshCompleted();
         _mini?.RefreshPois();
         _mini?.RefreshTracking();
