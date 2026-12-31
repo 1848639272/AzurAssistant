@@ -51,6 +51,14 @@ public partial class MainWindow
         if (_cloud is null || _closing) return;
         UpdateCloudBusy();
         SyncRecordHotkey();
+        if (_cloudGameParked && !_cloudRestorePending && _cloud.MinimizedStreamStalled)
+        {
+            var message = ReturnCloudToTaskbar(stalled: true)
+                ? "最小化后云游戏画面停止更新，已恢复任务栏入口，也可在助手中点击「显示云游戏」检查。"
+                : "最小化后云游戏画面停止更新，任务栏入口暂时不可用，请在助手中点击「显示云游戏」检查。";
+            LogCloud(message);
+            ViewModel.Report(message);
+        }
         _cloud.SetWindowActive(CloudWindowActive && CloudWindow.WindowState != WindowState.Minimized);
         RefreshCloudCursorClip();
         if (_cloudBusy)

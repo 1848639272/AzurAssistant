@@ -6,6 +6,8 @@ namespace AzurAssistant.Runtime;
 /// <summary>Coordinates one run's pause clock, short actions and resume observation boundary.</summary>
 public sealed class TaskPauseController : TaskExecution, IDisposable
 {
+    // Lives with one run, including reconstructed observation contexts after a stream restart.
+    internal DailyRunReport? DailyReport { get; init; }
     private readonly object _gate = new();
     private readonly SemaphoreSlim _action = new(1, 1);
     private readonly SemaphoreSlim _transition = new(1, 1);

@@ -76,6 +76,10 @@ public sealed class TemplateCatalog
 
     public PixelRegion SearchRegion(string id) => _manifest.Templates[id].Search;
 
+    internal ImageTemplate GetImage(string id) => _images.TryGetValue(id, out var image)
+        ? image
+        : throw new InvalidDataException($"模板清单缺少 {id}，请更新完整识别资源包。");
+
     public PixelRegion GetMatchBounds(string id, TemplateMatch match)
     {
         var image = _images[id];

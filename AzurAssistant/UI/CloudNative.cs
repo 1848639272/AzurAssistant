@@ -14,6 +14,8 @@ internal static class CloudNative
     public const uint SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010, SwpFrameChanged = 0x0020, SwpNoOwnerZOrder = 0x0200;
     public const int SwShowNormal = 1, SwShowMaximized = 3;
     public const int GwlExStyle = -20;
+    public const int WsExAppWindow = 0x40000;
+    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002;
     public const int WsExTransparent = 0x20, WsExToolWindow = 0x80, WsExNoActivate = 0x08000000;
     public const int CursorShowing = 1;
 
@@ -96,6 +98,41 @@ internal static class CloudNative
     {
         var info = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
         return GetCursorInfo(ref info) && (info.Flags & CursorShowing) != 0;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint FindWindow(string className, string? title);
+    [DllImport("user32.dll")] private static extern bool IsHungAppWindow(nint window);
+
+    internal static bool TrayAvailable()
+    {
+        var shell = FindWindow("Shell_TrayWnd", null);
+        return shell != 0 && !IsHungAppWindow(shell);
+    }
+
+    // Do not toggle WPF ShowInTaskbar on a running WebView. It temporarily hides its top-level window.
+    internal static bool SetSwitcherStyle(nint window, int flags)
+    {
+        const int mask = WsExAppWindow | WsExToolWindow;
+        var value = (GetWindowLong(window, GwlExStyle) & ~mask) | (flags & mask);
+        SetWindowLong(window, GwlExStyle, value);
+        return SetWindowPos(window, 0, 0, 0, 0, 0,
+            SwpNoMove | SwpNoSize | SwpNoZOrder | SwpNoOwnerZOrder | SwpFrameChanged | SwpNoActivate)
+            && (GetWindowLong(window, GwlExStyle) & mask) == (flags & mask);
+    }
+
+    internal static bool SetTaskbarEntry(nint window, bool show)
+    {
+        ITaskbarList2? taskbar = null;
+        try
+        {
+            taskbar = (ITaskbarList2)new TaskbarList();
+            taskbar.HrInit();
+            if (show) taskbar.AddTab(window);
+            else taskbar.DeleteTab(window);
+            return true;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or UnauthorizedAccessException) { return false; }
+        finally { if (taskbar is not null) Marshal.ReleaseComObject(taskbar); }
     }
 
     /// <summary>Tells the taskbar to stay behind this window while it covers the monitor.</summary>

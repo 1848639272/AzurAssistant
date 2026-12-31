@@ -1215,8 +1215,10 @@
     },
     {
       "name": "途径点",
-      "x": 2143.48,
-      "y": 1914.76,
+      "preciseLanding": true,
+      "landingRadius": 2.2,
+      "x": 2150.30,
+      "y": 1904.35,
       "map": {
         "id": "101000",
         "floor": 0,
