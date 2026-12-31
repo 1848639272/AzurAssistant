@@ -211,10 +211,68 @@ internal sealed class SpecialKiboReader : IDisposable
                 int b = pixel[0], g = pixel[1], r = pixel[2];
                 if (y <= center.Y + radius && b >= 193 && b - r >= 14 && b - g >= 18 && g >= 110 && r >= 120) blue++;
                 if (y <= center.Y + 3 && b >= 190 && r > g + 6 && b > r + 9 && r >= 143 && g >= 110) violet++;
-                if (y >= center.Y + 3 && r > b + 30 && r >= 170 && g >= 118 && r > g - 15 && g > b + 10) gold++;
+                if (y >= center.Y + 3 && IsGold(b, g, r)) gold++;
             }
         }
-        return minimap ? blue >= 22 && violet >= 7 && gold >= 7 : blue >= 55 && violet >= 14 && gold >= 10;
+        if (!minimap) return blue >= 55 && violet >= 14 && gold >= 10;
+        const int requiredGold = 7;
+        if (blue < 22 || violet < 7 || gold < requiredGold) return false;
+        int baseTop = center.Y + 3;
+        var baseArea = new Rect(left, baseTop, right - left + 1, bottom - baseTop + 1);
+        return gold - PlayerArrowGold(bgr, baseArea) >= requiredGold;
+    }
+
+    private static bool IsGold(int b, int g, int r) =>
+        r > b + 30 && r >= 170 && g >= 118 && r > g - 15 && g > b + 10;
+
+    // A violet terrain feature can borrow the player's gold arrow as its base. Only
+    // discount an isolated arrow whose outline and bright interior agree on a heading.
+    private static unsafe int PlayerArrowGold(Mat frame, Rect baseArea)
+    {
+        const int radius = 25;
+        var region = new Rect(MapCenter.X - radius, MapCenter.Y - radius, 2 * radius + 1, 2 * radius + 1);
+        var overlap = region.Intersect(baseArea);
+        if (overlap.Width <= 0 || overlap.Height <= 0) return 0;
+        overlap.X -= region.X;
+        overlap.Y -= region.Y;
+
+        using var local = new Mat(frame, region);
+        using var gold = new Mat(local.Size(), MatType.CV_8UC1);
+        for (int y = 0; y < region.Height; y++)
+        {
+            var pixel = (byte*)local.Ptr(y);
+            var row = (byte*)gold.Ptr(y);
+            for (int x = 0; x < region.Width; x++, pixel += 3)
+                row[x] = IsGold(pixel[0], pixel[1], pixel[2]) ? (byte)255 : (byte)0;
+        }
+
+        using var labels = new Mat();
+        using var stats = new Mat();
+        using var centers = new Mat();
+        int count = Cv2.ConnectedComponentsWithStats(gold, labels, stats, centers);
+        for (int id = 1; id < count; id++)
+        {
+            // Normalized 1080p HUD. A cut-off or merged silhouette is ambiguous.
+            if (stats.At<int>(id, 4) is < 65 or > 155 ||
+                stats.At<int>(id, 2) is < 9 or > 21 || stats.At<int>(id, 3) is < 9 or > 21) continue;
+            double dx = centers.At<double>(id, 0) - radius, dy = centers.At<double>(id, 1) - radius;
+            if (dx * dx + dy * dy > 13 * 13) continue;
+            using var component = new Mat();
+            Cv2.Compare(labels, id, component, CmpTypes.EQ);
+            using var shared = new Mat(component, overlap);
+            var pixels = Cv2.CountNonZero(shared);
+            if (pixels == 0 || ArrowOrientation.Read(component) is not { } outline) continue;
+            using var core = new Mat();
+            Cv2.InRange(local, new Scalar(0, 101, 231), new Scalar(190, 240, 255), core);
+            Cv2.BitwiseAnd(core, component, core);
+            if (ArrowOrientation.Read(core) is not { } heading ||
+                Math.Abs(Math.IEEERemainder(heading - outline, 360)) > 15) continue;
+            // Keep a touching base if the warm pixels extend past the arrow's soft edge.
+            Cv2.Dilate(core, core, null, iterations: 5);
+            Cv2.BitwiseAnd(component, core, core);
+            if (Cv2.CountNonZero(core) == stats.At<int>(id, 4)) return pixels;
+        }
+        return 0;
     }
 
     private static bool Fits(Mat image, Mat t) => image.Width >= t.Width && image.Height >= t.Height;

@@ -3,17 +3,16 @@ using AzurAssistant.Game.Navigation;
 
 namespace AzurAssistant.Features.Routes;
 
+internal sealed class LandingAlignmentException(string message) : NavigationException(message);
+
 internal sealed class RouteMount(TaskContext context, NavigationSession session)
 {
     private static readonly TimeSpan TransitionDelay = TimeSpan.FromSeconds(3);
-    private static readonly TimeSpan WheelTimeout = TimeSpan.FromSeconds(5);
-    private enum WheelRecovery { None, Check, Closing }
-    private WheelRecovery _wheelRecovery;
     /// <summary>长按跳跃启动坐骑的最长按住时间，期间轮询画面直到读到骑乘状态。</summary>
     private static readonly TimeSpan JumpHoldTimeout = TimeSpan.FromSeconds(5);
     /// <summary>无法起飞（被树冠/障碍遮挡）时步行离开遮挡处的时长。</summary>
     private static readonly TimeSpan WalkBeforeRetry = TimeSpan.FromSeconds(5);
-    /// <summary>步行卡墙探测：每走这么久核对一次小地图坐标，挪动不足 <see cref="WalkMovedMeters"/> 判卡墙，改斜走另一侧。</summary>
+    /// <summary>步行卡墙探测：每走这么久核对一次小地图坐标，挪动不足 <see cref="WalkMovedPixels"/> 判卡墙，改斜走另一侧。</summary>
     private static readonly TimeSpan WalkProbe = TimeSpan.FromMilliseconds(1500);
     /// <summary>一次探测时段内位移不足这么多米视为卡墙（正面顶着墙走不动；米用地图 MetersPerPixel 换算，不用画布 px）。</summary>
     private const double WalkMovedMeters = 2;
@@ -21,6 +20,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
     private static readonly TimeSpan WalkBackoff = TimeSpan.FromSeconds(2);
     /// <summary>无法起飞时最多尝试几次召唤（首试 + 2 次步行 5 秒后重试）。</summary>
     private const int TakeOffAttempts = 3;
+    /// <summary>落地后双击空格的两次按键间隔（与游戏内提示「双击空格 起飞」一致，同 BossFlyMover.SpaceGap）。</summary>
     private static readonly TimeSpan SpaceDoubleTapGap = TimeSpan.FromMilliseconds(400);
     private static readonly TimeSpan LandingStep = TimeSpan.FromMilliseconds(750);
     // 路线层也会拿同一个落地事件重试，已经按过 W 就只重新观察。
@@ -100,7 +100,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
                     }
                     session.SetMount(true, true);
                     var keepHeight = !stepped && state is (MountHud.State.Ground or MountHud.State.OnFoot);
-                    await RebaseAndLiftAsync(airborne, mapId, keepHeight, ct);
+                    await RebaseAndLiftAsync(airborne, mapId, keepHeight, ct, afterLoss: true);
                 }
                 else session.SetMount(true, true);
                 return true;
@@ -164,7 +164,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         catch (OperationCanceledException) when (step.Token.IsCancellationRequested && !token.IsCancellationRequested) { }
     }
 
-    private async Task RebaseAndLiftAsync(NavigationObservation airborne, string mapId, bool unexpected, CancellationToken token)
+    private async Task RebaseAndLiftAsync(NavigationObservation airborne, string mapId, bool unexpected, CancellationToken token, bool afterLoss = false)
     {
         if (session.Altitude is not { } altitude) return;
         if (airborne.Position is null)
@@ -179,13 +179,13 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         }
         if (unexpected) altitude.RebaseUnexpected(fix);
         else altitude.RebaseAfterFlight(fix);
-        await LiftAfterTakeoffAsync(airborne.Frame, fix, token, recovering:true);
+        await LiftAfterTakeoffAsync(airborne.Frame, fix, token, afterLoss);
     }
 
-    private async Task LiftAfterTakeoffAsync(FrameSnapshot frame, MapPosition? fix, CancellationToken token, bool recovering = false)
+    private async Task LiftAfterTakeoffAsync(FrameSnapshot frame, MapPosition? fix, CancellationToken token, bool afterLoss = false)
     {
         if (session.Altitude is not { } altitude) return;
-        var duration = altitude.LaunchDuration(fix, recovering);
+        var duration = afterLoss ? altitude.RecoveryLift(fix) : altitude.LaunchDuration(fix);
         if (duration <= TimeSpan.Zero)
         {
             context.Log("普通起飞：无需额外预升，按航段净空继续");
@@ -213,7 +213,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
     }
 
     internal async Task<MapPosition> RelaunchRouteAsync(NavigationObservation landed, int index, CancellationToken token,
-        bool recheckLandingOnFocus = false)
+        bool recheckLandingOnFocus = false, Action<LocalMapAnchor>? onFlightAnchor = null)
     {
         if (session.Altitude is not { } altitude || landed.Position is not { } origin
             || landed.Page != NavigationPage.World || landed.HasPendingPosition || landed.IsAnchorRelative)
@@ -226,9 +226,8 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         {
             altitude.Select(index);
             var airborne = await TakeOffAsync(landed.Frame,ct,recheckLandingOnFocus);
-            var at = await session.WaitAsync(o => o is { Page: NavigationPage.World, Position: { } p,
-                HasPendingPosition:false, IsAnchorRelative:false } && p.SameMap(origin) && Flying(o.Frame),
-                "复飞后复核坐标和飞行状态",ct,6,0,minimapOnly:true,requestFreshFrame:true);
+            var at = await session.ConfirmMountPoseAsync(origin,Flying,"复飞后复核坐标和飞行状态",ct,
+                airborne:true,onAnchor:onFlightAnchor);
             if (context.Execution.Generation != generation || !airborne.Frame.SameViewport(at.Frame)
                 || !context.Execution.IsObservationCurrent(at.Frame)) throw new ObservationInvalidatedException();
             session.SetMount(true,true);
@@ -242,21 +241,21 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         { throw new NavigationException("落地后复飞超时，保留断点"); }
     }
 
-    internal async Task<NavigationObservation> LandForResumeAsync(MapPosition target, CancellationToken token)
+    internal async Task<NavigationObservation> LandForResumeAsync(MapPosition target, CancellationToken token, Func<MapPosition,bool>? resumeCheck = null)
     {
         context.Input.ReleaseAll();
         var world = await session.PrepareRouteAsync(token, target.MapId);
         if (world.Position is not { } fix || !fix.SameMap(target))
             throw new NavigationException("断点继续：尚未确认落点地图和楼层。");
+        if (resumeCheck is not null && !resumeCheck(KiboTravel.Fix(world,target)))
+            throw new LandingAlignmentException("续跑落点偏移，保留原断点。");
         if (!OnFoot(world.Frame))
         {
             context.Log("断点继续：退出骑乘，等待落地后重新定位");
-            await DismountAsync(world, token);
+            await DismountAsync(world, token, resumeCheck:resumeCheck);
         }
         session.SetMount(false);
-        return await session.WaitAsync(o => o.Page == NavigationPage.World && o.Position is { } p
-            && p.SameMap(target) && OnFoot(o.Frame), "断点继续：确认落地及稳定坐标", token,
-            8, 500, NavigationStability.Position, minimapOnly: true, observationOnly: true, requestFreshFrame: true);
+        return await session.ConfirmMountPoseAsync(fix, OnFoot, "断点继续：确认落地及稳定坐标", token);
     }
 
     internal async Task ConfirmAfterTeleportAsync(RouteAction? expected, CancellationToken token)
@@ -290,66 +289,33 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
     }
 
     public async Task ExecuteAsync(RouteAction action, string map, CancellationToken token, NavigationObservation? prepared = null,
-        Action<TimeSpan>? liftProgress = null, bool mountSelected = false, Action? selected = null)
+        Action<TimeSpan>? liftProgress = null, Action? onNewTakeoff = null,
+        (MapPosition Target, double Radius, MapPosition? Ground)? landing = null)
     {
-        var recovering = action.Kind == "mount" && _wheelRecovery != WheelRecovery.None;
-        if (recovering)
-        {
-            await RecoverWheelAsync(token);
-            prepared = null;
-        }
         var world = prepared ?? await session.PrepareRouteAsync(token, map);
         using var budget = context.Execution.CreateDeadline(token);
         budget.CancelAfter(TimeSpan.FromSeconds(18 + (action.Seconds ?? 0)) + (action.Kind is "mount" or "dismount" ? 2 * TransitionDelay : TimeSpan.Zero));
         var ct = budget.Token;
         if (action.Kind == "dismount")
         {
-            await DismountAsync(world, ct);
+            await DismountAsync(world, ct, landing);
             return;
         }
         if (action.Kind == "mount") await context.Execution.DelayAsync(TransitionDelay, ct);
         var fresh = await session.WorldForInputAsync(world.Frame, ct);
         var frame = (await ResolveHudAsync(fresh, ct)).Frame;
-        if (action.Kind == "mount" && action.Slot.HasValue && session.Altitude is null)
-        {
-            var flying = action.MountType == "flying";
-            bool IsExpectedMount(FrameSnapshot sample) => _hud.Read(sample) ==
-                (flying ? MountHud.State.Flying : MountHud.State.Ground);
-            if ((mountSelected || recovering) && IsExpectedMount(frame))
-            {
-                _wheelRecovery = WheelRecovery.None;
-                session.SetMount(true, flying);
-                return;
-            }
-            if ((mountSelected || recovering) && !OnFoot(frame)) throw new NavigationException("未确认上次选定的坐骑或步行状态。");
-            if (Riding(frame)) throw new NavigationException("角色已处于骑乘状态，请从步行状态执行骑乘步骤。");
-            using (var hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Mount, ct))
-            {
-                _wheelRecovery = WheelRecovery.Check;
-                var (wheelFrame, point) = await WaitForSlotAsync(hold, frame, action.Slot!.Value, ct);
-                await context.Input.ClickAsync(wheelFrame, point, ct);
-                selected?.Invoke();
-            }
-            await context.Execution.DelayAsync(TransitionDelay, ct);
-            await session.WaitAsync(o => o.Page == NavigationPage.World && IsExpectedMount(o.Frame),
-                "确认骑乘及坐骑类型", ct, 7, 200, NavigationStability.Page, observationOnly: true);
-            _wheelRecovery = WheelRecovery.None;
-            session.SetMount(true, flying);
-        }
-        else if (action.Kind == "mount")
+        if (action.Kind == "mount")
         {
             var flying = action.MountType == "flying";
             if (Riding(frame))
             {
-                if (flying && !Flying(frame))
-                {
-                    var airborne = await TakeOffAsync(frame, ct);
-                    session.SetMount(true, true);
-                    await RebaseAndLiftAsync(airborne, map, false, ct);
-                }
-                else session.SetMount(true, Flying(frame));
+                // 恢复/重试时角色已经在坐骑上：直接按画面确认的类型继续，不再重复启动。
+                session.SetMount(true, _hud.IsFlying(frame));
                 return;
             }
+            // 长按跳跃（空格）直接启动坐骑（用户拍板 2026-12-21）：不再长按 T 打开骑乘轮盘选栏位——
+            // 轮盘识别经常失败（真机日志「确认骑乘及坐骑类型 7 秒内未确认」）。
+            // 长按期间持续轮询画面，一读到骑乘状态就松开；超时没读到则报错并松开按键。
             context.Log($"长按跳跃启动{(flying ? "飞行" : "路行")}坐骑");
             for (var attempt = 0; ; attempt++)
             {
@@ -375,7 +341,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
                 if (Riding(frame)) break;
             }
             var confirmed = await session.WaitAsync(o => o.Page == NavigationPage.World
-                    && (flying ? _hud.IsFlying(o.Frame)
+                    && (onNewTakeoff is not null && flying ? _hud.IsFlying(o.Frame)
                         : _hud.Read(o.Frame) is MountHud.State.Flying or MountHud.State.Ground),
                 "确认骑乘及坐骑类型", ct, 7, 200, NavigationStability.Page, observationOnly: true);
             var actualFlying = _hud.IsFlying(confirmed.Frame);
@@ -384,7 +350,8 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             session.SetMount(true, actualFlying);
             if (actualFlying)
             {
-                if (session.Altitude is { } altitude && world is { Position: { } launch, IsAnchorRelative: false, HasPendingPosition: false }
+                if (onNewTakeoff is not null) onNewTakeoff();
+                else if (session.Altitude is { } altitude && world is { Position: { } launch, IsAnchorRelative: false, HasPendingPosition: false }
                     && launch.MapId == map && OnFoot(world.Frame))
                     altitude.EstablishLaunch(launch);
                 await LiftAfterTakeoffAsync(confirmed.Frame, confirmed.Position ?? world.Position, ct);
@@ -484,7 +451,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
     }
 
     /// <summary>恢复飞行坐骑（非战斗通用）：读当前画面，不是飞行就起飞（落在地面双击空格 / 步行长按跳跃）直到 HUD 读回 Flying。</summary>
-    internal async Task<bool> TryRestoreFlightAsync(string mapId, CancellationToken token)
+    internal async Task<bool> TryRestoreFlightAsync(string mapId, CancellationToken token, bool recheckOnFocus = false)
     {
         try
         {
@@ -506,7 +473,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
                 return true;
             }
             context.Log($"当前未处于飞行状态（{state}），恢复飞行");
-            var airborne = await TakeOffAsync(fresh.Frame, ct);
+            var airborne = await TakeOffAsync(fresh.Frame, ct, recheckLandingOnFocus: recheckOnFocus);
             session.SetMount(true, true);
             await RebaseAndLiftAsync(airborne, mapId, false, ct);
             context.Log("已恢复飞行坐骑");
@@ -517,6 +484,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             context.Log("恢复飞行超时，已松开按键");
             return false;
         }
+        catch (ObservationInvalidatedException) when (recheckOnFocus) { throw; }
         catch (Exception ex) when (ex is NavigationException or InputUnavailableException or ObservationInvalidatedException)
         {
             context.Log("未能恢复飞行：" + ex.Message);
@@ -605,6 +573,13 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         }
     }
 
+    /// <summary>
+    /// 起飞 / 落地后恢复飞行：
+    /// ① 已在飞行坐骑上但落在地面（HUD=Ground）：游戏右下角提示「双击空格 起飞」，必须短按空格两次——
+    ///    长按空格只会一直压在地上（真机 15:57:48 长按 5 秒两次均未起飞，第三次才侥幸成功）；
+    /// ② 步行（OnFoot）：长按空格召唤坐骑（真机多轮验证可用）。
+    /// 成功后确认一帧飞行画面。
+    /// </summary>
     private async Task<NavigationObservation> TakeOffAsync(FrameSnapshot frame, CancellationToken ct, bool recheckLandingOnFocus = false)
     {
         if (_hud.Read(frame) == MountHud.State.Ground)
@@ -631,6 +606,8 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             }
             throw new NavigationException("双击空格两次后仍未恢复飞行坐骑（未读到飞行状态）。");
         }
+        // 步行（OnFoot）：长按跳跃召唤飞行坐骑；被树冠/障碍遮挡时 5 秒召唤不起来，
+        // 就按 W 步行 5 秒离开遮挡处再试，最多 TakeOffAttempts 次（用户口径：无法起飞步行 5 秒重试）。
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -643,6 +620,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
                 using (var hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Jump, ct))
                 {
                     var started = context.Execution.Elapsed;
+                    context.Log($"复飞第 {attempt} 次已按住空格，起始帧 {frame.Id}");
                     var flying = false;
                     while (context.Execution.Elapsed - started < JumpHoldTimeout)
                     {
@@ -653,6 +631,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
                             break;
                         }
                     }
+                    context.Log($"复飞第 {attempt} 次长按 {(context.Execution.Elapsed-started).TotalSeconds:F2} 秒，读到飞行={flying}");
                     if (!flying)
                         throw new NavigationException($"长按跳跃 {JumpHoldTimeout.TotalSeconds:g} 秒未恢复飞行坐骑（未读到飞行状态），已松开按键。");
                 }
@@ -726,7 +705,9 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             if (slice <= TimeSpan.Zero) break;
             var before = await TryReadWalkPositionAsync(ct);
             current = (await session.WorldForInputAsync(current, ct)).Frame;
-            // LongPressAsync 已占用输入锁，续期回调只取新帧，避免重入。
+            // 注意：长按期间 renew 只读新帧，不能在这里调 hold.RefreshAsync ——
+            // ContinuousLease.LongPressAsync 整个执行期都占着输入协调器的 action 信号量，再经包装的 hold 走一遍 ActAsync
+            // 会自锁（真机 21:33:51 起 WalkAsync 卡 49 秒直到 55 秒预算超时、角色完全不动）。后端每次 renew 后会自己 RefreshAsync。
             using (var hold = await context.Input.BeginKeyHoldAsync(current, GameKey.Forward, ct))
             {
                 await hold.LongPressAsync(current, side, slice,
@@ -782,75 +763,6 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         catch (NavigationException) { return null; }
     }
 
-    private async Task RecoverWheelAsync(CancellationToken token)
-    {
-        // 只有本次上骑曾按住 T 且未完成，才允许处理遗留轮盘。
-        if (_wheelRecovery == WheelRecovery.Check)
-        {
-            var first = await session.WaitAsync(o => o.Page == NavigationPage.World, "恢复时检查骑乘轮盘", token,
-                3, 0, NavigationStability.Page, requestFreshFrame: true, observe: session.WorldPageReader);
-            var wheel = _hud.ReadWheel(first.Frame);
-            if (!wheel.Open) return;
-
-            var current = await session.WorldForInputAsync(first.Frame, token);
-            var next = _hud.ReadWheel(current.Frame);
-            if (!next.Open) return;
-            if (wheel.Tab == MountHud.WheelTab.Unknown || next.Tab != wheel.Tab
-                || wheel.Center is not { } center || next.Center is not { } latest
-                || Math.Abs(center.X - latest.X) > 3 || Math.Abs(center.Y - latest.Y) > 3)
-                throw new NavigationException($"骑乘轮盘状态不稳定，未发送退出操作。{wheel.Diagnostic} → {next.Diagnostic}");
-
-            // 退出结果不明时只复核画面，避免重复 Esc 打开菜单。
-            _wheelRecovery = WheelRecovery.Closing;
-            await context.Input.PressKeyAsync(current.Frame, GameKey.Escape, token);
-            context.Log("恢复上骑前已尝试收起轮盘，重新确认骑乘状态");
-        }
-
-        await session.WaitAsync(o => o.Page == NavigationPage.World && !_hud.IsWheelOpen(o.Frame)
-            && (OnFoot(o.Frame) || Riding(o.Frame)), "确认轮盘已收起", token, 3, 180,
-            NavigationStability.Page, requestFreshFrame: true, observe: session.WorldPageReader);
-    }
-
-    private async Task<(FrameSnapshot Frame, ClientPoint Point)> WaitForSlotAsync(
-        IContinuousKeyHold hold, FrameSnapshot frame, int slot, CancellationToken token)
-    {
-        using var deadline = context.Execution.CreateDeadline(token);
-        deadline.CancelAfter(WheelTimeout);
-        var start = context.Execution.Elapsed;
-        var generation = context.Execution.Generation;
-        ClientPoint? previous = null;
-        var reason = "未取得新的轮盘画面";
-        try
-        {
-            while (true)
-            {
-                var next = await RenewAsync(hold, frame, deadline.Token);
-                if (generation != context.Execution.Generation || next.SystemTimestamp <= frame.SystemTimestamp
-                    || !context.Execution.IsObservationCurrent(next) || !NavigationSession.Fresh(next))
-                    throw new ObservationInvalidatedException();
-                frame = next;
-                if (context.Execution.Elapsed - start < TimeSpan.FromSeconds(2)) continue;
-                var wheel = _hud.ReadWheel(frame);
-                if (wheel.Tab == MountHud.WheelTab.Vehicle)
-                    throw new NavigationException("骑乘轮盘当前为载具页，未点击栏位。请切换到坐骑页。");
-                var point = wheel.MountSlot(slot);
-                if (point is { } current && previous is { } last
-                    && Math.Abs(last.X - current.X) <= 3 && Math.Abs(last.Y - current.Y) <= 3)
-                {
-                    deadline.Token.ThrowIfCancellationRequested();
-                    return (frame, current);
-                }
-                previous = point;
-                reason = wheel.Center is null ? $"未识别到编辑轮盘提示，匹配分数 {wheel.Score:F3}"
-                    : point is null ? $"未确认坐骑页选中（{wheel.Diagnostic}）" : "轮盘位置尚未稳定";
-            }
-        }
-        catch (OperationCanceledException) when (deadline.Token.IsCancellationRequested && !token.IsCancellationRequested)
-        {
-            throw new NavigationException($"骑乘轮盘识别超时（{WheelTimeout.TotalSeconds:g} 秒，栏位 {slot}）：{reason}，未点击。");
-        }
-    }
-
     private async Task<NavigationObservation> ResolveHudAsync(NavigationObservation initial, CancellationToken token,
         MapPosition? routeStart = null)
     {
@@ -870,7 +782,94 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             requestFreshFrame: true, observe: routeStart is null ? session.WorldPageReader : session.MinimapReader);
     }
 
-    internal async Task DismountAsync(NavigationObservation world, CancellationToken token)
+    // A flight waypoint can be reached on the near edge of its cruise radius. Before releasing
+    // the mount over a narrow platform, measure the remaining displacement while hovering.
+    internal async Task<FrameSnapshot> CenterLandingAsync(MapPosition target, double radius, MapPosition? ground,
+        FrameSnapshot reference, CancellationToken token, Func<MapPosition,bool>? resumePath = null)
+    {
+        var generation = context.Execution.Generation;
+        var after = reference.SystemTimestamp;
+        // WASD follows the camera. A pulse turns the mount independently of the camera.
+        double? camera = null;
+        double? lastHeading = null;
+        double? lastCommand = null;
+        int turningSamples = 0;
+        var best = double.PositiveInfinity;
+        var stalls = 0;
+        for (var step = 0; ; step++)
+        {
+            var pose = await session.WaitAsync(o => o.Page == NavigationPage.World &&
+                !o.IsAnchorRelative && !o.HasPendingPosition && o.Position is { } p && p.SameMap(target) &&
+                (o.FacingDegrees.HasValue || p.DistanceTo(target) <= radius) && _hud.IsFlying(o.Frame), "下骑前复核悬停落点", token,
+                3, 350, NavigationStability.Stationary, minimapOnly: true, requestFreshFrame: true, capturedAfter: after);
+            var fix = pose.Position!;
+            var distance = fix.DistanceTo(target);
+            var frame = await session.ShortStepFrameAsync(pose, token);
+            if (context.Execution.Generation != generation || !frame.SameViewport(reference) ||
+                !_hud.IsFlying(frame) || !context.Execution.IsObservationCurrent(frame))
+                throw new ObservationInvalidatedException();
+            // Missing heading may not authorize movement. A centered, stationary mount needs no pulse.
+            if (pose.FacingDegrees is not { } arrow)
+            {
+                if (distance > radius) throw new ObservationInvalidatedException();
+                context.Log($"悬停落点已停稳，距目标 {distance:F1} 像素，未读取到朝向，不再微调");
+                return frame;
+            }
+            var heading = arrow - 90;
+            var origin = fix;
+            var aim = target;
+            if (distance <= radius && ground is not null && target.DistanceTo(ground) <= radius)
+            {
+                // Dismounting carries the rider forward. Only use this estimate to decide whether
+                // another hover adjustment is needed. The ground waypoint still requires a fresh fix.
+                const double forward = 1.8;
+                var radians = heading * Math.PI / 180;
+                origin = fix with { X = fix.X + forward * Math.Cos(radians), Y = fix.Y + forward * Math.Sin(radians) };
+                aim = ground;
+                distance = origin.DistanceTo(aim);
+            }
+            context.Log($"悬停落点复核 ({fix.X:F1}, {fix.Y:F1})，悬停偏差 {fix.DistanceTo(target):F1}，复核偏差 {distance:F1} 像素，朝向 {heading:F0}°");
+            if (distance <= radius) return frame;
+            camera ??= heading;
+            var turnImproved = lastCommand is { } command && lastHeading is { } prior &&
+                Math.Abs(CameraSteering.Difference(command, heading)) + 15 < Math.Abs(CameraSteering.Difference(command, prior));
+            // The first pulses can rotate a mount through the opposite heading before it translates.
+            // Give only measurable turns a bounded allowance. Keep the absolute platform limit.
+            var approaching = distance < best - .4;
+            if (approaching) turningSamples = 0;
+            var turning = turnImproved && distance < best + 2.5 && turningSamples < 4;
+            if (turning) turningSamples++;
+            stalls = approaching || turning ? 0 : stalls + 1;
+            if ((resumePath is null ? distance > 12 : !resumePath(fix)) || step >= 10 || stalls >= 2)
+                throw new LandingAlignmentException(resumePath is null ? "未能在平台落点范围内停稳，已停止下骑。" : "续跑换点无进展或通道受阻，保持骑乘，保留原断点。");
+            best = Math.Min(best, distance);
+            var bearing = CameraSteering.Bearing(origin, aim);
+            var angle = CameraSteering.Difference(bearing, camera.Value);
+            var (key, offset) = Math.Abs(angle) <= 45 ? (GameKey.Forward, 0) : Math.Abs(angle) >= 135
+                ? (GameKey.Backward, 180) : angle > 0 ? (GameKey.Right, 90) : (GameKey.Left, -90);
+            // At a near reversal the mount can swing through either side. Start the
+            // turn on the target side before committing to a backward pulse.
+            var reverse = step == 0 && key == GameKey.Backward && Math.Abs(angle) >= 135;
+            if (reverse)
+            {
+                key = angle > 0 ? GameKey.Right : GameKey.Left;
+                offset = angle > 0 ? 90 : -90;
+            }
+            lastCommand = camera.Value + offset;
+            lastHeading = heading;
+            var turn = Math.Abs(CameraSteering.Difference(lastCommand.Value, heading));
+            var along = distance * Math.Cos((angle - offset) * Math.PI / 180);
+            var ms = (int)Math.Clamp(110 + along * 15 + turn * 1.1, 125, 315);
+            if (reverse) ms = 200;
+            else if (turn >= 55) ms = Math.Min(ms, 215);
+            context.Log($"悬停微调 {step + 1}，{key} {ms}ms，待转 {turn:F0}°");
+            await context.Input.HoldKeyAsync(frame, key, TimeSpan.FromMilliseconds(ms), token);
+            after = System.Diagnostics.Stopwatch.GetElapsedTime(0);
+        }
+    }
+
+    internal async Task DismountAsync(NavigationObservation world, CancellationToken token,
+        (MapPosition Target, double Radius, MapPosition? Ground)? landing = null, Func<MapPosition,bool>? resumeCheck = null)
     {
         await context.Execution.DelayAsync(TransitionDelay, token);
         var fresh = await session.WorldForInputAsync(world.Frame, token);
@@ -882,11 +881,21 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             await RecordGroundAsync(world.Position, token);
             return;
         }
+        if (landing is { } site)
+            frame = await CenterLandingAsync(site.Target, site.Radius, site.Ground, frame, token);
+        if (resumeCheck is not null)
+        {
+            var pose = await session.WaitAsync(o => o is {Page:NavigationPage.World, Position:not null, HasPendingPosition:false, IsAnchorRelative:false}
+                && o.Frame.SameViewport(frame) && Flying(o.Frame), "续跑下骑前复核",token,3,180,NavigationStability.Stationary,
+                minimapOnly:true,requestFreshFrame:true);
+            if (!resumeCheck(pose.Position!)) throw new LandingAlignmentException("续跑下骑前落点已偏移，保持骑乘并保留断点。");
+            frame=pose.Frame;
+        }
         await context.Input.PressKeyAsync(frame, GameKey.Mount, token);
         session.Altitude?.Invalidate();
         await context.Execution.DelayAsync(TransitionDelay, token);
-        await session.WaitAsync(o => o.Page == NavigationPage.World && OnFoot(o.Frame),
-            "确认结束骑乘", token, 7, 200, NavigationStability.Page, observationOnly: true);
+        await session.WaitAsync(o => o.Page == NavigationPage.World && _hud.ConfirmDismount(o.Frame),
+            "确认结束骑乘", token, 7, 200, NavigationStability.Page, observationOnly: true, requestFreshFrame: true);
         session.SetMount(false);
         await RecordGroundAsync(world.Position, token);
     }

@@ -23,6 +23,7 @@ internal sealed class MountHud
         if (IsWheelOpen(frame)) return State.Wheel;
         // 宠物状态栏的坐骑类型（翅膀=飞行、弧形=地面）是直接证据：命中其一就直接定类型，技能栏图标不能否决它。
         // 蝴蝶等飞行坐骑的 Space 键图标在「起飞」和「提升高度」时是同一图案，飞行中也会被 ground 模板命中
+        // （真机 13:25 飞行帧：mount-wing 0.959、ground 0.978），再按旧逻辑叠加就会误判 Conflict。
         var wing = _icons.Match(frame, "mount-wing", out var wingScore) is not null;
         var groundArc = _icons.Match(frame, "mount-ground-arc", out var arcScore) is not null;
         if (wing != groundArc) return wing ? State.Flying : State.Ground;
@@ -139,6 +140,45 @@ internal sealed class MountHud
     internal bool IsWheelOpen(FrameSnapshot frame) => ReadWheel(frame).Open;
     internal bool IsRiding(FrameSnapshot frame) => Read(frame) is State.Flying or State.Ground or State.Riding or State.Conflict;
     internal bool IsOnFoot(FrameSnapshot frame) => Read(frame) == State.OnFoot;
+
+    // 仅在主动下骑后的连续观察中复核。升降引导尚未收回时，明亮背景容易压低下移提示的灰度相关性。
+    internal bool ConfirmDismount(FrameSnapshot frame)
+    {
+        var state = Read(frame);
+        if (state != State.Unknown) return state == State.OnFoot;
+        if (frame.DeferIfObscured(LowerLeaveHint.X, LowerLeaveHint.Y, LowerLeaveHint.Width, LowerLeaveHint.Height) ||
+            _icons.MatchWithCandidate(frame, "on-foot", out var ride, LowerRideHint) is not null || ride.Score < .55)
+            return false;
+        _icons.Match(frame, "leave-mount", out var leave, LowerLeaveHint);
+        if (leave > .35) return false;
+        // 锁定原有候选的坐标，分别验证两个字的水平、垂直笔画，不能靠一个字或单侧强边缘通过。
+        var image = _icons.GetImage("on-foot");
+        if (image.Channel != TemplateChannel.Gray) return false;
+        var bounds = _icons.GetMatchBounds("on-foot", ride);
+        var mid = image.Width / 2;
+        return MatchesGlyph(1, mid) && MatchesGlyph(mid + 1, image.Width - 1);
+
+        bool MatchesGlyph(int from, int to)
+        {
+            double dot = 0, a2 = 0, b2 = 0;
+            var pixels = frame.Pixels.Span;
+            var target = image.ChannelPixels;
+            for (var y = 1; y < image.Height - 1; y++)
+            for (var x = from; x < to; x++)
+            {
+                int i = y * image.Width + x, j = (bounds.Y + y) * frame.Stride + (bounds.X + x) * 4;
+                int ax = target[i + 1] - target[i - 1], ay = target[i + image.Width] - target[i - image.Width];
+                int bx = Gray(pixels, j + 4) - Gray(pixels, j - 4);
+                int by = Gray(pixels, j + frame.Stride) - Gray(pixels, j - frame.Stride);
+                dot += ax * bx + ay * by;
+                a2 += ax * ax + ay * ay;
+                b2 += bx * bx + by * by;
+            }
+            return dot > 0 && dot >= .72 * Math.Sqrt(a2 * b2);
+        }
+
+        static int Gray(ReadOnlySpan<byte> p, int i) => (77 * p[i + 2] + 150 * p[i + 1] + 29 * p[i] + 128) >> 8;
+    }
 
     private bool HasFootHint(FrameSnapshot frame)
     {
