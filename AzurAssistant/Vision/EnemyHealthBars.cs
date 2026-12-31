@@ -11,6 +11,13 @@ internal static class EnemyHealthBars
         return Boss(frame, sx, sy) || Floating(frame);
     }
 
+    internal static (bool Floating, bool Boss, bool Gauge) Read(FrameSnapshot frame)
+    {
+        if (!TryScale(frame, out var sx, out var sy)) return default;
+        var boss = Boss(frame, sx, sy);
+        return (Floating(frame), boss, boss || Boss(frame, sx, sy, true));
+    }
+
     public static bool BossFrameOnly(FrameSnapshot frame)
     {
         if (!TryScale(frame, out var sx, out var sy)) return false;

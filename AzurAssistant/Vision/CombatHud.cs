@@ -13,6 +13,13 @@ internal readonly record struct CombatPanel(int Slot, bool? R, bool? E, bool? Q)
     };
 }
 
+[Flags]
+internal enum CombatPanelIssue
+{
+    None = 0, UnsupportedSize = 1, MissingEKey = 2, MissingRKey = 4,
+    UncertainSlot = 8, MissingQKey = 16, UncertainE = 32, HudUnavailable = 64
+}
+
 internal static class CombatHud
 {
     private static readonly Lazy<TemplateCatalog> Controls = new(() =>
@@ -44,14 +51,40 @@ internal static class CombatHud
         return Math.Abs(key.Center.X - emblem.Center.X) <= 6 && key.Center.Y - emblem.Center.Y is >= 52 and <= 69;
     }
 
-    public static CombatPanel Read(FrameSnapshot frame)
+    public static CombatPanel Read(FrameSnapshot frame) => Read(frame, out _);
+
+    internal static CombatPanel Read(FrameSnapshot frame, out CombatPanelIssue issue)
     {
-        if (!ReferenceSize(frame) ||
-            Controls.Value.Match(frame, "skill-key-e") is null || Controls.Value.Match(frame, "skill-key-r") is null) return default;
+        issue = CombatPanelIssue.None;
+        if (!ReferenceSize(frame)) { issue = CombatPanelIssue.UnsupportedSize; return default; }
+        if (Controls.Value.Match(frame, "skill-key-e") is null) issue |= CombatPanelIssue.MissingEKey;
+        if (Controls.Value.Match(frame, "skill-key-r") is null) issue |= CombatPanelIssue.MissingRKey;
+        if (issue != CombatPanelIssue.None) return default;
         int slot = ActiveSlot(frame);
-        if (slot == 0) return default;
+        if (slot == 0) { issue = CombatPanelIssue.UncertainSlot; return default; }
         bool? q = Controls.Value.Match(frame, "skill-key-q") is null ? null : Charged(frame, 1644);
-        return new(slot, Charged(frame, 1840), SkillE(frame), q);
+        var e = SkillE(frame);
+        if (q is null) issue |= CombatPanelIssue.MissingQKey;
+        if (e is null) issue |= CombatPanelIssue.UncertainE;
+        return new(slot, Charged(frame, 1840), e, q);
+    }
+
+    // 仅用于连续切换失败后的恢复试探。确认血条左段是横向亮带，排除整片亮背景。
+    internal static int HealthBars(FrameSnapshot frame)
+    {
+        if (!ReferenceSize(frame)) return 0;
+        int mask = 0;
+        for (int slot = 1; slot <= 3; slot++)
+        {
+            int y = 265 + 85 * (slot - 1), bright = 0;
+            for (int x = 1688; x <= 1697; x++)
+            {
+                int ink = Math.Min(Ink(frame, x, y), Ink(frame, x, y - 1));
+                if (ink >= 180 && ink - Ink(frame, x, y + 4) >= 55) bright++;
+            }
+            if (bright >= 7) mask |= 1 << slot;
+        }
+        return mask;
     }
 
     private static int Ink(FrameSnapshot frame, int x, int y)
@@ -66,7 +99,7 @@ internal static class CombatHud
 
     private static int ActiveSlot(FrameSnapshot frame)
     {
-        int selected = 0;
+        int selected = 0, selectedTip = 0, dimmestPeer = 255;
         Span<byte> digits = stackalloc byte[154];
         for (int slot = 1; slot <= 3; slot++)
         {
@@ -77,10 +110,17 @@ internal static class CombatHud
             for (int x = 1849; x < 1853; x++) background += Ink(frame, x, row);
             digits.Sort();
             int tip = (digits[^2] + digits[^5]) / 2, contrast = tip - background / 32;
-            if (tip >= 207 && contrast >= 95) continue;
-            if (tip is < 85 or > 195 || contrast is < 35 or > 150 || selected != 0) return 0;
+            if (tip >= 207 && contrast >= 95)
+            {
+                dimmestPeer = Math.Min(dimmestPeer, tip);
+                continue;
+            }
+            if (tip is < 85 or > 210 || contrast is < 35 or > 150 || selected != 0) return 0;
             selected = slot;
+            selectedTip = tip;
         }
+        // 亮背景会抬高出战数字。边界区只接受其余两格均明亮且明显更亮的唯一候选。
+        if (selectedTip > 195 && (dimmestPeer < 235 || dimmestPeer - selectedTip < 40)) return 0;
         return selected;
     }
 
@@ -120,7 +160,8 @@ internal static class CombatHud
         using var labels = new Mat();
         using var stats = new Mat();
         using var centers = new Mat();
-        foreach (int level in (ReadOnlySpan<int>)[145, 175, 205])
+        // 亮部与图标相连、再提高阈值又会断笔时，补查中间亮度，保持原有数字位置和尺寸约束。
+        foreach (int level in (ReadOnlySpan<int>)[145, 175, 205, 196])
         {
             Cv2.Threshold(expanded.Empty() ? gray : expanded, mask, level, 255, ThresholdTypes.Binary);
             int count = Cv2.ConnectedComponentsWithStats(mask, labels, stats, centers);

@@ -662,9 +662,19 @@ internal sealed class MiniMapWindow : Window
             _store.TrackCooldowns(key), now)?.Poi;
     }
 
+    private int _refreshPending;
     private void OnForeignStoreSaved(WorldMapStateStore sender)
     {
-        if (!ReferenceEquals(sender, _store)) _externalStoreChange = true;
+        if (ReferenceEquals(sender, _store)) return;
+        _externalStoreChange = true;
+        if (Dispatcher.HasShutdownStarted || System.Threading.Interlocked.Exchange(ref _refreshPending, 1) != 0) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            System.Threading.Interlocked.Exchange(ref _refreshPending, 0);
+            if (_closing || !_regionReady) return;
+            UpdateTracking(detectArrival: false);
+            ApplyPois();
+        }, DispatcherPriority.Background);
     }
 
     private void RefreshForeignStore()

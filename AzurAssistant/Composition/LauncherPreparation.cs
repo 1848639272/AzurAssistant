@@ -18,10 +18,19 @@ public sealed class LauncherPreparation
         deadline.CancelAfter(budget);
         var runToken = deadline.Token;
         var stage = "等待游戏窗口";
+        var processSeen = false;
+        bool GameStarted()
+        {
+            if (processSeen) return true;
+            if (!GameLauncher.IsGameRunning()) return false;
+            processSeen = true;
+            log("已检测到游戏进程，等待游戏窗口就绪");
+            return true;
+        }
         try
         {
             await execution.WaitAsync(runToken);
-            var awaitingLaunch = !GameLauncher.IsGameRunning();
+            var awaitingLaunch = !GameStarted();
             if (awaitingLaunch)
             {
                 path = Path.GetFullPath(path);
@@ -32,7 +41,7 @@ public sealed class LauncherPreparation
                 if (!official || GameLauncher.FindLauncher(path) is null)
                 {
                     using var action = await execution.EnterActionAsync(runToken);
-                    if (!GameLauncher.IsGameRunning() && (!official || GameLauncher.FindLauncher(path) is null))
+                    if (!GameStarted() && (!official || GameLauncher.FindLauncher(path) is null))
                     {
                         GameLauncher.Start(path);
                         log("已打开设置中的启动文件");
@@ -41,14 +50,23 @@ public sealed class LauncherPreparation
                 if (official)
                 {
                     stage = "等待启动器主窗口";
-                    while (!GameLauncher.IsGameRunning())
+                    while (!GameStarted())
                     {
                         await execution.WaitAsync(runToken);
                         _launcher = GameLauncher.FindLauncher(path);
                         if (_launcher is not null)
                         {
                             stage = "识别启动器的“启动游戏”按钮";
-                            await ClickStartAsync(_launcher, execution, input, poll, log, runToken);
+                            try
+                            {
+                                await ClickStartAsync(_launcher, execution, input, poll, log, runToken, GameStarted,
+                                    static window => new WindowsGraphicsFrameSource(window));
+                            }
+                            catch (InvalidOperationException) when (GameStarted())
+                            {
+                                // The launcher can disappear between the process check and the next capture.
+                                log("游戏进程已启动，结束启动器观察");
+                            }
                             break;
                         }
                         await execution.DelayAsync(poll, runToken);
@@ -57,7 +75,11 @@ public sealed class LauncherPreparation
             }
             _launcher = null;
             stage = awaitingLaunch ? "等待游戏窗口并从启动器切换到游戏" : "等待 游戏客户端 的游戏窗口";
-            await WaitForGameAsync(() => GameWindow.FindGameIfPresent(), awaitingLaunch, execution, input, log, poll, runToken);
+            await WaitForGameAsync(() =>
+            {
+                GameStarted();
+                return GameWindow.FindGameIfPresent();
+            }, awaitingLaunch, execution, input, log, poll, runToken);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         { throw new TimeoutException($"启动游戏超时（{stage}），请检查启动器、游戏更新或登录提示。"); }
@@ -74,49 +96,94 @@ public sealed class LauncherPreparation
             game = find();
             if (game is null) await execution.DelayAsync(poll, token);
         } while (game is null);
-        log("游戏窗口已就绪");
+        log($"游戏窗口已就绪（PID={game.ProcessId}）");
         if (launched)
         {
             log("正在从启动器切换到游戏窗口");
-            await input.TryActivateWindowAsync(game.Handle, game.ProcessId, token);
+            var focused = await input.TryActivateWindowAsync(game.Handle, game.ProcessId, token);
+            log(focused ? "游戏窗口已置前，等待首帧" : "游戏窗口置前未确认，后续输入前须重新确认焦点");
         }
     }
 
-    private static async Task ClickStartAsync(GameWindow window, TaskExecution execution, IGameInput input,
-        TimeSpan poll, Action<string> log, CancellationToken token)
+    internal static async Task ClickStartAsync(GameWindow window, TaskExecution execution, IGameInput input,
+        TimeSpan poll, Action<string> log, CancellationToken token, Func<bool> gameStarted, Func<GameWindow, IFrameSource> capture)
     {
+        if (gameStarted()) return;
+        log($"已找到蓝色星原启动器（PID={window.ProcessId}），正在确认前台");
         await input.PrepareForObservationAsync(token);
-        log("已找到蓝色星原启动器，正在识别“启动游戏”");
-        using var source = new WindowsGraphicsFrameSource(window);
+        if (gameStarted()) return;
+        var focused = await input.TryActivateWindowAsync(window.Handle, window.ProcessId, token);
+        if (gameStarted()) return;
+        log(focused ? "启动器已置前，正在识别“启动游戏”" : "启动器置前未确认，点击前须重新确认焦点");
+        using var source = capture(window);
         using var reader = new PpOcrReader();
         var recognizer = new LauncherButtonRecognizer(reader);
         ClientPoint? previous = null;
         long viewport = 0;
         TimeSpan last = TimeSpan.Zero;
         var generation = execution.Generation;
-        while (!GameLauncher.IsGameRunning())
+        bool seenFrame = false, seenButton = false, warnedTimeout = false, warnedInvalid = false;
+        while (!gameStarted())
         {
             await execution.WaitAsync(token);
             if (generation != execution.Generation)
             {
                 previous = null;
+                if (gameStarted()) return;
                 await input.PrepareForObservationAsync(token);
                 generation = execution.Generation;
             }
             FrameSnapshot frame;
             try { frame = await source.ReadAsync(token); }
-            catch (TimeoutException) { previous = null; continue; }
-            var point = await recognizer.FindAsync(frame, token);
-            if (!execution.IsObservationCurrent(frame) || WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp >= TimeSpan.FromSeconds(1))
+            catch (TimeoutException)
+            {
+                if (!warnedTimeout) log("启动器未及时取得新画面，重新取帧");
+                warnedTimeout = true;
+                previous = null;
+                continue;
+            }
+            if (gameStarted()) return;
+            if (!seenFrame) log($"已取得启动器首帧（{frame.Width}×{frame.Height}）");
+            seenFrame = true;
+            var button = await recognizer.FindButtonAsync(frame, token);
+            var age = WindowsGraphicsFrameSource.SystemNow - frame.SystemTimestamp;
+            if (!execution.IsObservationCurrent(frame) || age < TimeSpan.Zero || age >= TimeSpan.FromSeconds(1))
             { previous = null; continue; }
+            var point = button?.Point;
+            var style = button?.Hovered == true ? "悬停" : "普通";
+            if (point is not null && !seenButton)
+            {
+                log($"已识别“启动游戏”按钮（{style}），等待下一帧确认");
+                seenButton = true;
+            }
             if (point is { } current && previous is { } prior && frame.ViewportVersion == viewport
                 && frame.SystemTimestamp > last && frame.SystemTimestamp - last <= TimeSpan.FromSeconds(1)
                 && Math.Abs(current.X - prior.X) <= 6 && Math.Abs(current.Y - prior.Y) <= 6)
             {
-                if (GameLauncher.IsGameRunning()) return;
-                try { await input.ClickAsync(frame, current, token); }
-                catch (ObservationInvalidatedException) { previous = null; continue; }
-                log("已点击启动器的“启动游戏”，等待游戏窗口");
+                if (gameStarted()) return;
+                try
+                {
+                    using var pending = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var click = input.ClickMenuAsync(frame, current, pending.Token);
+                    // A configured interaction delay or foreground recovery can outlast manual launch.
+                    while (!click.IsCompleted && await Task.WhenAny(click, Task.Delay(40)) != click)
+                    {
+                        if (!gameStarted()) continue;
+                        pending.Cancel();
+                        try { await click; }
+                        catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+                        return;
+                    }
+                    await click;
+                }
+                catch (ObservationInvalidatedException)
+                {
+                    if (!warnedInvalid) log("点击前启动器画面或焦点已变化，重新双帧确认");
+                    warnedInvalid = true;
+                    previous = null;
+                    continue;
+                }
+                log($"已点击启动器的“启动游戏”（双帧确认，{style}），等待游戏窗口");
                 return;
             }
             previous = point;

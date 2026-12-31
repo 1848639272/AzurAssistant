@@ -143,7 +143,7 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
                         return verified is not null;
                     }
                     var card = await WaitAsync("确认" + seed.Name, _ => true, token, ConfirmCard);
-                    await ActAsync(card, (f, ct) => context.Input.ClickAsync(f, verified is { } current
+                    await ActAsync(card, (f, ct) => context.Input.ClickMenuAsync(f, verified is { } current
                         ? current with { Y = current.Y + 67 } : throw new UiStepException("选购卡片已变化"), ct),
                         token, "选择" + seed.Name, ConfirmCard);
                     var quantity = await SelectPurchaseQuantityAsync(seed, token);
@@ -160,14 +160,14 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
                 frame = await WaitAsync("刷新拖动前画面", IsShop, token);
                 _lastDragBeforeFrame = frame;
                 var beforeScroll = ListFingerprint(frame);
-                await ActAsync(frame, (f, ct) => context.Input.DragAsync(f, new(268, 882), new(268, 517), ct), token);
+                await ActAsync(frame, (f, ct) => context.Input.DragMenuAsync(f, new(268, 882), new(268, 517), ct), token);
                 var afterScroll = await WaitForListStableAsync("确认拖动后的小铺", token, frame);
                 _lastDragAfterFrame = afterScroll.Frame;
                 if (afterScroll.Stable && beforeScroll.SequenceEqual(afterScroll.Fingerprint))
                 {
                     // Some clients only scroll this list with the wheel. The drag released inside the list.
                     var scrolled = await WaitAsync("刷新滚轮前画面", IsShop, token, navigationInput: true, stableFor: TimeSpan.Zero);
-                    await ActAsync(scrolled, (f, ct) => context.Input.ScrollAsync(f, -1, ct), token);
+                    await ActAsync(scrolled, (f, ct) => context.Input.ScrollMenuAsync(f, -1, ct), token);
                     var afterWheel = await WaitForListStableAsync("确认滚轮后的小铺", token, scrolled);
                     afterScroll = afterWheel;
                     _lastDragAfterFrame = afterWheel.Frame;
@@ -824,11 +824,11 @@ internal sealed class HomeSeedShop(TaskContext context, IDailyUiRecognizer daily
 
     private Task PressAsync(FrameSnapshot frame, GameKey key, string step, CancellationToken token,
         Func<FrameSnapshot, CancellationToken, Task<bool>> recheck) =>
-        ActAsync(frame, (f, ct) => context.Input.PressKeyAsync(f, key, ct), token, step, recheck);
+        ActAsync(frame, (f, ct) => context.Input.PressMenuKeyAsync(f, key, ct), token, step, recheck);
 
     private Task ClickAsync(FrameSnapshot frame, string step, Func<FrameSnapshot, ClientPoint?> button, CancellationToken token,
         Func<FrameSnapshot, CancellationToken, Task<bool>>? extra = null) =>
-        ActAsync(frame, (f, ct) => context.Input.ClickAsync(f,
+        ActAsync(frame, (f, ct) => context.Input.ClickMenuAsync(f,
             button(f) ?? throw new UiStepException(step + "的按钮已变化"), ct), token, step,
             async (f, ct) => button(f) is not null && (extra is null || await extra(f, ct)));
 

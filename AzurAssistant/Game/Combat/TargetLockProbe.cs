@@ -15,13 +15,16 @@ internal sealed class TargetLockProbe
 
     internal void Observe(FrameSnapshot frame, ClientPoint? marker)
     {
-        Confirmed = marker is { } current && _previous is { } previous && frame.Id > _id
-            && frame.SystemTimestamp > _stamp && frame.SystemTimestamp - _stamp <= TimeSpan.FromMilliseconds(500)
-            && TargetLockMarker.Nearby(previous, current);
+        Confirmed = Continuous(_previous, _id, _stamp, marker, frame.Id, frame.SystemTimestamp);
         _id = frame.Id;
         _stamp = frame.SystemTimestamp;
         _previous = marker;
     }
+
+    internal static bool Continuous(ClientPoint? before, long beforeId, TimeSpan beforeAt,
+        ClientPoint? current, long id, TimeSpan at) =>
+        before is { } a && current is { } b && id > beforeId && at > beforeAt &&
+        at - beforeAt <= TimeSpan.FromMilliseconds(500) && TargetLockMarker.Nearby(a, b);
 
     internal async Task PressAsync(TaskContext context, FrameSnapshot frame, CancellationToken token)
     {

@@ -6,7 +6,10 @@ namespace AzurAssistant.Runtime;
 public sealed record TaskRunOptions(TimeSpan? Timeout, Func<CancellationToken, Task>? PrepareAsync = null,
     bool RequiresGameInput = true, ResponseTiming? ResponseTiming = null,
     Func<TaskExecution, IGameInput, CancellationToken, Task>? PrepareWithExecutionAsync = null, bool RecoverForeground = false,
-    TimeSpan? MinimumClickInterval = null, TimeSpan? CaptureInterval = null, bool RandomInteractionDelay = false);
+    TimeSpan? MinimumClickInterval = null, TimeSpan? CaptureInterval = null, bool RandomInteractionDelay = false)
+{
+    internal DailyRunReport? DailyReport { get; init; }
+}
 
 public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator input, DailyLogStore log,
     IFailureScreenshotStore? failureScreenshots = null, FrameInterruptionPolicy? frameInterruption = null)
@@ -20,6 +23,7 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
     public bool IsPaused { get { lock (_gate) return _running && _session?.Execution.IsPaused == true; } }
     public string Status { get; private set; } = "等待开始";
     public TaskResult? LastResult { get; private set; }
+    public DailyRunReport? DailyReport { get; set; }
     public bool RequiresElevation { get; private set; }
     public Task<TaskResult> Completion { get { lock (_gate) return _run; } }
 
@@ -34,8 +38,11 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
                 throw new ArgumentOutOfRangeException(nameof(options), "运行时限必须是有效的非负时长，或为空表示不限时。");
             if (options.PrepareAsync is not null && options.PrepareWithExecutionAsync is not null)
                 throw new ArgumentException("运行准备只能配置一种回调。", nameof(options));
+            var report = DailyReport ?? options.DailyReport;
+            report?.BeginRun();
             _session?.Cancellation.Dispose();
-            var session = _session = new RunSession();
+            DailyReport = null;
+            var session = _session = new RunSession(report);
             _running = true;
             LastResult = null;
             RequiresElevation = false;
@@ -148,6 +155,9 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
                     preview.CaptureEnded += interruption.CaptureEnded;
                 }
                 await execution.WaitAsync(token);
+                var preparation = options.PrepareWithExecutionAsync != null || options.PrepareAsync != null
+                    ? execution.DailyReport?.Add("run-preparation", "运行准备") : null;
+                preparation?.Start();
                 if (options.PrepareWithExecutionAsync is { } controlledPrepare)
                 {
                     SetStatus($"{task.Name}：正在准备");
@@ -159,6 +169,7 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
                     await prepare(token);
                 }
                 await execution.WaitAsync(token);
+                preparation?.Finish("success");
                 if (options.RequiresGameInput)
                 {
                     SetStatus(options.RecoverForeground ? $"{task.Name}：正在准备游戏窗口" : $"{task.Name}：正在将游戏置于前台");
@@ -220,7 +231,8 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
             }
             // Resume activation runs outside the feature body; finish its bounded action before returning input ownership.
             await execution.DrainActionsAsync();
-            try { session.Lease?.Dispose(); }
+            var released = false;
+            try { session.Lease?.Dispose(); released = true; }
             catch (Exception ex)
             {
                 if (LastResult?.Success != false) LastResult = new(false, $"功能停止：输入清理失败：{ex.Message}");
@@ -230,6 +242,7 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
             {
                 if (token.IsCancellationRequested) LastResult = CancellationResult();
                 completedResult = LastResult ?? new TaskResult(false, "未取得任务结果");
+                execution.DailyReport?.FinishRun(completedResult, deadline.Token.IsCancellationRequested, released, taskError);
                 log.Write($"最终结果：{(completedResult.Success ? "成功" : "失败")}；任务={task.Name} ({task.Id})；{completedResult.Message}",
                     completedResult.Success ? LogLevel.Info : LogLevel.Error,
                     isUserCancellation: session.Cancellation.IsCancellationRequested && !deadline.Token.IsCancellationRequested
@@ -268,10 +281,10 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
 
     private void SetStatus(string message, LogLevel level = LogLevel.Info) { Status = message; log.Write(message, level); }
 
-    private sealed class RunSession
+    private sealed class RunSession(DailyRunReport? report)
     {
         public readonly CancellationTokenSource Cancellation = new();
-        public readonly TaskPauseController Execution = new();
+        public readonly TaskPauseController Execution = new() { DailyReport = report };
         public volatile InputCoordinator.Lease? Lease;
         public volatile bool HasActivated;
         public volatile bool HasStartedPreview;
