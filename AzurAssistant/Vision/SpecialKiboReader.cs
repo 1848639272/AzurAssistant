@@ -17,6 +17,7 @@ internal sealed class SpecialKiboReader : IDisposable
     private readonly List<(Mat Detail, Mat Preview, bool Large)> _world = [];
     private readonly List<Mat> _map = [];
     private readonly (Mat Template, bool Core)[] _original;
+    private readonly List<(Mat Detail, Mat Preview)> _edgeCores = [];
     private static readonly Point MapCenter = new(144, 124);
 
     internal SpecialKiboReader(Func<string, Mat> load, Mat[] originals, Mat[] cores)
@@ -24,6 +25,18 @@ internal sealed class SpecialKiboReader : IDisposable
         _original = originals.Select(m => (m, false)).Concat(cores.Select(m => (m, true))).ToArray();
         try
         {
+            // Match WorldMarkerReader.CoreAtScale without widening the global color search.
+            using var bright = load("kibo-bright-alternate");
+            using var resized = new Mat();
+            foreach (var scale in new[] { .70, .85, 1.0, 1.15, 1.30 })
+            {
+                Cv2.Resize(bright, resized, default, scale, scale, InterpolationFlags.Linear);
+                int dx = (int)Math.Round(resized.Width * .17), dy = (int)Math.Round(resized.Height * .18);
+                using var core = new Mat(resized, new Rect(dx, dy, resized.Width - 2 * dx, resized.Height - 2 * dy));
+                var preview = new Mat();
+                _edgeCores.Add((core.Clone(), preview));
+                Cv2.Resize(core, preview, new Size(core.Width / 2, core.Height / 2), interpolation: InterpolationFlags.Area);
+            }
             AddWorld("kibo-world-near", [.85, 1, 1.15, 1.3, 1.45]);
             AddWorld("kibo-world-far", [.85, 1, 1.15]);
             foreach (var name in new[] { "kibo-minimap", "kibo-minimap-bright" })
@@ -111,8 +124,49 @@ internal sealed class SpecialKiboReader : IDisposable
                 HasMarkerColors(bgr, found.Center, minimap: false) &&
                 hits.All(p => p.Center.DistanceTo(found.Center) > 15)) hits.Add(found);
         }
+        // A clipped outline or gold base can invalidate both the island and the color check.
+        const int strip = 32;
+        SearchEdge(new Rect(0, 0, bgr.Width, strip));
+        SearchEdge(new Rect(0, bgr.Height - strip, bgr.Width, strip));
+        SearchEdge(new Rect(0, 0, strip, bgr.Height));
+        SearchEdge(new Rect(bgr.Width - strip, 0, strip, bgr.Height));
         return new(hits.ToArray(), map, candidates, rechecks, Stopwatch.GetElapsedTime(mid).TotalMilliseconds,
             Stopwatch.GetElapsedTime(started, mid).TotalMilliseconds);
+
+        void SearchEdge(Rect edge)
+        {
+            using var mask = new Mat(binary, new Rect(edge.X / 2, edge.Y / 2, edge.Width / 2, edge.Height / 2));
+            if (Cv2.CountNonZero(mask) < 4) return;
+            using var region = new Mat(bgr, edge);
+            using var small = new Mat();
+            using var confirm = new Mat();
+            Cv2.Resize(region, small, mask.Size(), interpolation: InterpolationFlags.Area);
+            foreach (var (t, preview) in _edgeCores)
+            {
+                token.ThrowIfCancellationRequested();
+                Cv2.MatchTemplate(small, preview, scores, TemplateMatchModes.CCoeffNormed);
+                for (int i = 0; i < 12; i++)
+                {
+                    Cv2.MinMaxLoc(scores, out _, out var coarse, out _, out var at);
+                    if (!(coarse >= .67)) break;
+                    Cv2.Circle(scores, at, 7, Scalar.All(-1), -1);
+                    var bounds = new Rect(edge.X + 2 * at.X - 5, edge.Y + 2 * at.Y - 5, t.Width + 10, t.Height + 10)
+                        .Intersect(new Rect(0, 0, bgr.Width, bgr.Height));
+                    using var local = new Mat(bgr, bounds);
+                    if (!Fits(local, t)) continue;
+                    candidates++;
+                    rechecks++;
+                    Cv2.MatchTemplate(local, t, confirm, TemplateMatchModes.CCoeffNormed);
+                    Cv2.MinMaxLoc(confirm, out _, out var score, out _, out var offset);
+                    if (!double.IsFinite(score) || score < .77) continue;
+                    var center = new Point(bounds.X + offset.X + t.Width / 2, bounds.Y + offset.Y + t.Height / 2);
+                    if (Math.Min(center.X, bgr.Width - center.X) > 18 && Math.Min(center.Y, bgr.Height - center.Y) > 18) continue;
+                    if (center.DistanceTo(MapCenter) <= 92 || hits.Any(p => p.Center.DistanceTo(center) <= 15)) continue;
+                    using var patch = new Mat(local, new Rect(offset, t.Size()));
+                    if (Close(patch, t, 34)) hits.Add(new(center, score));
+                }
+            }
+        }
     }
 
     private MarkerHit? Refine(Mat full, Mat half, int x, int y, int area, Mat scores, CancellationToken token, out bool large)
@@ -282,6 +336,7 @@ internal sealed class SpecialKiboReader : IDisposable
     public void Dispose()
     {
         foreach (var pair in _world) { pair.Preview.Dispose(); pair.Detail.Dispose(); }
+        foreach (var pair in _edgeCores) { pair.Preview.Dispose(); pair.Detail.Dispose(); }
         foreach (var mat in _map) mat.Dispose();
     }
 }

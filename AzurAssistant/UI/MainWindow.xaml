@@ -103,6 +103,21 @@
    <Setter Property="ContentTemplate"><Setter.Value><DataTemplate><TextBlock Text="{Binding}" Foreground="{DynamicResource AccentForeground}" /></DataTemplate></Setter.Value></Setter>
    <Setter Property="Background" Value="{DynamicResource Accent}" /><Setter Property="BorderBrush" Value="{DynamicResource Accent}" /><Setter Property="Foreground" Value="{DynamicResource AccentForeground}" /><Setter Property="Padding" Value="16,9" />
   </Style>
+  <DataTemplate x:Key="SpecialKiboSettingsTemplate">
+   <StackPanel Width="370" Margin="22">
+    <StackPanel IsEnabled="{Binding CanConfigure}">
+     <CheckBox Content="允许在地区首领附近自动捕捉" Style="{StaticResource FeatureOption}"
+               IsChecked="{Binding AllowCaptureNearBoss, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+     <TextBlock Text="关闭时，距地区首领 50 米内的特殊奇波只保留发现记录，不自动捕捉。" TextWrapping="Wrap"
+                Foreground="{DynamicResource Muted}" Margin="32,6,0,0"/>
+     <TextBlock Text="路线和一条龙共用此开关。" Foreground="{DynamicResource Muted}" Margin="32,4,0,0"/>
+    </StackPanel>
+    <DockPanel Margin="0,18,0,0">
+     <Button DockPanel.Dock="Right" Content="关闭" IsCancel="True" MinWidth="74" Style="{StaticResource PrimaryAction}"/>
+     <TextBlock Text="更改自动保存" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+    </DockPanel>
+   </StackPanel>
+  </DataTemplate>
   <DataTemplate x:Key="HomeBuildingRecipesTemplate">
    <StackPanel Margin="0,0,0,10">
     <CheckBox Content="{Binding Name}" IsChecked="{Binding Enabled}" Style="{StaticResource FeatureOption}" FontWeight="SemiBold" />
@@ -1243,8 +1258,8 @@
              <CheckBox Content="标记神秘的蛋" IsChecked="{Binding DraftEggs}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="34" Margin="0,0,0,4"/>
              <DockPanel Margin="0,0,0,4">
               <Button x:Name="SpecialKiboSettings" DockPanel.Dock="Right" Style="{StaticResource PickupSettingsGear}" VerticalAlignment="Center"
-                      IsEnabled="{Binding CanChangeDraft}" ToolTip="特殊奇波识别后的动作" AutomationProperties.Name="特殊奇波设置" Click="OnSpecialKiboSettings"/>
-              <CheckBox Content="标记特殊奇波" IsChecked="{Binding DraftKibo}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="34"/>
+                      IsEnabled="{Binding CanConfigure}" ToolTip="特殊奇波设置" AutomationProperties.Name="特殊奇波设置" Click="OnSpecialKiboSettings"/>
+              <CheckBox Content="标记特殊奇波" ToolTip="为本路线启用特殊奇波标记。路线运行中勾选自动捕捉后，即使这里未勾选也会搜索特殊奇波。" IsChecked="{Binding DraftKibo}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="34"/>
              </DockPanel>
              <DockPanel>
               <Button x:Name="RouteSwitchSettings" DockPanel.Dock="Right" Style="{StaticResource PickupSettingsGear}" VerticalAlignment="Center"

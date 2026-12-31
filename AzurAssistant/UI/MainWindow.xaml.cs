@@ -238,6 +238,22 @@ public partial class MainWindow : Window
             MessageBox.Show(this, "无法读取自定义战斗模板。" + ex.Message, "删除战斗模板");
         }
     }
+    private void OnSpecialKiboSettings(object sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.CanConfigure) return;
+        var dialog = new Window
+        {
+            Owner = this, Title = "特殊奇波设置", Content = ViewModel,
+            ContentTemplate = (DataTemplate)FindResource("SpecialKiboSettingsTemplate"),
+            SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, FontFamily = FontFamily, FontSize = FontSize
+        };
+        ThemePalette.Apply(dialog, ViewModel.EffectiveDarkMode);
+        dialog.SetResourceReference(BackgroundProperty, "WindowBackground");
+        dialog.SetResourceReference(ForegroundProperty, "Ink");
+        dialog.ShowDialog();
+    }
+
     private void OnRouteSwitchSettings(object sender, RoutedEventArgs e)
     {
         if (!ViewModel.CanEnableDraftSwitch) return;
