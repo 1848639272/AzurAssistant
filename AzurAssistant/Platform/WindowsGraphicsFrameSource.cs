@@ -12,9 +12,9 @@ using Windows.Security.Authorization.AppCapabilityAccess;
 namespace AzurAssistant.Platform;
 
 /// <summary>Windows window capture, never a desktop screen crop. No game input.</summary>
-public sealed class WindowsGraphicsFrameSource : IFrameSource
+public sealed class WindowsGraphicsFrameSource : IWindowFrameSource
 {
-    private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(10);
+    private readonly WindowPixelBuffer _clientPixels = new();
     private readonly GameWindow _window;
     private readonly Action<string>? _log;
     private IDirect3DDevice? _device;
@@ -66,17 +66,40 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
         catch { Dispose(); throw; }
     }
 
-    public async Task<FrameSnapshot> ReadAsync(CancellationToken cancellationToken)
+    public Task<FrameSnapshot> ReadAsync(CancellationToken cancellationToken) =>
+        ReadCoreAsync(null, cancellationToken);
+
+    Task<FrameSnapshot> IWindowFrameSource.ReadClientAsync(WindowFrameRead read, CancellationToken token) =>
+        ReadCoreAsync(read, token);
+
+    TimeoutException IWindowFrameSource.ReadExpired(string stage) => ReadExpired(stage);
+
+    private TimeoutException ReadExpired(string stage)
+    {
+        // A missing window must remain a hard failure even if the read deadline also expired.
+        _window.Observe();
+        _clientPixels.Clear();
+        _recreate = true;
+        var foreground = NativeMethods.GetForegroundWindow() == _window.Handle ? "是" : "否";
+        return new TimeoutException($"{WindowFrameRead.Budget.TotalSeconds:0} 秒内未取得新的游戏画面（阶段：{stage}，游戏前台：{foreground}）。");
+    }
+
+    private async Task<FrameSnapshot> ReadCoreAsync(WindowFrameRead? read, CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_pool is null, this);
         var borderVersion = Volatile.Read(ref _borderPermissionVersion);
         if (_borderVersion != borderVersion) ApplyBorderPreference(borderVersion);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(ReadTimeout);
+        cancellationToken.ThrowIfCancellationRequested();
+        var remaining = read?.Remaining ?? WindowFrameRead.Budget;
+        if (remaining <= TimeSpan.Zero) throw ReadExpired("开始取帧");
+        timeout.CancelAfter(remaining);
+        var waitingFrom = Stopwatch.GetTimestamp();
         var received = 0;
         var stale = 0;
         var duplicateTimestamps = 0;
         var geometryChanges = 0;
+        var surfaceChanges = 0;
         var stage = "等待帧池新帧";
         try
         {
@@ -87,6 +110,7 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
                 if (!_window.TryObserveRestored(out var before)) { await Task.Delay(50, timeout.Token); continue; }
                 if (_recreate)
                 {
+                    _clientPixels.Clear();
                     _pool.Recreate(_device!, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, _size);
                     _recreate = false;
                 }
@@ -105,12 +129,39 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
                     geometryChanges++;
                     continue;
                 }
+                // During a shrink, the smaller client can fit inside a queued frame of the previous window.
+                // Reject that frame before cropping, without assuming every stable window has zero padding.
+                if (_geometry is { } previous &&
+                    (before.WindowWidth != previous.WindowWidth || before.WindowHeight != previous.WindowHeight) &&
+                    content.Width == previous.WindowWidth && content.Height == previous.WindowHeight)
+                {
+                    geometryChanges++;
+                    continue;
+                }
                 var timestamp = frame.SystemRelativeTime;
                 // A fresh capture request can return another frame with the last published timestamp.
                 if (timestamp == _lastReturnedTimestamp) { duplicateTimestamps++; continue; }
                 if (SystemNow - timestamp > TimeSpan.FromSeconds(1)) { stale++; continue; }
                 stage = "复制捕获表面";
-                using var software = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface, BitmapAlphaMode.Ignore).AsTask(timeout.Token);
+                if (read is not null) read.Waiting += Stopwatch.GetElapsedTime(waitingFrom);
+                waitingFrom = Stopwatch.GetTimestamp();
+                using var software = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface, BitmapAlphaMode.Ignore)
+                    .AsTask(timeout.Token).ConfigureAwait(false);
+                if (read is not null) read.Readback += Stopwatch.GetElapsedTime(waitingFrom);
+                waitingFrom = Stopwatch.GetTimestamp();
+                if (software.BitmapPixelFormat != BitmapPixelFormat.Bgra8)
+                    throw new InvalidOperationException("捕获表面像素格式异常。");
+                // A queued surface can still have the old dimensions after ContentSize and the pool have changed.
+                // Discard it before either client crop, then rebuild only after the frame has been disposed.
+                if (software.PixelWidth != content.Width || software.PixelHeight != content.Height)
+                {
+                    if (++surfaceChanges == 1)
+                        _log?.Invoke($"捕获表面 {software.PixelWidth}×{software.PixelHeight} 与画面 {content.Width}×{content.Height} 不一致，丢弃并重建帧池。");
+                    _recreate = true;
+                    _geometry = null;
+                    continue;
+                }
+                stage = "核对窗口位置";
                 if (!_window.TryObserveRestored(out var after)) continue;
                 if (before.CropX != after.CropX || before.CropY != after.CropY || before.Width != after.Width || before.Height != after.Height ||
                     before.WindowWidth != after.WindowWidth || before.WindowHeight != after.WindowHeight) { geometryChanges++; continue; }
@@ -123,16 +174,42 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
                     geometryChanges++;
                     continue; // Window geometry and captured surface have not converged yet.
                 }
-                var full = new byte[checked(software.PixelWidth * software.PixelHeight * 4)];
-                software.CopyToBuffer(full.AsBuffer());
-                var pixels = new byte[checked(before.Width * before.Height * 4)];
-                for (var row = 0; row < before.Height; row++)
-                    Buffer.BlockCopy(full, ((row + y) * software.PixelWidth + x) * 4, pixels, row * before.Width * 4, before.Width * 4);
-                if (SystemNow - timestamp > TimeSpan.FromSeconds(1)) { stale++; continue; }
+                byte[] pixels;
+                bool resized = read is not null && (before.Width != read.Width || before.Height != read.Height);
+                if (read is null)
+                {
+                    // Launcher capture keeps its original client dimensions.
+                    var full = new byte[checked(software.PixelWidth * software.PixelHeight * 4)];
+                    software.CopyToBuffer(full.AsBuffer());
+                    pixels = new byte[checked(before.Width * before.Height * 4)];
+                    for (var row = 0; row < before.Height; row++)
+                        Buffer.BlockCopy(full, ((row + y) * software.PixelWidth + x) * 4, pixels, row * before.Width * 4, before.Width * 4);
+                    if (SystemNow - timestamp > TimeSpan.FromSeconds(1)) { stale++; continue; }
+                }
+                else
+                {
+                    read.Waiting += Stopwatch.GetElapsedTime(waitingFrom);
+                    stage = resized ? "客户区缩放" : "客户区复制";
+                    var result = _clientPixels.Copy(software, before, read, timestamp, timeout.Token);
+                    timeout.Token.ThrowIfCancellationRequested();
+                    if (read.Remaining <= TimeSpan.Zero) throw new OperationCanceledException(timeout.Token);
+                    if (result is null || (!resized && SystemNow - timestamp > TimeSpan.FromSeconds(1)))
+                    {
+                        stale++;
+                        waitingFrom = Stopwatch.GetTimestamp();
+                        stage = "等待帧池新帧";
+                        continue;
+                    }
+                    pixels = result;
+                    read.SourceDrops += stale;
+                }
                 if (_geometry != before) { _viewportVersion++; _geometry = before; }
-                var snapshot = new FrameSnapshot(++_sequence, timestamp, DateTimeOffset.Now - (SystemNow - timestamp), before.Width, before.Height,
-                    _viewportVersion, _window.Handle, pixels, before.X, before.Y, _window.ProcessId)
+                var snapshot = new FrameSnapshot(++_sequence, timestamp, DateTimeOffset.Now - (SystemNow - timestamp),
+                    read?.Width ?? before.Width, read?.Height ?? before.Height, _viewportVersion,
+                    _window.Handle, pixels, before.X, before.Y, _window.ProcessId,
+                    resized ? before.Width : 0, resized ? before.Height : 0)
                     { IsJapaneseClient = _window.IsJapaneseClient };
+                if (read is not null) read.Ready = Stopwatch.GetTimestamp();
                 _lastReturnedTimestamp = timestamp;
                 if (duplicateTimestamps > 0 && !_loggedDuplicateRecovery)
                 {
@@ -144,13 +221,13 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            // Observe again so an invalid window remains a hard failure rather than a retryable timeout.
-            _window.Observe();
-            // The failed read has released all native frames. The next read resets the same pool,
-            // preserving source identity, frame sequence and unchanged viewport geometry.
-            _recreate = true;
-            var foreground = NativeMethods.GetForegroundWindow() == _window.Handle ? "是" : "否";
-            throw new TimeoutException($"{ReadTimeout.TotalSeconds:0} 秒内未取得新的游戏画面（阶段：{stage}，收到帧 {received}，过期帧 {stale}，重复时间戳 {duplicateTimestamps}，几何不一致 {geometryChanges}，游戏前台：{foreground}）。");
+            if (read is not null)
+            {
+                read.SourceDrops += stale;
+                if (stage == "复制捕获表面") read.Readback += Stopwatch.GetElapsedTime(waitingFrom);
+                else if (stage is not ("客户区缩放" or "客户区复制")) read.Waiting += Stopwatch.GetElapsedTime(waitingFrom);
+            }
+            throw ReadExpired($"{stage}，收到帧 {received}，过期帧 {stale}，重复时间戳 {duplicateTimestamps}，几何不一致 {geometryChanges}，表面尺寸不一致 {surfaceChanges}");
         }
     }
 
@@ -176,6 +253,7 @@ public sealed class WindowsGraphicsFrameSource : IFrameSource
 
     public void Dispose()
     {
+        _clientPixels.Clear();
         try { _session?.Dispose(); }
         finally
         {

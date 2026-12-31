@@ -36,7 +36,7 @@ internal static class BossApproach
     };
 }
 
-// 仅当之前两步确实靠近、当前停在降落边界附近时，允许一次复核后的短步。
+// 首步和连续靠近共用一次补步机会。补步后必须在大地图复核。
 internal sealed class LandingStepRecovery
 {
     private MapPosition? previous, baseline;
@@ -46,6 +46,77 @@ internal sealed class LandingStepRecovery
     {
         baseline = previous;
         previous = start;
+    }
+
+    // 首步位移太短，不据此推算转角。仅在大小地图都略有靠近且稳定箭头仍指向目标时直行。
+    internal bool TryFirstStep(MapPosition before, MapPosition observed, LocalMapAnchor verified, MapPosition target)
+    {
+        var position = verified.Position;
+        if (used || previous is not null || !before.SameMap(target) || !observed.SameMap(target) ||
+            !position.SameMap(target) || verified.FacingDegrees is not double heading) return false;
+
+        var start = before.DistanceTo(target);
+        var distance = position.DistanceTo(target);
+        if (!(distance is > 55 and <= 58 && start <= 59 && start - distance >= .25 &&
+              start - observed.DistanceTo(target) is >= .25 and <= 1 &&
+              before.DistanceTo(observed) <= 3 && before.DistanceTo(position) <= 3 &&
+              observed.DistanceTo(position) <= 2.5)) return false;
+
+        var bearing = CameraSteering.Bearing(position, target);
+        bool Aligned(double angle) => angle is >= 0 and <= 360 &&
+            Math.Abs(CameraSteering.Difference(bearing, angle - 90)) <= 30;
+        if (!Aligned(heading) || verified.World.FacingDegrees is double hud &&
+            (!verified.HasConfirmedHeading || !Aligned(hud))) return false;
+
+        used = true;
+        return true;
+    }
+
+    // 短步方向容易被惯性和量化误差放大。独立复核位置和稳定朝向后，仍只共用一次补步。
+    internal double? TryVerifiedStep(MapPosition before, MapPosition observed, LocalMapAnchor verified,
+        MapPosition target, int gains, bool mapOnly)
+    {
+        var position = verified.Position;
+        if (used || previous is null || !previous.SameMap(target) || !before.SameMap(target) ||
+            !observed.SameMap(target) || !position.SameMap(target) ||
+            verified.FacingDegrees is not double heading) return null;
+
+        var start = before.DistanceTo(target);
+        var distance = position.DistanceTo(target);
+        if (!(distance is > 55 and <= 65 && previous.DistanceTo(target) - start > 1 &&
+              before.DistanceTo(observed) <= 3 && before.DistanceTo(position) <= 3 &&
+              observed.DistanceTo(position) <= 1.5)) return null;
+
+        var bearing = CameraSteering.Bearing(position, target);
+        double Error(double angle) => CameraSteering.Difference(bearing, angle - 90);
+        if (mapOnly)
+        {
+            // 两次独立开图必须相符。连续靠近后允许边界内小幅回摆。
+            var measured = observed.DistanceTo(target);
+            if (!(observed.DistanceTo(position) <= 1 && before.DistanceTo(position) <= 2 &&
+                  before.DistanceTo(observed) <= 2)) return null;
+            if (gains == 1 && baseline is null)
+            {
+                // 第二步虽短，但两次地图结果均证实继续靠近。须同时确认大图和当前视野朝向。
+                if (!(start <= BossFlyMover.DismountDistance && start - measured is >= .25 and <= 1 &&
+                      start - distance is >= .25 and <= 1 && previous.DistanceTo(target) - Math.Max(measured, distance) >= 3 &&
+                      verified.HasConfirmedHeading && verified.World.FacingDegrees is double current &&
+                      Math.Abs(Error(heading)) <= 20 && Math.Abs(Error(current)) <= 20)) return null;
+            }
+            else if (!(gains >= 2 && baseline is not null && baseline.SameMap(target) &&
+                       baseline.DistanceTo(position) >= 3 && distance <= 58 && distance <= start + 1 &&
+                       measured <= start + 1)) return null;
+        }
+        else if (!(gains == 1 && baseline is null && previous.DistanceTo(position) >= 3 &&
+                   start - observed.DistanceTo(target) is >= .25 and <= 1 && start - distance > 1))
+            return null;
+
+        bool Aligned(double angle) => angle is >= 0 and <= 360 && Math.Abs(Error(angle)) <= (mapOnly ? 35 : 30);
+        if (!Aligned(heading) || verified.World.FacingDegrees is double hud &&
+            (!verified.HasConfirmedHeading || !Aligned(hud))) return null;
+
+        used = true;
+        return mapOnly ? Error(heading) : 0;
     }
 
     internal double? TryDirection(MapPosition before, MapPosition observed, MapPosition verified,
@@ -180,10 +251,154 @@ public sealed partial class BossFlyMover
         }
     }
 
-    private bool airMapOnly;
-    private async Task<MapPosition> ConfirmAirPositionAsync(NavigationSession session,MapPosition target,CancellationToken token)
+    // 接近阶段已松键。只有可信的近距候选可以获得一次限时的第二帧复核。
+    private async Task<NavigationObservation?> ReadApproachAsync(NavigationSession session, MapPosition target,
+        MapPosition? start, bool walking, CancellationToken token, bool pairedOnly = false)
     {
-        var pose = await TryLocateAsync(session,target.MapId,token,false,.8);
+        var stage = walking ? "落地步行" : "降落前";
+        var limit = walking ? 24 : 48;
+        var canVerify = start is not null && start.SameMap(target) && start.DistanceTo(target) <= 145;
+        var generation = context.Execution.Generation;
+        NavigationObservation? candidate = null;
+        NavigationObservation? pending = null;
+        FrameSnapshot? missed = null;
+        bool confirmed = false, verifying = false, preferMasked = pairedOnly;
+        int localMisses = 0;
+        var started = context.Execution.Elapsed;
+        // 允许使用识别上一帧期间已到达的新帧，导航会话仍要求帧号和时间严格递增。
+        var boundary = Stopwatch.GetElapsedTime(0);
+        bool Accept(NavigationObservation sample)
+        {
+            // 只有会话已核对视口、时效和任务状态的帧才可作为下一次复核的依据。
+            if (ReferenceEquals(sample, pending))
+            {
+                candidate = sample;
+                // Unknown 只作为复核起点，不能作为最终位置。
+                return !verifying;
+            }
+            return sample.Page == NavigationPage.World && sample.Position is not null && !sample.HasPendingPosition;
+        }
+
+        async Task<NavigationObservation> ReadNormal(FrameSnapshot frame, CancellationToken ct)
+        {
+            // 遮挡复核失败后回到常规搜索，同样给下一帧留出复核预算。
+            using var primary = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            primary.CancelAfter(TimeSpan.FromMilliseconds(170));
+            try { return await session.MinimapReader(frame, primary.Token); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && primary.IsCancellationRequested)
+            {
+                context.Diagnostic?.Invoke($"{stage}常规定位 #{frame.Id} 超出单帧预算，等待新画面");
+                return new(frame, NavigationPage.Unknown, Diagnostic: "常规定位超出短步预算");
+            }
+        }
+
+        async Task<NavigationObservation> Read(FrameSnapshot frame, CancellationToken ct)
+        {
+            context.Diagnostic?.Invoke($"{stage}定位帧 #{frame.Id} 帧龄 {NavigationSession.Age(frame).TotalMilliseconds:F0}ms，已用 {(context.Execution.Elapsed - started).TotalMilliseconds:F0}ms，优先遮挡={preferMasked}");
+            pending = null;
+            confirmed = false;
+            // 串流冻结时相同画面仍可能有新帧号和时间戳。保留原候选，不刷新时间或重复计算失败帧。
+            var priorFrame = missed ?? candidate?.Frame;
+            if (!frame.Pixels.IsEmpty &&
+                (priorFrame is not null && priorFrame.SameViewport(frame) && priorFrame.Pixels.Span.SequenceEqual(frame.Pixels.Span) ||
+                 missed is not null && candidate is { } saved && saved.Frame.SameViewport(frame) && saved.Frame.Pixels.Span.SequenceEqual(frame.Pixels.Span)))
+            {
+                ct.ThrowIfCancellationRequested();
+                return new(frame, NavigationPage.Unknown, Diagnostic: "小地图等待不同画面");
+            }
+            missed = null;
+            NavigationObservation? normal = null;
+            if (candidate is null && !preferMasked)
+            {
+                if (!canVerify) return await session.MinimapReader(frame, ct);
+                normal = await ReadNormal(frame, ct);
+                if (!canVerify || normal.Page != NavigationPage.Unknown || normal.HasPendingPosition)
+                    return normal;
+                // 同一步常规定位已无候选，下一帧优先检查遮挡，避免重复全图识别挤占复核时间。
+                preferMasked = true;
+            }
+            var previous = candidate;
+            candidate = null;
+            var point = start is null ? null : recognizer.MatchObscuredMinimap(frame, start, limit, ct);
+            if (point is null || start is null || !point.SameMap(start) || !(point.DistanceTo(start) <= limit))
+            {
+                context.Diagnostic?.Invoke($"{stage}遮挡复核 #{frame.Id} 未确认可达范围内的唯一地形，已用 {(context.Execution.Elapsed-started).TotalMilliseconds:F0}ms");
+                // A transient overlay can blank one sample. Before spending the rest of the
+                // deadline on a full search, allow a new frame to confirm the original peak.
+                if (canVerify && (previous is not null || pairedOnly) && ++localMisses <= 2 &&
+                    context.Execution.Elapsed - started < TimeSpan.FromMilliseconds(420))
+                {
+                    if (previous is not null && frame.SystemTimestamp - previous.Frame.SystemTimestamp <= TimeSpan.FromMilliseconds(650))
+                        candidate = previous;
+                    missed = frame;
+                    return new(frame, NavigationPage.Unknown, Diagnostic: "近距地形不足，等待新帧复核");
+                }
+                if (pairedOnly)
+                {
+                    missed = frame;
+                    return new(frame, NavigationPage.Unknown, Diagnostic: "松键后双帧未确认");
+                }
+                normal ??= !walking && canVerify
+                    ? await ReadNormal(frame, ct)
+                    : await session.MinimapReader(frame, ct);
+                preferMasked = normal.Page == NavigationPage.Unknown && !normal.HasPendingPosition;
+                if (preferMasked) missed = frame;
+                return normal;
+            }
+
+            if (previous?.Position is { } prior && previous.Frame.SameViewport(frame) &&
+                frame.Id > previous.Frame.Id && frame.SystemTimestamp > previous.Frame.SystemTimestamp &&
+                frame.SystemTimestamp - previous.Frame.SystemTimestamp <= TimeSpan.FromMilliseconds(650) &&
+                point.SameMap(prior) && point.DistanceTo(prior) <= 2.5 &&
+                generation == context.Execution.Generation && context.Execution.IsObservationCurrent(previous.Frame))
+            {
+                confirmed = true;
+                return new(frame, NavigationPage.World, point, Diagnostic: "连续两帧遮挡地形复核一致");
+            }
+            pending = new(frame, NavigationPage.Unknown, point, HasPendingPosition: true, Diagnostic: "遮挡地形等待下一帧复核");
+            return pending;
+        }
+
+        try
+        {
+            Task<NavigationObservation> WaitAsync(double seconds) => session.WaitAsync(Accept,
+                stage + "定位", token, seconds, 0, NavigationStability.Position,
+                minimapOnly: true, observationOnly: true, requestFreshFrame: true, observe: Read, capturedAfter: boundary);
+            var pose = await WaitAsync(walking ? .85 : .8);
+            if (ReferenceEquals(pose, candidate))
+            {
+                if (generation != context.Execution.Generation) throw new LostApproachException("暂停后丢弃短步候选");
+                verifying = true;
+                var elapsed = (context.Execution.Elapsed - started).TotalSeconds;
+                // 复核最多增加 300ms，候选变化不重新计时，双帧间隔仍以真实采集时间核对。
+                var initial = walking ? .85 : .8;
+                var remaining = Math.Min(initial + .30 - elapsed, Math.Max(initial - elapsed, .60));
+                if (remaining <= 0) throw new NavigationWaitTimeoutException(stage + "双帧复核已超时");
+                pose = await WaitAsync(remaining);
+            }
+            if (generation != context.Execution.Generation) throw new LostApproachException("暂停后丢弃短步定位");
+            if (confirmed && pose.Position is { } p)
+                context.Log($"{stage}小地图遮挡复核通过 ({p.X:F1}, {p.Y:F1})");
+            return pose;
+        }
+        catch (NavigationWaitTimeoutException ex)
+        {
+            ReportIssue?.Invoke(stage + "定位超时");
+            context.Log(stage + "定位超时：" + ex.Message);
+            return null;
+        }
+        catch (Exception ex) when (ex is ObservationInvalidatedException or InputUnavailableException)
+        {
+            context.Log(stage + "定位画面失效：" + ex.Message);
+            return null;
+        }
+    }
+
+    private bool airMapOnly;
+    private async Task<MapPosition> ConfirmAirPositionAsync(NavigationSession session, MapPosition target,
+        MapPosition? start, CancellationToken token)
+    {
+        var pose = await ReadApproachAsync(session, target, start, false, token);
         if (pose is { Position: { } p, HasPendingPosition:false } && p.SameMap(target) &&
             double.IsFinite(p.DistanceTo(target)))
         {
@@ -253,7 +468,7 @@ public sealed partial class BossFlyMover
                     continue;
                 }
                 await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(320),token);
-                var pose=await TryLocateAsync(session,target.MapId,token,false,.85);
+                var pose = await ReadApproachAsync(session, target, here, true, token);
                 var next=pose?.Position;
                 bool trusted=next!=null && next.SameMap(target) && !pose!.HasPendingPosition &&
                     double.IsFinite(next.DistanceTo(target)) && next.DistanceTo(here)<=24;

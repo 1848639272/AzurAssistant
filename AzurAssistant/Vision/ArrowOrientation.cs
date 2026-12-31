@@ -12,13 +12,37 @@ public static class ArrowOrientation
     private static readonly Lazy<Shape[]> Shapes = new(BuildShapes);
     private sealed record Shape(double Angle, ulong[] Bits, int Count);
 
-    public static double? Read(Mat binary)
+    public static double? Read(Mat binary) => Read(binary, false, out _);
+
+    internal static double? Read(Mat binary, bool checkCenter, out bool usedCenter)
     {
+        usedCenter = false;
         Cv2.FindContours(binary, out var contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
-        var contour = contours.MaxBy(c => Cv2.ContourArea(c));
+        var largest = contours.MaxBy(c => Cv2.ContourArea(c));
+        var contour = largest;
         if (contour is null || Cv2.ContourArea(contour) < 15) return null;
-        var bounds = Cv2.BoundingRect(contour);
-        if (bounds.X == 0 || bounds.Y == 0 || bounds.Right >= binary.Cols || bounds.Bottom >= binary.Rows) return null;
+        bool Clipped(Point[] item)
+        {
+            var bounds = Cv2.BoundingRect(item);
+            return bounds.X == 0 || bounds.Y == 0 || bounds.Right >= binary.Cols || bounds.Bottom >= binary.Rows;
+        }
+        if (Clipped(contour))
+        {
+            if (!checkCenter) return null;
+            // A separate patch of terrain can be larger than the arrow in a centred HUD crop.
+            var center = new Point2f(binary.Cols / 2, binary.Rows / 2);
+            if (binary.At<byte>((int)center.Y, (int)center.X) == 0 || Cv2.PointPolygonTest(contour, center, false) >= 0)
+                return null;
+            Point[]? candidate = null;
+            foreach (var item in contours)
+            {
+                if (Clipped(item) || Cv2.ContourArea(item) < 15 || Cv2.PointPolygonTest(item, center, false) < 0) continue;
+                if (candidate is not null) return null;
+                candidate = item;
+            }
+            if (candidate is null) return null;
+            contour = candidate;
+        }
         using var component = new Mat(binary.Size(), MatType.CV_8UC1, Scalar.All(0));
         Cv2.DrawContours(component, [contour], 0, Scalar.All(255), -1);
         Cv2.BitwiseAnd(component, binary, component);
@@ -44,6 +68,7 @@ public static class ArrowOrientation
         var alternative = scores.Where((_, i) => Math.Min(Math.Abs(i - best), 180 - Math.Abs(i - best)) > 30).Max();
         // A competing direction means the silhouette cannot distinguish its head from a wing or background.
         if (scores[best] < .68 || scores[best] - alternative < .03) return null;
+        usedCenter = checkCenter && !ReferenceEquals(contour, largest);
         return best * 2 - 90;
     }
 

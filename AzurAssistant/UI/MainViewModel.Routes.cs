@@ -4,6 +4,7 @@ using System.IO;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using AzurAssistant.Contracts;
 using AzurAssistant.Features.Routes;
 using AzurAssistant.Runtime;
 using AzurAssistant.Game.Navigation;
@@ -15,8 +16,8 @@ public sealed record SavedRoute(string Path, RouteDefinition Route, bool SavesTr
     public string Name => Route.Name;
     public string? Description => Route.Description;
     public bool IsBuiltIn => BuiltInRoutes.IsBuiltIn(Path);
-    public bool MarksEggs => Route.MarkEggs == true;
-    public bool MarksKibo => Route.MarkKibo == true;
+    public bool MarksEggs => Route.ScansEggs;
+    public bool MarksKibo => Route.ScansKibo;
     public bool Invalid => Route.ActionErrors().Count > 0;
     public bool DefaultsToPickup => Route.AutoPickup == true;
     public bool UsesAutoCombat => Route.AutoCombat == true;
@@ -60,6 +61,8 @@ public sealed class RoutePointDraft(RoutePoint point, string mapName, string? de
             facing = degrees;
         }
         if (Point.X == x && Point.Y == y && Point.FacingDegrees == facing) return;
+        if (Point.Terrain is not null && (Point.X != x || Point.Y != y))
+            throw new InvalidDataException($"第 {Number} 个点位带3D地形数据。修改坐标后请在地图中重新转换，让高度走廊和扫描半径重新计算。");
         Point = Point with { X = x, Y = y, FacingDegrees = facing };
         PropertyChanged?.Invoke(this, new(nameof(Location)));
     }
@@ -96,18 +99,20 @@ public sealed class RoutePointDraft(RoutePoint point, string mapName, string? de
         PropertyChanged?.Invoke(this, new(nameof(Invalid)));
         PropertyChanged?.Invoke(this, new(nameof(Location)));
     }
-    public string Location => Point.Action is { } action ? Error ?? (action.Kind switch
+    public string Location => (Point.Action is { } action ? Error ?? (action.Kind switch
     {
         "attack" => "原地普攻一次", RouteDefinition.HeavyAttackAction => "原地重击一次（长按左键 1 秒）",
         "switch" => $"切换到队伍位置 {action.Slot}",
         "skill" => $"按下技能键 {action.SkillKey ?? action.Key}",
         "wait" => $"原地等待 {action.Seconds:g} 秒",
         RouteDefinition.SweepAction => "原地用中键索敌并自动战斗",
-        "mount" => $"{(action.MountType == "flying" ? "飞行" : "路行")} · 栏位 {action.Slot}",
+        "mount" => $"{(action.MountType == "flying" ? "飞行" : "路行")} · 长按跳跃启动",
         "dismount" => "返回步行", "ascend" => $"上升 {action.Seconds:g} 秒", "descend" => $"下降 {action.Seconds:g} 秒", _ => "未知动作"
     }) : Point.TeleportId is not null
         ? Point.Landing is { } landing ? $"{destinationName}落点 ({landing.X:F1}, {landing.Y:F1})" : $"{mapName} · 传送"
-        : $"{mapName} · X {Point.X:F1}   Y {Point.Y:F1}" + (Point.FacingDegrees is { } angle ? $"   {angle:F1}°" : "");
+        : $"{mapName} · X {Point.X:F1}   Y {Point.Y:F1}" + (Point.FacingDegrees is { } angle ? $"   {angle:F1}°" : ""))
+        // 卡墙脱离的自动修正记录（写进点位、随路线保存与分享）：显示脱离步骤，逐点移动会直接从这一步开始。
+        + (Point.EscapeStep is { } step ? $"   ⚠ 自动修正：脱离第 {step + 1} 步" : "");
 }
 
 public sealed record DailyRouteRow(int Index, string Name, bool DefaultsToPickup, bool MarksEggs, bool MarksKibo,
@@ -223,6 +228,11 @@ public sealed partial class MainViewModel
         finally { _restoringQueue = false; }
     }
 
+    public bool ReuseRouteMount
+    {
+        get => Settings.ReuseRouteMount;
+        set => SaveSettings(Settings with { ReuseRouteMount = value });
+    }
     public bool SaveWholeQueueTrace
     {
         get => Settings.SaveWholeQueueTrace;
@@ -286,7 +296,66 @@ public sealed partial class MainViewModel
             var traceRoutes = RouteQueue.Select((item, index) => (item.SavesTrace, Number: index + 1))
                 .Where(item => item.SavesTrace).Select(item => item.Number).ToHashSet();
             if (automation?.StartRouteQueue(routes, LoopQueue ? QueueRounds : 1, SaveWholeQueueTrace, traceRoutes, RouteRetryCount) == true)
+            {
+                DismissSweepJumpToMap();
                 SetRouteMessage("正在按顺序执行路线。");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException) { SetRouteMessage(ex.Message); }
+    }
+
+    // ---------------- 跑图中断继续（data/route-resume.json） ----------------
+    private RouteResumeState? _resumeCache;
+    private DateTime _resumeStamp = DateTime.MinValue;
+    private bool _resumeLoaded;
+    private RouteResumeState? CurrentResume()
+    {
+        var store = RouteResumeStore.ForCurrentUser();
+        DateTime stamp;
+        try { stamp = File.Exists(store.FilePath) ? File.GetLastWriteTimeUtc(store.FilePath) : DateTime.MinValue; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { stamp = DateTime.MinValue; }
+        if (!_resumeLoaded || stamp != _resumeStamp)
+        {
+            _resumeStamp = stamp;
+            _resumeLoaded = true;
+            _resumeCache = store.Read();
+        }
+        return _resumeCache;
+    }
+    public bool HasRouteResume => CurrentResume() is not null;
+    public string RouteResumeText => CurrentResume() is { } resume
+        ? $"上次中断：{resume.Route} 第 {resume.PointIndex + 1} 点 ({resume.X:F1}, {resume.Y:F1})"
+        : "暂无断点。跑图中断后可从上次失败位置继续。";
+    /// <summary>继续上次中断的跑图：跳过已完成点位，先自动飞往上次失败坐标，再从断点点位接着跑。</summary>
+    public void RunResume(Func<SavedRoute, bool>? confirmBuiltIn = null)
+    {
+        if (!CanBeginRoute || automation is null) return;
+        var previous = _resumeCache;
+        _resumeLoaded = false;
+        var state = CurrentResume();
+        if (state is null) { SetRouteMessage("没有可继续的断点。"); RefreshRouteState(); return; }
+        if (previous is not null && previous != state) { SetRouteMessage("断点已变化，请检查后再继续。"); RefreshRouteState(); return; }
+        try
+        {
+            string? mismatch = null;
+            foreach (var item in SavedRoutes.Where(row => string.Equals(row.Name, state.Route, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(row => row.Name == state.Route))
+            {
+                var route = Routes.Read(item.Path);
+                if (state.ValidationError(route, NavigationMaps) is { } error) { mismatch ??= error; continue; }
+                if (!CanRunRouteDefinition(route)) return;
+                if (item.IsBuiltIn && (confirmBuiltIn?.Invoke(item with { Route = route }) != true || !CanBeginRoute)) return;
+                if (!ValidRetryCount()) return;
+                if (automation.StartRouteResume(route, state, item.SavesTrace, RouteRetryCount))
+                {
+                    SelectedRoute = item;
+                    DismissSweepJumpToMap();
+                    SetRouteMessage($"断点继续：{route.Name} 第 {state.PointIndex + 1} 点，先前往上次失败位置 ({state.X:F1}, {state.Y:F1})。");
+                }
+                Refresh();
+                return;
+            }
+            SetRouteMessage(mismatch ?? $"找不到断点所属路线「{state.Route}」，请先恢复该路线文件再点继续。");
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException) { SetRouteMessage(ex.Message); }
     }
@@ -454,6 +523,9 @@ public sealed partial class MainViewModel
     public void LoadRoutes()
     {
         if (IsRouteDraftOpen || _capturingPoint) return;
+        _resumeLoaded = false;
+        Notify(nameof(HasRouteResume));
+        Notify(nameof(RouteResumeText));
         var previous = SelectedRoute;
         SavedRoutes.Clear();
         Notify(nameof(DailyRouteHint));
@@ -479,7 +551,7 @@ public sealed partial class MainViewModel
         if (!CanBeginRoute) return;
         if (automation?.StartRecording() != true) { SetRouteMessage("无法开始定位，请检查助手与游戏连接。"); return; }
         SelectedDraftPoint = null;
-        RecordedPoints.Clear(); RouteName = ""; DraftPickup = false; DraftEggs = false; DraftKibo = false; DraftCombatTemplateName = null; DraftCombat = false; Notify(nameof(DraftCombat)); Notify(nameof(DraftEggs)); Notify(nameof(DraftKibo));
+        RecordedPoints.Clear(); RouteName = ""; DraftPickup = false; DraftEggs = true; DraftKibo = true; DraftCombatTemplateName = null; DraftCombat = false; Notify(nameof(DraftCombat)); Notify(nameof(DraftEggs)); Notify(nameof(DraftKibo));
         DraftSwitchEnabled = false; DraftSwitchSeconds = ""; Notify(nameof(DraftSwitchSeconds));
         DraftSaveTrace = false;
         IsRecordingRoute = true; DraftChanged();
@@ -599,18 +671,20 @@ public sealed partial class MainViewModel
         var points = RecordedPoints.Select(p => p.Point with { Name = p.Name.Trim() }).ToArray();
         var route = new RouteDefinition(schema, RouteName.Trim(), points[0].Map ?? original!.Map,
             schema == 1 ? DraftPickup : schema >= 4 ? DraftPickup ? true : original?.AutoPickup.HasValue == true ? false : null : null,
-            points, DraftEggs ? true : null, DraftKibo ? true : null, DraftCombat ? true : null, DraftCombatTemplateName)
-            { Description = original?.Description };
+            // 默认全部扫描：勾选时不写字段（省略即默认开启），取消勾选显式写 false 才是关闭。
+            points, DraftEggs ? null : false, DraftKibo ? null : false, DraftCombat ? true : null, DraftCombatTemplateName)
+            { Description = original?.Description, TerrainFlight = original?.TerrainFlight,
+                WorldMapSourceId = original?.WorldMapSourceId };
         if (DraftSwitchEnabled)
         {
             if (schema == 1) throw new InvalidDataException("第 1 版路线不支持定时切换角色。");
             if (!int.TryParse(DraftSwitchSeconds, out var seconds) || seconds is < 1 or > RouteDefinition.MaxCharacterSwitchSeconds)
                 throw new InvalidDataException("定时切换角色的间隔必须为 1 至 3600 秒的整数。");
-            return Routes.ForSaving(route) with
+            return Routes.ForSaving(route with
             {
-                SchemaVersion = RouteDefinition.CharacterSwitchSchema, CharacterSwitchEnabled = true,
+                SchemaVersion = Math.Max(route.SchemaVersion, RouteDefinition.CharacterSwitchSchema), CharacterSwitchEnabled = true,
                 CharacterSwitchSeconds = seconds, AutoPickup = DraftPickup ? true : route.AutoPickup
-            };
+            });
         }
         return schema is 2 or 3 && DraftPickup
             ? Routes.ForSaving(route) with { SchemaVersion = RouteDefinition.CurrentSchema, AutoPickup = true }
@@ -746,9 +820,41 @@ public sealed partial class MainViewModel
     {
         if (!CanRunRoute || SelectedRoute is not { } selected || !confirm(selected)) return;
         if (!CanRunRoute || SelectedRoute != selected) return;
-
+        DeleteSavedRoute(selected.Path, selected.Name);
+    }
+    /// <summary>
+    /// 按文件路径删除路线库里的路线（地图页路线列表的「删除」按钮用）；返回是否真的删掉了。
+    /// 不要求目标已在 SavedRoutes 里：「转自动」刚写入的文件路线页列表可能还没刷新。
+    /// </summary>
+    public bool DeleteSavedRouteByPath(string path, string name, Func<bool> confirm)
+    {
+        if (!CanBeginRoute)
+        {
+            SetRouteMessage("请先停止当前任务或结束路线编辑，再删除路线。");
+            return false;
+        }
+        string full;
+        try { full = Path.GetFullPath(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            SetRouteMessage("删除路线失败：" + ex.Message);
+            return false;
+        }
+        if (!string.Equals(Path.GetDirectoryName(full), Routes.DirectoryPath, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(Path.GetExtension(full), ".json", StringComparison.OrdinalIgnoreCase)
+            || !File.Exists(full))
+        {
+            SetRouteMessage("这条路线不在路线库里，未删除。");
+            return false;
+        }
+        var displayName = SavedRoutes.FirstOrDefault(route => string.Equals(route.Path, full, StringComparison.OrdinalIgnoreCase))?.Name ?? name;
+        if (!confirm() || !CanBeginRoute) return false;
+        return DeleteSavedRoute(full, displayName);
+    }
+    private bool DeleteSavedRoute(string path, string name)
+    {
         var original = Settings;
-        var fileName = Path.GetFileName(selected.Path);
+        var fileName = Path.GetFileName(path);
         bool Keep(DailyRouteChoice entry) =>
             !string.Equals(BuiltInRoutes.ResolveLibraryFile(Routes.DirectoryPath, entry.File), fileName, StringComparison.OrdinalIgnoreCase);
         var remaining = new DailyRouteList(original.DailyRoutes.Where(Keep));
@@ -764,44 +870,18 @@ public sealed partial class MainViewModel
         }))
         {
             SetRouteMessage("无法更新助手设置，已保留路线文件。");
-            return;
+            return false;
         }
-        try { Routes.Delete(selected.Path); }
+        try { Routes.Delete(path); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             var restored = !updateSettings || SaveSettings(original);
             SetRouteMessage($"删除路线失败：{ex.Message}" + (restored ? "" : " 请检查助手设置，原配置未能恢复。"));
-            return;
+            return false;
         }
         LoadRoutes();
-        SetRouteMessage($"已删除路线“{selected.Name}”。");
-    }
-    private bool _resumeReady;
-    private RouteResumeState? _routeResume;
-    public bool HasRouteResume => CanBeginRoute && _routeResume is not null;
-    public string RouteResumeText => _routeResume is { } resume
-        ? $"上次中断：{resume.Route} 第 {resume.PointIndex + 1} 点 ({resume.X:F1}, {resume.Y:F1})" : "";
-    public void RunResume(Func<SavedRoute, bool>? confirmBuiltIn = null)
-    {
-        if (!CanBeginRoute || automation is null || !ValidRetryCount()) return;
-        var state = _routeResume = RouteResumeStore.ForCurrentUser().Read();
-        Notify(nameof(HasRouteResume)); Notify(nameof(RouteResumeText));
-        if (state is null) { SetRouteMessage("没有可继续的断点。"); return; }
-        try
-        {
-            var item = SavedRoutes.FirstOrDefault(row => row.Name == state.Route);
-            if (item is null) { SetRouteMessage("找不到断点所属路线，请恢复该路线后继续。"); return; }
-            var route = Routes.ForSaving(Routes.Read(item.Path));
-            if (!state.Matches(route, automation.NavigationMaps))
-            { SetRouteMessage("路线内容已变化或断点坐标无效，请重新运行路线。"); return; }
-            if (!CanRunRouteDefinition(route)) return;
-            if (item.IsBuiltIn && (confirmBuiltIn?.Invoke(item with { Route = route }) != true || !CanBeginRoute)) return;
-            if (automation.StartRouteResume(route, state, item.SavesTrace, RouteRetryCount))
-                SetRouteMessage("正在前往上次中断位置并继续路线。");
-            Refresh();
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        { SetRouteMessage(ex.Message); }
+        SetRouteMessage($"已删除路线“{name}”。");
+        return true;
     }
     public void RunSelectedRoute(Func<SavedRoute, bool>? confirmBuiltIn = null)
     {
@@ -810,7 +890,11 @@ public sealed partial class MainViewModel
         if (!CanRunRouteDefinition(run)) return;
         if (!ValidRetryCount()) return;
         if (selected.IsBuiltIn && (confirmBuiltIn?.Invoke(selected) != true || !CanRunRoute || SelectedRoute != selected)) return;
-        if (automation?.StartRoute(run, selected.SavesTrace, RouteRetryCount) == true) SetRouteMessage("正在运行“" + selected.Name + "”，可随时暂停或停止。");
+        if (automation?.StartRoute(run, selected.SavesTrace, RouteRetryCount) == true)
+        {
+            DismissSweepJumpToMap();
+            SetRouteMessage("正在运行“" + selected.Name + "”，可随时暂停或停止。");
+        }
         Refresh();
     }
     public async Task TestDraftAsync(Func<SavedRoute, bool>? confirmBuiltIn = null)
@@ -828,8 +912,11 @@ public sealed partial class MainViewModel
         try
         {
             if (automation.IsRecording) await automation.CancelRecordingAsync();
-            if (CanConfigure && automation.StartRoute(run, DraftSaveTrace))
+            if (CanConfigure && automation.StartRoute(run, DraftSaveTrace, checkpoint: false))
+            {
+                DismissSweepJumpToMap();
                 SetRouteMessage($"正在试跑 {points.Length} 个点位。");
+            }
         }
         finally { _capturingPoint = false; Refresh(); }
     }
@@ -841,6 +928,7 @@ public sealed partial class MainViewModel
     private void SetRouteMessage(string value) { RouteMessage = value; Notify(nameof(RouteMessage)); }
     private void RefreshRouteState()
     {
+        RefreshResume();
         if (IsRouteDraftOpen && RecordedPoints.Count > 0 && (RecordedPoints[0].Point.Map ?? _editing?.Route.Map) is { } map)
         {
             var errors = new RouteDefinition(4, RouteName, map, null, RecordedPoints.Select(p => p.Point).ToArray(),
@@ -851,12 +939,7 @@ public sealed partial class MainViewModel
         Notify(nameof(CanEnableDraftSwitch));
         Notify(nameof(CanAddEnemySweep)); Notify(nameof(SaveRouteHint));
         Notify(nameof(RouteTraceStatus)); Notify(nameof(HasRouteTraceStatus));
-        if (_resumeReady != CanBeginRoute)
-        {
-            _resumeReady = CanBeginRoute;
-            _routeResume = _resumeReady ? RouteResumeStore.ForCurrentUser().Read() : null;
-            Notify(nameof(HasRouteResume)); Notify(nameof(RouteResumeText));
-        }
+        Notify(nameof(HasRouteResume)); Notify(nameof(RouteResumeText));
         Notify(nameof(AllRoutePointsEnabled)); Notify(nameof(CanSelectDraftPoints)); Notify(nameof(CanTestDraft));
         Notify(nameof(CanLocateCurrentPoint)); Notify(nameof(LocateCurrentPointLabel));
     }

@@ -21,6 +21,8 @@ namespace AzurAssistant.UI;
 public partial class MainWindow : Window
 {
     private readonly DispatcherTimer _refresh;
+    internal Action? ManagedStart { get; set; }
+    internal Func<bool>? ManagedClose { get; set; }
     private bool _startupHandled;
     private bool _closing;
     private bool _closedCleanly;
@@ -82,10 +84,24 @@ public partial class MainWindow : Window
         _gameStatus?.Refresh(DateTimeOffset.UtcNow);
     }
 
+    // 保留本次任务的日志、预览、停止和热键，禁止并行启动或打开交互式设置。
+    internal void PrepareManagedDaily()
+    {
+        Title += " · 托管一条龙";
+        NavigationRail.IsEnabled = ConnectionActions.IsEnabled = FeaturePages.IsEnabled = false;
+        ElevateButton.IsEnabled = ExportDiagnosticsButton.IsEnabled = false;
+    }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (_startupHandled) return;
         _startupHandled = true;
+        if (ManagedStart is { } start)
+        {
+            _refresh.Start();
+            start();
+            return;
+        }
         _refresh.Start();
         var firstInstall = ShowFirstInstallNotice();
         if (_requestBorderAccessOnLoad) await RequestCaptureBorderPermissionAsync();
@@ -132,7 +148,7 @@ public partial class MainWindow : Window
     private void RefreshCombatList()
     {
         var selected = ViewModel.CombatTemplateName;
-        CombatTemplateBox.ItemsSource = Runtime.CombatTemplates.Names();
+        CombatTemplateBox.ItemsSource = Runtime.CombatLibrary.Names();
         CombatTemplateBox.SelectedItem = selected;
     }
     private void OnCombatListLoaded(object sender, RoutedEventArgs e) => RefreshCombatList();
@@ -142,12 +158,33 @@ public partial class MainWindow : Window
         if (IsLoaded && CombatTemplateBox.SelectedItem is string name) ViewModel.CombatTemplateName = name;
     }
     private void OnCombatCreate(object sender, RoutedEventArgs e) => EditCombat(null);
+    private void OnCombatAdvanced(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var selected = ViewModel.CombatTemplateName;
+            var value = CombatStrategyFiles.Exists(selected) ? CombatStrategyFiles.Load(selected) : null;
+            if (OpenStrategy(this, value) is not { } name) return;
+            ViewModel.CombatTemplateName = name;
+            RefreshCombatList();
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "高级战斗策略"); }
+    }
+
+    private static string? OpenStrategy(Window owner, CombatStrategy? strategy, bool copy = false)
+    {
+        var editor = new CombatStrategyWindow(strategy, copy) { Owner = owner };
+        if ((owner as MainWindow ?? owner.Owner as MainWindow) is { } main)
+            editor.ApplyTheme(main.ViewModel.EffectiveDarkMode);
+        return editor.ShowDialog() == true ? editor.SavedName : null;
+    }
+
     private void OnCombatEdit(object sender, RoutedEventArgs e) => EditCombat(ViewModel.CombatTemplateName);
     private void OnCombatDelete(object sender, RoutedEventArgs e)
     {
         try
         {
-            var names = CombatTemplates.CustomNames();
+            var names = CombatLibrary.CustomNames();
             if (names.Length == 0)
             {
                 MessageBox.Show(this, "当前没有自定义战斗模板。", "删除战斗模板");
@@ -238,35 +275,6 @@ public partial class MainWindow : Window
         dialog.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
         return dialog.ShowDialog() == true ? input.Text.Trim() : null;
     }
-    private void OnSpecialKiboSettings(object sender, RoutedEventArgs e)
-    {
-        var screenshot = new CheckBox { Content = "识别到特殊奇波后截图", IsChecked = ViewModel.ScreenshotOnSpecialKibo, Margin = new Thickness(0, 0, 0, 12) };
-        var stop = new CheckBox { Content = "识别到特殊奇波后停止", IsChecked = ViewModel.StopOnSpecialKibo };
-        var panel = new StackPanel { Margin = new Thickness(20), MinWidth = 250 };
-        var dialog = new Window
-        {
-            Owner = this, Title = "特殊奇波设置", Content = panel, SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            FontFamily = FontFamily, FontSize = FontSize
-        };
-        ThemePalette.Apply(dialog, ViewModel.EffectiveDarkMode);
-        dialog.SetResourceReference(BackgroundProperty, "WindowBackground");
-        dialog.SetResourceReference(ForegroundProperty, "Ink");
-        panel.Children.Add(screenshot);
-        panel.Children.Add(stop);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
-        var cancel = new Button { Content = "取消", IsCancel = true, MinWidth = 64, Margin = new Thickness(0, 0, 8, 0) };
-        var save = new Button { Content = "保存", IsDefault = true, MinWidth = 64 };
-        save.Click += (_, _) =>
-        {
-            if (ViewModel.SaveSpecialKiboOptions(screenshot.IsChecked == true, stop.IsChecked == true)) dialog.DialogResult = true;
-            else MessageBox.Show(dialog, ViewModel.SettingsError ?? "设置保存失败。", dialog.Title);
-        };
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.ShowDialog();
-    }
     private void OnRouteCombatSettings(object sender, RoutedEventArgs e)
     {
         var choices = new ComboBox { MinWidth = 230, Margin = new Thickness(0, 6, 0, 16) };
@@ -279,7 +287,7 @@ public partial class MainWindow : Window
             if (selected is not null) selected = Runtime.CombatTemplates.ResolveName(selected);
             choices.Items.Clear();
             choices.Items.Add($"跟随实时辅助（{ViewModel.CombatTemplateName}）");
-            foreach (var name in Runtime.CombatTemplates.Names()) choices.Items.Add(name);
+            foreach (var name in Runtime.CombatLibrary.Names()) choices.Items.Add(name);
             if (selected is not null && !choices.Items.Contains(selected)) choices.Items.Add(selected);
             choices.SelectedIndex = selected is null ? 0 : choices.Items.IndexOf(selected);
         }
@@ -315,10 +323,16 @@ public partial class MainWindow : Window
     {
         try
         {
-            var original = existing is null ? null : Runtime.CombatTemplates.Load(existing);
+            var original = existing is null ? null : CombatLibrary.Resolve(existing);
+            if (original?.Strategy is { } strategy) return OpenStrategy(owner, strategy);
             var editor = new CombatTemplateWindow(original) { Owner = owner };
             if (editor.ShowDialog() == true && editor.Result is { } result)
             {
+                if (editor.ConvertToStrategy)
+                {
+                    string copyName = result.Name[..Math.Min(43, result.Name.Length)] + " 高级";
+                    return OpenStrategy(owner, CombatStrategyFiles.FromLegacy(result, copyName), true);
+                }
                 Runtime.CombatTemplates.Save(result, overwrite: existing == result.Name);
                 return result.Name;
             }
@@ -330,14 +344,14 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFileDialog { Filter = "战斗模板 (*.json)|*.json" };
         if (dialog.ShowDialog(this) != true) return;
-        try { var value = Runtime.CombatTemplates.Read(dialog.FileName); Runtime.CombatTemplates.Save(value, false); ViewModel.CombatTemplateName = value.Name; RefreshCombatList(); }
+        try { ViewModel.CombatTemplateName = Runtime.CombatLibrary.Import(dialog.FileName); RefreshCombatList(); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message,"导入战斗模板"); }
     }
     private void OnCombatExport(object sender, RoutedEventArgs e)
     {
         var dialog = new SaveFileDialog { Filter = "战斗模板 (*.json)|*.json", FileName = ViewModel.CombatTemplateName == Runtime.CombatTemplates.BuiltInName ? "默认战斗方案" : ViewModel.CombatTemplateName };
         if (dialog.ShowDialog(this) != true) return;
-        try { Runtime.CombatTemplates.Export(ViewModel.CombatTemplateName,dialog.FileName); }
+        try { Runtime.CombatLibrary.Export(ViewModel.CombatTemplateName,dialog.FileName); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message,"导出战斗模板"); }
     }
     private void OnStartRealtime(object sender, RoutedEventArgs e) => ViewModel.StartRealtime();
@@ -383,17 +397,16 @@ public partial class MainWindow : Window
     private void OnEditRoute(object sender, RoutedEventArgs e) => ViewModel.EditSelectedRoute();
     private void OnAddQueue(object sender, RoutedEventArgs e) { if (ViewModel.SelectedRoute is { } item) ViewModel.RouteQueue.Add(item); }
     private void OnRemoveQueue(object sender, RoutedEventArgs e) { if (QueueList.SelectedIndex is var i && i >= 0) ViewModel.RouteQueue.RemoveAt(i); }
+    private void OnResumeRoute(object sender, RoutedEventArgs e) => ViewModel.RunResume(route =>
+        new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private void OnRunQueue(object sender, RoutedEventArgs e) => ViewModel.RunQueue();
+    private async void OnLocateCurrentPoint(object sender, RoutedEventArgs e) => await ViewModel.LocateCurrentPointAsync();
     private void OnRouteMountChoiceClosed(object? sender, EventArgs e)
     {
         var kind = TakeRouteChoice(sender);
         if (kind is null || !ViewModel.CanChangeDraft) return;
         if (kind is "flying" or "ground")
-        {
-            var slot = PromptRouteNumber("骑乘奇波", "骑乘栏位（1–8，从轮盘顶部顺时针编号）", "1", 1,
-                text => int.TryParse(text, out var index) && index is >= 1 and <= 8);
-            if (slot is not null) ViewModel.AddAction(new("mount", kind, int.Parse(slot)));
-        }
+            ViewModel.AddAction(new("mount", kind));
         else if (kind == "dismount") ViewModel.AddAction(new(kind));
         else if (kind is "ascend" or "descend") AddTimedRouteStep(kind, kind == "ascend" ? "飞行上升" : "飞行下降", 180, "1");
     }
@@ -435,7 +448,7 @@ public partial class MainWindow : Window
 
     private void OnBossTemplatesLoaded(object sender, EventArgs e)
     {
-        BossCombatBox.ItemsSource = Runtime.CombatTemplates.Names();
+        BossCombatBox.ItemsSource = Runtime.CombatLibrary.Names();
         BossCombatBox.SelectedItem = ViewModel.BossTemplate;
     }
 
@@ -445,7 +458,7 @@ public partial class MainWindow : Window
     }
 
     private bool ConfirmBossStart() => ViewModel.BossFarmWalkOnly ||
-        MessageBox.Show(this, "将自动传送并战斗，可能消耗当日挑战次数。确认开始吗？", "每日 Boss 速刷（测试）",
+        MessageBox.Show(this, "将自动传送并战斗，可能消耗当日挑战次数。确认开始吗？", "每日 Boss 速刷",
             MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
 
     private void OnRunBossFarm(object sender, RoutedEventArgs e)
@@ -513,8 +526,8 @@ public partial class MainWindow : Window
     }
     private void OnRunBackgroundMill(object sender, RoutedEventArgs e) => ViewModel.RunBackgroundMill();
     private async void OnStopBackgroundMill(object sender, RoutedEventArgs e) => await ViewModel.StopBackgroundMillAsync();
-    private void OnResumeRoute(object sender, RoutedEventArgs e) => ViewModel.RunResume(route =>
-        new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
+    private void OnRunKiboDuel(object sender, RoutedEventArgs e) => ViewModel.RunKiboDuel();
+    private async void OnStopKiboDuel(object sender, RoutedEventArgs e) => await ViewModel.StopKiboDuelAsync();
     private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute(route =>
         new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private async void OnTestRoutePoints(object sender, RoutedEventArgs e) => await ViewModel.TestDraftAsync(route =>
@@ -636,7 +649,7 @@ public partial class MainWindow : Window
     {
         if (_diagnosticExport is not null) { _diagnosticExport.Cancel(); return; }
         if (ViewModel.DiagnosticDirectory is not { } logs) return;
-        if (MessageBox.Show(this, "是否打包logs和系统环境参数到桌面，以便发送给开发者进行分析？\n\n仅保存在本机。日志和截图可能包含游戏 UID、路线和本机路径，请检查后再分享。",
+        if (MessageBox.Show(this, "是否将最近 24 小时的日志、截图和当前系统环境信息打包到桌面？\n\n仅保存在本机。日志和截图可能包含游戏 UID、路线和本机路径，请检查后再分享。",
             "问题诊断", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         var button = (Button)sender;
         using var cancel = new CancellationTokenSource();
@@ -651,14 +664,22 @@ public partial class MainWindow : Window
             var dpi = VisualTreeHelper.GetDpi(this);
             var display = $"主屏 {SystemParameters.PrimaryScreenWidth:0} × {SystemParameters.PrimaryScreenHeight:0} DIP，助手窗口缩放 {dpi.DpiScaleX:P0}，WPF 渲染级别 {RenderCapability.Tier >> 16}";
             var result = await Task.Run(() => DiagnosticBundle.Create(logs, desktop, mode, display, DateTime.Now, cancel.Token));
-            if (IsLoaded) MessageBox.Show(this, $"已保存到桌面\n{Path.GetFileName(result.Path)}\n共 {result.Count} 个日志文件，跳过 {result.Skipped} 个。", "问题诊断");
+            if (IsLoaded) MessageBox.Show(this, $"已保存到桌面\n{Path.GetFileName(result.Path)}\n最近 24 小时共打包 {result.Count} 个文件，跳过 {result.Skipped} 个。", "问题诊断");
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { if (IsLoaded) MessageBox.Show(this, $"打包失败，{ex.Message}", "问题诊断", MessageBoxButton.OK, MessageBoxImage.Warning); }
         finally { Closed -= OnClose; _diagnosticExport = null; button.Content = "问题诊断"; }
     }
 
+    private void OnOpenDailyReports(object sender, RoutedEventArgs e) => ViewModel.OpenDailyReports();
     private void OnOpenLogs(object sender, RoutedEventArgs e) => ViewModel.OpenLogs();
+    private async void OnLogLocationClick(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.SelectLogLocationAsync(sender == ProgramLogOption);
+        // RadioButton 在触发 Click 前已改变选中状态，写入失败时按实际偏好复原。
+        UserLogOption.GetBindingExpression(RadioButton.IsCheckedProperty)?.UpdateTarget();
+        ProgramLogOption.GetBindingExpression(RadioButton.IsCheckedProperty)?.UpdateTarget();
+    }
     private void OnRestartElevated(object sender, RoutedEventArgs e) => ViewModel.RestartElevated();
 
     /// <summary>
@@ -863,6 +884,7 @@ public partial class MainWindow : Window
     {
         if (_closedCleanly) return;
         e.Cancel = true;
+        if (ManagedClose?.Invoke() == true) return;
         if (_closing) return;
         ViewModel.CommitHotkeyEdit();
         _closing = true;
@@ -877,7 +899,11 @@ public partial class MainWindow : Window
         DisposeTray();
         if (_routeImportOperation is { IsCompleted: false } import) await import;
         if (_updateOperation is { IsCompleted: false } operation) await operation;
-        await ViewModel.StopAsync();
+        if (ManagedClose == null)
+        {
+            await ViewModel.StopAsync();
+            await ViewModel.WaitForDailyReportOnCloseAsync();
+        }
         _closedCleanly = true;
         // A stopped session may complete synchronously; never reenter Window.Close from its Closing event.
         _ = Dispatcher.BeginInvoke(Close);
