@@ -22,11 +22,13 @@ internal static class FrameNormalizer
         {
             // Wrap the caller's buffer instead of copying it: the pool frame is already an owned BGRA32 block.
             using var image = Mat.FromPixelData(height, width, MatType.CV_8UC4, (nint)origin);
-            using var target = new Mat();
-            Cv2.Resize(image, target, Reference, 0, 0,
-                width < ReferenceWidth ? InterpolationFlags.Linear : InterpolationFlags.Area);
-            var resized = new byte[checked(ReferenceWidth * ReferenceHeight * 4)];
-            Marshal.Copy(target.Data, resized, 0, resized.Length);
+            var resized = GC.AllocateUninitializedArray<byte>(checked(ReferenceWidth * ReferenceHeight * 4));
+            fixed (byte* output = resized)
+            {
+                using var target = Mat.FromPixelData(ReferenceHeight, ReferenceWidth, MatType.CV_8UC4, (nint)output);
+                Cv2.Resize(image, target, Reference, 0, 0,
+                    width < ReferenceWidth ? InterpolationFlags.Linear : InterpolationFlags.Area);
+            }
             return resized;
         }
     }

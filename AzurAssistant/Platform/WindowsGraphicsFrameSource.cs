@@ -179,11 +179,23 @@ public sealed class WindowsGraphicsFrameSource : IWindowFrameSource
                 if (read is null)
                 {
                     // Launcher capture keeps its original client dimensions.
-                    var full = new byte[checked(software.PixelWidth * software.PixelHeight * 4)];
-                    software.CopyToBuffer(full.AsBuffer());
-                    pixels = new byte[checked(before.Width * before.Height * 4)];
-                    for (var row = 0; row < before.Height; row++)
-                        Buffer.BlockCopy(full, ((row + y) * software.PixelWidth + x) * 4, pixels, row * before.Width * 4, before.Width * 4);
+                    pixels = GC.AllocateUninitializedArray<byte>(checked(before.Width * before.Height * 4));
+                    if (x == 0 && y == 0 && software.PixelWidth == before.Width && software.PixelHeight == before.Height)
+                    {
+                        software.CopyToBuffer(pixels.AsBuffer());
+                    }
+                    else
+                    {
+                        var size = checked(software.PixelWidth * software.PixelHeight * 4);
+                        var scratch = System.Buffers.ArrayPool<byte>.Shared.Rent(size);
+                        try
+                        {
+                            software.CopyToBuffer(scratch.AsBuffer(0, size));
+                            for (var row = 0; row < before.Height; row++)
+                                Buffer.BlockCopy(scratch, ((row + y) * software.PixelWidth + x) * 4, pixels, row * before.Width * 4, before.Width * 4);
+                        }
+                        finally { System.Buffers.ArrayPool<byte>.Shared.Return(scratch); }
+                    }
                     if (SystemNow - timestamp > TimeSpan.FromSeconds(1)) { stale++; continue; }
                 }
                 else
