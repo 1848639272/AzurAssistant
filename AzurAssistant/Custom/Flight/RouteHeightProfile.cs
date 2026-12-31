@@ -1,15 +1,34 @@
-using AzurAssistant.Game.Navigation.Terrain;
+using AzurAssistant.Features.WorldMap;
 using AzurAssistant.Game.Navigation;
 
 namespace AzurAssistant.Features.Routes;
 
 // Ordered samples live in the route session. The persisted route and waypoint order stay intact.
-internal sealed class RouteHeightProfile(RouteDefinition route, FlightRegion region, FlightHeightField field, FlightSolidObstacles solids)
+internal sealed class RouteHeightProfile(RouteDefinition route, WorldMapRegion region, WorldMapHeightField field, WorldMapSolidObstacles solids)
 {
     internal readonly record struct Sample(double X, double Y, double Distance, double Ground, double? Solid,
-        FlightSolidObstacles.SpanMeters[] Layers);
+        WorldMapSolidObstacles.SpanMeters[] Layers);
     internal readonly record struct Reading(double Ground, double Floor, double? Roof, double Ceiling, double Forecast,
         double DescentLimit, double ScanLimit, double Radius, bool Straight);
+    internal const double Headroom = 4 + WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters;
+
+    internal static (double? Support, double Ceiling) ResolveLayer(double height, double ground,
+        WorldMapSolidObstacles.SpanMeters[] layers)
+    {
+        foreach (var layer in layers)
+        {
+            if (height >= layer.Top || height >= layer.Bottom && height >= layer.Top - 5)
+            {
+                ground = Math.Max(ground, layer.Top);
+                continue;
+            }
+            // A single-valued raster can blend up into the island before reaching its edge.
+            var ceiling = layer.Bottom - Headroom;
+            return (ground <= height && ground + 4 <= ceiling ? ground : null, ceiling);
+        }
+        return (ground, double.PositiveInfinity);
+    }
+
     private readonly Dictionary<int,Sample[]> _segments = [];
     internal string MapId => region.MapId;
 
@@ -71,21 +90,22 @@ internal sealed class RouteHeightProfile(RouteDefinition route, FlightRegion reg
             {
                 var s=samples[j];var d=Math.Max(0,s.Distance-offset);
                 if (d>260) break;
-                var support=s.Ground;var top=s.Solid;
-                foreach(var layer in s.Layers)
+                var (surface, cap) = ResolveLayer(height, s.Ground, s.Layers);
+                if (double.IsFinite(cap))
                 {
-                    if (layer.Top <= height || !under && layer.Bottom <= height && height >= layer.Top - 5)
-                        support = Math.Max(support,layer.Top);
-                    else if (layer.Bottom > height || under || d < 24)
+                    if (d <= 24) ceiling = Math.Min(ceiling, cap);
+                    if (height < cap - 1.5) under = true;
+                    if (surface is null)
                     {
-                        if (d < 24)
-                        {
-                            ceiling = Math.Min(ceiling,layer.Bottom-4);
-                            under = true;
-                        }
+                        if (i == index && j == at)
+                            return new(double.NaN, height, null, ceiling, 0, height, height, 0, false);
+                        straight = false;
                         break;
                     }
                 }
+                else if (under) { straight = false; break; }
+                var support = surface ?? s.Ground;
+                var top = s.Solid;
                 if (i==index && j==at) ground=support;
                 // A narrowing underpass needs a lateral check, not a climb through the rock.
                 if (under && d>0 && (ceiling<height || support+settings.ClearanceMeters>ceiling))
@@ -102,18 +122,18 @@ internal sealed class RouteHeightProfile(RouteDefinition route, FlightRegion reg
                     previous=Math.Min(previous,baseLevel);
                     if (downhill && ground-baseLevel>=5)
                         forecast=Math.Max(forecast,height-baseLevel-settings.ClearanceMeters
-                            -FlightTerrainRoutePlanner.HeightEstimateReserveMeters-5);
+                            -WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters-5);
                 }
                 if (CruiseAltitude.LongDescent(ground-support,speed.VerticalMetersPerSecond))
-                    descentLimit=Math.Min(descentLimit,support+settings.ClearanceMeters+3*FlightTerrainRoutePlanner.HeightEstimateReserveMeters+recover);
+                    descentLimit=Math.Min(descentLimit,support+settings.ClearanceMeters+3*WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters+recover);
                 var scan=settings.ScanRadiusMeters;
                 var gap=end.Distance;
-                var r=settings.RequiredRadius(route.Points[i].Terrain!)+FlightTerrainRoutePlanner.ArrivalReserveMeters;
-                var bound=support+Math.Sqrt(Math.Max(0,scan*scan-gap*gap-r*r))-FlightTerrainRoutePlanner.HeightEstimateReserveMeters;
+                var r=settings.RequiredRadius(route.Points[i].Terrain!)+WorldMapTerrainRoutePlanner.ArrivalReserveMeters;
+                var bound=support+Math.Sqrt(Math.Max(0,scan*scan-gap*gap-r*r))-WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters;
                 limit=Math.Min(limit,bound+recover);
                 if (i==index && j==at)
                 {
-                    var h=Math.Abs(height-support)+FlightTerrainRoutePlanner.HeightEstimateReserveMeters;
+                    var h=Math.Abs(height-support)+WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters;
                     radius=Math.Sqrt(Math.Max(0,scan*scan-gap*gap-h*h));
                 }
                 if (d<=24 && (height < baseLevel+settings.ClearanceMeters || height>bound)) straight=false;

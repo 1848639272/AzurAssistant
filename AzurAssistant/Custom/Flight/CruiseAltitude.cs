@@ -1,13 +1,13 @@
 using AzurAssistant.Contracts;
-using AzurAssistant.Game.Navigation.Terrain;
+using AzurAssistant.Features.WorldMap;
 using AzurAssistant.Game.Navigation;
 
 namespace AzurAssistant.Features.Routes;
 
 // Observes the original navigator. Owns only vertical keys and never advances or rejects a waypoint.
 internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext context, RouteMountSpeeds speeds,
-    CancellationToken lifetime, string? temporaryMapId = null, FlightHeightField? field = null,
-    FlightSolidObstacles? obstacles = null) : IDisposable
+    CancellationToken lifetime, string? temporaryMapId = null, WorldMapHeightField? field = null,
+    WorldMapSolidObstacles? obstacles = null) : IDisposable
 {
     private readonly RouteTerrainFlight _flight = new(route.TerrainFlight!);
     private readonly bool _temporaryFlight = temporaryMapId is not null;
@@ -39,12 +39,48 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     internal static bool SprintClear(TerrainFlightSettings settings, TerrainFlightLeg leg, double height) =>
         height >= Math.Max(leg.FlightHeightMeters, leg.MaxGroundMeters + settings.ClearanceMeters)
         && RouteTerrainFlight.PredictedRadius(settings, leg, height) >= settings.RequiredRadius(leg)
-            + FlightTerrainRoutePlanner.ArrivalReserveMeters - 1e-6;
+            + WorldMapTerrainRoutePlanner.ArrivalReserveMeters - 1e-6;
 
     internal bool SprintReady(bool aligned) => Sprint.Due(context.Execution.Elapsed, aligned && _canSprint);
 
     internal static bool WaitForGentleSlope(double excess, double relief, bool adequate, TimeSpan elapsed)
         => adequate && relief <= PlainToleranceMeters && excess is >= 5 and < 9 && elapsed < TimeSpan.FromSeconds(2);
+    private readonly EggAltitude _eggs = new();
+    private int _baseline;
+    internal readonly record struct EggSample(int Baseline, double Height);
+
+    internal EggSample? CaptureEggSample(NavigationObservation observation)
+    {
+        if (EstimatedHeightMeters is not { } height || observation.Position is not { } p
+            || CurrentLeg(route, _index, p) is null || !context.Execution.IsObservationCurrent(observation.Frame)) return null;
+        if (observation.IsAnchorRelative || observation.HasPendingPosition || !NavigationSession.Fresh(observation.Frame)) return null;
+        if (_vertical is not null && _flight.EstimatedHeightMeters is { } startHeight)
+        {
+            var captured = context.Execution.Elapsed - NavigationSession.Age(observation.Frame);
+            height = startHeight + (_up ? 1 : -1) * HeldUntil(captured).TotalSeconds * _flight.Speed.VerticalMetersPerSecond;
+        }
+        return new(_baseline, height);
+    }
+
+    internal void ObserveEgg(NavigationObservation observation, EggSample sample, EggAltitude.Fix? candidate)
+    {
+        if (sample.Baseline != _baseline || EstimatedHeightMeters is null
+            || !context.Execution.IsObservationCurrent(observation.Frame)) return;
+        if (candidate is not { } fix || observation.Position is not { } p || _field is null || _fieldMap != p.MapId
+            || WorldMapRegion.ByMapId(p.MapId) is not { } region || GroundAt(region, p) is not { } ground
+
+            || EggAltitude.Estimate(fix, ground, sample.Height) is not { } errors)
+        {
+            _eggs.Reset();
+            return;
+        }
+        // Apply the residual at capture time, preserving vertical travel during asynchronous OCR.
+        if (_eggs.Observe(fix.Egg.Id, observation.Frame.SystemTimestamp, errors) is not { } delta) return;
+        _flight.CorrectHeight(delta);
+        ResetDrift();
+        _target = null;
+        context.Log($"蛋距校准 {fix.Egg.Id} 斜距 {fix.Range:0.#}m，水平 {fix.Horizontal:0.#}m，蛋海拔 {fix.Egg.Height:0.#}m，估算修正 {delta:+0.#;-0.#;0}m");
+    }
     private void ResetDrift() => _baseDescent = _flight.AppliedDescendSeconds - _flight.AppliedClimbSeconds;
     private double _baseDescent;
     private const double PlainToleranceMeters = 5;
@@ -55,9 +91,9 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         for (var i = index + 1; i < route.Points.Count && route.Points[i].TeleportId is null; i++)
         {
             if (route.Points[i].Terrain is not { } first) continue;
-            if (route.Points[i].Map?.Id is { } mapId && FlightRegion.ByMapId(mapId) is { } region && _fieldMap != mapId)
+            if (route.Points[i].Map?.Id is { } mapId && WorldMapRegion.ByMapId(mapId) is { } region && _fieldMap != mapId)
             {
-                try { _field = FlightHeightField.Load(region); _fieldMap = mapId; }
+                try { _field = WorldMapHeightField.Load(region); _fieldMap = mapId; }
                 catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException)
                 { _field = null; _fieldMap = null; context.Log("地形高差将使用路线采样：" + ex.Message); }
                 EnsureObstacles(mapId);
@@ -97,7 +133,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         var age = context.Execution.Elapsed - fix.Stamp;
         if (fix.Generation != context.Execution.Generation || age < TimeSpan.Zero || age > TimeSpan.FromSeconds(10)
             || !current.SameMap(fix.Position) || !double.IsFinite(fix.Height)
-            || !(current.DistanceTo(fix.Position) * FlightGeometry.MetersPerPixel(current) <= 25)) return false;
+            || !(current.DistanceTo(fix.Position) * CoordinateMover.MetersPerPixel(current) <= 25)) return false;
         Invalidate();
         _generation = fix.Generation;
         _flight.Speed = fix.Speed;
@@ -106,9 +142,9 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         return true;
     }
 
-    private FlightHeightField? _field = field;
+    private WorldMapHeightField? _field = field;
     private string? _fieldMap = temporaryMapId;
-    private FlightSolidObstacles? _obstacles = obstacles;
+    private WorldMapSolidObstacles? _obstacles = obstacles;
     private string? _obstacleMap = temporaryMapId;
 
     private AirborneFix? _loss;
@@ -125,10 +161,10 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     {
         if (_loss is not { } loss || loss.Generation != context.Execution.Generation || !loss.Position.SameMap(at)
             || context.Execution.Elapsed < loss.Stamp || context.Execution.Elapsed-loss.Stamp > TimeSpan.FromSeconds(55)
-            || FlightRegion.ByMapId(at.MapId) is not { } region || at.DistanceTo(loss.Position)*region.MetersPerPixel > 15
+            || WorldMapRegion.ByMapId(at.MapId) is not { } region || at.DistanceTo(loss.Position)*region.MetersPerPixel > 15
             || _obstacles is null || _obstacleMap != at.MapId) return ground;
         var p = region.ToCanvas(at.X,at.Y);
-        var top = _obstacles.LandingSurface(p.X,p.Y,loss.Height,2*FlightTerrainRoutePlanner.HeightEstimateReserveMeters);
+        var top = _obstacles.LandingSurface(p.X,p.Y,loss.Height,2*WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters);
         if (top is not { } support || support <= ground || Math.Abs(support-loss.Height) >= Math.Abs(ground-loss.Height)) return ground;
         context.Log($"复飞选层：落地前 {loss.Height:F1}m，脚下岩面 {support:F1}m，底层地形 {ground:F1}m");
         return support;
@@ -137,7 +173,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     internal void RecordLanded(MapPosition at)
     {
         Invalidate();
-        if (FlightRegion.ByMapId(at.MapId) is not { } region) return;
+        if (WorldMapRegion.ByMapId(at.MapId) is not { } region) return;
         try
         {
             if (GroundAt(region, at) is not { } ground || !double.IsFinite(ground)) return;
@@ -151,7 +187,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
 
     internal void EstablishLaunch(MapPosition launch)
     {
-        if (FlightRegion.ByMapId(launch.MapId) is not { } region) return;
+        if (WorldMapRegion.ByMapId(launch.MapId) is not { } region) return;
         double? ground;
         try { ground = GroundAt(region, launch); }
         catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException)
@@ -162,7 +198,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     }
 
     internal static double RelaunchHeight(double ground, double offset, double? previous) =>
-        previous is { } h && h > ground + offset + FlightTerrainRoutePlanner.HeightEstimateReserveMeters
+        previous is { } h && h > ground + offset + WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters
             ? h + offset : ground + offset;
 
     internal void RebaseUnexpected(MapPosition position) => RebaseAfterFlight(_index, position, true);
@@ -177,12 +213,12 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
             var before = unexpected ? EstimatedHeightMeters : null;
             var ground = ResumeGround(index, position);
             var offset = route.TerrainFlight!.TakeoffHeightMeters;
-            if (before is { } prior && _obstacles is not null && FlightRegion.ByMapId(position.MapId) is { } region)
+            if (before is { } prior && _obstacles is not null && WorldMapRegion.ByMapId(position.MapId) is { } region)
             {
                 var (x, y) = region.ToCanvas(position.X, position.Y);
-                var r = FlightTerrainRoutePlanner.CorridorHalfWidthMeters / region.MetersPerPixel;
+                var r = WorldMapTerrainRoutePlanner.CorridorHalfWidthMeters / region.MetersPerPixel;
                 var top = _obstacles.MaxTop(x-r, y-r, x+r, y+r, prior + offset);
-                if (top is null || top < prior - FlightTerrainRoutePlanner.HeightEstimateReserveMeters) before = null;
+                if (top is null || top < prior - WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters) before = null;
             }
             var launch = RelaunchHeight(ground, offset, before);
             if (launch > ground + offset)
@@ -201,11 +237,11 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         }
     }
 
-    private double? GroundAt(FlightRegion region, MapPosition position)
+    private double? GroundAt(WorldMapRegion region, MapPosition position)
     {
         if (_fieldMap != position.MapId || _field is null)
         {
-            _field = FlightHeightField.Load(region);
+            _field = WorldMapHeightField.Load(region);
             _fieldMap = position.MapId;
         }
         EnsureObstacles(position.MapId);
@@ -217,7 +253,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     {
         if (_obstacleMap == mapId) return;
         _obstacleMap = mapId;
-        try { _obstacles = FlightSolidObstacles.Load(mapId); }
+        try { _obstacles = WorldMapSolidObstacles.Load(mapId); }
         catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             _obstacles = null;
@@ -228,9 +264,9 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     internal bool CanFlyLevel(MapPosition at)
     {
         if (EstimatedHeightMeters is not { } height || _fieldMap != at.MapId || _field is null
-            || FlightRegion.ByMapId(at.MapId) is not { } region) return false;
+            || WorldMapRegion.ByMapId(at.MapId) is not { } region) return false;
         var (x, y) = region.ToCanvas(at.X, at.Y);
-        var r = FlightTerrainRoutePlanner.CorridorHalfWidthMeters / region.MetersPerPixel;
+        var r = WorldMapTerrainRoutePlanner.CorridorHalfWidthMeters / region.MetersPerPixel;
         var terrain = _field.ClippedBounds(x-r, y-r, x+r, y+r)?.Maximum ?? _field.HeightAt(x, y);
         if (terrain is not { } ground || !double.IsFinite(ground) || ground + 4 > height) return false;
         EnsureObstacles(at.MapId);
@@ -242,13 +278,13 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     internal MapPosition? OverheadAhead(MapPosition at, MapPosition goal, double facing)
     {
         if (_obstacles is null || _obstacleMap != at.MapId || !at.SameMap(goal) || !double.IsFinite(facing)
-            || EstimatedHeightMeters is not { } height || FlightRegion.ByMapId(at.MapId) is not { } region) return null;
+            || EstimatedHeightMeters is not { } height || WorldMapRegion.ByMapId(at.MapId) is not { } region) return null;
         var angle = facing - 90;
         if (Math.Abs(CameraSteering.Difference(CameraSteering.Bearing(at, goal), angle)) > 20) return null;
         var end = Math.Min(24, at.DistanceTo(goal) * region.MetersPerPixel);
         var dx = Math.Cos(angle * Math.PI / 180) / region.MetersPerPixel;
         var dy = Math.Sin(angle * Math.PI / 180) / region.MetersPerPixel;
-        var radius = FlightTerrainRoutePlanner.CorridorHalfWidthMeters / region.MetersPerPixel;
+        var radius = WorldMapTerrainRoutePlanner.CorridorHalfWidthMeters / region.MetersPerPixel;
         for (double ahead = 6; ahead <= end; ahead += 2)
         {
             var x = at.X + dx * ahead;
@@ -262,17 +298,17 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
 
     internal bool ClimbBlocked(MapPosition at, double seconds)
     {
-        if (EstimatedHeightMeters is not { } height || FlightRegion.ByMapId(at.MapId) is not { } region) return false;
+        if (EstimatedHeightMeters is not { } height || WorldMapRegion.ByMapId(at.MapId) is not { } region) return false;
         EnsureObstacles(at.MapId);
         var (x, y) = region.ToCanvas(at.X, at.Y);
-        var r = FlightTerrainRoutePlanner.CorridorHalfWidthMeters / region.MetersPerPixel;
-        return _obstacles?.IntersectsOverhead(x-r, y-r, x+r, y+r, height, height + 4 + seconds * _flight.Speed.VerticalMetersPerSecond) == true;
+        var r = WorldMapTerrainRoutePlanner.CorridorHalfWidthMeters / region.MetersPerPixel;
+        return _obstacles?.IntersectsOverhead(x-r, y-r, x+r, y+r, height, height + RouteHeightProfile.Headroom + seconds * _flight.Speed.VerticalMetersPerSecond) == true;
     }
 
     internal bool UnsafeLanding(MapPosition fix)
     {
         EnsureObstacles(fix.MapId);
-        if (_obstacles is null || FlightRegion.ByMapId(fix.MapId) is not { } region) return false;
+        if (_obstacles is null || WorldMapRegion.ByMapId(fix.MapId) is not { } region) return false;
         var (x, y) = region.ToCanvas(fix.X, fix.Y);
         var radius = 10 / region.MetersPerPixel;
         var ground = _fieldMap == fix.MapId ? _field?.ClippedBounds(x - radius, y - radius, x + radius, y + radius)?.Maximum
@@ -282,16 +318,30 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         return top.HasValue && (!ground.HasValue || top > ground + 2);
     }
 
-    internal static bool NearBuilding(FlightSolidObstacles obstacles, FlightRegion region, MapPosition fix)
+    internal static bool NearBuilding(WorldMapSolidObstacles obstacles, WorldMapRegion region, MapPosition fix)
     {
         var (x, y) = region.ToCanvas(fix.X, fix.Y);
         // Include a second of drift between the last fix and braking.
-        var radius = (FlightTerrainRoutePlanner.CorridorHalfWidthMeters + BuildingMarginMeters + 8) / region.MetersPerPixel;
+        var radius = (WorldMapTerrainRoutePlanner.CorridorHalfWidthMeters + BuildingMarginMeters + 8) / region.MetersPerPixel;
         return obstacles.MaxTop(x - radius, y - radius, x + radius, y + radius).HasValue;
     }
 
     internal static double LaunchSeconds(double height, double floor, double verticalSpeed) =>
         verticalSpeed > 0 && floor > height + 1.5 ? Math.Min(4, (floor - height) / verticalSpeed) : 0;
+
+    internal TimeSpan RecoveryLift(MapPosition? fix)
+    {
+        if (fix is null || EstimatedHeightMeters is not { } height || !double.IsFinite(height)
+            || _fieldMap != fix.MapId || _field is null || _obstacles is null
+            || WorldMapRegion.ByMapId(fix.MapId) is not { } region) return TimeSpan.Zero;
+        var (x,y) = region.ToCanvas(fix.X,fix.Y);
+        if (_field.HeightAt(x,y) is not { } ground || !double.IsFinite(ground) || ground > height) return TimeSpan.Zero;
+        var layer = RouteHeightProfile.ResolveLayer(height,ground,_obstacles.Layers(x,y));
+        if (layer.Support is not { } floor || floor > height) return TimeSpan.Zero;
+        var target = Math.Min(layer.Ceiling, floor + route.TerrainFlight!.ClearanceMeters);
+        var seconds = Math.Min(1,LaunchSeconds(height,target,_flight.Speed.VerticalMetersPerSecond));
+        return seconds > 0 && !ClimbBlocked(fix,seconds) ? TimeSpan.FromSeconds(seconds) : TimeSpan.Zero;
+    }
 
     internal TimeSpan LaunchDuration(MapPosition? fix, bool recovering = false)
     {
@@ -300,7 +350,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         var index = _index;
         while ((uint)index < (uint)route.Points.Count && route.Points[index].Action is not null) index++;
         if (CurrentLeg(route, index, fix) is not { } leg) return TimeSpan.Zero;
-        if (LineAt(index,fix,height) is { } line)
+        if (GuardLayers(index, fix, height, LineAt(index,fix,height)) is { } line)
         {
             var need = Math.Max(line.Floor,line.Roof ?? line.Floor);
             if (double.IsFinite(line.Ceiling) || (!recovering && need <= line.Ground + route.TerrainFlight!.ClearanceMeters + 1.5))
@@ -310,7 +360,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         }
         var (terrain, building) = LookAhead(fix, !_temporaryFlight, out var measured, index);
         var floor = Math.Max(terrain ?? leg.FlightHeightMeters, building ?? double.NegativeInfinity);
-        if (measured && _field is not null && FlightRegion.ByMapId(fix.MapId) is { } region)
+        if (measured && _field is not null && WorldMapRegion.ByMapId(fix.MapId) is { } region)
         {
             var (x,y) = region.ToCanvas(fix.X,fix.Y);
             if (_field.HeightAt(x,y) is { } ground && floor <= ground + route.TerrainFlight!.ClearanceMeters + 1.5)
@@ -323,7 +373,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     internal double ResumeGround(int index, MapPosition position)
     {
         Invalidate();
-        if (FlightRegion.ByMapId(position.MapId) is { } region)
+        if (WorldMapRegion.ByMapId(position.MapId) is { } region)
         {
             try
             {
@@ -341,7 +391,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
             throw new NavigationException("断点继续：缺少落点地面数据。");
         var end = route.Points[index].Terrain == leg ? route.Points[index] : route.Points[index - 1];
         var to = position with { X = end.X!.Value, Y = end.Y!.Value };
-        if (RouteTerrainFlight.CorridorDistanceMeters(leg, to, position) > FlightTerrainRoutePlanner.CorridorHalfWidthMeters)
+        if (RouteTerrainFlight.CorridorDistanceMeters(leg, to, position) > WorldMapTerrainRoutePlanner.CorridorHalfWidthMeters)
             throw new NavigationException("断点继续：落点超出已有地形采样范围，保留原断点。");
         var dx = to.X - leg.FromX;
         var dy = to.Y - leg.FromY;
@@ -388,7 +438,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         if (_valleyStart is not { } start) return false;
         if (start.SameMap(fix))
         {
-            var scale = FlightGeometry.MetersPerPixel(fix);
+            var scale = CoordinateMover.MetersPerPixel(fix);
             // Do not count the stationary summon or climb as progress down the slope.
             if (forecast >= 5 || _levelStart is null || Math.Abs(ground-_levelGround) > 3)
             {
@@ -411,7 +461,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     internal bool CanRebase(MapPosition p)
     {
         if (_fieldMap != p.MapId) return false;
-        if (_field is null || _obstacles is null || FlightRegion.ByMapId(p.MapId) is not { } region
+        if (_field is null || _obstacles is null || WorldMapRegion.ByMapId(p.MapId) is not { } region
             || UnsafeLanding(p)) return false;
         var (x, y) = region.ToCanvas(p.X, p.Y);
         // Check the local footprint after the coordinate and building vetoes.
@@ -423,13 +473,45 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     private RouteHeightProfile.Reading? LineAt(int index, MapPosition position, double height)
     {
         if (_temporaryFlight || route.TerrainFlight?.AutomaticCoverage != true || _fieldMap != position.MapId
-            || _field is null || FlightRegion.ByMapId(position.MapId) is not { } region) return null;
+            || _field is null || WorldMapRegion.ByMapId(position.MapId) is not { } region) return null;
         if (route.Points.Count == 1 && route.Points[0] is { X: { } tx, Y: { } ty, Terrain: { } only }
             && RouteTerrainFlight.CorridorDistanceMeters(only,position with { X=tx,Y=ty },position) > 10) return null;
         EnsureObstacles(position.MapId);
         if (_obstacles is null) return null;
         if (_profile?.MapId != position.MapId) _profile = new(route,region,_field,_obstacles);
         return _profile.Predict(index,position,height,_flight.Speed);
+    }
+
+    private RouteHeightProfile.Reading? GuardLayers(int index, MapPosition position, double height,
+        RouteHeightProfile.Reading? line)
+    {
+        EnsureObstacles(position.MapId);
+        if (_obstacles is null || WorldMapRegion.ByMapId(position.MapId) is not { } region) return line;
+        var (x, y) = region.ToCanvas(position.X, position.Y);
+        var layers = _obstacles.Layers(x, y);
+        var ceiling = line?.Ceiling ?? double.PositiveInfinity;
+        if (line is null)
+        {
+            foreach (var sample in PathSamples(route, index, position, region.MetersPerPixel))
+            {
+                if (sample.AheadMeters > 24) break;
+                var c = region.ToCanvas(sample.X, sample.Y);
+                var ahead = RouteHeightProfile.ResolveLayer(height, double.NaN, _obstacles.Layers(c.X, c.Y));
+                ceiling = Math.Min(ceiling, ahead.Ceiling);
+            }
+        }
+        if (layers.Length == 0 && !double.IsFinite(ceiling)) return line;
+        var raw = _fieldMap == position.MapId ? _field?.HeightAt(x, y) : null;
+        var local = RouteHeightProfile.ResolveLayer(height, raw ?? double.NaN, layers);
+        ceiling = Math.Min(ceiling, local.Ceiling);
+        if (!double.IsFinite(ceiling)) return line;
+        var ground = local.Support ?? double.NaN;
+        if (!double.IsFinite(ground) || ground > height || ground + 4 > ceiling)
+            return new(double.NaN, height, null, ceiling, 0, height, height, 0, false);
+        var radius = WorldMapTerrainRoutePlanner.GroundRadius(route.TerrainFlight!.ScanRadiusMeters,
+            height - ground + WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters);
+        var straight = line?.Straight ?? ceiling >= height - 1.5;
+        return new(ground, ground + 4, null, ceiling, 0, ceiling, ceiling, Math.Min(line?.Radius ?? radius, radius), straight);
     }
 
     private TimeSpan _keepClearUntil;
@@ -440,12 +522,15 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         _target = null;
     }
 
+    internal FlightHeightBudget? ObstacleBudget { get; set; }
+    internal bool WaitingForObstacleReset => !_temporaryFlight && ObstacleBudget?.PendingReset == true;
+
     internal bool StillBlocked(MapPosition position)
     {
         if (_blocked is not { } b) return false;
-        if (!FlightGeometry.ClearedCruiseObstacle(b.Origin, b.Target, position, out _)
+        if (!CoordinateMover.ClearedCruiseObstacle(b.Origin, b.Target, position, out _)
             && !(_index > b.Index && position.SameMap(b.Target)
-                && position.DistanceTo(b.Target) <= FlightGeometry.FlightCruiseArrivalRadius)) return true;
+                && position.DistanceTo(b.Target) <= CoordinateMover.FlightCruiseArrivalRadius)) return true;
         _blocked = null;
         _keepClearUntil = context.Execution.Elapsed + TimeSpan.FromSeconds(2);
         context.Log("已确认前进脱困，继续保持高度2秒");
@@ -465,7 +550,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         {
             var p = route.Points[i];
             if (p.X is not { } px || p.Y is not { } py || route.Points[i+1].Terrain is not { } next) break;
-            distance += Math.Sqrt(Math.Pow(px-x,2) + Math.Pow(py-y,2)) * FlightGeometry.MetersPerPixel(fix);
+            distance += Math.Sqrt(Math.Pow(px-x,2) + Math.Pow(py-y,2)) * CoordinateMover.MetersPerPixel(fix);
             if (distance > 260) break;
             (x,y) = (px,py);
             var required = RequiredNow(next.FlightHeightMeters, distance, speed.ClimbGradient);
@@ -479,14 +564,18 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
 
     internal const double BuildingMarginMeters = 3;
     /// <summary>Required current altitude to clear solid buildings along upcoming samples.</summary>
-    internal static double? BuildingFloor(FlightSolidObstacles obstacles, FlightRegion region,
+    internal static double? BuildingFloor(WorldMapSolidObstacles obstacles, WorldMapRegion region,
         TerrainFlightSettings settings, IReadOnlyList<(double X, double Y, double AheadMeters)> samples, double climbGradient,
         double height = double.PositiveInfinity)
     {
         double? floor = null;
-        var margin = (FlightTerrainRoutePlanner.CorridorHalfWidthMeters + BuildingMarginMeters) / region.MetersPerPixel;
+        var margin = (WorldMapTerrainRoutePlanner.CorridorHalfWidthMeters + BuildingMarginMeters) / region.MetersPerPixel;
         var clearance = settings.ClearanceMeters + 2;
         var gradient = Math.Max(.05, climbGradient);
+        if (samples.Count == 0) return null;
+        var previous = region.ToCanvas(samples[0].X, samples[0].Y);
+        var radius = WorldMapTerrainRoutePlanner.CorridorHalfWidthMeters / region.MetersPerPixel;
+        var start = 0d;
         foreach (var (x, y, ahead) in samples)
         {
             var canvas = region.ToCanvas(x, y);
@@ -494,8 +583,20 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
             var top = obstacles.MaxTop(canvas.X - margin, canvas.Y - margin, canvas.X + margin, canvas.Y + margin, height);
             if (top > height) top = obstacles.MaxTop(canvas.X - margin, canvas.Y - margin,
                 canvas.X + margin, canvas.Y + margin, double.NegativeInfinity);
+            var distance = ahead;
+            if (region.MapId == "101000" && settings.AutomaticCoverage)
+            {
+                var x0 = Math.Min(previous.X, canvas.X) - radius;
+                var y0 = Math.Min(previous.Y, canvas.Y) - radius;
+                var x1 = Math.Max(previous.X, canvas.X) + radius;
+                var y1 = Math.Max(previous.Y, canvas.Y) + radius;
+                if (!obstacles.IntersectsOverhead(canvas.X-margin, canvas.Y-margin, canvas.X+margin, canvas.Y+margin, double.MinValue, double.MaxValue))
+                    top = obstacles.MaxTop(x0, y0, x1, y1, double.NegativeInfinity);
+                distance = start;
+                (previous, start) = (canvas, ahead);
+            }
             if (top is not { } obstacleTop) continue;
-            var requiredNow = RequiredNow(obstacleTop + clearance, ahead, gradient);
+            var requiredNow = RequiredNow(obstacleTop + clearance, distance, gradient);
             if (floor is null || requiredNow > floor) floor = requiredNow;
         }
         return floor;
@@ -515,13 +616,13 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         live = false;
         var index = launchIndex ?? _index;
         var terrain = ClimbAhead(route, index, position, _flight.Speed);
-        if (FlightRegion.ByMapId(position.MapId) is not { } region) return (terrain, null);
+        if (WorldMapRegion.ByMapId(position.MapId) is not { } region) return (terrain, null);
         var settings = route.TerrainFlight!;
         var samples = PathSamples(route, index, position, region.MetersPerPixel);
         var gradient = _flight.Speed.ClimbGradient;
         if (_field is not null && _fieldMap == position.MapId)
         {
-            var r = FlightTerrainRoutePlanner.CorridorHalfWidthMeters / region.MetersPerPixel;
+            var r = WorldMapTerrainRoutePlanner.CorridorHalfWidthMeters / region.MetersPerPixel;
             var previous = samples[0];
             double? measured = null;
             var complete = true;
@@ -536,7 +637,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
                 {
                     var recoverable = Math.Max(0, distance - 10) * Math.Max(0, gradient) * .8;
                     descentLimit = Math.Min(descentLimit, lower + settings.ClearanceMeters
-                        + 3 * FlightTerrainRoutePlanner.HeightEstimateReserveMeters + recoverable);
+                        + 3 * WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters + recoverable);
                 }
                 var (px, py) = region.ToCanvas(previous.X, previous.Y);
                 var bounds = _field.ClippedBounds(Math.Min(px, cx) - r, Math.Min(py, cy) - r,
@@ -593,10 +694,9 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     {
         if (EstimatedHeightMeters is not { } height || !at.SameMap(blocked) || !at.SameMap(target)
             || _field is null || _fieldMap != at.MapId || CurrentLeg(route, _index, at) is null
-            || FlightRegion.ByMapId(at.MapId) is not { } region || _flight.Speed.VerticalMetersPerSecond <= 0)
+            || WorldMapRegion.ByMapId(at.MapId) is not { } region || _flight.Speed.VerticalMetersPerSecond <= 0)
             return maximum;
-        // A confirmed stall is evidence of geometry the map may not contain. The mover checks
-        // the ceiling and actual progress before every slice. Only temporary legs use the probe cap.
+        // A confirmed stall may be missing from the terrain model. The mover checks motion and overhead clearance.
         if (!_temporaryFlight) return maximum;
         var (x, y) = region.ToCanvas(blocked.X, blocked.Y);
         if (_field.HeightAt(x, y) is not { } ground || !double.IsFinite(ground)) return maximum;
@@ -606,10 +706,10 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         var floor = Math.Max(Math.Max(terrain.Value, building ?? terrain.Value),
             Math.Max(wallTerrain.Value, wallBuilding ?? wallTerrain.Value));
         // Backpedalling increases distance to the goal. Judge proximity at the original stall.
-        var near = blocked.DistanceTo(target) <= FlightGeometry.FlightCruiseArrivalRadius;
+        var near = blocked.DistanceTo(target) <= CoordinateMover.FlightCruiseArrivalRadius;
         if (near && height >= floor - 1.5 && CanFlyLevel(at) && CanFlyLevel(blocked)) return TimeSpan.Zero;
         // Probe unmodelled obstacles relative to the ground, never add another full lift to a high flight.
-        var probe = near ? 0 : FlightTerrainRoutePlanner.HeightEstimateReserveMeters * Math.Clamp(attempt, 1, 3);
+        var probe = near ? 0 : WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters * Math.Clamp(attempt, 1, 3);
         var required = Math.Max(floor, ground + route.TerrainFlight!.ClearanceMeters + probe);
         var seconds = (required - height) / _flight.Speed.VerticalMetersPerSecond;
         return seconds <= 0 ? TimeSpan.Zero : TimeSpan.FromSeconds(Math.Min(maximum.TotalSeconds, seconds));
@@ -624,12 +724,14 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
 
     internal void Invalidate()
     {
-        ClearCoverage();
         Release();
         _target = null;
+        _baseline++;
+        _eggs.Reset();
         ResetDrift();
         _blocked = null;
         _flight.Invalidate("重新定位后等待新起飞基准");
+        ClearCoverage();
     }
 
     internal void Release()
@@ -663,9 +765,9 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         var ceiling = Math.Min(RouteTerrainFlight.CoverageCeiling(settings,underfoot),
             RouteTerrainFlight.CoverageCeiling(settings,destination));
         var required = Math.Max(settings.RequiredRadius(underfoot),settings.RequiredRadius(destination))
-            + FlightTerrainRoutePlanner.ArrivalReserveMeters;
+            + WorldMapTerrainRoutePlanner.ArrivalReserveMeters;
         var local = ground + Math.Sqrt(Math.Max(0,settings.ScanRadiusMeters*settings.ScanRadiusMeters-required*required))
-            - FlightTerrainRoutePlanner.HeightEstimateReserveMeters;
+            - WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters;
         return Math.Min(ceiling,local);
     }
 
@@ -674,16 +776,19 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     {
         if (!settings.AutomaticCoverage || !double.IsFinite(ground) || !double.IsFinite(requiredFloor)) return requiredFloor;
         var available = ScanLimit(settings,underfoot,destination,ground) - requiredFloor;
-        return requiredFloor + Math.Clamp(available - 1.5,0,FlightTerrainRoutePlanner.HeightEstimateReserveMeters);
+        return requiredFloor + Math.Clamp(available - 1.5,0,WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters);
     }
 
     internal readonly record struct LevelBand(double Low, double High)
     {
-        internal double? Target(double height, bool? rising)
+        // Low already includes the terrain reserve. Keep one more reserve for hysteresis.
+        internal LevelBand TrimCruise() => new(Low, Math.Min(High, Low + WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters));
+
+        internal double? Target(double height, bool? rising, bool buffered = false)
         {
             // Re-enter the interior before releasing. Do not chase a changing midpoint.
             var room = Math.Min(5,(High-Low)*.4);
-            var up = Low+room;
+            var up = Low + (buffered ? Math.Min(room, 2.5) : room);
             var down = High-room;
             if (height < Low-1.5 || rising == true && height < up-1.5) return up;
             if (height > High+.01 || rising == false && height > down+1.5) return down;
@@ -696,20 +801,20 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     {
         var low = ReserveFloor(settings,underfoot,destination,ground,hardFloor);
         var high = Math.Min(ScanLimit(settings,underfoot,destination,ground),
-            ground + settings.ClearanceMeters + 3 * FlightTerrainRoutePlanner.HeightEstimateReserveMeters);
+            ground + settings.ClearanceMeters + 3 * WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters);
         var cap = Math.Max(hardFloor, Math.Min(descentLimit, high));
         return new(Math.Min(low,cap),cap);
     }
 
     internal static double? DesiredHeight(TerrainFlightSettings settings, TerrainFlightLeg leg, double height, double? prior, double? localRadius = null)
     {
-        var floor = leg.MaxGroundMeters + Math.Max(0, settings.ClearanceMeters - FlightTerrainRoutePlanner.HeightEstimateReserveMeters);
+        var floor = leg.MaxGroundMeters + Math.Max(0, settings.ClearanceMeters - WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters);
         if (height < floor || prior > height + 1.5 && leg.FlightHeightMeters > height + 1.5) return leg.FlightHeightMeters;
         // Tighten descent only on gentle terrain. Keep the original stop band to avoid key chatter.
         var descentThreshold = leg.MaxGroundMeters - leg.MinGroundMeters <= PlainToleranceMeters
             ? PlainToleranceMeters : 15;
         if (height > leg.FlightHeightMeters + 1.5 && (prior < height - 1.5 || height - leg.FlightHeightMeters >= descentThreshold ||
-            (localRadius ?? RouteTerrainFlight.PredictedRadius(settings, leg, height)) < settings.RequiredRadius(leg) + FlightTerrainRoutePlanner.ArrivalReserveMeters - 1e-6))
+            (localRadius ?? RouteTerrainFlight.PredictedRadius(settings, leg, height)) < settings.RequiredRadius(leg) + WorldMapTerrainRoutePlanner.ArrivalReserveMeters - 1e-6))
             return leg.FlightHeightMeters;
         return null;
     }
@@ -721,7 +826,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         var safe = Math.Max(localMax, leg.EndGroundMeters) + settings.ClearanceMeters;
         if (safe >= leg.FlightHeightMeters || height <= safe + 1.5) return null;
         var insufficient = RouteTerrainFlight.PredictedRadius(settings, leg, height)
-            < settings.RequiredRadius(leg) + FlightTerrainRoutePlanner.ArrivalReserveMeters;
+            < settings.RequiredRadius(leg) + WorldMapTerrainRoutePlanner.ArrivalReserveMeters;
         return height - safe >= PlainToleranceMeters || insufficient || prior < height - 1.5 ? safe : null;
     }
 
@@ -729,9 +834,9 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     {
         var settings = route.TerrainFlight!;
         if (leg.StartGroundMeters - leg.EndGroundMeters >= 12 && _field is not null && _fieldMap == position.MapId
-            && FlightRegion.ByMapId(position.MapId) is { } region)
+            && WorldMapRegion.ByMapId(position.MapId) is { } region)
         {
-            var radius = FlightTerrainRoutePlanner.CorridorHalfWidthMeters / region.MetersPerPixel;
+            var radius = WorldMapTerrainRoutePlanner.CorridorHalfWidthMeters / region.MetersPerPixel;
             var low = region.ToCanvas(position.X - radius, position.Y - radius);
             var high = region.ToCanvas(position.X + radius, position.Y + radius);
             if (_field.ClippedBounds(low.X, low.Y, high.X, high.Y) is { } bounds)
@@ -740,7 +845,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
                 var safe = localGround + settings.ClearanceMeters;
                 if (safe < leg.FlightHeightMeters)
                 {
-                    if (height < safe - FlightTerrainRoutePlanner.HeightEstimateReserveMeters) return safe;
+                    if (height < safe - WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters) return safe;
                     return DescentOnSlope(settings, leg, height, bounds.Maximum, _target);
                 }
             }
@@ -755,6 +860,14 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
     {
         var frame = observation.Frame;
         _canSprint = false;
+        if (WaitingForObstacleReset)
+        {
+            Release();
+            _target = null;
+            _blocked = null;
+            ClearCoverage();
+            return;
+        }
         if (_vertical is not null && context.Execution.Elapsed >= _holdExpiry) Release();
         if (context.Execution is AzurAssistant.Runtime.TaskPauseController pause && pause.ResumedSince(_generation)
             && _flight.EstimatedHeightMeters.HasValue && observation.Position is { } resumed
@@ -763,16 +876,18 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         {
             Release();
             _target = null;
+            _baseline++;
+            _eggs.Reset();
             _generation = pause.Generation;
             context.Log($"暂停后恢复地形升降，沿用暂停前估计海拔 {_flight.EstimatedHeightMeters:0.#}m");
         }
-        if (EstimatedHeightMeters is null) ClearCoverage();
         if (EstimatedHeightMeters is null && observation.Position is { } recovered && !observation.IsAnchorRelative
             && !observation.HasPendingPosition && observation.Page == NavigationPage.World
             && CurrentLeg(route, _index, recovered) is not null && context.Execution.IsObservationCurrent(frame)
             && NavigationSession.Fresh(frame, 350) && MountHud.CanRead(frame) && _hud.IsFlying(frame))
         {
             Release();
+            ClearCoverage();
             if (_temporaryFlight) throw new NavigationException("临时飞行高度已失效，需重新确认落点");
             if (AllowGroundRecovery && !UnsafeLanding(recovered))
                 throw new FlightHeightResetRequested("空中高度基准丢失，落地重新定高");
@@ -788,22 +903,33 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
             || observation.Page != NavigationPage.World || !context.Execution.IsObservationCurrent(frame)
             || !NavigationSession.Fresh(frame, 350))
         {
-            ClearCoverage();
             Release();
             return;
         }
         _flight.Speed = speeds.Speed with { VerticalMetersPerSecond = _flight.Speed.VerticalMetersPerSecond };
-        var line = !observation.IsAnchorRelative ? LineAt(_index,position,height) : null;
+        var line = GuardLayers(_index, position, height, !observation.IsAnchorRelative ? LineAt(_index,position,height) : null);
+        if (line is { } guarded && !double.IsFinite(guarded.Ground))
+        {
+            _target = null;
+            Release();
+            ClearCoverage();
+            if (context.Execution.Elapsed >= _nextHeightLog)
+            {
+                _nextHeightLog = context.Execution.Elapsed + TimeSpan.FromSeconds(3);
+                context.Log($"岛下地面未知，暂停升降，估计海拔 {height:F1}m，预留净空后上限 {guarded.Ceiling:F1}m");
+            }
+            return;
+        }
         var radius = line?.Radius ?? RouteTerrainFlight.PredictedRadius(route.TerrainFlight!, leg, height);
         double? aboveGround = line.HasValue ? height-line.Value.Ground : null;
-        if (line is null && _field is not null && _fieldMap == position.MapId && FlightRegion.ByMapId(position.MapId) is { } region)
+        if (line is null && _field is not null && _fieldMap == position.MapId && WorldMapRegion.ByMapId(position.MapId) is { } region)
         {
             var canvas = region.ToCanvas(position.X, position.Y);
             if (_field.HeightAt(canvas.X, canvas.Y) is { } ground && double.IsFinite(ground))
             {
                 aboveGround = height - ground;
                 // Off the planned line, the actual ground may be much lower than the corridor.
-                radius = Math.Min(radius, FlightTerrainRoutePlanner.GroundRadius(
+                radius = Math.Min(radius, WorldMapTerrainRoutePlanner.GroundRadius(
                     route.TerrainFlight!.ScanRadiusMeters, aboveGround.Value));
             }
         }
@@ -828,7 +954,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
             var excess = height - leg.FlightHeightMeters;
             _target = SlopeTarget(leg, position, height, radius);
             if (_target is null && !observation.IsAnchorRelative && excess >= PlainToleranceMeters
-                && aboveGround >= settings.ClearanceMeters + FlightTerrainRoutePlanner.HeightEstimateReserveMeters)
+                && aboveGround >= settings.ClearanceMeters + WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters)
                 _target = leg.FlightHeightMeters;
             if (_target < height && aboveGround is { } clearance)
             {
@@ -854,13 +980,14 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         var clearAhead = !(ahead > leg.FlightHeightMeters + BuildingMarginMeters);
         var beforeReserve = _target;
         var extra = 0d;
-        LevelBand? band = null;
+        LevelBand? band = null, valleyBand = null;
         if (line is { } profile)
         {
             var hard = Math.Max(profile.Floor,profile.Roof ?? profile.Floor);
             var cap = Math.Min(profile.ScanLimit,Math.Min(profile.DescentLimit,
-                profile.Ground + settings.ClearanceMeters + 3*FlightTerrainRoutePlanner.HeightEstimateReserveMeters));
-            var room = Math.Clamp(cap-hard-1.5,0,FlightTerrainRoutePlanner.HeightEstimateReserveMeters);
+                profile.Ground + settings.ClearanceMeters + 3*WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters));
+            var room = position.MapId == "101000" && profile.Roof > profile.Floor ? 0 :
+                Math.Clamp(cap-hard-1.5,0,WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters);
             var limits = new LevelBand(hard+room,Math.Max(hard,cap));
             if (double.IsFinite(profile.Ceiling))
             {
@@ -869,12 +996,17 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
                 limits = new(Math.Min(local,profile.Ceiling),
                     Math.Max(Math.Min(local,profile.Ceiling),Math.Min(profile.Ceiling,Math.Min(limits.High,height))));
             }
+            else if (room >= WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters)
+            {
+                valleyBand = limits;
+                limits = limits.TrimCruise();
+            }
             band = limits;
             extra = Math.Max(0,limits.Low-hard);
             beforeReserve = height > hard+1.5 ? hard : null;
-            _target = limits.Target(height,_vertical is null ? null : _up);
+            _target = limits.Target(height,_vertical is null ? null : _up, buffered: valleyBand.HasValue);
             if (_vertical is null && _target < height && height <= limits.High+1.5 && height <= profile.Ceiling
-                && radius >= settings.RequiredRadius(leg)+FlightTerrainRoutePlanner.ArrivalReserveMeters) _target=null;
+                && radius >= settings.RequiredRadius(leg)+WorldMapTerrainRoutePlanner.ArrivalReserveMeters) _target=null;
             if (_target < profile.Ground + 4) _target=null;
         }
         else if (!_temporaryFlight && settings.AutomaticCoverage && !observation.IsAnchorRelative
@@ -895,7 +1027,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
                 extra = limits.Low-hardFloor;
                 _target = limits.Target(height, _vertical is null ? null : _up);
                 if (_vertical is null && _target < height && height <= limits.High + 1.5
-                    && radius >= settings.RequiredRadius(leg) + FlightTerrainRoutePlanner.ArrivalReserveMeters)
+                    && radius >= settings.RequiredRadius(leg) + WorldMapTerrainRoutePlanner.ArrivalReserveMeters)
                     _target = null;
             }
             else if (hardFloor - groundNow > settings.ClearanceMeters + 2)
@@ -912,16 +1044,19 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         var protectedClimb = _target < height && (blocked || context.Execution.Elapsed < _keepClearUntil);
         if (protectedClimb) _target = null;
         var now = context.Execution.Elapsed;
-        var adequate = radius >= route.TerrainFlight!.RequiredRadius(leg) + FlightTerrainRoutePlanner.ArrivalReserveMeters;
+        var adequate = radius >= route.TerrainFlight!.RequiredRadius(leg) + WorldMapTerrainRoutePlanner.ArrivalReserveMeters;
         var relief = leg.MaxGroundMeters - leg.MinGroundMeters;
         var balance = _flight.AppliedDescendSeconds - _flight.AppliedClimbSeconds;
         _baseDescent = Math.Min(_baseDescent, balance);
         var netDown = balance - _baseDescent + (_vertical is not null && !_up ? HeldDuration.TotalSeconds : 0);
         var speed = _flight.Speed.VerticalMetersPerSecond;
         var descentGoal = line.HasValue ? _target : band is not null && _target is null ? null : beforeReserve;
+        // Optional trimming alone must not turn a short descent into a valley landing.
+        if (valleyBand is { } original && _target < height)
+            descentGoal = original.Target(height, _vertical is null ? null : _up);
         var remaining = descentGoal is { } lower && lower < height && speed > 0 ? (height - lower) / speed : 0;
         var aheadSeconds = line is { } upcoming && speed>0 ? upcoming.Forecast/speed : 0;
-        if (_target < height) remaining = Math.Max(remaining,aheadSeconds);
+        if (_target < height && (valleyBand is null || descentGoal < height)) remaining = Math.Max(remaining,aheadSeconds);
         var repeated = _valleyStart is not null;
         if (!_temporaryFlight && !observation.IsAnchorRelative && aboveGround is { } aglHere)
             repeated = SameDescent(position,height-aglHere,aheadSeconds,_flight.Speed.HorizontalMetersPerSecond);
@@ -959,7 +1094,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
             var agl = aboveGround is { } h ? $"{h:0.#}m" : "未知";
             var buildingNote = building is { } b && height < b - 1.5 ? $"，建筑避让目标 {b:0.#}m" : "";
             var terrainNote = terrain is { } t ? $"，地形前瞻 {t:0.#}m{(live ? "（实测走廊）" : "（保守）")}" : "";
-            var bufferNote = band is { } range ? $"，平飞区间 {range.Low:0.#}–{range.High:0.#}m，留高 {extra:0.#}m，保留覆盖 {settings.RequiredRadius(leg)+FlightTerrainRoutePlanner.ArrivalReserveMeters:0.#}m"
+            var bufferNote = band is { } range ? $"，平飞区间 {range.Low:0.#}–{range.High:0.#}m，留高 {extra:0.#}m，保留覆盖 {settings.RequiredRadius(leg)+WorldMapTerrainRoutePlanner.ArrivalReserveMeters:0.#}m"
                 : extra > 0 ? $"，扫描留高 {extra:0.#}m" : "";
             context.Log($"地形巡航 第 {_index + 1} 点 ({position.X:0.#}, {position.Y:0.#}) 估计离地 {agl}，海拔 {height:0.#}m，计划 {leg.FlightHeightMeters:0.#}m{terrainNote}{bufferNote}，净下降按键 {netDown:0.#} 秒，预计覆盖半径 {radius:0.#}m，{action}{buildingNote}");
         }
@@ -1013,7 +1148,6 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         }
         catch (Exception ex) when (!token.IsCancellationRequested && ex is ObservationInvalidatedException or MovementFrameTimeoutException)
         {
-            ClearCoverage();
             Release();
             _target = null;
         }

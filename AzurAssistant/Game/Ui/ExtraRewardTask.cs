@@ -147,7 +147,7 @@ internal sealed class ExtraRewardTask(IGameTask task, TemplateCatalog templates,
             async Task<bool> ClickReturnAsync(FrameSnapshot frame, Showcase panel)
             {
                 if (dismissals >= 12) throw new InvalidOperationException("已连续关闭 12 次特殊奖励展示，仍未返回。");
-                try { await context.Input.ClickAsync(frame, panel.Point, deadline.Token); }
+                try { await context.Input.ClickMenuAsync(frame, panel.Point, deadline.Token); }
                 catch (ObservationInvalidatedException) { lastPanel = null; return false; }
                 after = Stopwatch.GetElapsedTime(0);
                 clicked = new(after, frame.WindowHandle, frame.ProcessId, generation);

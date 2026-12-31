@@ -42,6 +42,9 @@ public sealed record RoutePoint([property: JsonRequired] string Name,
     /// <summary>仅在紧接下骑的飞行坐标点收紧落脚范围，普通途径点沿用巡航容差。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool PreciseLanding { get; init; }
+    /// <summary>窄平台允许在巡航停止后再按地图像素复核落点。未指定时沿用原有下骑流程。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? LandingRadius { get; init; }
 }
 public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion, [property: JsonRequired] string Name,
     [property: JsonRequired] RouteMap Map, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? AutoPickup,
@@ -74,6 +77,15 @@ public sealed record RouteDefinition([property: JsonRequired] int SchemaVersion,
         for (var i = 0; i < Points.Count; i++)
         {
             var point = Points[i];
+            if (point.LandingRadius is { } radius && (!double.IsFinite(radius) || radius is < 2 or > 7 ||
+                !point.PreciseLanding || mount != "flying" || point.X is null || point.Y is null ||
+                point.TeleportId is not null || point.Action is not null || i + 1 >= Points.Count ||
+                Points[i + 1].Action?.Kind != "dismount" ||
+                (Points[i + 1].Map ?? Map).Id != (point.Map ?? Map).Id))
+            {
+                errors[i] = "落点半径须为 2～7 像素，仅适用于飞行下骑前的精确落点";
+                continue;
+            }
             if (point.TeleportId is not null)
             {
                 map = (point.Landing?.Map ?? point.Map ?? Map).Id;

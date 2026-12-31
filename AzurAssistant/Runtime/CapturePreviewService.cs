@@ -7,7 +7,8 @@ public enum PreviewState { Idle, Connecting, Live, Stopping, Faulted }
 public sealed record PreviewSnapshot(PreviewState State, string Message, FrameSnapshot? Frame = null);
 
 /// <summary>Owns the only capture loop. UI polls the latest snapshot, so frames never queue on the dispatcher.</summary>
-public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Action<string>? log = null) : IFrameFeed
+public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Action<string>? log = null,
+    Action<string>? diagnostic = null) : IFrameFeed
 {
     private readonly object _gate = new();
     private readonly SemaphoreSlim _captureRequested = new(0, 1);
@@ -55,11 +56,15 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
 
     private async Task RunAsync(TimeSpan interval, CancellationToken cancellationToken)
     {
+        WindowCaptureStatistics? statistics = null;
         PreviewSnapshot terminal = new(PreviewState.Idle, "画面预览已停止");
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             using var source = sourceFactory();
+            var reference = source as ReferenceSpaceFrameSource;
+            var local = reference?.LocalRead;
+            if (local is not null && diagnostic is not null) statistics = new(diagnostic);
             long lastId = 0;
             TimeSpan lastTimestamp = TimeSpan.MinValue;
             var retryPending = false;
@@ -68,10 +73,35 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
                 cancellationToken.ThrowIfCancellationRequested();
                 var readStart = Stopwatch.GetTimestamp();
                 FrameSnapshot frame;
-                try { frame = await source.ReadAsync(cancellationToken).ConfigureAwait(false); }
+                try
+                {
+                    frame = await source.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    while (true)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (local is { Ready: > 0 }) local.Delivery += Stopwatch.GetElapsedTime(local.Ready);
+                        var now = TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
+                        var age = now - frame.SystemTimestamp;
+                        if (ValidateFrame(frame, lastId, lastTimestamp, age, readStart, local))
+                        {
+                            if (local is not null)
+                            {
+                                if (local.Remaining <= TimeSpan.Zero) throw reference!.DeliveryExpired();
+                                statistics?.Record(local, age);
+                            }
+                            break;
+                        }
+
+                        // Keep the sequence watermark, but never publish a late frame to tasks or diagnostics.
+                        lastId = frame.Id;
+                        lastTimestamp = frame.SystemTimestamp;
+                        frame = await reference!.ReadNextAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                }
                 catch (TimeoutException ex)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (local is not null) (diagnostic ?? log)?.Invoke($"本地取帧超时，{local.Describe()}。{ex.Message}");
                     if (retryPending)
                         throw new TimeoutException($"获取游戏画面重试 1/1 后仍未取得有效新帧；{ex.Message} 请检查游戏窗口后重新连接。", ex);
                     retryPending = true;
@@ -82,26 +112,10 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
                     }
                     continue;
                 }
-                cancellationToken.ThrowIfCancellationRequested();
-                var now = TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
-                var age = now - frame.SystemTimestamp;
-                var badId = frame.Id <= lastId;
-                var badTime = frame.SystemTimestamp <= lastTimestamp;
-                var late = age > TimeSpan.FromSeconds(1);
-                var early = age < TimeSpan.FromMilliseconds(-50);
-                var badSize = frame.Width <= 0 || frame.Height <= 0 || frame.Pixels.Length != (long)frame.Width * frame.Height * 4;
-                if (badId || badTime || late || early || badSize)
+                catch (Exception ex) when (local is not null && ex is not OperationCanceledException)
                 {
-                    var reasons = new List<string>(5);
-                    if (badId) reasons.Add("帧号未递增");
-                    if (badTime) reasons.Add("时间戳未递增");
-                    if (late) reasons.Add("超龄");
-                    if (early) reasons.Add("超前");
-                    if (badSize) reasons.Add("尺寸异常");
-                    var delta = lastTimestamp == TimeSpan.MinValue ? "无前帧" : $"{(frame.SystemTimestamp - lastTimestamp).TotalMilliseconds:F2}ms";
-                    log?.Invoke($"取帧拒绝 [{string.Join("、", reasons)}] 帧号 {lastId} → {frame.Id}，时间戳差 {delta}，帧龄 {age.TotalMilliseconds:F2}ms，读取耗时 {Stopwatch.GetElapsedTime(readStart).TotalMilliseconds:F2}ms，尺寸 {frame.Width}×{frame.Height}，字节 {frame.Pixels.Length}");
-                    throw new InvalidOperationException(badId || badTime || late || early
-                        ? "收到过期或重复画面，请重新连接。" : "画面数据尺寸异常，请重新连接。");
+                    diagnostic?.Invoke($"本地取帧异常，{local.Describe()}。{ex.Message}");
+                    throw;
                 }
                 lastId = frame.Id;
                 lastTimestamp = frame.SystemTimestamp;
@@ -117,6 +131,7 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
                         if (_current.Message != blackMessage) log?.Invoke(blackMessage);
                         _current = new(PreviewState.Connecting, blackMessage);
                     }
+                    statistics?.Flush();
                     // Loading transitions can be black. Publish no usable frame, but keep observing.
                     await _captureRequested.WaitAsync(interval, cancellationToken).ConfigureAwait(false);
                     continue;
@@ -131,6 +146,7 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
                     }
                 }
                 retryPending = false;
+                statistics?.Flush();
                 await _captureRequested.WaitAsync(interval, cancellationToken).ConfigureAwait(false);
             }
         }
@@ -141,6 +157,7 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
         }
         finally
         {
+            statistics?.Flush(force: true);
             PreviewSnapshot stopped;
             lock (_gate)
             {
@@ -149,6 +166,40 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
             }
             CaptureEnded?.Invoke(stopped);
         }
+    }
+
+    // False is reserved for a local frame that was fresh after readback and expired in transit.
+    private bool ValidateFrame(FrameSnapshot frame, long lastId, TimeSpan lastTimestamp, TimeSpan age,
+        long readStart, WindowFrameRead? local)
+    {
+        var badId = frame.Id <= lastId;
+        var badTime = frame.SystemTimestamp <= lastTimestamp;
+        var late = age > TimeSpan.FromSeconds(1);
+        var early = age < TimeSpan.FromMilliseconds(-50);
+        var badSize = frame.Width <= 0 || frame.Height <= 0 || frame.Pixels.Length != (long)frame.Width * frame.Height * 4 ||
+            (local is not null && (frame.Width != local.Width || frame.Height != local.Height));
+        if (!badId && !badTime && !late && !early && !badSize) return true;
+
+        bool skip = late && !badId && !badTime && !early && !badSize &&
+            local?.AgeBeforeResize is { } before && before >= TimeSpan.FromMilliseconds(-50) && before <= TimeSpan.FromSeconds(1);
+        if (skip && ++local!.LateDrops > 1) return false;
+        var reasons = new List<string>(5);
+        if (badId) reasons.Add("帧号未递增");
+        if (badTime) reasons.Add("时间戳未递增");
+        if (late) reasons.Add("超龄");
+        if (early) reasons.Add("超前");
+        if (badSize) reasons.Add("尺寸异常");
+        var delta = lastTimestamp == TimeSpan.MinValue ? "无前帧" : $"{(frame.SystemTimestamp - lastTimestamp).TotalMilliseconds:F2}ms";
+        var detail = $"取帧拒绝 [{string.Join("、", reasons)}] 帧号 {lastId} → {frame.Id}，时间戳差 {delta}，帧龄 {age.TotalMilliseconds:F2}ms，读取耗时 {Stopwatch.GetElapsedTime(readStart).TotalMilliseconds:F2}ms，尺寸 {frame.Width}×{frame.Height}，字节 {frame.Pixels.Length}";
+        if (local is not null) detail += $"，{local.Describe()}";
+        if (skip)
+        {
+            (diagnostic ?? log)?.Invoke($"{detail}，在本次读取期限内等待下一帧。");
+            return false;
+        }
+        log?.Invoke(detail);
+        throw new InvalidOperationException(badId || badTime || late || early
+            ? "收到过期或重复画面，请重新连接。" : "画面数据尺寸异常，请重新连接。");
     }
 
     private static bool IsBlack(ReadOnlySpan<byte> pixels)
