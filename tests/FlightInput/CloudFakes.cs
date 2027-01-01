@@ -22,6 +22,7 @@ namespace AzurAssistant.Contracts
     }
 
     public readonly record struct ClientPoint(int X, int Y);
+    public enum FlightMotion { Forward, Backward, Climb, StrafeLeft, StrafeRight }
     public enum GameKey
     {
         Forward = 0x57, Backward = 0x53, Left = 0x41, Right = 0x44,
@@ -149,6 +150,12 @@ namespace AzurAssistant.CloudGame
                 _deadlines[key.Code] = now + ttl;
                 _renewals.Add(new(key.Code, now, ttl));
             }
+            return Task.CompletedTask;
+        }
+
+        internal Task DisarmKeyWatchdogAsync(CloudKey key)
+        {
+            lock (_gate) _deadlines.Remove(key.Code);
             return Task.CompletedTask;
         }
 
