@@ -94,17 +94,7 @@ internal sealed partial class KiboCaptureModule
 
     internal static NavigationObservation AcceptMapPose(LocalMapAnchor anchor, MapPosition target, int generation)
     {
-        var world=anchor.World;
-        var fix=anchor.Position;
-        if(anchor.Generation!=generation || !anchor.MapFrame.SameViewport(world.Frame)
-            || world.Frame.SystemTimestamp<=anchor.MapFrame.SystemTimestamp || !NavigationSession.Fresh(anchor.MapFrame,15000)
-            || !NavigationSession.Fresh(world.Frame) || world.Page!=NavigationPage.World || world.IsInHome
-            || world.HasPendingPosition || world.IsAnchorRelative || world.Frame.IsJapaneseClient)
-            throw new ObservationInvalidatedException();
-        if(!fix.SameMap(target) || world.Position is {} seen && (!fix.SameMap(seen) || !(fix.DistanceTo(seen)<=8)))
-            throw new MinimapUnavailableException("捕捉关图后位置与地区地图矛盾");
-        var pose=world with {Position=fix,FacingDegrees=world.FacingDegrees ?? anchor.FacingDegrees,
-            Diagnostic="捕捉采用地区地图独立定位"};
+        var pose = anchor.ConfirmWorldPose(target, generation);
         KiboTravel.Fix(pose,target);
         return pose;
     }
