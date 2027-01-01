@@ -53,6 +53,10 @@ public partial class MainWindow : Window
         IsVisibleChanged += (_, _) => UpdatePreviewVisibility();
         StateChanged += (_, _) => UpdatePreviewVisibility();
         UpdatePreviewVisibility();
+        // 抽卡 OCR 采集复用全局停止热键（F10）与助手日志。
+        GachaPage.Logger = viewModel.WriteGachaLog;
+        GachaPage.Collect = viewModel.CollectGachaAsync;
+        GachaPage.StopHotkeyProvider = () => viewModel.EffectiveStopHotkey;
         ViewModel.ConfirmLoginStartup = () => MessageBox.Show(this,
             "是否开启开机自启动？当前账户登录 Windows 后，蔚蓝助手将以管理员权限自动启动，无需再次确认。",
             "蔚蓝助手 · 开机自启动", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
@@ -103,6 +107,8 @@ public partial class MainWindow : Window
             return;
         }
         _refresh.Start();
+        // 抽卡记录自动同步在后台常驻：不要求用户先打开「抽卡分析」页，也不弹目录选择框。
+        GachaPage.StartBackgroundSync();
         var firstInstall = ShowFirstInstallNotice();
         if (_requestBorderAccessOnLoad) await RequestCaptureBorderPermissionAsync();
         if (_closing || _closedCleanly) return;
@@ -124,7 +130,11 @@ public partial class MainWindow : Window
             MessageBox.Show(this, error, "任务组");
     }
     private void OnConnect(object sender, RoutedEventArgs e) => ViewModel.Connect();
-    private async void OnStop(object sender, RoutedEventArgs e) => await ViewModel.StopAsync();
+    private async void OnStop(object sender, RoutedEventArgs e)
+    {
+        GachaPage.StopOcrCollection();
+        await ViewModel.StopAsync();
+    }
     private void OnStartDaily(object sender, RoutedEventArgs e) {
         if (ViewModel.EmptyDailyRouteQueue)
         {
@@ -620,7 +630,18 @@ public partial class MainWindow : Window
         };
         if (dialog.ShowDialog(this) == true) ViewModel.GameExecutablePath = dialog.FileName;
     }
-    private async void OnCancelTask(object sender, RoutedEventArgs e) => await ViewModel.StopTaskAsync();
+    private async void OnCancelTask(object sender, RoutedEventArgs e)
+    {
+        GachaPage.StopOcrCollection();
+        await ViewModel.StopTaskAsync();
+    }
+
+    /// <summary>全局「停止」热键（默认 F10）：同时取消抽卡 OCR 采集与当前自动化任务。</summary>
+    public async Task StopAllTasksAsync()
+    {
+        GachaPage.StopOcrCollection();
+        await ViewModel.StopTaskAsync();
+    }
     public async Task TogglePauseFromHotkeyAsync()
     {
         if (_closing || IsCapturingHotkey || ViewModel.IsRestarting) return;
@@ -931,6 +952,8 @@ public partial class MainWindow : Window
         DisposeTray();
         if (_routeImportOperation is { IsCompleted: false } import) await import;
         if (_updateOperation is { IsCompleted: false } operation) await operation;
+        GachaPage.StopOcrCollection();
+        GachaPage.DisposeBackgroundSync();
         if (ManagedClose == null)
         {
             await ViewModel.StopAsync();

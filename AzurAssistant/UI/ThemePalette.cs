@@ -39,6 +39,23 @@ public sealed class ThemePalette : ResourceDictionary
         AddBrush("PreviewBackground", dark ? "#0C1216" : "#172733");
         AddBrush("PreviewInk", dark ? "#C3D3DC" : "#A6B8C1");
         AddBrush("PreviewMuted", dark ? "#93ABB8" : "#718995");
+        // 抽卡分析页（移植自 AP-Url）：金色强调与出金条配色随深浅主题切换。
+        AddBrush("GachaAccent", dark ? "#F2C46D" : "#A9761B");
+        AddBrush("GachaAccentForeground", dark ? "#2A1F06" : "#FFFFFF");
+        AddBrush("GachaHeroStart", dark ? "#2A3C42" : "#E7F1EF");
+        AddBrush("GachaHeroEnd", dark ? "#1B2226" : "#FFFFFF");
+        AddBrush("GachaHeroBorder", dark ? "#7A6742" : "#D8C79C");
+        AddBrush("GachaGood", dark ? "#44BF83" : "#1F9D67");
+        AddBrush("GachaEven", dark ? "#EDBD46" : "#C08A1E");
+        AddBrush("GachaBad", dark ? "#EF6268" : "#D14B52");
+        AddBrush("GachaExpected", dark ? "#B5A0EE" : "#7C63C9");
+        AddBrush("GachaAvatar", dark ? "#3B4A4F" : "#EFE3D9");
+        AddBrush("GachaAvatarBorder", dark ? "#7E8F95" : "#C9AE94");
+        AddBrush("GachaBadge", dark ? "#10181A" : "#FFFFFF");
+        AddBrush("GachaBadgeInk", dark ? "#E8EEF1" : "#243544");
+        // 顶部评级卡渐变使用 Color 资源（GradientStop.Color 需要 Color 而不是 Brush）。
+        AddColor("GachaHeroStartColor", dark ? "#2A3C42" : "#E7F1EF");
+        AddColor("GachaHeroEndColor", dark ? "#1B2226" : "#FFFFFF");
     }
 
     public static ResourceDictionary Create(bool dark) => new ThemePalette(dark);
@@ -50,6 +67,8 @@ public sealed class ThemePalette : ResourceDictionary
         foreach (var key in palette.Keys)
             scope.Resources[key] = palette[key];
     }
+
+    private void AddColor(string key, string color) => Add(key, (Color)ColorConverter.ConvertFromString(color));
 
     private void AddBrush(string key, string color)
     {

@@ -255,7 +255,7 @@ public static class Bootstrapper
             if (!enableGlobalHotkeys) return;
             hotkeys = new TaskHotkeys(new System.Windows.Interop.WindowInteropHelper(window).Handle,
                 automation.Settings.PauseHotkey, automation.Settings.StopHotkey,
-                window.TogglePauseFromHotkeyAsync, window.ViewModel.StopTaskAsync, ReportHotkeyFailure);
+                window.TogglePauseFromHotkeyAsync, window.StopAllTasksAsync, ReportHotkeyFailure);
             SyncHotkeys(afterCapture: false);
         };
         // Cloud mode holds the pause / stop keys only while a task runs, so the game receives them otherwise.

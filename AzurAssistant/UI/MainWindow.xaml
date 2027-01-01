@@ -436,6 +436,9 @@
      <RadioButton x:Name="CloudNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="cloud" Checked="OnNavigate" IsChecked="{Binding IsCloudPage, Mode=OneWay}" AutomationProperties.Name="云游戏">
       <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE753;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="云游戏" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
      </RadioButton>
+     <RadioButton x:Name="GachaNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="gacha" Checked="OnNavigate" IsChecked="{Binding IsGachaPage, Mode=OneWay}" AutomationProperties.Name="抽卡分析">
+      <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE735;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="抽卡分析" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
+     </RadioButton>
      <RadioButton x:Name="SettingsNavigation" Style="{StaticResource NavigationItem}" GroupName="Navigation" Tag="settings" Checked="OnNavigate" IsChecked="{Binding IsSettingsPage, Mode=OneWay}" AutomationProperties.Name="设置">
       <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons" FontSize="17" Margin="0,0,13,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /><TextBlock Text="设置" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" /></StackPanel>
      </RadioButton>
@@ -1404,6 +1407,7 @@
        </StackPanel>
       </Grid>
      </StackPanel>
+     <ui:GachaPage x:Name="GachaPage" Visibility="{Binding IsGachaPage, Converter={StaticResource BoolVisibility}}" Margin="0,0,0,10" />
     </Grid>
    </Border>
    <Grid x:Name="ConsolePanels" Grid.Row="3" Height="252" Visibility="{Binding IsHomePage, Converter={StaticResource BoolVisibility}}">
