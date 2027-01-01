@@ -249,7 +249,7 @@ internal sealed class OrderBoardWorkflow(
 {
     private const int MaxRefreshPerCard = 8;
     private const int MaxWorldRestarts = 3;
-    private const int MaxDrags = 12;
+    private const int MaxDrags = 20;
     private const int MaxScrollToTop = 8;
     private const int LayoutJitter = 8;
     private const int DragSettleMilliseconds = 500;
@@ -302,8 +302,9 @@ internal sealed class OrderBoardWorkflow(
     private string? _stopRefreshReason;
     private string? _stopInsufficientReason;
     private string? _stopSubmitReason;
+    private bool _completedByZeroLimit;
+    private bool _sawPotentialInsufficientInRefresh;
     private bool _submissionPending;
-    private readonly HashSet<OrderIdentity> _confirmed = [];
     private (int Limit, int Capacity, int Refresh)? _confirmedCounts;
 
     // 云端重进时会重建家园步骤，但同一次 TaskRunner 运行沿用原执行控制器。
@@ -331,25 +332,52 @@ internal sealed class OrderBoardWorkflow(
             return Outcome(started, "当前运行已请求过提交，恢复后不重做订单", completed: false);
 
         string endReason;
+        var completed = false;
         try
         {
             var first = await ObserveAsync(token);
             context.Log($"[订单看板] 进入成功：订单上限文本=[{first.OrderLimitText}]({first.OrderLimitCount?.ToString() ?? "未识别"}) "
                 + $"刷新次数文本=[{first.RefreshCountText}]({first.RefreshCount?.ToString() ?? "未识别"}) 可见卡数={first.Cards.Count}");
+            if (first.OrderLimitCount == 0)
+            {
+                var verifiedZero = first.Cards.Count == 0;
+                if (!verifiedZero)
+                {
+                    context.Log($"[订单看板] WARN 进入时订单上限=0但仍有 {first.Cards.Count} 张可见卡，等待 {ReobserveDelayMilliseconds}ms 复核，避免单帧误判清空");
+                    await host.WaitAsync(TimeSpan.FromMilliseconds(ReobserveDelayMilliseconds), token);
+                    var recheck = await ObserveAsync(token);
+                    verifiedZero = recheck.OrderLimitCount == 0 && recheck.Cards.Count == 0;
+                }
+                if (verifiedZero)
+                {
+                    endReason = "订单上限已归零，所有订单已清空";
+                    completed = true;
+                    context.Log("[订单看板] 进入时确认订单上限=0且无订单卡，直接正常结束，不消耗刷新次数");
+                }
+                else
+                {
+                    endReason = "";
+                }
+            }
+            else
+            {
+                endReason = "";
+            }
             var phase = OrderBoardPhase.Refresh;
-            while (true)
+            while (!completed)
             {
                 token.ThrowIfCancellationRequested();
                 try
                 {
                     if (phase == OrderBoardPhase.Refresh)
                     {
+                        _sawPotentialInsufficientInRefresh = false;
                         var complete = await ScanPhaseAsync(OrderBoardPhase.Refresh, token);
                         var reason = complete ? "刷新阶段扫描完成" : (_stopRefreshReason ?? "刷新阶段提前结束");
                         endReason = reason;
                         var violationRefreshClicks = _refreshClicks - _insufficientRefreshClicks;
                         var violationEffectiveRefreshes = _effectiveRefreshes - _insufficientEffectiveRefreshes;
-                        if (settings.RefreshInsufficient && complete)
+                        if (settings.RefreshInsufficient && complete && _sawPotentialInsufficientInRefresh)
                         {
                             context.Log($"[订单看板] 违规刷新阶段结束，转材料不足刷新阶段：原因={reason}，刷新点击数={violationRefreshClicks}，"
                                 + $"生效刷新数={violationEffectiveRefreshes}，已识别未解决违规卡={_unresolved.Count}");
@@ -357,9 +385,11 @@ internal sealed class OrderBoardWorkflow(
                         }
                         else
                         {
-                            var skipped = settings.RefreshInsufficient
-                                ? $"；材料不足刷新阶段按 fail-closed 跳过（原因={reason}）"
-                                : "；材料不足刷新开关关闭，跳过该阶段";
+                            var skipped = !settings.RefreshInsufficient
+                                ? "；材料不足刷新开关关闭，跳过该阶段"
+                                : complete && !_sawPotentialInsufficientInRefresh
+                                    ? "；违规刷新阶段整板未见材料不足卡，免去多余重扫直接转提交阶段"
+                                    : $"；材料不足刷新阶段按 fail-closed 跳过（原因={reason}）";
                             context.Log($"[订单看板] 停刷转提交：原因={reason}，刷新点击数={violationRefreshClicks}，"
                                 + $"生效刷新数={violationEffectiveRefreshes}，已识别未解决违规卡={_unresolved.Count}{skipped}"
                                 + "（仅计已识别的违规卡，按方案次数归零后不再检查剩余卡）");
@@ -380,7 +410,20 @@ internal sealed class OrderBoardWorkflow(
                     else
                     {
                         var complete = await ScanPhaseAsync(OrderBoardPhase.Submit, token);
-                        endReason = complete ? "提交阶段扫描到列表末尾" : (_stopSubmitReason ?? "提交阶段提前结束");
+                        if (_completedByZeroLimit)
+                        {
+                            endReason = "订单上限已归零，所有订单已清空";
+                            completed = true;
+                        }
+                        else if (complete)
+                        {
+                            endReason = "提交阶段扫描到列表末尾";
+                            completed = true;
+                        }
+                        else
+                        {
+                            endReason = _stopSubmitReason ?? "提交阶段提前结束";
+                        }
                         break;
                     }
                 }
@@ -434,8 +477,9 @@ internal sealed class OrderBoardWorkflow(
         {
             context.Log($"[订单看板] WARN 关闭订单看板未确认：{closeError.Message}");
             endReason += "；关闭订单看板未确认";
+            completed = false;
         }
-        return Outcome(started, endReason, completed: endReason == "提交阶段扫描到列表末尾");
+        return Outcome(started, endReason, completed);
     }
 
     private OrderBoardOutcome Outcome(TimeSpan started, string endReason, bool completed)
@@ -470,13 +514,38 @@ internal sealed class OrderBoardWorkflow(
     /// </summary>
     private async Task<OrderBoardSnapshot> VerifyWorldChangeAsync(OrderBoardSnapshot snapshot, CancellationToken token)
     {
-        // 提交阶段没有其他应改变计数的动作。某笔确认后，不能把额外扣减或容量变化当成下一笔的基线。
-        if (_confirmedCounts is { } expected &&
-            (snapshot.OrderLimitCount != expected.Limit || snapshot.OrderLimitCapacity != expected.Capacity ||
-             snapshot.RefreshCount != expected.Refresh))
-            throw new OrderBoardResetException($"已确认后计数发生变化或缺失，预期 {expected.Limit}/{expected.Capacity} 刷新={expected.Refresh}，{DescribeWorldCounts(snapshot)}");
-        if (ContainsConfirmedOrder(snapshot))
-            throw new OrderBoardResetException("已确认的同名订单再次出现，无法区分是否为新订单");
+        // 提交阶段没有其他应改变计数的动作。某笔确认后，不能把额外扣减或容量变化当成下一笔的基线；
+        // 但单帧偶发 OCR 漏读（null）允许短暂重读复核最多 2 次，避免单帧抖动误杀整轮。
+        if (_confirmedCounts is { } expected)
+        {
+            var current = snapshot;
+            var hasMismatch = current.OrderLimitCount != expected.Limit
+                || current.OrderLimitCapacity != expected.Capacity
+                || current.RefreshCount != expected.Refresh;
+            var onlyMissing = hasMismatch
+                && (current.OrderLimitCount is null || current.OrderLimitCount == expected.Limit)
+                && (current.OrderLimitCapacity is null || current.OrderLimitCapacity == expected.Capacity)
+                && (current.RefreshCount is null || current.RefreshCount == expected.Refresh);
+            if (onlyMissing)
+            {
+                for (var retry = 1; retry <= 2 && hasMismatch; retry++)
+                {
+                    context.Log($"[订单看板] WARN 已确认后单帧计数漏读（{DescribeWorldCounts(current)}），等待 {ReobserveDelayMilliseconds}ms 复核（{retry}/2）");
+                    await host.WaitAsync(TimeSpan.FromMilliseconds(ReobserveDelayMilliseconds), token);
+                    current = await host.ObserveAsync(token);
+                    hasMismatch = current.OrderLimitCount != expected.Limit
+                        || current.OrderLimitCapacity != expected.Capacity
+                        || current.RefreshCount != expected.Refresh;
+                }
+                if (!hasMismatch)
+                {
+                    context.Log($"[订单看板] 已确认后计数漏读复核通过（{DescribeWorldCounts(current)}），继续当前流程");
+                    snapshot = current;
+                }
+            }
+            if (hasMismatch)
+                throw new OrderBoardResetException($"已确认后计数发生变化或缺失，预期 {expected.Limit}/{expected.Capacity} 刷新={expected.Refresh}，{DescribeWorldCounts(current)}");
+        }
         var signal = DescribeWorldIncrease(snapshot);
         if (signal is null)
         {
@@ -581,7 +650,7 @@ internal sealed class OrderBoardWorkflow(
                 return false;
             }
         }
-        await ScrollToTopAsync(token);
+        var currentSnapshot = await ScrollToTopAsync(token);
         IReadOnlySet<string>? lastRowIdentity = null;
         var tracker = new LayoutTracker();
         var unchanged = 0;
@@ -598,13 +667,20 @@ internal sealed class OrderBoardWorkflow(
                 context.Log($"[订单看板] WARN 滚动次数达到上限 {MaxDrags}，安全结束本阶段扫描（原因=已拖动 {drags} 次仍未判定到底）");
                 return false;
             }
-            var snapshot = await ObserveAsync(token);
+            var snapshot = currentSnapshot ?? await ObserveAsync(token);
+            currentSnapshot = null;
+            if (phase == OrderBoardPhase.Submit && snapshot.OrderLimitCount == 0 && snapshot.Cards.Count == 0)
+            {
+                _completedByZeroLimit = true;
+                context.Log("[订单看板] 提交阶段确认订单上限=0且无订单卡，直接正常结束");
+                return true;
+            }
             tracker.EnsureBaseline(snapshot);
             var rows = FullRows(snapshot.Cards);
             if (rows.Count > 0)
             {
                 var row = rows[0];
-                if (lastRowIdentity is not null && row.Cards.All(card => lastRowIdentity.Contains(CardKey(card))))
+                if (IsSameProcessedRow(phase, row, lastRowIdentity))
                 {
                     // 滚动像素略小于拖动距离时上一行可能仍在完整可见区，跳过它并再滚一段。
                     var before = snapshot;
@@ -619,13 +695,21 @@ internal sealed class OrderBoardWorkflow(
                         LogBottom(PhaseName(phase), drags, unchanged);
                         return true;
                     }
+                    currentSnapshot = after;
                     continue;
                 }
                 lastRowIdentity = null;
                 rowOrdinal++;
-                var outcome = await ProcessRowAsync(phase, row, rowOrdinal, token);
+                var (outcome, latestSnapshot, mutated) = await ProcessRowAsync(phase, snapshot, row, rowOrdinal, token);
                 if (outcome == RowOutcome.EndPhase) return false;
-                var afterProcess = await ObserveAsync(token);
+                var afterProcess = mutated ? await ObserveAsync(token) : latestSnapshot;
+                if (afterProcess.OrderLimitCount is int rem && rem <= 4
+                    && !afterProcess.Cards.Any(c => c.Top + OrderBoardReader.CardHeight > OrderBoardReader.ListBottom)
+                    && afterProcess.Cards.All(c => Math.Abs(c.Top - row.Top) <= 28))
+                {
+                    context.Log($"[订单看板] {PhaseName(phase)} 当前仅余 {rem} 单且下方无待露卡片，整板已扫完，免去多余拖屏");
+                    return true;
+                }
                 lastRowIdentity = RowKeys(afterProcess, row.Top);
                 tracker.Reset(afterProcess);
                 var delta = Math.Clamp(row.Top - 100, 150, 360);
@@ -640,6 +724,7 @@ internal sealed class OrderBoardWorkflow(
                     LogBottom(PhaseName(phase), drags, unchanged);
                     return true;
                 }
+                currentSnapshot = moved;
             }
             else
             {
@@ -655,34 +740,48 @@ internal sealed class OrderBoardWorkflow(
                     LogBottom(PhaseName(phase), drags, unchanged);
                     return true;
                 }
+                currentSnapshot = after;
             }
         }
     }
 
-    private async Task ScrollToTopAsync(CancellationToken token)
+    private static bool IsSameProcessedRow(OrderBoardPhase phase, Row row, IReadOnlySet<string>? lastRowIdentity)
+    {
+        if (lastRowIdentity is null || lastRowIdentity.Count == 0) return false;
+        var matched = row.Cards.Count(card => lastRowIdentity.Contains(CardKey(card)));
+        if (matched == row.Cards.Count) return true;
+        // 刷新阶段允许 4 卡行偶发 1 张卡 1 字 OCR 抖动（3/4 命中即视为同一行，避免整行重扫）；提交阶段仍要求全匹配不漏单。
+        return phase != OrderBoardPhase.Submit && row.Cards.Count >= 3 && matched >= row.Cards.Count - 1;
+    }
+
+    private async Task<OrderBoardSnapshot?> ScrollToTopAsync(CancellationToken token)
     {
         var unchanged = 0;
         var tracker = new LayoutTracker();
+        OrderBoardSnapshot? latest = null;
         for (var attempt = 0; attempt < MaxScrollToTop; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            var before = await ObserveAsync(token);
+            var before = latest ?? await ObserveAsync(token);
+            latest = before;
             if (!before.Cards.Any(card => card.Top < OrderBoardReader.ListTop)
                 && before.Cards.Any(card => card.FullyVisible && card.Top <= 200))
-                return;
+                return before;
             tracker.EnsureBaseline(before);
             var after = await DragAndObserveAsync(
                 new ClientPoint(GutterX, 460), new ClientPoint(GutterX, 900), token);
+            latest = after;
             var progressed = tracker.Observe(after, moveUp: false);
             unchanged = progressed ? 0 : unchanged + 1;
             LogDrag("回到顶部", attempt + 1, "向上回滚", before, after, progressed, unchanged);
             if (unchanged >= 2)
             {
                 context.Log($"[订单看板] 回到顶部：连续 {unchanged} 次拖动签名无进展，判定已到顶部（第{attempt + 1}次拖动），按当前位置继续");
-                return;
+                return after;
             }
         }
         context.Log("[订单看板] WARN 回到列表顶部超过拖动上限，按当前位置继续");
+        return latest;
     }
 
     private async Task<OrderBoardSnapshot> DragAndObserveAsync(ClientPoint from, ClientPoint to, CancellationToken token)
@@ -804,12 +903,21 @@ internal sealed class OrderBoardWorkflow(
             + $"首行Top={(rows.Count > 0 ? rows[0].Top.ToString() : "无")}";
     }
 
-    private async Task<RowOutcome> ProcessRowAsync(OrderBoardPhase phase, Row row, int rowOrdinal, CancellationToken token)
+    private async Task<(RowOutcome Outcome, OrderBoardSnapshot LatestSnapshot, bool Mutated)> ProcessRowAsync(
+        OrderBoardPhase phase, OrderBoardSnapshot initialSnapshot, Row row, int rowOrdinal, CancellationToken token)
     {
+        var snapshot = initialSnapshot;
+        var needsObserve = false;
+        var mutated = false;
+
         foreach (var column in row.Cards.Select(card => card.Column).Distinct().OrderBy(column => column))
         {
             token.ThrowIfCancellationRequested();
-            var snapshot = await ObserveAsync(token);
+            if (needsObserve)
+            {
+                snapshot = await ObserveAsync(token);
+                needsObserve = false;
+            }
             var card = FindCard(snapshot, row.Top, column);
             if (card is null)
             {
@@ -830,13 +938,13 @@ internal sealed class OrderBoardWorkflow(
                 {
                     _stopRefreshReason = "底部总刷新次数未识别";
                     context.Log("[订单看板] WARN 未识别到底部总刷新次数，停止刷新阶段进入提交阶段");
-                    return RowOutcome.EndPhase;
+                    return (RowOutcome.EndPhase, snapshot, mutated);
                 }
                 if (snapshot.RefreshCount == 0)
                 {
                     _stopRefreshReason = "刷新次数归零";
                     context.Log("[订单看板] 刷新次数为0，停止刷新阶段，不再检查剩余订单，直接进入提交阶段");
-                    return RowOutcome.EndPhase;
+                    return (RowOutcome.EndPhase, snapshot, mutated);
                 }
             }
             else if (phase == OrderBoardPhase.RefreshInsufficient)
@@ -846,13 +954,13 @@ internal sealed class OrderBoardWorkflow(
                 {
                     _stopInsufficientReason = "底部总刷新次数未识别";
                     context.Log("[订单看板] WARN 未识别到底部总刷新次数，停止材料不足刷新阶段进入提交阶段");
-                    return RowOutcome.EndPhase;
+                    return (RowOutcome.EndPhase, snapshot, mutated);
                 }
                 if (snapshot.RefreshCount == 0)
                 {
                     _stopInsufficientReason = "刷新次数归零";
                     context.Log("[订单看板] 刷新次数为0，停止材料不足刷新阶段，不再检查剩余订单，直接进入提交阶段");
-                    return RowOutcome.EndPhase;
+                    return (RowOutcome.EndPhase, snapshot, mutated);
                 }
             }
             else _scannedSubmit++;
@@ -864,6 +972,7 @@ internal sealed class OrderBoardWorkflow(
             var verdict = OrderBoardRules.Evaluate(card, settings, out var reason);
             if (verdict == OrderVerdict.Unknown)
             {
+                if (phase == OrderBoardPhase.Refresh) _sawPotentialInsufficientInRefresh = true;
                 if (phase == OrderBoardPhase.RefreshInsufficient) _insufficientSkippedUnknown++;
                 else _skippedUnknown++;
                 context.Log($"[订单看板] WARN 识别失败，不盲点，跳过该卡：{reason}（{card.Describe()}）");
@@ -871,14 +980,19 @@ internal sealed class OrderBoardWorkflow(
             }
             if (phase == OrderBoardPhase.Refresh)
             {
+                if (card.Button != OrderButtonState.SubmitOrder)
+                    _sawPotentialInsufficientInRefresh = true;
                 if (verdict == OrderVerdict.Compliant)
                 {
                     context.Log($"[订单看板] 判定=合规，原因={reason}，无需刷新");
                     continue;
                 }
                 context.Log($"[订单看板] 判定=违规，原因={reason}，进入只刷此卡循环");
+                _sawPotentialInsufficientInRefresh = true;
+                mutated = true;
+                needsObserve = true;
                 var end = await RefreshViolationCardAsync(row.Top, column, rowOrdinal, token);
-                if (end) return RowOutcome.EndPhase;
+                if (end) return (RowOutcome.EndPhase, snapshot, mutated);
             }
             else if (phase == OrderBoardPhase.RefreshInsufficient)
             {
@@ -904,8 +1018,10 @@ internal sealed class OrderBoardWorkflow(
                 var attemptsKey = $"{rowOrdinal}:{column}";
                 context.Log($"[订单看板] 材料不足刷新阶段：判定=合规且材料不足，进入只刷此卡循环"
                     + $"（跨阶段已用刷新={_refreshAttemptsBySlot.GetValueOrDefault(attemptsKey)}/{MaxRefreshPerCard}）");
+                mutated = true;
+                needsObserve = true;
                 var end = await RefreshInsufficientCardAsync(row.Top, column, rowOrdinal, token);
-                if (end) return RowOutcome.EndPhase;
+                if (end) return (RowOutcome.EndPhase, snapshot, mutated);
             }
             else
             {
@@ -927,11 +1043,13 @@ internal sealed class OrderBoardWorkflow(
                     context.Log($"[订单看板] WARN 按钮状态未识别，不盲点，跳过该卡：{card.ButtonText}");
                     continue;
                 }
+                mutated = true;
+                needsObserve = true;
                 var end = await SubmitCardAsync(snapshot, card, token);
-                if (end) return RowOutcome.EndPhase;
+                if (end) return (RowOutcome.EndPhase, snapshot, mutated);
             }
         }
-        return RowOutcome.Continue;
+        return (RowOutcome.Continue, snapshot, mutated);
     }
 
     private Task<bool> RefreshViolationCardAsync(int rowTop, int column, int rowOrdinal, CancellationToken token)
@@ -1285,12 +1403,9 @@ internal sealed class OrderBoardWorkflow(
     private static bool CouldBeSame(OrderBoardCard card, OrderIdentity identity) =>
         card.Title.Trim() == identity.Title && (card.Type == identity.Type || card.Type == OrderCardType.Unknown);
 
-    private bool ContainsConfirmedOrder(OrderBoardSnapshot page) =>
-        _confirmed.Count > 0 && page.Cards.Any(card => _confirmed.Any(previous => CouldBeSame(card, previous)));
-
-    private bool CanSubmit(OrderBoardSnapshot page, OrderBoardCard card, OrderIdentity identity) =>
+    private static bool CanSubmit(OrderBoardSnapshot page, OrderBoardCard card, OrderIdentity identity, OrderBoardSettings settings) =>
         card.FullyVisible && card.Button == OrderButtonState.SubmitOrder && card.ButtonPoint is not null &&
-        Identity(card) == identity && page.Cards.Count(other => CouldBeSame(other, identity)) == 1 &&
+        Identity(card) == identity &&
         page.Cards.Count(other => other.Column == card.Column && Math.Abs(other.Top - card.Top) <= 28) == 1 &&
         OrderBoardRules.Evaluate(card, settings, out _) == OrderVerdict.Compliant;
 
@@ -1301,6 +1416,7 @@ internal sealed class OrderBoardWorkflow(
     private bool StopSubmitting(string reason)
     {
         _stopSubmitReason = reason;
+        TrySaveOrderBoardFailureFrame("提交异常", reason, "");
         context.Log($"[订单看板] WARN {reason}，停止本轮，不追加提交、刷新或滚动");
         return true;
     }
@@ -1313,9 +1429,10 @@ internal sealed class OrderBoardWorkflow(
             || first.OrderLimitCount is not int limit || limit <= 0
             || first.OrderLimitCapacity is not int capacity || capacity < limit
             || first.RefreshCount is not int refresh || refresh < 0
-            || Identity(card) is not { } identity || !CanSubmit(first, card, identity))
+            || Identity(card) is not { } identity || !CanSubmit(first, card, identity, settings))
             return StopSubmitting("提交前次数、容量或卡片身份不足以确认");
 
+        var firstSameCount = first.Cards.Count(c => CouldBeSame(c, identity));
         await host.WaitAsync(TimeSpan.FromMilliseconds(ReobserveDelayMilliseconds), token);
         // 读取紧邻的下一张看板。通用重置复核可能返回更晚的页面，不能替代第二次读数。
         var second = await host.ObserveAsync(token);
@@ -1332,14 +1449,18 @@ internal sealed class OrderBoardWorkflow(
             return StopSubmitting("提交前两次读取的次数或容量不同");
         }
         var current = FindCard(second, card.Top, card.Column);
-        if (ContainsConfirmedOrder(second) || current is null
-            || Math.Abs(current.Top - card.Top) > LayoutJitter || !CanSubmit(second, current, identity)
+        var priorSameCount = second.Cards.Count(c => CouldBeSame(c, identity));
+        if (current is null || priorSameCount != firstSameCount || priorSameCount < 1
+            || Math.Abs(current.Top - card.Top) > LayoutJitter || !CanSubmit(second, current, identity, settings)
             || current.ButtonPoint is not { } point || card.ButtonPoint is not { } priorPoint
             || Math.Abs(point.X - priorPoint.X) > 24 || Math.Abs(point.Y - priorPoint.Y) > 24)
             return StopSubmitting("提交前卡片位置、身份、按钮或合规状态变化");
 
+        var priorRowCount = second.Cards.Count(c => Math.Abs(c.Top - current.Top) <= 28);
+        var priorTotalCards = second.Cards.Count;
+
         token.ThrowIfCancellationRequested();
-        context.Log($"[订单看板] 点击提交合规卡：{current.Describe()} 上限={limit}/{capacity} 刷新={refresh} 点击=({point.X},{point.Y})");
+        context.Log($"[订单看板] 点击提交合规卡：{current.Describe()} 上限={limit}/{capacity} 刷新={refresh} 同名卡数={priorSameCount} 点击=({point.X},{point.Y})");
         _submissionPending = true;
         MarkSubmissionAttempt(context);
         if (!await host.ClickAsync(point, token))
@@ -1351,9 +1472,9 @@ internal sealed class OrderBoardWorkflow(
         // 此后只读看板。以输入宿主实际使用的帧为起点，不移动鼠标，不进入重置重扫。
         var lastFrame = host.LastFrame ?? baseline;
         await host.WaitAsync(TimeSpan.FromSeconds(2), token);
-        OrderBoardCard[]? previousWitness = null;
+        SubmitWitness? previousWitness = null;
         var sawDecrease = false;
-        for (var check = 0; check < 3; check++)
+        for (var check = 0; check < 4; check++)
         {
             if (check > 0) await host.WaitAsync(TimeSpan.FromMilliseconds(450), token);
             var (page, recovered) = await TryObserveSubmitConfirmationAsync(baseline, token);
@@ -1369,20 +1490,23 @@ internal sealed class OrderBoardWorkflow(
                 (page.OrderLimitCount is int count && (count > limit || count < limit - 1 || sawDecrease && count == limit)))
                 return StopSubmitting("提交后次数或容量异常，结果不确定");
 
-            if (ContainsConfirmedOrder(page))
-                return StopSubmitting("已确认的旧订单重新出现，本单结果不确定");
             sawDecrease |= page.OrderLimitCount == limit - 1;
             if (recovered) previousWitness = null;
             var witness = page.OrderLimitCount == limit - 1 && page.OrderLimitCapacity == capacity && page.RefreshCount == refresh
-                ? SubmissionWitness(page, current, identity) : null;
-            if (witness is not null && previousWitness is not null && StableWitness(previousWitness, witness))
+                ? SubmissionWitness(page, current, identity, priorRowCount, priorTotalCards, priorSameCount) : null;
+            if (witness is not null && previousWitness is not null && StableWitness(previousWitness.Value, witness.Value))
             {
                 _submitted++;
-                _confirmed.Add(identity);
                 _confirmedCounts = (limit - 1, capacity, refresh);
                 _submissionPending = false;
                 RememberWorldCounts(page);
                 context.Log($"[订单看板] 提交已确认（累计{_submitted}），上限={limit - 1}/{capacity}，刷新={refresh}");
+                if (limit - 1 == 0)
+                {
+                    _completedByZeroLimit = true;
+                    context.Log($"[订单看板] 订单上限已归零（0/{capacity}），所有订单已提交完成，提前正常结束提交阶段");
+                    return true;
+                }
                 return false;
             }
             previousWitness = witness;
@@ -1390,24 +1514,49 @@ internal sealed class OrderBoardWorkflow(
         return StopSubmitting("提交结果不确定，未连续两次确认次数与卡片变化");
     }
 
-    private static OrderBoardCard[]? SubmissionWitness(OrderBoardSnapshot page, OrderBoardCard original, OrderIdentity identity)
-    {
-        if (page.Cards.Any(c => CouldBeSame(c, identity))) return null;
-        var row = page.Cards.Where(c => Math.Abs(c.Top - original.Top) <= 28).OrderBy(c => c.Column).ToArray();
-        if (row.Length == 0 || row.Any(c => !c.FullyVisible || Identity(c) is null)
-            || row.Select(c => c.Column).Distinct().Count() != row.Length) return null;
+    private readonly record struct SubmitWitness(bool RowEmptied, int TotalCardCount, OrderBoardCard[] Cards);
 
-        // 同列的卡片若仍在移动，不能把旁边未动的卡片单独作为提交成功的依据。
+    private static SubmitWitness? SubmissionWitness(
+        OrderBoardSnapshot page, OrderBoardCard original, OrderIdentity identity,
+        int priorRowCount, int priorTotalCards, int priorSameCount)
+    {
+        // 同屏允许存在多张同名同类型独立订单：只要提交后同屏同名卡数严格减少（如 2→1 或 1→0）即满足卡片消失见证。
+        if (page.Cards.Count(c => CouldBeSame(c, identity)) >= priorSameCount) return null;
+        // 同列的卡片若仍在移动，不能把旁边未动的卡片或空行作为提交成功的依据。
         if (page.Cards.Any(c => c.Column == original.Column &&
             Math.Abs(c.Top - original.Top) is > 28 and < OrderBoardReader.CardHeight)) return null;
+
+        var row = page.Cards.Where(c => Math.Abs(c.Top - original.Top) <= 28).OrderBy(c => c.Column).ToArray();
+        if (row.Length == 0)
+        {
+            // 仅当提交前本行就只剩这最后 1 张卡，且总卡数确实减少时，才允许空行作为稳定见证（如第 1 行交空后下方仅剩半截第 2 行，或整板交空）。
+            if (priorRowCount != 1 || page.Cards.Count >= priorTotalCards) return null;
+            var remaining = page.Cards.OrderBy(c => c.Column).ThenBy(c => c.Top).ToArray();
+            return new SubmitWitness(RowEmptied: true, TotalCardCount: page.Cards.Count, Cards: remaining);
+        }
+
+        if (row.Any(c => !c.FullyVisible || Identity(c) is null)
+            || row.Select(c => c.Column).Distinct().Count() != row.Length) return null;
+
         var replacement = row.FirstOrDefault(c => c.Column == original.Column);
-        return replacement is not null ? [replacement] : row;
+        return new SubmitWitness(RowEmptied: false, TotalCardCount: page.Cards.Count, Cards: replacement is not null ? [replacement] : row);
     }
 
-    private static bool StableWitness(OrderBoardCard[] previous, OrderBoardCard[] current) =>
-        previous.Length == current.Length && previous.Zip(current).All(pair =>
+    private static bool StableWitness(SubmitWitness previous, SubmitWitness current)
+    {
+        if (previous.RowEmptied != current.RowEmptied || previous.Cards.Length != current.Cards.Length)
+            return false;
+        if (current.RowEmptied)
+        {
+            return previous.TotalCardCount == current.TotalCardCount && previous.Cards.Zip(current.Cards).All(pair =>
+                pair.First.Column == pair.Second.Column
+                && Math.Abs(pair.First.Top - pair.Second.Top) <= LayoutJitter
+                && (Identity(pair.First) is not { } leftId || Identity(pair.Second) is not { } rightId || leftId == rightId));
+        }
+        return previous.Cards.Zip(current.Cards).All(pair =>
             pair.First.Column == pair.Second.Column && Identity(pair.First) == Identity(pair.Second) &&
             Math.Abs(pair.First.Top - pair.Second.Top) <= LayoutJitter);
+    }
 
     /// <summary>提交确认阶段对 Unknown/过渡态做短轮询等待恢复；明确其他页面仍按页面丢失抛出；超时返回 null 由调用方 fail-closed 停提交阶段。</summary>
     private async Task<(OrderBoardSnapshot? Page, bool Recovered)> TryObserveSubmitConfirmationAsync(

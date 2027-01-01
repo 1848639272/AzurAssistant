@@ -135,12 +135,12 @@ public sealed class OrderBoardReader(TemplateCatalog templates, PpOcrReader ocr)
         var region = new PixelRegion(1680, 980, 235, 65);
         var texts = new List<string>();
         var attempts = new List<string>();
-        // 原始 2 倍会偶发漏读末位数字，依次用 3 倍与白字预处理补读；只有前一遍读不出数字才追加开销。
+        // 实机 3x/Original 与 2x/WhiteText 首中率显著高于 2x/Original，优先尝试可省去大量重复 OCR 开销；前路未命中再顺序兜底。
         foreach (var (scale, preprocessing) in new[]
         {
-            (2, OcrPreprocessing.Original),
             (3, OcrPreprocessing.Original),
             (2, OcrPreprocessing.WhiteText),
+            (2, OcrPreprocessing.Original),
         })
         {
             var regions = await ocr.ReadAsync(frame, token, region, scale, preprocessing);
