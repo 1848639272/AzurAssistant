@@ -209,7 +209,6 @@ public sealed class FeatureCatalog : IDisposable
                 tasks.Add(new RouteTask(Navigation, definition, _ => { },
                     definition.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist)) : null,
                     definition.AutoPickup == true, settings.RetryDailyRoute ? Math.Clamp(settings.DailyRouteRetries, 1, 99) : 0, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
-                    recordRouteEggs: settings.RecordRouteEggs,
                     combat: CombatTemplateSelection.Route(definition.AutoCombat, definition.CombatTemplateName, settings.CombatTemplateName))
                 { FlightCalibration = _flightCalibration, ScreenshotOnSpecialKibo = settings.ScreenshotOnSpecialKibo, StopOnSpecialKibo = settings.StopOnSpecialKibo });
             }
@@ -317,7 +316,6 @@ public sealed class FeatureCatalog : IDisposable
             combat: CombatTemplateSelection.Route(route.AutoCombat, route.CombatTemplateName, combatTemplateName))
         {
             FlightCalibration = _flightCalibration,
-            RecordRouteEggs = markerSettings?.RecordRouteEggs ?? true,
             ScreenshotOnSpecialKibo = markerSettings?.ScreenshotOnSpecialKibo ?? true,
             StopOnSpecialKibo = markerSettings?.StopOnSpecialKibo ?? false,
             Trace = trace,

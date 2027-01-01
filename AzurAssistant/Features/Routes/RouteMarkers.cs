@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -46,6 +47,19 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
     Func<RouteMarkerFound, RouteMarkerFound?>? onConfirmed = null, RouteMarkers.Counter? specialCount = null,
     Action<string>? log = null, NavigationLayout? layout = null) : IDisposable
 {
+    internal RouteMarkers(bool eggs, bool kibo, string? directory, Func<RouteMarkerFound,RouteMarkerFound?>? confirm,
+        WorldMarkerCounter? counter, TaskExecution execution, CancellationToken cancellation)
+        : this(eggs,kibo,directory,confirm)
+    {
+        _execution=execution;
+        _cancellation=cancellation;
+        _sharedCounter=counter;
+    }
+    private readonly WorldMarkerCounter? _sharedCounter;
+    private readonly TaskExecution? _execution;
+    private readonly CancellationToken _cancellation;
+    private int? _sampleGeneration;
+
     internal sealed class Counter(TimeSpan clearDelay, bool firstKiboFrame = false)
     {
         internal bool FirstKiboFrame => firstKiboFrame;
@@ -275,9 +289,18 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
     private sealed record MarkerReading(Measured Eggs, Measured Kibo, List<MinimapHit> EggHits, List<MinimapHit> KiboHits);
     private readonly Dictionary<(string Region, bool Egg), WorldMapPoi[]> _spawnPoints = [];
 
-    public void Observe(NavigationObservation world, CruiseAltitude? altitude = null)
+    public void Observe(NavigationObservation world) => Observe(world,null);
+
+    public void Observe(NavigationObservation world, CruiseAltitude? altitude)
     {
+        _cancellation.ThrowIfCancellationRequested();
         if (_reading is { IsCompleted: false }) return;
+        if (_execution != null && _sampleGeneration != _execution.Generation)
+        {
+            _reading?.GetAwaiter().GetResult();
+            _reading = null;
+            _sampleGeneration = _execution.Generation;
+        }
         if (_reading is not null)
         {
             var reading = _reading.GetAwaiter().GetResult();
@@ -295,7 +318,7 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
                 var eggHits = eggs && located ? _eggs.ObserveTargets(position!, time, reading.EggHits) : [];
                 var kiboHits = kibo && located ? _kibo.ObserveTargets(position!, time, reading.KiboHits) : [];
                 var egg = located ? eggHits.Count > 0 : eggs && _eggs.Observe(reading.Eggs.Count, time);
-                var special = located ? kiboHits.Count > 0 : kibo && _kibo.Observe(reading.Kibo.Count, time);
+                var special = located ? kiboHits.Count > 0 : kibo && (_sharedCounter?.Observe(reading.Kibo.Count,time) ?? _kibo.Observe(reading.Kibo.Count, time));
                 if (egg || special)
                 {
                     // 同名刷新点在不同坐标（如同一名字的蛋有多个）：显示名附点位坐标，卡片上才能区分；去重仍按点位 ID。
@@ -730,6 +753,15 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
     // 本次发现入队是后台任务，偏航开始前先排空，避免迟到的入队覆盖已捕获状态。
     internal Task PendingMatches => _matchTask ?? Task.CompletedTask;
 
+    internal static string SettlementPath(string logDirectory, string mapId, string? markerId, DateTimeOffset at)
+    {
+        if (!Regex.IsMatch(mapId, @"\A[0-9]+\z") || (markerId is not null && !Regex.IsMatch(markerId, @"\Amarker-kibo-[a-zA-Z0-9-]+\z")))
+            throw new ArgumentException("结算图标识无效");
+        var local = at.ToLocalTime();
+        return Path.Combine(logDirectory, "特殊标记", local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            $"结算_{mapId}_{markerId ?? "single"}_{local.ToString("HHmmssfffffff", CultureInfo.InvariantCulture)}.png");
+    }
+
     internal static void SaveCapture(MapPosition target, string? markerId, Action<string> log,
         WorldMapStateStore? store = null, DateTimeOffset? at = null, FrameSnapshot? settlement = null, string? logDirectory = null)
     {
@@ -746,7 +778,7 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
             try
             {
                 var root = logDirectory ?? Path.Combine(AssistantPaths.Current.UserDirectory, "logs");
-                var path = SpecialKiboArchive.SettlementPath(root, region.MapId, markerId, stamp);
+                var path = SettlementPath(root, region.MapId, markerId, stamp);
                 if (!File.Exists(path))
                 {
                     var bytes = Encode(settlement);
@@ -915,6 +947,9 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
     private static readonly JsonSerializerOptions IndexOptions = new() { WriteIndented = true };
     private static readonly object RecordGate = new();
 
+    public Pictures? SaveWorld(RouteMarkerFound found) => SaveWorld(found,out _);
+    internal static Pictures SaveWorld(string? directory, RouteMarkerFound found) =>
+        SaveWorld(directory,found,out _) ?? new Pictures(directory ?? AssistantPaths.Current.DefaultLogDirectory, []);
     public Pictures? SaveWorld(RouteMarkerFound found, out string? duplicateOf) => SaveWorldIn(_root, found, out duplicateOf);
 
     internal static Pictures? SaveWorld(string? logDirectory, RouteMarkerFound found, out string? duplicateOf)
