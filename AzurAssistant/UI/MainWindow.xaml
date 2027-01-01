@@ -1088,17 +1088,6 @@
                    Margin="0,0,14,8" ToolTip="开启后记录本次队列中的所有路线。默认按各路线保存的设置记录。"/>
          <CheckBox Content="记录蛋" IsChecked="{Binding RecordRouteEggs, Mode=TwoWay}" Style="{StaticResource FeatureOption}"
                    Margin="0,0,14,8" ToolTip="按路线设置记录奇波蛋截图和坐标。关闭后保留已有记录，不再新增蛋记录。"/>
-         <CheckBox Content="特殊奇波截图" IsChecked="{Binding ScreenshotOnSpecialKibo, Mode=TwoWay}" Style="{StaticResource FeatureOption}"
-                   Margin="0,0,0,8" ToolTip="识别到特殊奇波时保存现场截图。"/>
-        </WrapPanel>
-        <WrapPanel IsEnabled="{Binding CanConfigure}">
-         <CheckBox Content="沿用上次坐骑" IsChecked="{Binding ReuseRouteMount}" Style="{StaticResource FeatureOption}" Margin="0,0,14,8"
-                   ToolTip="3D 路线沿用上次测得的巡航和升降速度。首次使用或取消勾选时，在传送前试飞。换坐骑请先在游戏里选择，再取消勾选重测。"/>
-         <CheckBox x:Name="RouteAutoCatchKibo" Content="自动捕捉特殊奇波并返航" Style="{StaticResource FeatureOption}" Margin="0,0,0,8"
-                   IsChecked="{Binding AutoCatchSpecialKibo, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                   ToolTip="跑图时自动接近特殊奇波，仅在确认选中金色星结卡后投卡。缺金卡时本航线停捕，继续跑图。"/>
-         <Button Style="{StaticResource PickupSettingsGear}" Margin="8,0,0,8" Click="OnSpecialKiboSettings"
-                 ToolTip="特殊奇波设置" AutomationProperties.Name="特殊奇波设置"/>
         </WrapPanel>
         <WrapPanel>
          <Button Content="运行所选路线" Style="{StaticResource RouteAction}" Click="OnRunRoute"/>

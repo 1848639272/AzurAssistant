@@ -270,7 +270,7 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
 
     /// <summary>世界标记距离上限（米）：超过这个距离的图标不采集、不记录、不显示。
     /// 真机 00:37「小音浮」场景距离 223m 仍被按玩家位置记录并追踪，定位过去找不到东西（用户 2026-12-22）。</summary>
-    internal const double MaxSceneMeters = 100.0;
+    internal const double MaxSceneMeters = EggAltitude.MaxSceneMeters;
 
     private sealed record MarkerReading(Measured Eggs, Measured Kibo, List<MinimapHit> EggHits, List<MinimapHit> KiboHits);
     private readonly Dictionary<(string Region, bool Egg), WorldMapPoi[]> _spawnPoints = [];
@@ -713,7 +713,7 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
             var hit = hits[i];
             // 18 米用于短时轨迹配准。跨视角的地图落点按 50 米候选区复用，捕捉仍用实时投影。
             if (hit.Area is { } binding) used.UnionWith(binding.Occupied);
-            var marker = store.AddKiboMark(region.Key, hit.CanvasX, hit.CanvasY, reuse: true, excluded: used);
+            var marker = store.AddKiboMark(region.Key, hit.CanvasX, hit.CanvasY, reuse: true, excluded: used, track: true);
             if (marker is null)
             {
                 log?.Invoke($"特殊奇波候选区保存失败：{store.Error}");
@@ -839,7 +839,7 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
         if (egg)
         {
             var at = DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-            var mark = store.AddEggMark(region.Key, x, y, at, remark);
+            var mark = store.AddEggMark(region.Key, x, y, at, remark, track: true);
             if (mark is null)
             {
                 log?.Invoke(store.Error is { } reason ? $"{remark}：保存失败，{reason}" : $"{remark}：附近已有同类蛋标记");
@@ -849,7 +849,7 @@ internal sealed class RouteMarkers(bool eggs, bool kibo, string? logDirectory,
             log?.Invoke($"{remark}：已记为「{mark.Name}」({x:0}, {y:0})，{(store.IsTracked(region.Key, mark.Id) ? "已加入追踪队列" : "追踪队列已满")}");
             return;
         }
-        var marker = store.AddKiboMark(region.Key, x, y);
+        var marker = store.AddKiboMark(region.Key, x, y, track: true);
         if (marker is null)
         {
             log?.Invoke(store.Error is { } error ? $"{remark}：保存失败，{error}" : $"{remark}：附近已有同类奇波标记");
