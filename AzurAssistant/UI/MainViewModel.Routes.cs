@@ -452,7 +452,7 @@ public sealed partial class MainViewModel
     }
     // Keep the complete collection for saving, validation and runtime indices.
     private IReadOnlyList<RoutePointDraft>? _visibleDraft;
-    private static IReadOnlyList<RoutePointDraft> DisplayRows(IReadOnlyList<RoutePointDraft> rows)
+    internal static IReadOnlyList<RoutePointDraft> DisplayRows(IReadOnlyList<RoutePointDraft> rows)
     {
         if (!rows.Any(row => row.Point.Terrain is not null)) return rows;
         return rows.Where((row, i) => i + 1 == rows.Count ||
@@ -480,15 +480,17 @@ public sealed partial class MainViewModel
     private void SyncSampleSelection()
     {
         if (_visibleDraft is null) return;
-        // Hidden samples belong to the incoming leg of the next visible destination.
         _updatingPointSelection = true;
-        try
-        {
-            for (var i = RecordedPoints.Count - 2; i >= 0; i--)
-                if (RoutePreviewGeometry.IsHeightSample(RecordedPoints[i].Point, RecordedPoints[i + 1].Point))
-                    RecordedPoints[i].EnabledForRun = RecordedPoints[i + 1].EnabledForRun;
-        }
+        try { SyncSampleSelection(RecordedPoints); }
         finally { _updatingPointSelection = false; }
+    }
+
+    internal static void SyncSampleSelection(IReadOnlyList<RoutePointDraft> rows)
+    {
+        // Hidden samples belong to the incoming leg of the next visible destination.
+        for (var i = rows.Count - 2; i >= 0; i--)
+            if (RoutePreviewGeometry.IsHeightSample(rows[i].Point, rows[i + 1].Point))
+                rows[i].EnabledForRun = rows[i + 1].EnabledForRun;
     }
     private RoutePointDraft MakeDraft(RoutePoint point, RouteMap owner, int number) =>
         new(point, MapName((point.Map ?? owner).Id), point.Landing is { } l ? MapName(l.Map.Id) : null, number);
