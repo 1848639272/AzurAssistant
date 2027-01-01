@@ -1,6 +1,7 @@
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.WorldMap;
 using AzurAssistant.Game.Navigation;
+using AzurAssistant.Game.Navigation.Terrain;
 
 namespace AzurAssistant.Features.Routes;
 
@@ -133,7 +134,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         var age = context.Execution.Elapsed - fix.Stamp;
         if (fix.Generation != context.Execution.Generation || age < TimeSpan.Zero || age > TimeSpan.FromSeconds(10)
             || !current.SameMap(fix.Position) || !double.IsFinite(fix.Height)
-            || !(current.DistanceTo(fix.Position) * CoordinateMover.MetersPerPixel(current) <= 25)) return false;
+            || !(current.DistanceTo(fix.Position) * MetersPerPixel(current) <= 25)) return false;
         Invalidate();
         _generation = fix.Generation;
         _flight.Speed = fix.Speed;
@@ -438,7 +439,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         if (_valleyStart is not { } start) return false;
         if (start.SameMap(fix))
         {
-            var scale = CoordinateMover.MetersPerPixel(fix);
+            var scale = MetersPerPixel(fix);
             // Do not count the stationary summon or climb as progress down the slope.
             if (forecast >= 5 || _levelStart is null || Math.Abs(ground-_levelGround) > 3)
             {
@@ -522,15 +523,35 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         _target = null;
     }
 
-    internal FlightHeightBudget? ObstacleBudget { get; set; }
-    internal bool WaitingForObstacleReset => !_temporaryFlight && ObstacleBudget?.PendingReset == true;
+    internal Func<bool>? IsResetPending { get; set; }
+    internal bool WaitingForObstacleReset => !_temporaryFlight && IsResetPending?.Invoke() == true;
+
+    private static double MetersPerPixel(MapPosition position) =>
+        FlightRegion.ByMapId(position.MapId)?.MetersPerPixel ?? 2100.0 / FlightRegion.CanvasSize;
+
+    internal static bool ClearedCruiseObstacle(MapPosition blocked, MapPosition target, MapPosition fix, out bool passed)
+    {
+        const double stallPixels = 6, escapeConfirmPixels = 15, escapeProgressPixels = 25;
+        passed = false;
+        if (!blocked.SameMap(fix) || !blocked.SameMap(target)) return false;
+        var initial = blocked.DistanceTo(target);
+        if (initial <= CruiseSteering.ArrivalRadius) return false;
+        var dx = (target.X - blocked.X) / initial;
+        var dy = (target.Y - blocked.Y) / initial;
+        var progress = (fix.X - blocked.X) * dx + (fix.Y - blocked.Y) * dy;
+        var lateral = Math.Abs((fix.X - blocked.X) * dy - (fix.Y - blocked.Y) * dx);
+        var distance = fix.DistanceTo(target);
+        passed = progress >= initial && lateral <= CruiseSteering.ArrivalRadius;
+        return passed || progress >= stallPixels && distance <= CruiseSteering.ArrivalRadius
+            || blocked.DistanceTo(fix) >= escapeConfirmPixels && initial - distance >= escapeProgressPixels;
+    }
 
     internal bool StillBlocked(MapPosition position)
     {
         if (_blocked is not { } b) return false;
-        if (!CoordinateMover.ClearedCruiseObstacle(b.Origin, b.Target, position, out _)
+        if (!ClearedCruiseObstacle(b.Origin, b.Target, position, out _)
             && !(_index > b.Index && position.SameMap(b.Target)
-                && position.DistanceTo(b.Target) <= CoordinateMover.FlightCruiseArrivalRadius)) return true;
+                && position.DistanceTo(b.Target) <= CruiseSteering.ArrivalRadius)) return true;
         _blocked = null;
         _keepClearUntil = context.Execution.Elapsed + TimeSpan.FromSeconds(2);
         context.Log("已确认前进脱困，继续保持高度2秒");
@@ -550,7 +571,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         {
             var p = route.Points[i];
             if (p.X is not { } px || p.Y is not { } py || route.Points[i+1].Terrain is not { } next) break;
-            distance += Math.Sqrt(Math.Pow(px-x,2) + Math.Pow(py-y,2)) * CoordinateMover.MetersPerPixel(fix);
+            distance += Math.Sqrt(Math.Pow(px-x,2) + Math.Pow(py-y,2)) * MetersPerPixel(fix);
             if (distance > 260) break;
             (x,y) = (px,py);
             var required = RequiredNow(next.FlightHeightMeters, distance, speed.ClimbGradient);
@@ -706,7 +727,7 @@ internal sealed partial class CruiseAltitude(RouteDefinition route, TaskContext 
         var floor = Math.Max(Math.Max(terrain.Value, building ?? terrain.Value),
             Math.Max(wallTerrain.Value, wallBuilding ?? wallTerrain.Value));
         // Backpedalling increases distance to the goal. Judge proximity at the original stall.
-        var near = blocked.DistanceTo(target) <= CoordinateMover.FlightCruiseArrivalRadius;
+        var near = blocked.DistanceTo(target) <= CruiseSteering.ArrivalRadius;
         if (near && height >= floor - 1.5 && CanFlyLevel(at) && CanFlyLevel(blocked)) return TimeSpan.Zero;
         // Probe unmodelled obstacles relative to the ground, never add another full lift to a high flight.
         var probe = near ? 0 : WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters * Math.Clamp(attempt, 1, 3);
