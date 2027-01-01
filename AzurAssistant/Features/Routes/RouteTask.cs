@@ -8,7 +8,8 @@ using AzurAssistant.Runtime;
 namespace AzurAssistant.Features.Routes;
 
 public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition route,
-    Action<NavigationStatus> report, IPickupRecognizer? pickup = null, bool autoPickup = false, int retryCount = 0, string? logDirectory = null, CombatTemplate? combat = null) : IGameTask
+    Action<NavigationStatus> report, IPickupRecognizer? pickup = null, bool autoPickup = false, int retryCount = 0, string? logDirectory = null, CombatTemplate? combat = null,
+    bool recordRouteEggs = true) : IGameTask
 {
     internal const string SpecialKiboStopMessage = "已发现特殊奇波，任务已停止";
 
@@ -20,7 +21,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
     internal static readonly TimeSpan SpecialKiboMapSettle = TimeSpan.FromMilliseconds(300);
     internal RouteMountSpeeds MountSpeeds { get; set; } = new();
     internal FlightTurnCalibration? FlightCalibration { get; init; }
-    internal bool RecordRouteEggs { get; init; } = true;
+    internal bool RecordRouteEggs { get; init; } = recordRouteEggs;
     internal bool ScanEggs => RecordRouteEggs && route.ScansEggs;
     internal static RouteMarkerFound? FilterScene(RouteMarkerFound found, bool eggs, bool kibo)
     {
@@ -42,7 +43,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
     /// <summary>断点继续：非空时跳过前面的点位，先自动飞往断点记录的失败坐标，再从断点点位往下跑。</summary>
     internal RouteResumeState? Resume { get; set; }
     /// <summary>卡墙脱离自动修正的持久化回调：点位 escapeStep 写入内存后由它写回路线源文件（随路线保存/分享）。</summary>
-    internal Action<RouteDefinition>? PersistEscape { get; init; }
+    internal Action<RouteDefinition>? PersistEscape { get; set; }
     public string Id => "route-run";
     public string Name => "运行路线 · " + route.Name;
     private bool _noGold;
@@ -187,10 +188,10 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
         // 声明在 try 外：卡墙停（WallStuckException）的 catch 要清零高度预算与卡墙记忆。
         // 飞行高度预算：整条线路累计上升时长，供「脱离成功后落地重置高度」独立流程使用。
         var flightHeight = new FlightHeightBudget();
-        if (altitude is not null) altitude.ObstacleBudget = flightHeight;
+        if (altitude is not null) altitude.IsResetPending = () => flightHeight.PendingReset;
         // 卡墙进度记忆：跨 mover 重建（重试 / 3 分钟超时 / 落地重置 / 遇敌）沿用同一处点位的连续抬升计数与受阻点，
         // 换点位 / 确认脱离 / 落地重置时清零，避免「重建一次就回第 1 次抬升」导致永远判不了卡墙。
-        var obstacleMemo = new FlightObstacleMemo();
+        var obstacleMemo = new CruiseObstacleMemo();
         try
         {
             if (autoPickup && pickup is null) throw new NavigationException("自动拾取能力未装配，路线未启动。");
@@ -997,7 +998,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
                 async Task<NavigationObservation> ReadResumeMapAsync(CancellationToken t)
                 {
                     var anchor = await session.RelocateAfterInterruptionAsync(resume.MapId,t);
-                    var pose = KiboCaptureModule.AcceptMapPose(anchor,resumeTarget,context.Execution.Generation);
+                    var pose = anchor.ConfirmWorldPose(resumeTarget, context.Execution.Generation);
                     if (!context.Execution.IsObservationCurrent(pose.Frame) || !session.HasTravelHud(pose.Frame))
                         throw new ObservationInvalidatedException();
                     resumeAnchor = anchor;
