@@ -19,7 +19,7 @@ public static class WorldMapTracks
         UsesCooldown(poi) && cooldowns.TryGetValue(poi.Id, out var until) && until > now;
 
     // APbetterMap 原值 240；这里放大到 600，便于一次性把整批未完成图志奇波的单独刷新点全部收进队列。
-    public const int Limit = 600;
+    public const int Limit = WorldMapStateStore.TrackLimit;
     public const double ArriveMeters = 12;
     public const double CooldownSeconds = 11 * 60;
     public const string ExcludedCategory = "地区首领";

@@ -31,6 +31,9 @@ namespace AzurAssistant.Features.WorldMap
         private readonly Dictionary<string, HashSet<string>> layers = [];
         private readonly Dictionary<string, HashSet<string>> arrived = [];
         private readonly Dictionary<string, Dictionary<string, double>> cooldowns = [];
+        public HashSet<(string Region,string Id)> Captured { get; } = [];
+        public object? KiboCaptureFor(string key,string id) => Captured.Contains((key,id)) ? new object() : null;
+        public const int TrackLimit = 600;
         public bool TrackOnly { get; private set; }
         public bool TrackSingle { get; private set; }
         public bool HideDone { get; set; }

@@ -830,7 +830,7 @@
                      Visibility="{Binding HasKiboAtlasMissing, Converter={StaticResource BoolVisibility}}" />
           <StackPanel Orientation="Horizontal" Margin="0,8,0,0"
                       Visibility="{Binding HasKiboAtlasResult, Converter={StaticResource BoolVisibility}}">
-           <Button x:Name="JumpToMapButton" Content="跳到地图" Click="OnJumpToMap" MinWidth="76"
+           <Button x:Name="JumpToMapButton" Content="跳到地图" Click="OnAtlasJumpToMap" MinWidth="76"
                    ToolTip="跳到地图页查看追踪点位" AutomationProperties.Name="跳到地图页" />
            <Button x:Name="TrackMissingKiboButton" Content="一键追踪未完成奇波" Click="OnTrackMissingKibo" IsEnabled="{Binding CanTrackMissingKibo}"
                    Style="{StaticResource PrimaryAction}" MinWidth="132" Margin="8,0,0,0"

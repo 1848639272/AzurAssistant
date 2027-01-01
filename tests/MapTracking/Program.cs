@@ -34,4 +34,12 @@ store.SetTracked("a", ["individual"]);
 store.SetTracked("b", ["other"]);
 Check(WorldMapTracks.CheckArrival(store, region, (0,0), [first with { Id = "individual" }], 2, out _)
     && store.IsTracked("b", "other") && store.Tracked("a").Count == 0, "Individual isolation");
+var individual = first with { Id = "individual" };
+var captureStore = new WorldMapStateStore();
+captureStore.SetTracked("a", []);
+captureStore.Captured.Add(("a",individual.Id));
+var layers = new HashSet<string> { category };
+Check(WorldMapTracks.VisiblePois([individual],captureStore,"a",layers,null).Count == 0,"Captured target hidden");
+captureStore.SetTracked("a", [individual.Id]);
+Check(WorldMapTracks.VisiblePois([individual],captureStore,"a",layers,null).Single()==individual,"Explicit retracking wins");
 Console.WriteLine("MapTracking passed");
