@@ -17,13 +17,14 @@ public static class ShinyTreasurePreferences
     public const int MaxBalanceThreshold = 100_000_000;
     public const string CycleDaily = "每日";
     public const string CycleWeekly = "每周";
+    public const string CycleMonthly = "每月";
     public const string CyclePermanent = "永久限购";
     public const string CyclePeriod = "本期限购";
 
     public static readonly IReadOnlyList<int> DiscountOptions = [AnyDiscount, 90, 85, 70, 60, 50, 40];
-    public static readonly IReadOnlyList<string> AllCycles = [CycleDaily, CycleWeekly, CyclePermanent, CyclePeriod];
+    public static readonly IReadOnlyList<string> AllCycles = [CycleDaily, CycleWeekly, CycleMonthly, CyclePermanent, CyclePeriod];
 
-    public static bool IsCycle(string? name) => name is CycleDaily or CycleWeekly or CyclePermanent or CyclePeriod;
+    public static bool IsCycle(string? name) => name is CycleDaily or CycleWeekly or CycleMonthly or CyclePermanent or CyclePeriod;
 
     /// <summary>null（缺字段）取默认全勾；空集合保持空（全不勾=不买任何东西）；未知项被丢弃并恢复固定顺序。</summary>
     public static IReadOnlyList<string> Cycles(IEnumerable<string>? configured)
@@ -67,7 +68,7 @@ public sealed record ShinyTreasureSettings(
         ShinyTreasurePreferences.BalanceThreshold(settings.HomeShinyBalanceThreshold));
 }
 
-public enum ShinyTreasureCycle { Unknown, Daily, Weekly, Permanent, Period }
+public enum ShinyTreasureCycle { Unknown, Daily, Weekly, Monthly, Permanent, Period }
 
 public enum ShinyTreasureScreen { Unknown, Home, Shop, PurchaseDialog, CompleteDialog }
 
@@ -123,9 +124,10 @@ public sealed record ShinyTreasureSnapshot(
     ShinyTreasureBalance Balance,
     string TitleDiagnostic);
 
-public sealed record ShinyPurchaseDialog(ClientPoint MaxPoint, ClientPoint BuyPoint, string Diagnostic, double MaxConfidence = 0, double BuyConfidence = 0)
+public sealed record ShinyPurchaseDialog(ClientPoint MaxPoint, ClientPoint BuyPoint, string Diagnostic, double MaxConfidence = 0, double BuyConfidence = 0, bool PriceInsufficient = false)
 {
-    public string Describe() => $"MAX=({MaxPoint.X},{MaxPoint.Y}) 置信度={MaxConfidence:F2}；购买=({BuyPoint.X},{BuyPoint.Y}) 置信度={BuyConfidence:F2}";
+    public string Describe() => $"MAX=({MaxPoint.X},{MaxPoint.Y}) 置信度={MaxConfidence:F2}；购买=({BuyPoint.X},{BuyPoint.Y}) 置信度={BuyConfidence:F2}"
+        + (PriceInsufficient ? "；现价标红=是(余额不足单件)" : "");
 }
 
 public sealed record ShinyCompleteDialog(ClientPoint? ClosePoint, string Diagnostic, double Confidence = 0)
@@ -370,7 +372,7 @@ public sealed class ShinyTreasureReader(PpOcrReader ocr)
         var limitAnchors = full.Where(region =>
         {
             var text = Clean(region.Text);
-            if (!text.Contains("限购", StringComparison.Ordinal)) return false;
+            if (!text.Contains("限购", StringComparison.Ordinal) && !text.Contains("限构", StringComparison.Ordinal)) return false;
             var cx = CenterX(region);
             return cx >= 300 && cx <= 1860 && region.Y >= 200 && region.Y <= 1020;
         }).OrderBy(region => CenterY(region)).ToArray();
@@ -540,12 +542,14 @@ public sealed class ShinyTreasureReader(PpOcrReader ocr)
         {
             var maxPoint = Center(max);
             var buyPoint = Center(buy);
+            var priceInsufficient = IsDialogPriceRed(frame, buyPoint);
             var diagnostic = $"购买弹窗 区域({DialogRegion.X},{DialogRegion.Y},{DialogRegion.Width},{DialogRegion.Height}) 1x/Original "
                 + $"MAX原文=[{max.Text}] 置信度={max.Confidence:F2} 坐标=({maxPoint.X},{maxPoint.Y})；"
-                + $"购买原文=[{buy.Text}] 置信度={buy.Confidence:F2} 坐标=({buyPoint.X},{buyPoint.Y})";
+                + $"购买原文=[{buy.Text}] 置信度={buy.Confidence:F2} 坐标=({buyPoint.X},{buyPoint.Y})"
+                + (priceInsufficient ? "；现价标红=是" : "");
             var balance = await ReadBalanceAsync(frame, token, dialog: true);
             return new(ShinyTreasureScreen.PurchaseDialog,
-                new ShinyPurchaseDialog(maxPoint, buyPoint, diagnostic, max.Confidence, buy.Confidence), null, balance, diagnostic);
+                new ShinyPurchaseDialog(maxPoint, buyPoint, diagnostic, max.Confidence, buy.Confidence, priceInsufficient), null, balance, diagnostic);
         }
 
         var close = regions.Where(region =>
@@ -622,16 +626,18 @@ public sealed class ShinyTreasureReader(PpOcrReader ocr)
         cycle = ShinyTreasureCycle.Unknown;
         count = null;
         total = null;
-        var compact = RemoveSpaces(text);
+        var compact = RemoveSpaces(text).Replace("限构", "限购", StringComparison.Ordinal);
         if (compact.Length == 0) return false;
         var index = compact.IndexOf("限购", StringComparison.Ordinal);
         if (compact.Contains("永久限购", StringComparison.Ordinal)) cycle = ShinyTreasureCycle.Permanent;
         else if (compact.Contains("本期限购", StringComparison.Ordinal)) cycle = ShinyTreasureCycle.Period;
+        else if (compact.Contains("本月限购", StringComparison.Ordinal) || compact.Contains("每月限购", StringComparison.Ordinal)) cycle = ShinyTreasureCycle.Monthly;
         else if (compact.Contains("本周限购", StringComparison.Ordinal)) cycle = ShinyTreasureCycle.Weekly;
         else if (compact.Contains("本日限购", StringComparison.Ordinal)) cycle = ShinyTreasureCycle.Daily;
         else if (index >= 0)
         {
             if (compact.Contains("永久", StringComparison.Ordinal)) cycle = ShinyTreasureCycle.Permanent;
+            else if (compact.Contains("月", StringComparison.Ordinal)) cycle = ShinyTreasureCycle.Monthly;
             else if (compact.Contains("周", StringComparison.Ordinal)) cycle = ShinyTreasureCycle.Weekly;
             else if (compact.Contains("日", StringComparison.Ordinal)) cycle = ShinyTreasureCycle.Daily;
             else if (compact.Contains("期", StringComparison.Ordinal)) cycle = ShinyTreasureCycle.Period;
@@ -652,9 +658,10 @@ public sealed class ShinyTreasureReader(PpOcrReader ocr)
     {
         ShinyTreasureCycle.Daily => ShinyTreasurePreferences.CycleDaily,
         ShinyTreasureCycle.Weekly => ShinyTreasurePreferences.CycleWeekly,
+        ShinyTreasureCycle.Monthly => ShinyTreasurePreferences.CycleMonthly,
         ShinyTreasureCycle.Permanent => ShinyTreasurePreferences.CyclePermanent,
         ShinyTreasureCycle.Period => ShinyTreasurePreferences.CyclePeriod,
-        _ => "未知",
+        _ => "未知"
     };
 
     /// <summary>售罄文字判定：售罄/售馨/售磬/已售/告罄（购买后遮罩文案是「已告罄」，不含「售」）。</summary>
@@ -663,11 +670,43 @@ public sealed class ShinyTreasureReader(PpOcrReader ocr)
         || text.Contains("罄", StringComparison.Ordinal)
         || text.Contains("磬", StringComparison.Ordinal);
 
+    /// <summary>检测购买弹窗金色购买条左侧现价文字是否标红（余额不足以购买单件时游戏将现价显示为亮红色）。</summary>
+    public static bool IsDialogPriceRed(FrameSnapshot frame, ClientPoint buyPoint)
+    {
+        if (frame.Pixels.Length < frame.Width * frame.Height * 4) return false;
+        var x0 = Math.Clamp(buyPoint.X - 240, 0, frame.Width - 1);
+        var x1 = Math.Clamp(buyPoint.X - 100, 0, frame.Width - 1);
+        var y0 = Math.Clamp(buyPoint.Y - 18, 0, frame.Height - 1);
+        var y1 = Math.Clamp(buyPoint.Y + 18, 0, frame.Height - 1);
+        var redCount = 0;
+        var stride = frame.Width * 4;
+        var pixels = frame.Pixels.Span;
+        for (var y = y0; y <= y1; y++)
+        {
+            var rowOffset = y * stride;
+            for (var x = x0; x <= x1; x++)
+            {
+                var idx = rowOffset + x * 4;
+                var b = pixels[idx];
+                var g = pixels[idx + 1];
+                var r = pixels[idx + 2];
+                if (r >= 200 && (r - g) >= 90 && (r - b) >= 90)
+                {
+                    if (++redCount >= 20) return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static bool IsSoldOutFragment(string text) =>
-        text.Contains("售", StringComparison.Ordinal) || text.Contains("罄", StringComparison.Ordinal);
+        text.Contains("售", StringComparison.Ordinal)
+        || text.Contains("罄", StringComparison.Ordinal)
+        || text.Contains("磬", StringComparison.Ordinal);
 
     private static bool IsLimitFragment(string text) =>
         text.Contains("限购", StringComparison.Ordinal)
+        || text.Contains("限构", StringComparison.Ordinal)
         || Regex.IsMatch(text, @"^[0-9]+(?:/[0-9]+)?$")
         || text.All(character => character is '：' or ':' or '／' or '/');
 
