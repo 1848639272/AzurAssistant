@@ -556,7 +556,6 @@ public partial class MainWindow : Window
         ViewModel.DismissSweepJumpToMap();
         ViewModel.Navigate("map");
     }
-    private void OnTrackMissingKibo(object sender, RoutedEventArgs e) => ViewModel.TrackMissingKibo();
     private void OnOpenKiboAtlasFile(object sender, RoutedEventArgs e)
     {
         if (ViewModel.KiboAtlasFilePath is { } path && File.Exists(path))
