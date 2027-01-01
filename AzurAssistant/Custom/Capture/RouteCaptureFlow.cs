@@ -4,13 +4,7 @@ using AzurAssistant.Game.Navigation;
 namespace AzurAssistant.Features.Routes;
 
 internal enum VisitOutcome { Captured, RecordedExitRecovered, NoGold, CardUnverified }
-internal sealed class CardExitException(bool missing) : Exception
-{
-    internal bool Missing => missing;
-}
 internal sealed class CaptureInterruptedException(string reason) : NavigationException(reason);
-internal sealed class CaptureResourceException(string reason) : NavigationException(reason);
-
 // Recovery retains the original target. A recorded settlement is the commit point.
 internal static class RouteCaptureFlow
 {
