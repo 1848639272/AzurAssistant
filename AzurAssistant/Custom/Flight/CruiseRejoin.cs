@@ -30,17 +30,67 @@ internal static class CruiseRejoin
             if (direction is { } prior) bends+=Math.Abs(CameraSteering.Difference(heading,prior));
             if (bends > (straightOnly ? 12 : 60)) break;
             direction=heading;
-            var dx=b.X-a.X; var dy=b.Y-a.Y;
-            var t=Math.Clamp(((fix.X-a.X)*dx+(fix.Y-a.Y)*dy)/(length*length),0,1);
+            var hit=Project(fix,a,b,out var t);
             var progress=along+t*length;
             along+=length;
             if (t<=0 || progress>650) continue;
-            var hit=a with {X=a.X+t*dx,Y=a.Y+t*dy};
             var distance=fix.DistanceTo(hit);
-            if (distance > (straightOnly ? CoordinateMover.FlightCruiseArrivalRadius : 240)) continue;
+            if (distance > (straightOnly ? CruiseSteering.ArrivalRadius : 240)) continue;
             if (distance+.5 < best.Distance) best=new(i+1,hit,distance);
         }
         return best;
+    }
+
+    private static MapPosition Project(MapPosition point, MapPosition a, MapPosition b, out double t)
+    {
+        var dx = b.X - a.X;
+        var dy = b.Y - a.Y;
+        var squared = dx * dx + dy * dy;
+        t = squared <= 1e-12 ? 0 : Math.Clamp(((point.X-a.X)*dx + (point.Y-a.Y)*dy)/squared, 0, 1);
+        return t <= 0 ? a : t >= 1 ? b : a with { X = a.X + t*dx, Y = a.Y + t*dy };
+    }
+
+    // Cut the first segment at departure so a detour cannot select travelled ground.
+    internal static Match? RejoinRemaining(IReadOnlyList<MapPosition> line, MapPosition origin,
+        MapPosition fix, Func<MapPosition,bool>? reachable)
+    {
+        if (line.Count < 2 || !origin.SameMap(fix) || !origin.SameMap(line[0])) return null;
+        var start = Project(origin,line[0],line[1],out _);
+        var candidates = new List<Match>();
+        for (var i=1; i<line.Count && fix.SameMap(line[i]); i++)
+        {
+            var hit = Project(fix,start,line[i],out _);
+            candidates.Add(new(i,hit,fix.DistanceTo(hit)));
+            start = line[i];
+        }
+        Match? best = null;
+        var limit = double.PositiveInfinity;
+        foreach (var hit in candidates.DistinctBy(c => c.Projection).OrderBy(c => c.Distance))
+        {
+            if (hit.Distance > limit) break;
+            if (best is {} earlier && earlier.Index <= hit.Index) continue;
+            if (reachable?.Invoke(hit.Projection) == false) continue;
+            if (best is null) limit = hit.Distance + .5;
+            best = hit;
+        }
+        if (best is not {} chosen) return null;
+        var next = chosen.Index;
+        while (next+1 < line.Count && line[next] == chosen.Projection && fix.SameMap(line[next+1])) next++;
+        return chosen with { Index = next };
+    }
+
+    internal static MapPosition MergeAim(IReadOnlyList<MapPosition> line, MapPosition here,
+        double pixelsPerSecond, Func<MapPosition,bool> reachable)
+    {
+        var anchor = line[0];
+        if (line.Count < 2) return anchor;
+        var heading = CameraSteering.Bearing(anchor,line[1]);
+        for (var lead = CruiseSteering.InterceptLead(pixelsPerSecond,here.DistanceTo(anchor)); lead > 1; lead *= .5)
+        {
+            var aim = CruiseSteering.AlongStraight(line,0,lead,heading);
+            if (reachable(aim)) return aim;
+        }
+        return anchor;
     }
 
     internal static bool OnTurnExit(IReadOnlyList<MapPosition> points, int index, MapPosition fix)
@@ -59,7 +109,7 @@ internal static class CruiseRejoin
     }
 
     internal static bool NeedsIntercept(double along, double cross, double bend) =>
-        along is > 0 and <= 650 && cross > CoordinateMover.FlightCruiseArrivalRadius && cross <= 200 && bend <= 12;
+        along is > 0 and <= 650 && cross > CruiseSteering.ArrivalRadius && cross <= 200 && bend <= 12;
 
     internal static int PassedIndex(IReadOnlyList<MapPosition> points,int current,MapPosition fix)
     {

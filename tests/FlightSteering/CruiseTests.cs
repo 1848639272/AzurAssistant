@@ -36,6 +36,16 @@ internal static class CruiseTests
     {
         MapPosition[] line = [P(100), P(200), P(300), P(400)];
         MapPosition[] back = [P(100), P(200), P(300), P(200, 110), P(100, 110)];
+        check("return skips travelled section and rejects unreachable legs", () =>
+        {
+            var hit = CruiseRejoin.RejoinRemaining(line, P(175), P(130), null);
+            Assert(hit is { Index: 1 } && hit.Value.Projection == P(175));
+            var later = CruiseRejoin.RejoinRemaining(line, P(175), P(210), p => p.X >= 250);
+            Assert(later is { Index: 3 } && later.Value.Projection == P(300));
+            Assert(CruiseRejoin.RejoinRemaining(line, P(175), P(210), _ => false) is null);
+            Assert(CruiseRejoin.RejoinRemaining(line, P(175), P(210) with {MapId="other"}, null) is null);
+            Assert(CruiseRejoin.MergeAim(line, P(120,140), 30, _ => false) == line[0]);
+        });
         check("distinguish turn exits and straight intercept limits", () =>
         {
             Assert(CruiseRejoin.OnTurnExit(back, 3, P(310)));
