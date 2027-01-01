@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AzurAssistant.Contracts;
 using System.IO;
 using System.Text.Json;
@@ -436,6 +437,10 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
             if (daily.Page == DailyPage.Menu) return new(frame, NavigationPage.MainMenu);
             return new(frame, NavigationPage.Unknown, Diagnostic: $"未确认大世界或地图，当前 {daily.Page}；{daily.Diagnostic}");
         }
+        // Map recovery only needs the confirmed world HUD before opening M. Running
+        // minimap registration here would make recovery depend on the terrain it replaces.
+        if (playerRead == MapPlayerRead.GroundAnchor)
+            return new(frame, NavigationPage.World, FacingDegrees: ReadFacing(frame));
         return (await LocateMinimapAsync(frame, token)) with { Page = NavigationPage.World };
     }
 

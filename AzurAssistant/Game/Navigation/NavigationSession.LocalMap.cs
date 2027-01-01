@@ -4,6 +4,20 @@ namespace AzurAssistant.Game.Navigation;
 
 public sealed record LocalMapAnchor(MapPosition Position, FrameSnapshot MapFrame, NavigationObservation World, double? FacingDegrees = null, int Generation = 0)
 {
+    internal NavigationObservation ConfirmWorldPose(MapPosition target, int generation)
+    {
+        if (Generation != generation || !MapFrame.SameViewport(World.Frame)
+            || World.Frame.SystemTimestamp <= MapFrame.SystemTimestamp || !NavigationSession.Fresh(MapFrame,15000)
+            || !NavigationSession.Fresh(World.Frame) || World.Page != NavigationPage.World || World.IsInHome
+            || World.HasPendingPosition || World.IsAnchorRelative || World.Frame.IsJapaneseClient)
+            throw new ObservationInvalidatedException();
+        if (!Position.SameMap(target) || !double.IsFinite(Position.X) || !double.IsFinite(Position.Y)
+            || World.Position is {} seen && (!Position.SameMap(seen) || !(Position.DistanceTo(seen) <= 8)))
+            throw new MinimapUnavailableException("关图后位置与地区地图矛盾");
+        return World with { Position = Position, FacingDegrees = World.FacingDegrees ?? FacingDegrees,
+            Diagnostic = "采用地区地图独立定位" };
+    }
+
     internal bool HasConfirmedHeading => FacingDegrees is { } map && World.FacingDegrees is { } hud
         && Math.Abs(CameraSteering.Difference(map, hud)) <= 12;
 }
@@ -16,14 +30,12 @@ public sealed partial class NavigationSession
         CheckMapEpoch(anchor.MapFrame, generation, anchor.World.Frame);
         if (!Fresh(anchor.MapFrame, 30000) || !context.Execution.IsObservationCurrent(anchor.World.Frame))
             throw new NavigationException("大图锚点已失效，请重新定位。");
-        var sawUsableFrame = false;
         BeginLocalization(anchor.Position);
         try
         {
             return await WaitAsync(o =>
             {
                 CheckMapEpoch(anchor.MapFrame, generation, o.Frame);
-                sawUsableFrame = true;
                 if (o.Page != NavigationPage.World || o.Position is not { } p) return false;
                 if (!p.SameMap(anchor.Position) || p.DistanceTo(anchor.Position) > (Flying ? FlightArrivalRadius : 8))
                     throw new NavigationException("新小地图位置与大图角色位置不符，停止移动。");
@@ -32,7 +44,7 @@ public sealed partial class NavigationSession
             }, "大图定位后复核附近的小地图", token, 3, 350, NavigationStability.Position,
                 minimapOnly: true, observationOnly: true);
         }
-        catch (NavigationWaitTimeoutException ex) when (sawUsableFrame) { throw new MinimapUnavailableException(ex.Message); }
+        catch (NavigationWaitTimeoutException ex) { throw new MinimapUnavailableException(ex.Message); }
         finally { recognizer.FinishLanding(); }
     }
 
@@ -148,6 +160,25 @@ public sealed partial class NavigationSession
                 context.Input.ReleaseAll();
             }
         }
+    }
+
+    internal async Task ReturnFromCruiseMapAsync(CancellationToken token)
+    {
+        var generation = context.Execution.Generation;
+        var page = await RecoveryPageAsync("巡航定位超时后确认页面", 3, 120, token);
+        CheckMapEpoch(page.Frame, generation);
+        if (page.Page == NavigationPage.World) return;
+        if (page.Page != NavigationPage.LocalMap)
+            throw new NavigationWaitTimeoutException("地区地图尚有其他面板，保留断点");
+        bool PlainMap(NavigationObservation o) => o.Page == NavigationPage.LocalMap && page.Frame.SameViewport(o.Frame)
+            && context.Input.HasObservationFocus(o.Frame) != false && !o.Frame.DeferIfObscured(30,95,1750,855);
+        var fresh = await WaitAsync(PlainMap,"退出前复核地区地图",token,2,0,requestFreshFrame:true,observe:recognizer.ObserveMarkerPageAsync);
+        CheckMapEpoch(page.Frame,generation,fresh.Frame);
+        await context.Input.PressKeyAsync(fresh.Frame,GameKey.Escape,token);
+        _after = Now;
+        var world = await WaitAsync(o => o.Page == NavigationPage.World && HasTravelHud(o.Frame),
+            "巡航超时后确认大世界",token,4,200,NavigationStability.Page,requestFreshFrame:true,observe:recognizer.ObserveWorldPageAsync);
+        CheckMapEpoch(page.Frame,generation,world.Frame);
     }
 
     private Task<NavigationObservation> RecoveryPageAsync(string step, int seconds, int stableMs, CancellationToken token)
@@ -298,6 +329,20 @@ public sealed partial class NavigationSession
         async Task<NavigationObservation> ReadPlayerAsync(bool afterFilter)
         {
             var step = (afterFilter ? "筛选后" : "") + "确认同图地形与唯一角色箭头";
+            var page = await WaitAsync(o => o.Page is NavigationPage.LocalMap or NavigationPage.TeleportDetail,
+                "移开鼠标前确认地区地图", ct, 4, 0, requestFreshFrame: true, observe: recognizer.ObserveMarkerPageAsync);
+            CheckMapEpoch(referenceFrame, generation, page.Frame);
+            var corner = new ClientPoint(24, 24);
+            if (context.Input.HasObservationFocus(page.Frame) == false || page.Frame.DeferIfObscured(12, 12, 24, 24))
+                throw new ObservationInvalidatedException();
+            try
+            {
+                await context.Input.MovePointerToAsync(page.Frame, corner, ct);
+                CheckMapEpoch(referenceFrame, generation, page.Frame);
+                _after = Now;
+                context.Log("地区地图已移开鼠标，使用新画面确认角色箭头");
+            }
+            catch (NotSupportedException) { context.Log("当前输入后端不支持移开鼠标，继续复核地图"); }
             var stableMs = requireHeading ? 0 : markerMapId is null ? 450 : Math.Max(450, mapShownSettle.TotalMilliseconds);
             if (markerMapId is not null)
                 return await WaitAsync(AnchorReady, step, ct, 7, stableMs,
@@ -311,6 +356,7 @@ public sealed partial class NavigationSession
             // This window belongs only to the released, stationary local-map read. No frame here authorizes input.
             using var window = context.Execution.CreateDeadline(ct);
             var end = context.Execution.Elapsed + TimeSpan.FromSeconds(7);
+            var extended = false;
             window.CancelAfter(TimeSpan.FromSeconds(7));
             var readToken = window.Token;
             NavigationObservation? first = null;
@@ -369,14 +415,21 @@ public sealed partial class NavigationSession
                         continue;
                     }
                     var slow = !Fresh(f, 2000);
-                    if (slow && (!Fresh(f, 3500) || o.Position is null || !Registered(o)))
+                    if (slow && (!Fresh(f, 3500) || !Registered(o)))
                     {
-                        Record("慢帧超龄或缺少同图配准及唯一箭头");
+                        Record("慢帧超龄或缺少同图配准");
                         ResetReadings();
                         continue;
                     }
+                    if (slow && !extended)
+                    {
+                        extended = true;
+                        end += TimeSpan.FromSeconds(4);
+                        window.CancelAfter(end-context.Execution.Elapsed);
+                        Record("同图慢帧，追加一次箭头复核窗口");
+                    }
                     report?.Invoke(o);
-                    if (!slow && (ConfirmedAcrossGap(o) || !afterFilter && Obscured(o)))
+                    if ((!slow && ConfirmedAcrossGap(o)) || (!afterFilter && Obscured(o)))
                     {
                         Record(o.Position is null ? "需复核筛选" : "间歇箭头一致");
                         return Confirm(o);
@@ -405,7 +458,7 @@ public sealed partial class NavigationSession
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && readToken.IsCancellationRequested) { }
             context.Input.ReleaseAll();
-            throw new NavigationWaitTimeoutException($"{step}：7 秒内未确认（{last}）");
+            throw new NavigationWaitTimeoutException($"{step}：{(extended ? 11 : 7)} 秒内未确认（{last}）");
 
             NavigationObservation Confirm(NavigationObservation o)
             {
@@ -543,7 +596,7 @@ public sealed partial class NavigationSession
             throw new NavigationException("未确认地区地图已关闭，停止导航。");
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested && ct.IsCancellationRequested)
-        { throw new NavigationException("地区地图重定位超时，已停止导航。"); }
+        { throw new NavigationWaitTimeoutException("地区地图重定位超时，已停止导航。"); }
     }
 
     private void CheckMapEpoch(FrameSnapshot reference, int generation, FrameSnapshot? frame = null)
