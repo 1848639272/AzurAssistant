@@ -2,7 +2,7 @@ using System.IO;
 using System.Text.Json.Serialization;
 using AzurAssistant.Contracts;
 using AzurAssistant.Game.Navigation;
-using AzurAssistant.Features.WorldMap;
+using AzurAssistant.Game.Navigation.Terrain;
 
 namespace AzurAssistant.Features.Routes;
 
@@ -11,7 +11,7 @@ public sealed record TerrainFlightSettings(double ScanRadiusMeters = 83, double 
 {
     internal const double MinimumAutomaticGroundRadiusMeters = 1;
     internal double RequiredRadius(TerrainFlightLeg leg) => AutomaticCoverage
-        ? Math.Min(GroundRadiusMeters, leg.GroundRadiusMeters - WorldMapTerrainRoutePlanner.ArrivalReserveMeters)
+        ? Math.Min(GroundRadiusMeters, leg.GroundRadiusMeters - FlightTerrainRoutePlanner.ArrivalReserveMeters)
         : GroundRadiusMeters;
 
     internal void Validate()
@@ -70,7 +70,7 @@ internal sealed class RouteTerrainFlight(TerrainFlightSettings settings)
     internal double? ClimbBeforeTravel(TerrainFlightLeg leg)
     {
         // The nominal altitude includes the model reserve. Do not chase it on every minor rise.
-        var margin = Math.Max(0, settings.ClearanceMeters - WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters);
+        var margin = Math.Max(0, settings.ClearanceMeters - FlightTerrainRoutePlanner.HeightEstimateReserveMeters);
         return EstimatedHeightMeters is { } height && height < leg.MaxGroundMeters + margin
             ? leg.FlightHeightMeters : null;
     }
@@ -79,8 +79,8 @@ internal sealed class RouteTerrainFlight(TerrainFlightSettings settings)
     {
         if (EstimatedHeightMeters is not { } height || ClimbBeforeTravel(leg) is not null) return 0;
         var spare = PredictedRadius(settings, leg, height) - settings.RequiredRadius(leg);
-        if (spare + 1e-6 < WorldMapTerrainRoutePlanner.ArrivalReserveMeters) return 0;
-        return Math.Min(WorldMapTerrainRoutePlanner.CorridorHalfWidthMeters, spare);
+        if (spare + 1e-6 < FlightTerrainRoutePlanner.ArrivalReserveMeters) return 0;
+        return Math.Min(FlightTerrainRoutePlanner.CorridorHalfWidthMeters, spare);
     }
 
     internal static bool RetryBeforeTeleport(Exception ex, int retries) => retries < 3
@@ -88,7 +88,7 @@ internal sealed class RouteTerrainFlight(TerrainFlightSettings settings)
 
     internal double? DescentAfterArrival(TerrainFlightLeg leg, double arrivalError)
     {
-        if (!double.IsFinite(arrivalError) || arrivalError < 0 || arrivalError > WorldMapTerrainRoutePlanner.ArrivalReserveMeters)
+        if (!double.IsFinite(arrivalError) || arrivalError < 0 || arrivalError > FlightTerrainRoutePlanner.ArrivalReserveMeters)
             throw new TerrainObservationException("未确认进入扫描点，保持高度重新定位");
         if (EstimatedHeightMeters is not { } height || height <= leg.FlightHeightMeters) return null;
         if (PredictedRadius(settings, leg, height) - arrivalError + 1e-6 >= settings.RequiredRadius(leg)) return null;
@@ -213,28 +213,28 @@ internal sealed class RouteTerrainFlight(TerrainFlightSettings settings)
         var projection = lengthSquared <= 1e-12 ? 0 : Math.Clamp(((current.X - leg.FromX) * dx + (current.Y - leg.FromY) * dy) / lengthSquared, 0, 1);
         var x = current.X - (leg.FromX + dx * projection);
         var y = current.Y - (leg.FromY + dy * projection);
-        return Math.Sqrt(x * x + y * y) * CoordinateMover.MetersPerPixel(target);
+        return Math.Sqrt(x * x + y * y) * (FlightRegion.ByMapId(target.MapId)?.MetersPerPixel ?? 2100.0 / FlightRegion.CanvasSize);
     }
 
     private static double ScanGapSquared(TerrainFlightSettings settings, TerrainFlightLeg leg)
     {
         // Schema 6 stores the strip radius after deducting the segment length. Recover that deduction once.
-        var planned = leg.FlightHeightMeters - leg.MinGroundMeters + WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters;
+        var planned = leg.FlightHeightMeters - leg.MinGroundMeters + FlightTerrainRoutePlanner.HeightEstimateReserveMeters;
         return Math.Max(0, settings.ScanRadiusMeters * settings.ScanRadiusMeters - planned * planned
             - leg.GroundRadiusMeters * leg.GroundRadiusMeters);
     }
 
     internal static double CoverageCeiling(TerrainFlightSettings settings, TerrainFlightLeg leg)
     {
-        var required = settings.RequiredRadius(leg) + WorldMapTerrainRoutePlanner.ArrivalReserveMeters;
+        var required = settings.RequiredRadius(leg) + FlightTerrainRoutePlanner.ArrivalReserveMeters;
         var vertical2 = settings.ScanRadiusMeters * settings.ScanRadiusMeters - ScanGapSquared(settings,leg) - required * required;
-        return leg.MinGroundMeters + Math.Sqrt(Math.Max(0, vertical2)) - WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters;
+        return leg.MinGroundMeters + Math.Sqrt(Math.Max(0, vertical2)) - FlightTerrainRoutePlanner.HeightEstimateReserveMeters;
     }
 
     internal static double PredictedRadius(TerrainFlightSettings settings, TerrainFlightLeg leg, double estimatedHeight)
     {
         var vertical = Math.Max(Math.Abs(estimatedHeight - leg.MinGroundMeters), Math.Abs(estimatedHeight - leg.MaxGroundMeters))
-            + WorldMapTerrainRoutePlanner.HeightEstimateReserveMeters;
+            + FlightTerrainRoutePlanner.HeightEstimateReserveMeters;
         var available = settings.ScanRadiusMeters * settings.ScanRadiusMeters - vertical * vertical - ScanGapSquared(settings, leg);
         return Math.Min(leg.GroundRadiusMeters, Math.Sqrt(Math.Max(0, available)));
     }
@@ -295,7 +295,7 @@ internal sealed class RouteTerrainFlight(TerrainFlightSettings settings)
                 || !TerrainFlightSettings.Finite(leg.EndGroundMeters, leg.MinGroundMeters, leg.MaxGroundMeters)
                 || !TerrainFlightSettings.Finite(leg.FlightHeightMeters, leg.MaxGroundMeters + settings.ClearanceMeters - 1e-6, 100000)
                 || !TerrainFlightSettings.Finite(leg.GroundRadiusMeters, settings.AutomaticCoverage
-                    ? TerrainFlightSettings.MinimumAutomaticGroundRadiusMeters + WorldMapTerrainRoutePlanner.ArrivalReserveMeters
+                    ? TerrainFlightSettings.MinimumAutomaticGroundRadiusMeters + FlightTerrainRoutePlanner.ArrivalReserveMeters
                     : settings.GroundRadiusMeters, settings.ScanRadiusMeters)
                 || previousGround is { } before && Math.Abs(before - leg.StartGroundMeters) > .01)
                 throw new InvalidDataException("地形腿高度、净空、走廊范围或地面半径无效。");
