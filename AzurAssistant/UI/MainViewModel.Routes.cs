@@ -230,10 +230,21 @@ public sealed partial class MainViewModel
     }
     public string RouteTraceStatus => automation?.RouteTraceStatus ?? "";
     public bool HasRouteTraceStatus => !string.IsNullOrEmpty(RouteTraceStatus);
-    internal bool ScreenshotOnSpecialKibo => Settings.ScreenshotOnSpecialKibo;
-    internal bool StopOnSpecialKibo => Settings.StopOnSpecialKibo;
-    internal bool SaveSpecialKiboOptions(bool screenshot, bool stop)
-        => SaveSettings(Settings with { ScreenshotOnSpecialKibo = screenshot, StopOnSpecialKibo = stop });
+    public bool ScreenshotOnSpecialKibo
+    {
+        get => Settings.ScreenshotOnSpecialKibo;
+        set { if (CanConfigure) SaveSettings(Settings with { ScreenshotOnSpecialKibo = value }); }
+    }
+    public bool AutoCatchSpecialKibo
+    {
+        get => Settings.AutoCatchSpecialKibo;
+        set { if (CanConfigure) SaveSettings(Settings with { AutoCatchSpecialKibo = value }); }
+    }
+    public bool AllowCaptureNearBoss
+    {
+        get => Settings.AllowCaptureNearBoss;
+        set { if (CanConfigure) SaveSettings(Settings with { AllowCaptureNearBoss = value }); }
+    }
     public bool RetryStandaloneRoute
     {
         get => Settings.RetryStandaloneRoute;
