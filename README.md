@@ -390,4 +390,4 @@ Copyright © 2026 o柴v柴o、jinitaimei-114514（各自贡献的部分）。
 
 随程序分发的第三方组件与 OCR 模型沿用各自的许可和版权声明。安装包内的 .NET 运行时使用 MIT 许可，正文和该版本的第三方通知分别见 `DotNetRuntime-MIT.txt` 与 `DotNetRuntime-ThirdPartyNotices.txt`。[第三方许可与通知](AzurAssistant/licenses/)
 
-《蓝色星原：旅谣》的游戏画面、地图和标识归各自权利人所有。游戏截图裁剪、地图数据及派生的导航特征须按相应权利人的授权使用。
+本项目涉及的游戏素材版权归各自权利人所有，如有侵权，请[联系作者](https://github.com/1848639272/AzurAssistant/issues)处理。
