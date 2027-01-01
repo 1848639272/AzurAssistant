@@ -394,7 +394,7 @@ public sealed partial class MainViewModel
     public string RouteMessage { get; private set; } = "选择路线运行，或开始录制。";
     /// <summary>扫图路线跑完后在底部状态栏显示「跳到地图」按钮（不自动切页）。</summary>
     public bool ShowSweepJumpToMap { get; private set; }
-    public void NotifySweepRouteFinished(TaskResult result)
+    public void NotifySweepRouteFinished(AzurAssistant.Contracts.TaskResult result)
     {
         ShowSweepJumpToMap = true;
         Notify(nameof(ShowSweepJumpToMap));

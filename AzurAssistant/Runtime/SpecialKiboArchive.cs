@@ -85,15 +85,6 @@ internal static class SpecialKiboArchive
 
     private sealed record Shot(string Path, string Name, TimeOnly Time, bool IsMap, bool Numbered, string Kind);
 
-    internal static string SettlementPath(string logDirectory, string mapId, string? markerId, DateTimeOffset at)
-    {
-        if (!Regex.IsMatch(mapId, @"\A[0-9]+\z") || (markerId is not null && !Regex.IsMatch(markerId, @"\Amarker-kibo-[a-zA-Z0-9-]+\z")))
-            throw new ArgumentException("结算图标识无效");
-        var local = at.ToLocalTime();
-        return Path.Combine(logDirectory, "特殊标记", local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            $"结算_{mapId}_{markerId ?? "single"}_{local.ToString("HHmmssfffffff", CultureInfo.InvariantCulture)}.png");
-    }
-
     internal static IReadOnlyList<Card> History(string logDirectory, WorldMapStateStore store)
     {
         var root = Path.Combine(logDirectory,"特殊标记");
