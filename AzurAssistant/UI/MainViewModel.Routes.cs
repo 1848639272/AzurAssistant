@@ -914,6 +914,7 @@ public sealed partial class MainViewModel
     private void SetRouteMessage(string value) { RouteMessage = value; Notify(nameof(RouteMessage)); }
     private void RefreshRouteState()
     {
+        RefreshResume();
         RefreshTerrainRows();
         if (IsRouteDraftOpen && RecordedPoints.Count > 0 && (RecordedPoints[0].Point.Map ?? _editing?.Route.Map) is { } map)
         {
