@@ -1,38 +1,44 @@
-name: mirrorchyan_release
-
+name: MirrorChyan ZIP
 on:
   workflow_dispatch:
     inputs:
       tag:
-        default: ''
-        required: false
-  release:
-    types: [published]
+        description: 已发布的版本标签
+        required: true
+        type: string
+
+permissions:
+  contents: read
+concurrency: mirrorchyan-azurassistant-win-zip
 
 jobs:
-  mirrorchyan:
-    if: ${{ github.repository_owner == '1848639272' }}
+  upload:
+    if: github.repository == '1848639272/AzurAssistant' && github.ref == 'refs/heads/test/mirror-delta-1013-1798818598' && inputs.tag == 'v1.0.13.1798818598'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: win
-            arch: x64
-            filename: 'AzurAssistant-*-win-x64-setup.exe'
-
+    timeout-minutes: 10
     steps:
-      - uses: MirrorChyan/uploading-action@v1
+      - name: 核对完整包版本、独立平台与增量包
+        shell: bash
+        run: |
+          set -euo pipefail
+          api='https://mirrorchyan.com/api/resources/AzurAssistant/latest?os=win&channel=stable&user_agent=AzurAssistant_desktop'
+          curl --proto '=https' -fsS --max-time 30 "$api&arch=x64" |
+            jq -e '.code == 0 and .data.version_name == "v1.0.13.1798818598" and (.data.arch == "amd64" or .data.arch == "x64")'
+          status=$(curl --proto '=https' -sS --max-time 30 -o zip-status.json -w '%{http_code}' "$api")
+          test "$status" = 404
+          jq -e '.code == 8001' zip-status.json
+          file='AzurAssistant-1.0.13.1798818598-win-x64-delta.zip'
+          curl --proto '=https' --proto-redir '=https' -fsSL --max-time 120 -o "$file" "https://github.com/1848639272/AzurAssistant/releases/download/v1.0.13.1798818598/$file"
+          test "$(stat -c '%s' "$file")" = 22371153
+          echo "f099a179243a2ddf89144e0a6db99fe0fb5eb9b06307851664114c9545a3bc0d  $file" | sha256sum -c -
+      - name: 仅上传 Windows 无架构增量 ZIP
+        uses: MirrorChyan/uploading-action@0d792b7437b9e7266cbf8396528576dd9caf0922
         with:
-          filetype: latest-release
-          filename: ${{ matrix.filename }}
+          filetype: local
+          filename: AzurAssistant-1.0.13.1798818598-win-x64-delta.zip
+          version_name: v1.0.13.1798818598
           mirrorchyan_rid: AzurAssistant
-          tag: ${{ inputs.tag }}
-
-          os: ${{ matrix.os }}
-          arch: ${{ matrix.arch }}
-
-          owner: '1848639272'
-          repo: AzurAssistant
-          github_token: ${{ secrets.GITHUB_TOKEN }}
+          os: win
+          arch: ''
+          channel: stable
           upload_token: ${{ secrets.MirrorChyanUploadToken }}
