@@ -73,6 +73,12 @@ public sealed partial class MainViewModel
         set => SetHomeShinyCycle(ShinyTreasurePreferences.CycleWeekly, value);
     }
 
+    public bool HomeShinyCycleMonthly
+    {
+        get => ShinyTreasurePreferences.Cycles(Settings.HomeShinyCycles).Contains(ShinyTreasurePreferences.CycleMonthly);
+        set => SetHomeShinyCycle(ShinyTreasurePreferences.CycleMonthly, value);
+    }
+
     public bool HomeShinyCyclePermanent
     {
         get => ShinyTreasurePreferences.Cycles(Settings.HomeShinyCycles).Contains(ShinyTreasurePreferences.CyclePermanent);

@@ -233,6 +233,8 @@ internal sealed class ShinyTreasureWorkflow(
     private const int DialogBalanceAttempts = 3;
     private const int DialogBalanceRetryDelayMilliseconds = 400;
     private const int ScrollToTopMaximum = 8;
+    private const int MaxScrollDrags = 40;
+    private const int MaxDiagnosticShotsPerRun = 10;
     private const int LayoutJitter = 8;
     private const int ScrollDragX = 1470;
     private const int ScrollDragStartY = 900;
@@ -264,7 +266,7 @@ internal sealed class ShinyTreasureWorkflow(
     internal const int ScrollStablePollMilliseconds = 250;
 
     private sealed record Row(int Top, IReadOnlyList<ShinyTreasureCard> Cards);
-    private sealed record PurchaseAttemptResult(ShinyTreasureSnapshot Snapshot, bool Skipped);
+    private sealed record PurchaseAttemptResult(ShinyTreasureSnapshot Snapshot, bool Skipped, bool Unaffordable = false);
 
     private TimeSpan _started;
     private int _observations;
@@ -278,6 +280,7 @@ internal sealed class ShinyTreasureWorkflow(
     private int _discountReadFailures;
     private string? _currentCategory;
     private bool _balanceFailureFrameSaved;
+    private int _diagnosticShotCount;
     private ShinyTreasureSnapshot? _snapshot;
     private string? _lastProcessedRowKey;
     private readonly HashSet<string> _doneRows = new(StringComparer.Ordinal);
@@ -305,10 +308,14 @@ internal sealed class ShinyTreasureWorkflow(
                 Log("商品刷新周期全不勾选：不购买任何商品，正常 ESC 回家园中枢结束（不算报错）");
                 endReason = "商品刷新周期全不勾选，不购买任何商品";
             }
+            else if (enteredObs.Balance.Known && enteredObs.Balance.Amount <= settings.BalanceThreshold)
+            {
+                Log($"进店余额 {enteredObs.Balance.Amount} ≤ 阈值 {settings.BalanceThreshold}：免去回顶与扫描，直接结束（原文=[{enteredObs.Balance.Text}]）");
+                endReason = $"余额≤阈值（余额={enteredObs.Balance.Amount}，阈值={settings.BalanceThreshold}），停止整轮";
+            }
             else
             {
-                await ScrollToTopAsync(token);
-                _snapshot = await ObserveShopAsync(token);
+                _snapshot = await ScrollToTopAsync(enteredObs, token);
                 endReason = await ScanAsync(token);
             }
         }
@@ -323,18 +330,21 @@ internal sealed class ShinyTreasureWorkflow(
             endReason = "异常：" + error.Message;
             completed = false;
             Log("ERROR " + error.Message);
+            SaveDiagnosticFrame("流程异常", error.Message);
         }
         catch (ShinyTreasureLostException lost)
         {
             endReason = "页面丢失：" + lost.Message;
             completed = false;
             Log("ERROR 页面丢失：" + lost.Message);
+            SaveDiagnosticFrame("页面丢失", lost.Message);
         }
         catch (UiStepException error)
         {
             endReason = "界面操作异常：" + error.Message;
             completed = false;
             Log("ERROR 界面操作异常：" + error.Message);
+            SaveDiagnosticFrame("界面操作异常", error.Message);
         }
 
         var exited = false;
@@ -352,6 +362,7 @@ internal sealed class ShinyTreasureWorkflow(
             endReason += "；ESC 返回家园中枢未确认";
             completed = false;
             Log("WARN 按一次 ESC 后未能确认回到家园中枢");
+            SaveDiagnosticFrame("退店未确认", "ESC返回家园中枢未确认");
         }
         return Outcome(endReason, completed);
     }
@@ -479,26 +490,51 @@ internal sealed class ShinyTreasureWorkflow(
 
     // ---------------- 滚动与扫描 ----------------
 
-    private async Task ScrollToTopAsync(CancellationToken token)
+    private static bool IsAlreadyAtTop(ShinyTreasureSnapshot snapshot) =>
+        snapshot.Cards.Count > 0
+        && !Rows(snapshot).Any(row => row.Top < ShinyTreasureReader.RowMinTop)
+        && snapshot.Categories.Any(c => string.Equals(c.Name, ShinyTreasureReader.CategoryNames[0], StringComparison.Ordinal) && c.Y <= 170);
+
+    private async Task<ShinyTreasureSnapshot> ScrollToTopAsync(ShinyTreasureSnapshot initial, CancellationToken token)
     {
+        var current = initial;
+        // 刚进店时卡片列表可能仍在淡入（0 张卡），短暂等待 500ms 复采 1 次，避免误触发无意义回拖。
+        if (current.Cards.Count == 0)
+        {
+            await host.WaitAsync(TimeSpan.FromMilliseconds(500), token);
+            current = await ObserveShopAsync(token);
+        }
+        if (IsAlreadyAtTop(current))
+        {
+            Log($"回到顶部：已见首分类「{ShinyTreasureReader.CategoryNames[0]}」且上方无裁切行，确认已在顶部，免去多余回拖");
+            return current;
+        }
+
         var unchanged = 0;
         for (var attempt = 1; attempt <= ScrollToTopMaximum; attempt++)
         {
             token.ThrowIfCancellationRequested();
-            var before = await ObserveShopAsync(token);
+            var before = current;
             var from = new ClientPoint(ScrollDragX, ScrollDragTopY);
             var to = new ClientPoint(ScrollDragX, ScrollDragTopEndY);
             var after = await DragAndObserveAsync(from, to, token);
+            current = after;
+            if (IsAlreadyAtTop(after))
+            {
+                Log($"回到顶部：第{attempt}次拖动后已见首分类「{ShinyTreasureReader.CategoryNames[0]}」，确认到顶");
+                return after;
+            }
             var moved = !LayoutSame(before, after);
             unchanged = moved ? 0 : unchanged + 1;
             Log($"回到列表顶部 第{attempt}次：拖动 ({from.X},{from.Y})→({to.X},{to.Y}) 前[{DescribeLayout(before)}] 后[{DescribeLayout(after)}] 有变化={moved} 连续不变={unchanged}");
             if (unchanged >= 2)
             {
                 Log("回到顶部：连续两次向下拖动无变化，判定已在顶部");
-                return;
+                return after;
             }
         }
         Log("WARN 回到列表顶部超过拖动上限，按当前位置继续");
+        return current;
     }
 
     private async Task<ShinyTreasureSnapshot> DragAndObserveAsync(ClientPoint from, ClientPoint to, CancellationToken token)
@@ -565,6 +601,12 @@ internal sealed class ShinyTreasureWorkflow(
         return (new ClientPoint(ScrollDragX, ScrollDragTopY), new ClientPoint(ScrollDragX, ScrollDragTopY + distance));
     }
 
+    private bool IsRowDone(Row row)
+    {
+        var key = RowKey(row);
+        return _doneRows.Contains(key) || key == _lastProcessedRowKey;
+    }
+
     private async Task<string> ScanAsync(CancellationToken token)
     {
         var handledEdges = new HashSet<string>(StringComparer.Ordinal);
@@ -572,6 +614,9 @@ internal sealed class ShinyTreasureWorkflow(
         while (true)
         {
             token.ThrowIfCancellationRequested();
+            if (_scrollDrags >= MaxScrollDrags)
+                throw new ShinyTreasureException($"整店向下滚动次数达到安全上限（{MaxScrollDrags} 次），停止遍历防死循环");
+
             _snapshot ??= await ObserveShopAsync(token);
             var snapshot = _snapshot;
             if (snapshot.Balance.Known && snapshot.Balance.Amount <= settings.BalanceThreshold)
@@ -588,34 +633,43 @@ internal sealed class ShinyTreasureWorkflow(
                 continue;
             }
             var rows = Rows(snapshot);
-            var topRow = rows.Where(row => row.Top >= ShinyTreasureReader.RowMinTop && row.Top <= ShinyTreasureReader.RowMaxTop)
-                .OrderBy(row => row.Top).FirstOrDefault();
-            if (topRow is not null)
+            var completeRows = rows.Where(row => row.Top >= ShinyTreasureReader.RowMinTop && row.Top <= ShinyTreasureReader.RowMaxTop)
+                .OrderBy(row => row.Top).ToList();
+            // 优先取当前屏最靠上且尚未处理的完整行（含底屏第 2 行，彻底杜绝滚到底时漏扫最后一行）。
+            var targetRow = completeRows.FirstOrDefault(row => !IsRowDone(row));
+            if (targetRow is not null)
             {
-                handledEdges.Add(RowIdentity(topRow));
-                ApplyHeadersAbove(topRow.Top);
-                var keyBefore = RowKey(topRow);
-                if (_doneRows.Contains(keyBefore) || keyBefore == _lastProcessedRowKey)
+                handledEdges.Add(RowIdentity(targetRow));
+                ApplyHeadersAbove(targetRow.Top);
+                var keyBefore = RowKey(targetRow);
+                Log($"开始处理行：行顶={targetRow.Top} 可见列={targetRow.Cards.Count}/6 当前分类={_currentCategory ?? "未判定"} 行签名=[{keyBefore}]");
+                _rowsScanned++;
+                await ProcessRowAsync(targetRow, token);
+                if (_balanceStop)
                 {
-                    Log($"顶行 行顶={topRow.Top} 已处理过（签名相同），不重复扫描：签名=[{keyBefore}]");
+                    Log("行内判定余额≤阈值，立即停止整轮，不再扫描其余商品");
+                    return $"余额≤阈值（行内判定，阈值={settings.BalanceThreshold}），停止整轮";
                 }
-                else
-                {
-                    Log($"开始处理行：行顶={topRow.Top} 可见列={topRow.Cards.Count}/6 当前分类={_currentCategory ?? "未判定"} 行签名=[{keyBefore}]");
-                    _rowsScanned++;
-                    await ProcessRowAsync(topRow, token);
-                    if (_balanceStop)
-                    {
-                        Log("行内判定余额≤阈值，立即停止整轮，不再扫描其余商品");
-                        return $"余额≤阈值（行内判定，阈值={settings.BalanceThreshold}），停止整轮";
-                    }
-                    var post = Rows(_snapshot!).FirstOrDefault(row => Math.Abs(row.Top - topRow.Top) <= 30);
-                    _lastProcessedRowKey = post is not null ? RowKey(post) : keyBefore;
-                    _doneRows.Add(keyBefore);
-                    _doneRows.Add(_lastProcessedRowKey);
-                    Log($"行处理完成：行顶={topRow.Top} 处理前签名=[{keyBefore}] 处理后签名=[{_lastProcessedRowKey}] "
-                        + $"累计购买={_purchased} 跳过={_skipped} 未识别={_skippedUnknown}");
-                }
+                var post = Rows(_snapshot!).FirstOrDefault(row => Math.Abs(row.Top - targetRow.Top) <= 30);
+                _lastProcessedRowKey = post is not null ? RowKey(post) : keyBefore;
+                _doneRows.Add(keyBefore);
+                _doneRows.Add(_lastProcessedRowKey);
+                Log($"行处理完成：行顶={targetRow.Top} 处理前签名=[{keyBefore}] 处理后签名=[{_lastProcessedRowKey}] "
+                    + $"累计购买={_purchased} 跳过={_skipped} 未识别={_skippedUnknown}");
+
+                // 若当前屏还有下一行尚未处理的完整行（例如刚处理完底屏倒数第 2 行，下面第 2 行也完整可见），
+                // 先直接处理本屏其余完整行，再决定是否继续向下拖动，避免到底时漏买最后一行。
+                var remainingOnScreen = Rows(_snapshot!)
+                    .Where(row => row.Top >= ShinyTreasureReader.RowMinTop && row.Top <= ShinyTreasureReader.RowMaxTop)
+                    .OrderBy(row => row.Top)
+                    .FirstOrDefault(row => !IsRowDone(row));
+                if (remainingOnScreen is not null && unchangedDrags > 0)
+                    continue;
+            }
+            else if (completeRows.Count > 0)
+            {
+                var topRow = completeRows[0];
+                Log($"当前屏 {completeRows.Count} 个完整行均已处理过（顶行行顶={topRow.Top}），继续向下滚动");
             }
             else
             {
@@ -641,7 +695,16 @@ internal sealed class ShinyTreasureWorkflow(
             _snapshot = after;
             if (unchangedDrags >= 2)
             {
-                Log("连续两次滚动无新卡，判定滚到底，正常结束整店遍历");
+                var missedBottomRow = Rows(after)
+                    .Where(row => row.Top >= ShinyTreasureReader.RowMinTop && row.Top <= ShinyTreasureReader.RowMaxTop)
+                    .OrderBy(row => row.Top)
+                    .FirstOrDefault(row => !IsRowDone(row));
+                if (missedBottomRow is not null)
+                {
+                    Log($"检测到列表底部仍有未处理完整行（行顶={missedBottomRow.Top}），先补扫后再收尾");
+                    continue;
+                }
+                Log("连续两次滚动无新卡且底部所有完整行均已处理，判定滚到底，正常结束整店遍历");
                 return "滚到底（连续两次滚动无新卡）";
             }
         }
@@ -787,14 +850,35 @@ internal sealed class ShinyTreasureWorkflow(
             }
             var purchase = await PurchaseCardAsync(candidate, token);
             _snapshot = purchase.Snapshot;
+            if (_balanceStop) return;
             if (purchase.Skipped)
             {
-                // 单卡余额未验证只跳过本卡：递增列继续下一张，不能把异常放大到整段。
-                _skippedUnknown++;
+                if (purchase.Unaffordable) _skipped++;
+                else _skippedUnknown++;
                 column++;
                 continue;
             }
-            // 购买成功不递增 column：单件购买后重新采集本屏，同一格可能是已售罄遮罩，也可能是后续商品前移补齐。
+            // 若本次已按 MAX 购买，但同一格仍是同商品（同名、同折扣、同周期）且限购余量严格减少仍未清零，
+            // 说明余额已被该商品买至上限、剩余限购买不起，直接推进到下一列继续扫描后续更便宜的商品，避免死磕同一张卡。
+            // （要求同折扣且余量严格减少，避免把买空后前移补齐的同名不同折扣卡——如 -90% 买空后前移的 -50% 同名卡——误跳过。）
+            var remainingSame = _snapshot.Cards.FirstOrDefault(c =>
+                c.Column == column
+                && Math.Abs(c.Top - row.Top) <= SameCardMaxTopDrift
+                && !c.SoldOut
+                && !string.IsNullOrWhiteSpace(c.Name)
+                && string.Equals(c.Name, candidate.Name, StringComparison.Ordinal)
+                && c.DiscountPercent == candidate.DiscountPercent
+                && c.Cycle == candidate.Cycle
+                && candidate.LimitCount is int beforeLimit
+                && c.LimitCount is int afterLimit
+                && afterLimit > 0
+                && afterLimit < beforeLimit);
+            if (remainingSame is not null)
+            {
+                Log($"列{column + 1} 名称=[{candidate.Name}] 已按 MAX 买至余额上限（限购 {candidate.LimitCount}→{remainingSame.LimitCount}），切到下一列继续扫描");
+                column++;
+            }
+            // 购买成功且该格变为售罄或换成了新商品时不递增 column：下轮循环会立刻处理前移补齐的新卡或自动跳过售罄卡。
         }
         if (guard >= 80)
             Log($"WARN 行顶{row.Top} 处理循环达到安全上限，结束本行");
@@ -888,7 +972,16 @@ internal sealed class ShinyTreasureWorkflow(
 
         try
         {
+            // 弹窗刚出现时可能仍处于滑入/弹性缩放尾声（实测 MAX/购买坐标会右移 ~18px），先等 300ms 再重采静止弹窗与余额，避免撞上点击前画面变动拦截。
+            await host.WaitAsync(TimeSpan.FromMilliseconds(300), token);
             var verified = await EnsureDialogBalanceAsync("购买前余额复核", expectedAmount, card, token);
+            if (verified.Purchase!.PriceInsufficient)
+            {
+                Log($"当前余额 {verified.Balance?.Amount?.ToString() ?? "未知"} 不足购买单件商品（购买条现价标红）：行顶{card.Top} 列{card.Column + 1} 名称=[{card.Name}]，按 ESC 关弹窗跳过此卡继续扫描");
+                await ClosePurchaseDialogAndReturnShopAsync(token);
+                _snapshot = await ObserveShopAsync(token);
+                return new(_snapshot, true, Unaffordable: true);
+            }
             purchase = await ConfirmMaxAsync(verified.Purchase!, token);
             var (purchased, completeDialog) = await ConfirmPurchaseAsync(card, verified.Balance, token);
             if (!purchased)
@@ -907,6 +1000,11 @@ internal sealed class ShinyTreasureWorkflow(
             _snapshot = await ObserveShopAsync(token);
             Log($"单件购买完成：累计购买={_purchased} MAX实际点击={_maxClicks} 购买前余额=[{beforeBalance?.Describe() ?? "无"}] "
                 + $"购买后余额=[{_snapshot.Balance.Describe()}]；重新采集本屏={_snapshot.Cards.Count}张并继续左→右、上→下扫描");
+            if (_snapshot.Balance.Known && _snapshot.Balance.Amount <= settings.BalanceThreshold)
+            {
+                _balanceStop = true;
+                Log($"购买后余额 {_snapshot.Balance.Amount} ≤ 阈值 {settings.BalanceThreshold}：立即停止后续购买");
+            }
             return new(_snapshot, false);
         }
         catch (ShinyBalanceSkipException skip)
@@ -935,7 +1033,6 @@ internal sealed class ShinyTreasureWorkflow(
             token.ThrowIfCancellationRequested();
             if (attempt > 1)
                 await host.WaitAsync(TimeSpan.FromMilliseconds(DialogBalanceRetryDelayMilliseconds), token);
-
             var observed = await host.ObserveAsync(token);
             last = observed;
             if (observed.Screen != ShinyTreasureScreen.PurchaseDialog || observed.Purchase is null)
@@ -1025,12 +1122,24 @@ internal sealed class ShinyTreasureWorkflow(
 
     private void SaveBalanceFailureFrame(string reason)
     {
-        if (_balanceFailureFrameSaved || logDirectory is null || host.LastObservedFrame is not { } frame) return;
-        _balanceFailureFrameSaved = true;
-        var path = DiagnosticScreenshotStore.TrySave(logDirectory, frame, "闪亮奇珍", "购买弹窗余额", reason, out var error);
-        Log(path is null
-            ? $"WARN 购买弹窗余额失败帧保存失败：{error}"
-            : $"购买弹窗余额失败帧已保存（仅本地 logs）：{path}");
+        if (_balanceFailureFrameSaved) return;
+        if (SaveDiagnosticFrame("购买弹窗余额", reason))
+            _balanceFailureFrameSaved = true;
+    }
+
+    private bool SaveDiagnosticFrame(string stage, string reason)
+    {
+        if (logDirectory is null || host.LastObservedFrame is not { } frame) return false;
+        if (_diagnosticShotCount >= MaxDiagnosticShotsPerRun) return false;
+        var path = DiagnosticScreenshotStore.TrySave(logDirectory, frame, "闪亮奇珍", stage, reason, out var error);
+        if (path is not null)
+        {
+            _diagnosticShotCount++;
+            Log($"[异常截图] 已保存现场画面（阶段={stage}，仅本地 logs）：{path}");
+            return true;
+        }
+        Log($"WARN [异常截图] 保存失败（阶段={stage}）：{error}");
+        return false;
     }
 
 
@@ -1148,13 +1257,27 @@ internal sealed class ShinyTreasureWorkflow(
             Log($"购买结果旁证=余额下降：{before} → {shop.Balance.Amount}（原文=[{shop.Balance.Text}]）");
             return true;
         }
-        var now = shop.Cards.FirstOrDefault(candidate => candidate.Column == card.Column && Math.Abs(candidate.Top - card.Top) <= 30);
+        var now = shop.Cards.FirstOrDefault(candidate => candidate.Column == card.Column && Math.Abs(candidate.Top - card.Top) <= SameCardMaxTopDrift);
         if (now is null)
         {
+            if (FindSameCard(shop, card) is null && shop.Cards.Count > 0)
+            {
+                Log($"购买结果旁证=原卡位置已清空（原卡=[{card.Name}] 未再出现）");
+                return true;
+            }
             Log("未能重新识别该卡，无法确认购买结果");
             return false;
         }
-        if (string.IsNullOrWhiteSpace(now.Name) || !string.Equals(now.Name, card.Name, StringComparison.Ordinal))
+        if (!string.IsNullOrWhiteSpace(now.Name) && !string.Equals(now.Name, card.Name, StringComparison.Ordinal))
+        {
+            if (FindSameCard(shop, card) is null)
+            {
+                Log($"购买结果旁证=该格已由后续商品前移补齐（原卡=[{card.Name}] → 新卡=[{now.Name}]）");
+                return true;
+            }
+            return false;
+        }
+        if (string.IsNullOrWhiteSpace(now.Name))
             return false;
         if (now.SoldOut && !card.SoldOut)
         {
