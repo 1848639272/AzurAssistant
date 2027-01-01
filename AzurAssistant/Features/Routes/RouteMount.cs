@@ -8,11 +8,14 @@ internal sealed class LandingAlignmentException(string message) : NavigationExce
 internal sealed class RouteMount(TaskContext context, NavigationSession session)
 {
     private static readonly TimeSpan TransitionDelay = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan WheelTimeout = TimeSpan.FromSeconds(5);
+    private enum WheelRecovery { None, Check, Closing }
+    private WheelRecovery _wheelRecovery;
     /// <summary>长按跳跃启动坐骑的最长按住时间，期间轮询画面直到读到骑乘状态。</summary>
     private static readonly TimeSpan JumpHoldTimeout = TimeSpan.FromSeconds(5);
     /// <summary>无法起飞（被树冠/障碍遮挡）时步行离开遮挡处的时长。</summary>
     private static readonly TimeSpan WalkBeforeRetry = TimeSpan.FromSeconds(5);
-    /// <summary>步行卡墙探测：每走这么久核对一次小地图坐标，挪动不足 <see cref="WalkMovedPixels"/> 判卡墙，改斜走另一侧。</summary>
+    /// <summary>步行卡墙探测：每走这么久核对一次小地图坐标，挪动不足 <see cref="WalkMovedMeters"/> 判卡墙，改斜走另一侧。</summary>
     private static readonly TimeSpan WalkProbe = TimeSpan.FromMilliseconds(1500);
     /// <summary>一次探测时段内位移不足这么多米视为卡墙（正面顶着墙走不动；米用地图 MetersPerPixel 换算，不用画布 px）。</summary>
     private const double WalkMovedMeters = 2;
@@ -247,7 +250,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         var world = await session.PrepareRouteAsync(token, target.MapId);
         if (world.Position is not { } fix || !fix.SameMap(target))
             throw new NavigationException("断点继续：尚未确认落点地图和楼层。");
-        if (resumeCheck is not null && !resumeCheck(KiboTravel.Fix(world,target)))
+        if (resumeCheck is not null && !resumeCheck(fix))
             throw new LandingAlignmentException("续跑落点偏移，保留原断点。");
         if (!OnFoot(world.Frame))
         {
@@ -289,9 +292,16 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
     }
 
     public async Task ExecuteAsync(RouteAction action, string map, CancellationToken token, NavigationObservation? prepared = null,
-        Action<TimeSpan>? liftProgress = null, Action? onNewTakeoff = null,
-        (MapPosition Target, double Radius, MapPosition? Ground)? landing = null)
+        Action<TimeSpan>? liftProgress = null, bool mountSelected = false, Action? selected = null,
+        (MapPosition Target, double Radius, MapPosition? Ground)? landing = null, Action? onNewTakeoff = null)
     {
+        token.ThrowIfCancellationRequested();
+        var recovering = action.Kind == "mount" && _wheelRecovery != WheelRecovery.None;
+        if (recovering)
+        {
+            await RecoverWheelAsync(token);
+            prepared = null;
+        }
         var world = prepared ?? await session.PrepareRouteAsync(token, map);
         using var budget = context.Execution.CreateDeadline(token);
         budget.CancelAfter(TimeSpan.FromSeconds(18 + (action.Seconds ?? 0)) + (action.Kind is "mount" or "dismount" ? 2 * TransitionDelay : TimeSpan.Zero));
@@ -304,18 +314,46 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         if (action.Kind == "mount") await context.Execution.DelayAsync(TransitionDelay, ct);
         var fresh = await session.WorldForInputAsync(world.Frame, ct);
         var frame = (await ResolveHudAsync(fresh, ct)).Frame;
-        if (action.Kind == "mount")
+        if (action.Kind == "mount" && action.Slot.HasValue && session.Altitude is null)
+        {
+            var flying = action.MountType == "flying";
+            bool IsExpectedMount(FrameSnapshot sample) => _hud.Read(sample) ==
+                (flying ? MountHud.State.Flying : MountHud.State.Ground);
+            if ((mountSelected || recovering) && IsExpectedMount(frame))
+            {
+                _wheelRecovery = WheelRecovery.None;
+                session.SetMount(true, flying);
+                return;
+            }
+            if ((mountSelected || recovering) && !OnFoot(frame)) throw new NavigationException("未确认上次选定的坐骑或步行状态。");
+            if (Riding(frame)) throw new NavigationException("角色已处于骑乘状态，请从步行状态执行骑乘步骤。");
+            using (var hold = await context.Input.BeginKeyHoldAsync(frame, GameKey.Mount, ct))
+            {
+                _wheelRecovery = WheelRecovery.Check;
+                var (wheelFrame, point) = await WaitForSlotAsync(hold, frame, action.Slot!.Value, ct);
+                await context.Input.ClickAsync(wheelFrame, point, ct);
+                selected?.Invoke();
+            }
+            await context.Execution.DelayAsync(TransitionDelay, ct);
+            await session.WaitAsync(o => o.Page == NavigationPage.World && IsExpectedMount(o.Frame),
+                "确认骑乘及坐骑类型", ct, 7, 200, NavigationStability.Page, observationOnly: true);
+            _wheelRecovery = WheelRecovery.None;
+            session.SetMount(true, flying);
+        }
+        else if (action.Kind == "mount")
         {
             var flying = action.MountType == "flying";
             if (Riding(frame))
             {
-                // 恢复/重试时角色已经在坐骑上：直接按画面确认的类型继续，不再重复启动。
-                session.SetMount(true, _hud.IsFlying(frame));
+                if (flying && !Flying(frame))
+                {
+                    var airborne = await TakeOffAsync(frame, ct);
+                    session.SetMount(true, true);
+                    await RebaseAndLiftAsync(airborne, map, false, ct);
+                }
+                else session.SetMount(true, Flying(frame));
                 return;
             }
-            // 长按跳跃（空格）直接启动坐骑（用户拍板 2026-12-21）：不再长按 T 打开骑乘轮盘选栏位——
-            // 轮盘识别经常失败（真机日志「确认骑乘及坐骑类型 7 秒内未确认」）。
-            // 长按期间持续轮询画面，一读到骑乘状态就松开；超时没读到则报错并松开按键。
             context.Log($"长按跳跃启动{(flying ? "飞行" : "路行")}坐骑");
             for (var attempt = 0; ; attempt++)
             {
@@ -341,7 +379,7 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
                 if (Riding(frame)) break;
             }
             var confirmed = await session.WaitAsync(o => o.Page == NavigationPage.World
-                    && (onNewTakeoff is not null && flying ? _hud.IsFlying(o.Frame)
+                    && (flying ? _hud.IsFlying(o.Frame)
                         : _hud.Read(o.Frame) is MountHud.State.Flying or MountHud.State.Ground),
                 "确认骑乘及坐骑类型", ct, 7, 200, NavigationStability.Page, observationOnly: true);
             var actualFlying = _hud.IsFlying(confirmed.Frame);
@@ -491,6 +529,48 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             return false;
         }
         catch (OperationCanceledException) { throw; }
+    }
+
+    internal async Task<bool> ResetFlightHeightAsync(string mapId, CancellationToken token, RouteAction? activeMount)
+    {
+        token.ThrowIfCancellationRequested();
+        if (activeMount is not { Kind: "mount", MountType: "flying", Slot: >= 1 and <= 8 }) return false;
+        using var suspended = session.SuspendAmbientInput is { } suspend ? await suspend(token) : null;
+        using var budget = context.Execution.CreateDeadline(token);
+        budget.CancelAfter(TimeSpan.FromSeconds(45));
+        var ct = budget.Token;
+        try
+        {
+            var world = await session.PrepareRouteAsync(ct, mapId, recoveringStep: true);
+            var now = await ResolveHudAsync(await session.WorldForInputAsync(world.Frame, ct), ct);
+            switch (_hud.Read(now.Frame))
+            {
+                case MountHud.State.Flying:
+                case MountHud.State.Ground:
+                    context.Log("已确认离开障碍，切换为步行以重置飞行高度");
+                    await DismountAsync(now, ct);
+                    break;
+                case MountHud.State.OnFoot:
+                    session.SetMount(false);
+                    break;
+                default:
+                    context.Log("未确认骑乘状态，跳过高度重置。");
+                    return false;
+            }
+            await ExecuteAsync(activeMount, mapId, ct);
+            return session.Flying;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            context.Log("飞行高度重置超时，已释放按键。");
+            return false;
+        }
+        catch (Exception e) when (e is NavigationException or InputUnavailableException or ObservationInvalidatedException)
+        {
+            context.Log("未能确认飞行高度重置：" + e.Message);
+            return false;
+        }
+        finally { context.Input.ReleaseAll(); }
     }
 
     /// <summary>
@@ -761,6 +841,75 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
         try { return (await session.LocateMinimapAsync("步行时核对位置", budget.Token, observationOnly: true)).Position; }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
         catch (NavigationException) { return null; }
+    }
+
+    private async Task RecoverWheelAsync(CancellationToken token)
+    {
+        // 只有本次上骑曾按住 T 且未完成，才允许处理遗留轮盘。
+        if (_wheelRecovery == WheelRecovery.Check)
+        {
+            var first = await session.WaitAsync(o => o.Page == NavigationPage.World, "恢复时检查骑乘轮盘", token,
+                3, 0, NavigationStability.Page, requestFreshFrame: true, observe: session.WorldPageReader);
+            var wheel = _hud.ReadWheel(first.Frame);
+            if (!wheel.Open) return;
+
+            var current = await session.WorldForInputAsync(first.Frame, token);
+            var next = _hud.ReadWheel(current.Frame);
+            if (!next.Open) return;
+            if (wheel.Tab == MountHud.WheelTab.Unknown || next.Tab != wheel.Tab
+                || wheel.Center is not { } center || next.Center is not { } latest
+                || Math.Abs(center.X - latest.X) > 3 || Math.Abs(center.Y - latest.Y) > 3)
+                throw new NavigationException($"骑乘轮盘状态不稳定，未发送退出操作。{wheel.Diagnostic} → {next.Diagnostic}");
+
+            // 退出结果不明时只复核画面，避免重复 Esc 打开菜单。
+            _wheelRecovery = WheelRecovery.Closing;
+            await context.Input.PressKeyAsync(current.Frame, GameKey.Escape, token);
+            context.Log("恢复上骑前已尝试收起轮盘，重新确认骑乘状态");
+        }
+
+        await session.WaitAsync(o => o.Page == NavigationPage.World && !_hud.IsWheelOpen(o.Frame)
+            && (OnFoot(o.Frame) || Riding(o.Frame)), "确认轮盘已收起", token, 3, 180,
+            NavigationStability.Page, requestFreshFrame: true, observe: session.WorldPageReader);
+    }
+
+    private async Task<(FrameSnapshot Frame, ClientPoint Point)> WaitForSlotAsync(
+        IContinuousKeyHold hold, FrameSnapshot frame, int slot, CancellationToken token)
+    {
+        using var deadline = context.Execution.CreateDeadline(token);
+        deadline.CancelAfter(WheelTimeout);
+        var start = context.Execution.Elapsed;
+        var generation = context.Execution.Generation;
+        ClientPoint? previous = null;
+        var reason = "未取得新的轮盘画面";
+        try
+        {
+            while (true)
+            {
+                var next = await RenewAsync(hold, frame, deadline.Token);
+                if (generation != context.Execution.Generation || next.SystemTimestamp <= frame.SystemTimestamp
+                    || !context.Execution.IsObservationCurrent(next) || !NavigationSession.Fresh(next))
+                    throw new ObservationInvalidatedException();
+                frame = next;
+                if (context.Execution.Elapsed - start < TimeSpan.FromSeconds(2)) continue;
+                var wheel = _hud.ReadWheel(frame);
+                if (wheel.Tab == MountHud.WheelTab.Vehicle)
+                    throw new NavigationException("骑乘轮盘当前为载具页，未点击栏位。请切换到坐骑页。");
+                var point = wheel.MountSlot(slot);
+                if (point is { } current && previous is { } last
+                    && Math.Abs(last.X - current.X) <= 3 && Math.Abs(last.Y - current.Y) <= 3)
+                {
+                    deadline.Token.ThrowIfCancellationRequested();
+                    return (frame, current);
+                }
+                previous = point;
+                reason = wheel.Center is null ? $"未识别到编辑轮盘提示，匹配分数 {wheel.Score:F3}"
+                    : point is null ? $"未确认坐骑页选中（{wheel.Diagnostic}）" : "轮盘位置尚未稳定";
+            }
+        }
+        catch (OperationCanceledException) when (deadline.Token.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            throw new NavigationException($"骑乘轮盘识别超时（{WheelTimeout.TotalSeconds:g} 秒，栏位 {slot}）：{reason}，未点击。");
+        }
     }
 
     private async Task<NavigationObservation> ResolveHudAsync(NavigationObservation initial, CancellationToken token,
