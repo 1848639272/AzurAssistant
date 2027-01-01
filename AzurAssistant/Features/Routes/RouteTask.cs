@@ -8,8 +8,7 @@ using AzurAssistant.Runtime;
 namespace AzurAssistant.Features.Routes;
 
 public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition route,
-    Action<NavigationStatus> report, IPickupRecognizer? pickup = null, bool autoPickup = false, int retryCount = 0, string? logDirectory = null, CombatTemplate? combat = null,
-    bool recordRouteEggs = true) : IGameTask
+    Action<NavigationStatus> report, IPickupRecognizer? pickup = null, bool autoPickup = false, int retryCount = 0, string? logDirectory = null, CombatTemplate? combat = null) : IGameTask
 {
     internal const string SpecialKiboStopMessage = "已发现特殊奇波，任务已停止";
 
@@ -21,7 +20,7 @@ public sealed class RouteTask(INavigationRecognizer recognizer, RouteDefinition 
     internal static readonly TimeSpan SpecialKiboMapSettle = TimeSpan.FromMilliseconds(300);
     internal RouteMountSpeeds MountSpeeds { get; set; } = new();
     internal FlightTurnCalibration? FlightCalibration { get; init; }
-    internal bool RecordRouteEggs { get; init; } = recordRouteEggs;
+    internal bool RecordRouteEggs { get; init; } = true;
     internal bool ScanEggs => RecordRouteEggs && route.ScansEggs;
     internal static RouteMarkerFound? FilterScene(RouteMarkerFound found, bool eggs, bool kibo)
     {
