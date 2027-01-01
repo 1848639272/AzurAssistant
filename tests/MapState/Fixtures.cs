@@ -17,7 +17,11 @@ namespace AzurAssistant.Features.WorldMap
         public static WorldMapRegion? ByKey(string key) => key == "test" ? new(key, 1) : null;
     }
     internal static class WorldMapEggMarkPoi { public const string IdPrefix = "egg-"; }
-    internal static class WorldMapMarkerPoi { public const string KiboPrefix = "point-"; }
+    internal static class WorldMapMarkerPoi
+    {
+        public const string KiboPrefix = "point-";
+        public static bool IsKiboMark(string id) => id.StartsWith(KiboPrefix, StringComparison.Ordinal);
+    }
     internal static class WorldMapPoiLoader
     {
         internal sealed record Category(bool DefaultVisible);

@@ -4,13 +4,13 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using AzurAssistant.Game.Navigation;
 
 namespace AzurAssistant.Features.WorldMap;
 
 /// <summary>地图页的完成记录（data/map-state.json）：每张图一组已标记完成的点位 Id。</summary>
 public sealed class WorldMapStateStore
 {
+    public const int TrackLimit = 600;
     private readonly string _path;
     private static readonly object SaveGate = new();
     private JsonObject _baseline = new();
@@ -286,7 +286,7 @@ public sealed class WorldMapStateStore
             {
                 if (item.ValueKind != JsonValueKind.String || item.GetString() is not { Length: > 0 } id) continue;
                 if (seen.Add(id)) list.Add(id);
-                if (list.Count >= WorldMapTracks.Limit) break;
+                if (list.Count >= TrackLimit) break;
             }
             if (list.Count > 0) target[region.Name] = list;
         }
@@ -410,7 +410,7 @@ public sealed class WorldMapStateStore
                 var merged = WorldMapStateMerge.Merge(_baseline, local, remote);
                 merged["SchemaVersion"] = 8;
                 NormalizeTrackingState(merged);
-                var directory = Path.GetDirectoryName(_path)!;
+                var directory = Path.GetDirectoryName(Path.GetFullPath(_path))!;
                 Directory.CreateDirectory(directory);
                 var temp = _path + ".tmp";
                 File.WriteAllText(temp, merged.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
@@ -431,7 +431,7 @@ public sealed class WorldMapStateStore
             foreach (var region in tracked.ToArray())
                 if (region.Value is JsonArray queueIds)
                     tracked[region.Key] = new JsonArray(queueIds.Select(id => id!.GetValue<string>())
-                        .Distinct(StringComparer.Ordinal).Take(WorldMapTracks.Limit)
+                        .Distinct(StringComparer.Ordinal).Take(TrackLimit)
                         .Select(id => (JsonNode?)JsonValue.Create(id)).ToArray());
         var individual = state["IndividualTracked"] as JsonObject;
         if (individual is not null)
@@ -543,7 +543,7 @@ public sealed class WorldMapStateStore
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         if (!_tracked.TryGetValue(regionKey, out var list)) _tracked[regionKey] = list = [];
         var existing = list.Contains(id);
-        if (!existing && list.Count >= WorldMapTracks.Limit) return "full";
+        if (!existing && list.Count >= TrackLimit) return "full";
         if (!existing) list.Add(id);
         if (!_individualTracked.TryGetValue(regionKey, out var individual))
             _individualTracked[regionKey] = individual = new(StringComparer.Ordinal);
@@ -570,7 +570,7 @@ public sealed class WorldMapStateStore
             Save();
             return "removed";
         }
-        if (list.Count >= WorldMapTracks.Limit) return "full";
+        if (list.Count >= TrackLimit) return "full";
         list.Add(id);
         if (_trackArrived.TryGetValue(regionKey, out var arrivedSet))
         {
@@ -599,7 +599,7 @@ public sealed class WorldMapStateStore
         {
             if (string.IsNullOrEmpty(id) || !seen.Add(id)) continue;
             next.Add(id);
-            if (next.Count >= WorldMapTracks.Limit) break;
+            if (next.Count >= TrackLimit) break;
         }
         var current = Tracked(regionKey);
         var changed = !current.SequenceEqual(next, StringComparer.Ordinal);
@@ -779,9 +779,9 @@ public sealed class WorldMapStateStore
 
     /// <summary>
     /// 标记一只奇波蛋：同一张地图 30 米内已有标记则跳过并返回 null；名称「奇波蛋 N」全局递增唯一
-    /// （避免追踪单个到达时按同名误清别的蛋）；同时自动加入该地图追踪队列（队列满时只保留标记不入队）。
+    /// （避免追踪单个到达时按同名误清别的蛋）；跑图调用指定 track 时加入该地图追踪队列（队列满时只保留标记不入队）。
     /// </summary>
-    public WorldMapEggMark? AddEggMark(string regionKey, double x, double y, string? at = null, string? remark = null)
+    public WorldMapEggMark? AddEggMark(string regionKey, double x, double y, string? at = null, string? remark = null, bool track = false)
     {
         var region = WorldMapRegion.ByKey(regionKey);
         if (region is null || !double.IsFinite(x) || !double.IsFinite(y)) return null;
@@ -797,7 +797,8 @@ public sealed class WorldMapStateStore
                 $"奇波蛋 {next}", x, y, at, remark);
             if (!_eggMarks.TryGetValue(regionKey, out var list)) _eggMarks[regionKey] = list = [];
             list.Add(marker);
-            QueueDiscovery(regionKey, marker.Id);
+            EggMarksRevision++;
+            if (track) QueueDiscovery(regionKey, marker.Id);
             return true;
         });
         return Error is null ? marker : null;
@@ -806,7 +807,7 @@ public sealed class WorldMapStateStore
     /// <summary>未匹配特殊奇波只与同类发现点去重，保留旧版名称识别，新标记改名后仍能按 ID 识别。</summary>
     internal const double KiboAreaMeters = 50;
     public WorldMapMarker? AddKiboMark(string regionKey, double x, double y, bool reuse = false, (double X, double Y)? projection = null,
-        double confirmedRadius = KiboAreaMeters, IReadOnlySet<string>? excluded = null)
+        double confirmedRadius = KiboAreaMeters, IReadOnlySet<string>? excluded = null, bool track = false)
     {
         const string name = "特殊奇波（候选范围50米）";
         const string prefix = WorldMapMarkerPoi.KiboPrefix;
@@ -828,7 +829,8 @@ public sealed class WorldMapStateStore
             marker = new WorldMapMarker(prefix + Guid.NewGuid().ToString("N")[..8], name, x, y);
             if (!_markers.TryGetValue(regionKey, out var list)) _markers[regionKey] = list = [];
             list.Add(marker);
-            QueueDiscovery(regionKey, marker.Id);
+            EggMarksRevision++;
+            if (track) QueueDiscovery(regionKey, marker.Id);
             return true;
         });
         return Error is null ? marker : null;
@@ -843,9 +845,8 @@ public sealed class WorldMapStateStore
 
     private void QueueDiscovery(string regionKey, string id)
     {
-        EggMarksRevision++;
         if (!_tracked.TryGetValue(regionKey, out var tracked)) _tracked[regionKey] = tracked = [];
-        if (tracked.Count >= WorldMapTracks.Limit || tracked.Contains(id)) return;
+        if (tracked.Count >= TrackLimit || tracked.Contains(id)) return;
         tracked.Add(id);
         if (!_individualTracked.TryGetValue(regionKey, out var individual))
             _individualTracked[regionKey] = individual = new(StringComparer.Ordinal);

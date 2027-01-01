@@ -35,6 +35,13 @@ try
     Check(a.IsIndividualTracked(region, "b") && a.TrackCooldownUntil(region, "b") == 0, "individual tracking");
     Check(a.AddEggMark(region, 1, 1) != null && b.AddEggMark(region, 2, 2) == null, "duplicate point");
     Check(a.AddKiboMark(region, 8, 8) != null && a.Tracked(region).SequenceEqual(["b"]), "manual points");
+    var egg = a.AddEggMark(region, 120, 120, track:true)!;
+    var special = a.AddKiboMark(region, 200, 200, track:true)!;
+    Check(a.Tracked(region).SequenceEqual(["b",egg.Id,special.Id]), "only scan discoveries join the queue");
+    var time = DateTimeOffset.UtcNow;
+    Check(a.RecordKiboCapture(region,special.Id,time) && !a.RecordKiboCapture(region,special.Id,time), "settlement deduplication");
+    b.Reload();
+    Check(!b.IsTracked(region,special.Id) && b.IsTracked(region,egg.Id) && b.KiboCaptureCount == 1, "capture clears only that target");
     a.SetTracked(region, Enumerable.Range(0, 605).Select(i => i.ToString()));
     b.Reload();
     Check(b.Tracked(region).Count == 600 && b.ToggleTracked(region, "extra") == "full", "limit");
