@@ -1075,6 +1075,8 @@
                    Text="{Binding QueueRounds, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsChecked, ElementName=QueueLoop}"/>
           <TextBlock Text="次" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
          </StackPanel>
+         <CheckBox Content="沿用上次坐骑" IsChecked="{Binding ReuseRouteMount}" Style="{StaticResource FeatureOption}" Margin="0,0,14,8"
+                   ToolTip="3D 路线沿用上次测得的巡航和升降速度。首次使用或取消勾选时，在传送前试飞。换坐骑请先在游戏里选择，再取消勾选重测。"/>
          <StackPanel Orientation="Horizontal" Margin="16,0,0,8">
           <CheckBox x:Name="RouteRetry" Content="失败重试" ToolTip="适用于运行所选路线和路线队列。导航失败时仅重试当前路线，手动停止不会触发重试。" IsChecked="{Binding RetryStandaloneRoute}" Style="{StaticResource FeatureOption}" VerticalAlignment="Center"/>
           <TextBox x:Name="StandaloneRouteRetriesBox" Style="{StaticResource CompactTextBox}" Width="54" Padding="4,2" Margin="10,0,4,0"

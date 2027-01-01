@@ -322,6 +322,11 @@ public sealed partial class MainViewModel
         }
         return _resumeCache;
     }
+    private void RefreshResume()
+    {
+        if (!CanBeginRoute) { _resumeLoaded = false; return; }
+        _ = CurrentResume();
+    }
     public bool HasRouteResume => CurrentResume() is not null;
     public string RouteResumeText => CurrentResume() is { } resume
         ? $"上次中断：{resume.Route} 第 {resume.PointIndex + 1} 点 ({resume.X:F1}, {resume.Y:F1})"

@@ -206,7 +206,12 @@ public sealed class FeatureCatalog : IDisposable
                     throw new InvalidDataException($"找不到自定义路线“{choice.Name}”，请在一条龙中重新选择。");
                 var definition = store.Read(path);
                 definition.RequireRunnable();
-                tasks.Add(new RouteTask(Navigation, definition, _ => { },
+                void AddDailyRoute(RouteTask task)
+                {
+                    task.PersistEscape = PersistRouteEscapeSteps;
+                    tasks.Add(task);
+                }
+                AddDailyRoute(new RouteTask(Navigation, definition, _ => { },
                     definition.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist)) : null,
                     definition.AutoPickup == true, settings.RetryDailyRoute ? Math.Clamp(settings.DailyRouteRetries, 1, 99) : 0, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
                     combat: CombatTemplateSelection.Route(definition.AutoCombat, definition.CombatTemplateName, settings.CombatTemplateName))
