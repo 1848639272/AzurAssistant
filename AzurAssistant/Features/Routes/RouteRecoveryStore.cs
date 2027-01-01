@@ -1,32 +1,10 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using AzurAssistant.Game.Navigation;
 using AzurAssistant.Runtime;
 
 namespace AzurAssistant.Features.Routes;
-
-public sealed record RouteResumeState(string Route, string Fingerprint, [property: JsonRequired] int PointIndex, string MapId,
-    [property: JsonRequired] int Floor, string CoordinateVersion, [property: JsonRequired] double X,
-    [property: JsonRequired] double Y, DateTimeOffset SavedAt)
-{
-    internal bool Matches(RouteDefinition route, IReadOnlyList<NavigationMap> maps)
-    {
-        if (Route != route.Name || Fingerprint != RouteRecoveryIdentity.Fingerprint(route)
-            || (uint)PointIndex >= route.Points.Count || !ValidCoordinates) return false;
-        var point = route.Points[PointIndex];
-        var owner = point.Map ?? route.Map;
-        var map = maps.SingleOrDefault(m => (m.Id, m.Floor, m.CoordinateVersion) == (MapId, Floor, CoordinateVersion));
-        if (map is null || X >= map.Width || Y >= map.Height) return false;
-        // A dispatched transfer is never repeated based only on a map change.
-        return (owner.Id, owner.Floor, owner.CoordinateVersion) == (MapId, Floor, CoordinateVersion);
-    }
-
-    internal bool ValidCoordinates => !string.IsNullOrWhiteSpace(Route) && Fingerprint is { Length: 64 }
-        && PointIndex >= 0 && !string.IsNullOrWhiteSpace(MapId) && !string.IsNullOrWhiteSpace(CoordinateVersion)
-        && double.IsFinite(X) && double.IsFinite(Y) && X >= 0 && Y >= 0 && SavedAt != default;
-}
 
 internal static class RouteRecoveryIdentity
 {
@@ -38,6 +16,7 @@ internal sealed class RouteRunProgress
 {
     internal int Index { get; private set; } = -1;
     internal MapPosition? Position { get; set; }
+    internal double? EstimatedHeightMeters { get; set; }
     internal RouteEscapePreferences? Escapes { get; set; }
     internal bool UnconfirmedInput { get; set; }
 
@@ -51,8 +30,9 @@ internal sealed class RouteRunProgress
     internal RouteResumeState? Checkpoint(RouteDefinition route, IReadOnlyList<NavigationMap> maps)
     {
         if (UnconfirmedInput || (uint)Index >= route.Points.Count || Position is not { } fix) return null;
-        var state = new RouteResumeState(route.Name, RouteRecoveryIdentity.Fingerprint(route), Index,
-            fix.MapId, fix.Floor, fix.CoordinateVersion, fix.X, fix.Y, DateTimeOffset.Now);
+        var height = EstimatedHeightMeters is { } h && double.IsFinite(h) ? h : (double?)null;
+        var state = new RouteResumeState(route.Name, Index, fix.MapId, fix.Floor, fix.X, fix.Y, DateTimeOffset.Now,
+            height, fix.CoordinateVersion, RouteResumeState.StableFingerprint(route));
         return state.Matches(route, maps) ? state : null;
     }
 }
@@ -69,12 +49,11 @@ internal sealed class RouteResumeStore(string path)
     internal bool Save(RouteResumeState state) => state.ValidCoordinates && RouteRecoveryFile.Update(path, () => state);
     internal bool ClearMatching(RouteDefinition route)
     {
-        var fingerprint = RouteRecoveryIdentity.Fingerprint(route);
-        if (Read()?.Fingerprint != fingerprint) return true;
+        if (Read()?.SameRoute(route) != true) return true;
         return RouteRecoveryFile.Update<RouteResumeState>(path, () =>
         {
             var current = Read();
-            return current?.Fingerprint == fingerprint ? null : current;
+            return current?.SameRoute(route) == true ? null : current;
         });
     }
 }
