@@ -19,6 +19,11 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
     private bool _frameInterrupted;
     private bool _pauseRequested, _paused, _finishing, _ended;
     private int _generation;
+    private int _resumeGeneration = -1;
+    internal bool ResumedSince(int generation)
+    {
+        lock (_gate) return !_paused && _generation == _resumeGeneration && generation == _generation - 1;
+    }
 
     public bool IsPaused { get { lock (_gate) return _paused && !_ended; } }
     public override TimeSpan Elapsed { get { lock (_gate) return ElapsedLocked(); } }
@@ -37,9 +42,12 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
             _frameInterrupted = active;
             if (!active) _generation++;
             PulseLocked();
-            return true;
         }
+        if (active) ObservationInterrupted?.Invoke();
+        return true;
     }
+
+    internal event Action? ObservationInterrupted;
 
     internal async Task ReleaseForInterruptionAsync(Action releaseInput, CancellationToken token)
     {
@@ -138,8 +146,15 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
         }
     }
 
-    internal async Task<PauseToggleResult> ToggleAsync(Action releaseInput,
-        Func<CancellationToken, Task> activateOnResume, CancellationToken token)
+    internal Task<PauseToggleResult> PauseOnlyAsync(Action releaseInput, CancellationToken token) =>
+        TransitionAsync(releaseInput, null, token);
+
+    internal Task<PauseToggleResult> ToggleAsync(Action releaseInput,
+        Func<CancellationToken, Task> activateOnResume, CancellationToken token) =>
+        TransitionAsync(releaseInput, activateOnResume, token);
+
+    private async Task<PauseToggleResult> TransitionAsync(Action releaseInput,
+        Func<CancellationToken, Task>? activateOnResume, CancellationToken token)
     {
         await _transition.WaitAsync(token).ConfigureAwait(false);
         try
@@ -150,6 +165,7 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
                 token.ThrowIfCancellationRequested();
                 if (_ended || _finishing) return PauseToggleResult.None;
                 resume = _pauseRequested;
+                if (resume && activateOnResume is null) return PauseToggleResult.Paused;
                 if (!resume)
                 {
                     _activeTime = ElapsedLocked();
@@ -169,15 +185,17 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
                         if (_ended || _finishing) return PauseToggleResult.None;
                         _paused = true;
                     }
+                    ObservationInterrupted?.Invoke();
                     return PauseToggleResult.Paused;
                 }
-                await activateOnResume(token).ConfigureAwait(false);
+                await activateOnResume!(token).ConfigureAwait(false);
                 lock (_gate)
                 {
                     token.ThrowIfCancellationRequested();
                     if (_ended || _finishing) return PauseToggleResult.None;
                     _observationBoundary = TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
                     _generation++;
+                    _resumeGeneration = _generation;
                     _activeSince = Stopwatch.GetTimestamp();
                     _pauseRequested = _paused = false;
                     PulseLocked();
