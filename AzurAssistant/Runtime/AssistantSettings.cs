@@ -60,7 +60,7 @@ public record DailyTaskSettings
     public bool HomeHatchery { get; init; } = true;
     public bool HomeCollectHatched { get; init; }
     public bool HomeStartHatching { get; init; }
-    // 孵化词条筛选：0=不限，1=概率增高（默认），2=必定；特殊蛋默认不勾，只孵普通蛋。
+    // 孵化词条筛选：0=不限，1=概率增高（默认），2=必定，3=无该词条；特殊蛋默认不勾，只孵普通蛋。
     public int HomeHatchTraitQuality { get; init; } = 1;
     public int HomeHatchTraitSunburst { get; init; } = 1;
     public int HomeHatchTraitShine { get; init; } = 1;

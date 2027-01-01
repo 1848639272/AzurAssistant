@@ -20,7 +20,8 @@ internal enum HatchTraitRequirement
 {
     Unlimited,
     Probability,
-    Certain
+    Certain,
+    None
 }
 
 internal enum HatchEggKind
@@ -44,11 +45,12 @@ internal readonly record struct HatchTraitRequirements(HatchTraitRequirement Qua
         _ => Shine
     };
 
-    /// <summary>持久化层与 UI 共用：只接受 0/1/2，其它值回落「概率增高」。</summary>
+    /// <summary>持久化层与 UI 共用：只接受 0/1/2/3，其它值回落「概率增高」。</summary>
     public static HatchTraitRequirement FromStored(int value) => value switch
     {
         0 => HatchTraitRequirement.Unlimited,
         2 => HatchTraitRequirement.Certain,
+        3 => HatchTraitRequirement.None,
         _ => HatchTraitRequirement.Probability
     };
 
@@ -56,6 +58,7 @@ internal readonly record struct HatchTraitRequirements(HatchTraitRequirement Qua
     {
         HatchTraitRequirement.Unlimited => 0,
         HatchTraitRequirement.Certain => 2,
+        HatchTraitRequirement.None => 3,
         _ => 1
     };
 }
@@ -85,6 +88,7 @@ internal sealed record HatchEggFilterOptions(HatchTraitRequirements Traits, bool
         {
             HatchTraitRequirement.Unlimited => "不限",
             HatchTraitRequirement.Certain => "必定",
+            HatchTraitRequirement.None => "无该词条",
             _ => "概率增高"
         };
 
@@ -158,6 +162,7 @@ internal static class HatchEggClassifier
         HatchTraitRequirement.Unlimited => true,
         HatchTraitRequirement.Probability => have is HatchTraitLevel.None or HatchTraitLevel.Probability,
         HatchTraitRequirement.Certain => have is HatchTraitLevel.None or HatchTraitLevel.Certain,
+        HatchTraitRequirement.None => have == HatchTraitLevel.None,
         _ => false
     };
 
@@ -186,6 +191,7 @@ internal static class HatchEggClassifier
     {
         HatchTraitRequirement.Unlimited => "不限",
         HatchTraitRequirement.Certain => "必定",
+        HatchTraitRequirement.None => "无该词条",
         _ => "概率增高"
     };
 }

@@ -159,11 +159,11 @@ public sealed class SettingsStore
             throw new InvalidDataException(error);
     }
 
-    /// <summary>孵化词条档位只允许 0(不限)/1(概率增高)/2(必定)；越界或非法值回落默认「概率增高」并记日志。</summary>
+    /// <summary>孵化词条档位只允许 0(不限)/1(概率增高)/2(必定)/3(无该词条)；越界或非法值回落默认「概率增高」并记日志。</summary>
     private int NormalizeHatchTrait(string name, int value)
     {
-        if (value is 0 or 1 or 2) return value;
-        _log?.Invoke($"孵化词条「{name}」取值 {value} 非法（只允许 0–2），已回落「概率增高」(1)（原值不入库）");
+        if (value is 0 or 1 or 2 or 3) return value;
+        _log?.Invoke($"孵化词条「{name}」取值 {value} 非法（只允许 0–3），已回落「概率增高」(1)（原值不入库）");
         return 1;
     }
 
