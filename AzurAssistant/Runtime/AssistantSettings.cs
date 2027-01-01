@@ -184,6 +184,8 @@ public sealed record AssistantSettings : DailyTaskSettings
     public int GameStatusLogScalePercent { get; init; } = 100;
     public bool CloseToTray { get; init; }
     public bool MinimizeToTray { get; init; }
+    /// <summary>全局隐藏左侧导航侧边栏：所有页面共用，隐藏后内容区占满整窗（顶栏按钮随时恢复）。</summary>
+    public bool HideNavigationSidebar { get; init; }
     public bool DarkMode { get; init; }
     public string PauseHotkey { get; init; } = "F9";
     public string StopHotkey { get; init; } = "F10";

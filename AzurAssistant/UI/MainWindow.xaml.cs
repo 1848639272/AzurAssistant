@@ -56,6 +56,7 @@ public partial class MainWindow : Window
         ViewModel.ConfirmLoginStartup = () => MessageBox.Show(this,
             "是否开启开机自启动？当前账户登录 Windows 后，蔚蓝助手将以管理员权限自动启动，无需再次确认。",
             "蔚蓝助手 · 开机自启动", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        ApplyNavigationSidebar();
         ThemePalette.Apply(this, ViewModel.EffectiveDarkMode);
         ViewModel.ThemeChanged += dark =>
         {
@@ -76,6 +77,24 @@ public partial class MainWindow : Window
         Deactivated += (_, _) => { ViewModel.CommitHotkeyEdit(); SetHotkeyCapture(false); };
         _refresh = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background,
             (_, _) => RefreshPresentation(), Dispatcher);
+    }
+
+    private void OnToggleNavigationSidebar(object sender, RoutedEventArgs e)
+    {
+        ViewModel.HideNavigationSidebar = !ViewModel.HideNavigationSidebar;
+        ApplyNavigationSidebar();
+    }
+
+    /// <summary>全局侧栏（所有页面共用的左侧导航）隐藏时收起第 0 列，顶栏按钮变为「▶ 显示侧边栏」。</summary>
+    private void ApplyNavigationSidebar()
+    {
+        var hidden = ViewModel.HideNavigationSidebar;
+        NavigationRail.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
+        NavigationSidebarColumn.Width = new GridLength(hidden ? 0 : 206);
+        NavigationSidebarToggle.Content = hidden ? "▶ 显示侧边栏" : "◀ 隐藏侧边栏";
+        NavigationSidebarToggle.ToolTip = hidden
+            ? "显示左侧导航侧边栏"
+            : "全局隐藏左侧导航侧边栏（所有页面生效），隐藏后可随时点这里恢复";
     }
 
     private void RefreshPresentation()

@@ -324,6 +324,8 @@ public sealed class FeatureCatalog : IDisposable
             Resume = resume
         };
     public RouteRecordingTask CreateRouteRecording(Action<NavigationStatus> report) => new(Navigation, report);
+    /// <summary>「地图」页专用的小地图定位识别器（独立实例，不与任务中的导航会话共用状态）。</summary>
+    public NavigationRecognizer CreateMapNavigationRecognizer() => new(_daily.Value, _ocr);
 
     private readonly Lazy<KiboFarmLayout> _kiboLayout = new(() =>
         KiboFarmLayout.Load(Path.Combine(AppContext.BaseDirectory, "assets", "kibo")));

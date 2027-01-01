@@ -150,13 +150,21 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             Notify(nameof(LogLocationHint));
         }
     }
+    private static readonly Dictionary<string, string> AdditionalPageTitles = new();
     public bool IsRouteEditorPage => SelectedPage == "route-editor";
     public bool IsRoutesPage => IsRouteLibraryPage || IsRouteEditorPage;
     public bool IsCloudPage => SelectedPage == "cloud";
     public bool IsToolsPage => SelectedPage == "tools";
+    private static readonly string MapPageKey = RegisterPage("map", "地图");
+    public bool IsMapPage => SelectedPage == MapPageKey;
     public bool IsSettingsPage => SelectedPage == "settings";
-    private static bool IsAvailablePage(string page) => page is "home" or "daily" or "realtime" or "routes" or "route-editor" or "cloud" or "tools" or "settings";
-    public string PageTitle => SelectedPage switch { "daily" => "一条龙", "realtime" => "实时辅助", "routes" => "路线运行", "route-editor" => "路线编辑", "cloud" => "云游戏", "tools" => "实用工具", "settings" => "设置", _ => "控制台" };
+    private static string RegisterPage(string key, string title)
+    {
+        AdditionalPageTitles.Add(key, title);
+        return key;
+    }
+    private static bool IsAvailablePage(string page) => page is "home" or "daily" or "realtime" or "routes" or "route-editor" or "cloud" or "tools" or "settings" || AdditionalPageTitles.ContainsKey(page);
+    public string PageTitle => SelectedPage switch { "daily" => "一条龙", "realtime" => "实时辅助", "routes" => "路线运行", "route-editor" => "路线编辑", "cloud" => "云游戏", "tools" => "实用工具", "settings" => "设置", _ => AdditionalPageTitles.GetValueOrDefault(SelectedPage, "控制台") };
     public bool CanConfigure => !IsBusy && !IsRestarting && !IsUpdateBusy;
     public bool IsUpdateBusy { get; private set; }
     public string UpdateStatus { get; private set; } = "GitHub 更新仓库尚未配置";
@@ -513,6 +521,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     }
     public bool MinimizeToTray { get => Settings.MinimizeToTray; set => SaveSettings(Settings with { MinimizeToTray = value }); }
     public bool CloseToTray { get => Settings.CloseToTray; set => SaveSettings(Settings with { CloseToTray = value }); }
+    public bool HideNavigationSidebar { get => Settings.HideNavigationSidebar; set => SaveSettings(Settings with { HideNavigationSidebar = value }); }
     private GameStatusColor IndicatorColor(DateTimeOffset now, DateTimeOffset errorUntil, bool active) =>
         active && IsPaused ? GameStatusColor.Paused : now < errorUntil ? GameStatusColor.Error : active ? GameStatusColor.Active : GameStatusColor.Idle;
 
@@ -913,6 +922,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool RequiresElevation => Runner?.RequiresElevation == true;
     public void RestartElevated() => restartElevated?.Invoke();
     public void Report(string message) { log?.Write(message); Refresh(); }
+    internal void WriteLog(string message) => log?.Write(message);
     public string TaskStatus => IsPaused ? $"功能已暂停；按 {EffectivePauseHotkey} 继续" : Runner?.Status ?? "等待开始";
     public string? LogError => log?.StorageError;
     public bool HasLogError => !string.IsNullOrEmpty(LogError);

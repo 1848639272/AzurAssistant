@@ -39,7 +39,8 @@ public sealed class AutomationController(
     KiboFarmProgressStore? kiboFarmProgressStore = null,
     KiboFarmHistoryStore? kiboFarmHistoryStore = null,
     Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, int, RouteResumeState?, IGameTask>? createStandaloneRoute = null,
-    Func<AssistantSettings, IGameTask>? createKiboDuel = null, string? startupBossOnce = null)
+    Func<AssistantSettings, IGameTask>? createKiboDuel = null, string? startupBossOnce = null,
+    Func<INavigationRecognizer>? createMapNavigation = null, Func<INavigationRecognizer>? createMiniMapNavigation = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -61,6 +62,12 @@ public sealed class AutomationController(
     private NavigationStatus? _navigationStatus;
     public NavigationStatus? NavigationStatus => Volatile.Read(ref _navigationStatus);
     public IReadOnlyList<NavigationMap> NavigationMaps => navigationMaps ?? [];
+    private readonly Lazy<INavigationRecognizer?> _mapNavigation = new(() => createMapNavigation?.Invoke());
+    private readonly Lazy<INavigationRecognizer?> _miniMapNavigation = new(() => createMiniMapNavigation?.Invoke());
+    /// <summary>「地图」页使用的小地图定位识别器（独立实例）。</summary>
+    public INavigationRecognizer? MapNavigation => _mapNavigation.Value;
+    /// <summary>悬浮小地图窗口使用的小地图定位识别器（独立实例，不与页面共用轮询状态）。</summary>
+    public INavigationRecognizer? MiniMapNavigation => _miniMapNavigation.Value;
     private readonly bool _connectOnStartup = settings.Current.AutoConnect;
     private readonly bool _runDailyOnStartup = settings.Current.AutoRunDaily;
     private string? _orderError;
