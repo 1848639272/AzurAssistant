@@ -29,17 +29,24 @@ internal static class InstallerDownload
         update.Release.Validate(installer: true);
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, update.Release.InstallerFile);
+        return await SaveVerifiedAsync(http, update.DownloadUri, path, update.Release.InstallerSize,
+            update.Release.InstallerSha256, progress, token);
+    }
+
+    internal static async Task<string> SaveVerifiedAsync(HttpClient http, Uri uri, string path, long size, string sha256,
+        Action<UpdateDownloadProgress>? progress, CancellationToken token)
+    {
         var partial = path + ".part";
         var ownedPartial = false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromMinutes(30));
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, update.DownloadUri);
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             request.Headers.UserAgent.ParseAdd("AzurAssistant");
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             response.EnsureSuccessStatusCode();
-            if (response.Content.Headers.ContentLength is { } length && length != update.Release.InstallerSize)
+            if (response.Content.Headers.ContentLength is { } length && length != size)
                 throw new InvalidDataException("安装包下载大小不匹配。");
             await using (var input = await response.Content.ReadAsStreamAsync(timeout.Token))
             await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 131_072, true))
@@ -58,11 +65,11 @@ internal static class InstallerDownload
                     var seconds = (now - lastTime).TotalSeconds;
                     if (!complete && seconds < .25) return;
                     if (downloaded > lastBytes) speed = (downloaded - lastBytes) / Math.Max(.001, seconds);
-                    progress?.Invoke(new(downloaded, update.Release.InstallerSize, speed));
+                    progress?.Invoke(new(downloaded, size, speed));
                     lastTime = now;
                     lastBytes = downloaded;
                 }
-                progress?.Invoke(new(0, update.Release.InstallerSize, 0));
+                progress?.Invoke(new(0, size, 0));
                 while (true)
                 {
                     using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
@@ -70,13 +77,13 @@ internal static class InstallerDownload
                     var count = await input.ReadAsync(buffer, readTimeout.Token);
                     if (count == 0) break;
                     downloaded += count;
-                    if (downloaded > update.Release.InstallerSize) throw new InvalidDataException("安装包下载大小不匹配。");
+                    if (downloaded > size) throw new InvalidDataException("安装包下载大小不匹配。");
                     hash.AppendData(buffer, 0, count);
                     await output.WriteAsync(buffer.AsMemory(0, count), timeout.Token);
-                    if (downloaded < update.Release.InstallerSize) Report(false);
+                    if (downloaded < size) Report(false);
                 }
-                if (downloaded != update.Release.InstallerSize || !Convert.ToHexString(hash.GetHashAndReset())
-                    .Equals(update.Release.InstallerSha256, StringComparison.OrdinalIgnoreCase))
+                if (downloaded != size || !Convert.ToHexString(hash.GetHashAndReset())
+                    .Equals(sha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("安装包校验失败，请重新检查更新。");
                 await output.FlushAsync(timeout.Token);
                 output.Flush(flushToDisk: true);

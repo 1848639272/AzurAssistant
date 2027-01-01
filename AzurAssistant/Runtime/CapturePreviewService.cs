@@ -13,6 +13,107 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
     private readonly object _gate = new();
     private readonly SemaphoreSlim _captureRequested = new(0, 1);
     private CancellationTokenSource? _cancellation;
+    private bool _idleLow, _taskActive;
+    internal void RefreshIdleMode(bool low)
+    {
+        lock (_gate)
+        {
+            if (_idleLow && !low) WakeLocked();
+            _idleLow = low;
+        }
+    }
+
+    private TaskPauseController? _execution;
+    private ObservationWindow? _observation;
+    private bool _localConnection;
+
+    private sealed class ObservationWindow(CapturePreviewService owner, int milliseconds, int generation) : IDisposable
+    {
+        internal int Milliseconds { get; } = milliseconds;
+        internal int Generation { get; } = generation;
+        public void Dispose()
+        {
+            lock (owner._gate)
+            {
+                if (owner._observation != this) return;
+                owner._observation = null;
+                owner.WakeLocked(immediate: Milliseconds == 500);
+            }
+        }
+    }
+
+    internal IDisposable? BeginObservation(int milliseconds)
+    {
+        lock (_gate)
+        {
+            if (!_localConnection || _execution is not { LowPerformance: true } execution ||
+                milliseconds is not (300 or 450 or 500) || _observation != null) return null;
+            _observation = new(this, milliseconds, execution.Generation);
+            WakeLocked(immediate: false);
+            return _observation;
+        }
+    }
+
+    internal void SetTaskActive(bool active, TaskPauseController? execution = null)
+    {
+        lock (_gate)
+        {
+            if (active && _idleLow && !_taskActive) WakeLocked();
+            if (_observation is not null) WakeLocked();
+            _observation = null;
+            _execution = active ? execution : null;
+            _taskActive = active;
+        }
+    }
+
+    internal void EndObservation()
+    {
+        lock (_gate) _observation?.Dispose();
+    }
+
+    private bool _readNow;
+    private void WakeLocked(bool immediate = true)
+    {
+        if (_run.IsCompleted) return;
+        _readNow |= immediate;
+        if (_captureRequested.CurrentCount == 0) _captureRequested.Release();
+    }
+
+    // A change of cadence only reschedules the current wait. Input requests bypass it.
+    private async Task<TimeSpan> WaitForNextAsync(TimeSpan interval, CancellationToken token)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            var next = LocalInterval(interval);
+            var left = next - Stopwatch.GetElapsedTime(started);
+            if (left <= TimeSpan.Zero || !await _captureRequested.WaitAsync(left, token).ConfigureAwait(false))
+                return next;
+            lock (_gate)
+            {
+                if (!_readNow) continue;
+                _readNow = false;
+                return interval;
+            }
+        }
+    }
+
+    private TimeSpan LocalInterval(TimeSpan interval)
+    {
+        if (interval != TimeSpan.FromMilliseconds(200)) return interval;
+        TaskPauseController? execution;
+        ObservationWindow? window;
+        lock (_gate)
+        {
+            if (!_taskActive)
+                return _idleLow && PublishingFrame is null ? TimeSpan.FromMilliseconds(500) : interval;
+            execution = _execution;
+            window = _observation;
+        }
+        return window is not null && execution is { CanSlowObservation: true } && execution.Generation == window.Generation
+            ? TimeSpan.FromMilliseconds(window.Milliseconds) : interval;
+    }
     private Task _run = Task.CompletedTask;
     private PreviewSnapshot _current = new(PreviewState.Idle, "画面预览已停止");
     private FrameSnapshot? _diagnosticFrame;
@@ -31,6 +132,8 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
         lock (_gate)
         {
             if (!_run.IsCompleted) return false;
+            _readNow = false;
+            _captureRequested.Wait(0);
             _cancellation?.Dispose();
             _cancellation = new CancellationTokenSource();
             _current = new(PreviewState.Connecting, "正在连接游戏窗口…");
@@ -57,6 +160,7 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
     private async Task RunAsync(TimeSpan interval, CancellationToken cancellationToken)
     {
         WindowCaptureStatistics? statistics = null;
+        int idle = 0, stable = 0, loading = 0;
         PreviewSnapshot terminal = new(PreviewState.Idle, "画面预览已停止");
         try
         {
@@ -64,6 +168,7 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
             using var source = sourceFactory();
             var reference = source as ReferenceSpaceFrameSource;
             var local = reference?.LocalRead;
+            lock (_gate) _localConnection = local != null;
             if (local is not null && diagnostic is not null) statistics = new(diagnostic);
             long lastId = 0;
             TimeSpan lastTimestamp = TimeSpan.MinValue;
@@ -71,10 +176,23 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                lock (_gate)
+                {
+                    _readNow = false;
+                    _captureRequested.Wait(0);
+                }
                 var readStart = Stopwatch.GetTimestamp();
                 FrameSnapshot frame;
                 try
                 {
+                    if (local is not null)
+                    {
+                        // A stalled read cannot produce a frame that would allow the next input.
+                        // Only an explicitly idle or loading observer may borrow additional time.
+                        var wait = LocalInterval(interval);
+                        local.Limit = wait.TotalMilliseconds >= 450 && interval.TotalMilliseconds == 200
+                            ? TimeSpan.FromSeconds(15) : WindowFrameRead.Budget;
+                    }
                     frame = await source.ReadAsync(cancellationToken).ConfigureAwait(false);
                     while (true)
                     {
@@ -147,7 +265,20 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
                 }
                 retryPending = false;
                 statistics?.Flush();
-                await _captureRequested.WaitAsync(interval, cancellationToken).ConfigureAwait(false);
+                if (local is null)
+                {
+                    await _captureRequested.WaitAsync(interval, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+                var next = await WaitForNextAsync(interval, cancellationToken).ConfigureAwait(false);
+                if (next != interval)
+                {
+                    if (next.TotalMilliseconds == 500) idle++;
+                    else if (next.TotalMilliseconds == 300) stable++;
+                    else loading++;
+                    if (idle + stable + loading == 1)
+                        diagnostic?.Invoke($"本地低配取帧：首次调整等待至 {next.TotalMilliseconds:F0} ms，输入复核可提前唤醒");
+                }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
@@ -158,9 +289,13 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
         finally
         {
             statistics?.Flush(force: true);
+            if (idle + stable + loading > 0)
+                diagnostic?.Invoke($"低配取帧分段计数：空闲或长等 500ms {idle}，静止菜单 300ms {stable}，加载 450ms {loading}");
             PreviewSnapshot stopped;
             lock (_gate)
             {
+                _localConnection = false;
+                _observation = null;
                 stopped = _current = cancellationToken.IsCancellationRequested ? new(PreviewState.Idle, "画面预览已停止") : terminal;
                 log?.Invoke(_current.Message);
             }
@@ -209,6 +344,11 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
         return true;
     }
 
+    private bool IsIdleRequest()
+    {
+        lock (_gate) return _idleLow && !_taskActive && _localConnection;
+    }
+
     public Task<FrameSnapshot> ReadAfterAsync(TimeSpan timestamp, CancellationToken token)
         => ReadAfterAsync(timestamp, false, token);
 
@@ -217,6 +357,7 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
 
     internal async Task<FrameSnapshot> ReadAfterAsync(TimeSpan timestamp, bool expedite, CancellationToken token)
     {
+        if (expedite) EndObservation();
         var requestedAtId = long.MinValue;
         while (true)
         {
@@ -226,10 +367,10 @@ public sealed class CapturePreviewService(Func<IFrameSource> sourceFactory, Acti
                 throw new InvalidOperationException(snapshot.Message);
             var now = TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
             if (snapshot.Frame is { } frame && frame.SystemTimestamp > timestamp && now - frame.SystemTimestamp <= TimeSpan.FromSeconds(1)) return frame;
-            if (expedite && requestedAtId != (snapshot.Frame?.Id ?? -1))
+            if ((expedite || IsIdleRequest()) && requestedAtId != (snapshot.Frame?.Id ?? -1))
             {
                 requestedAtId = snapshot.Frame?.Id ?? -1;
-                lock (_gate) if (_captureRequested.CurrentCount == 0) _captureRequested.Release();
+                lock (_gate) WakeLocked();
             }
             await Task.Delay(expedite ? 3 : 30, token).ConfigureAwait(false);
         }

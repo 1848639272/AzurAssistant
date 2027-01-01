@@ -53,9 +53,9 @@ public partial class MainWindow : Window
         IsVisibleChanged += (_, _) => UpdatePreviewVisibility();
         StateChanged += (_, _) => UpdatePreviewVisibility();
         UpdatePreviewVisibility();
-        ViewModel.ConfirmLoginStartup = () => MessageBox.Show(this,
+        ViewModel.ConfirmLoginStartup = () => AssistantDialog.Show(this,
             "是否开启开机自启动？当前账户登录 Windows 后，蔚蓝助手将以管理员权限自动启动，无需再次确认。",
-            "蔚蓝助手 · 开机自启动", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+            "蔚蓝助手 · 开机自启动", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No, affirmative: "确认开启") == MessageBoxResult.Yes;
         ThemePalette.Apply(this, ViewModel.EffectiveDarkMode);
         ViewModel.ThemeChanged += dark =>
         {
@@ -70,7 +70,7 @@ public partial class MainWindow : Window
             ViewModel.RouteQueue.Move(from, to);
             QueueList.SelectedIndex = to;
         };
-        _showHotkeyMessage = showHotkeyMessage ?? (message => MessageBox.Show(this, message, "蔚蓝助手",
+        _showHotkeyMessage = showHotkeyMessage ?? (message => AssistantDialog.Show(this, message, "蔚蓝助手",
             MessageBoxButton.OK, MessageBoxImage.Information));
         Activated += (_, _) => UpdateHotkeyCapture();
         Deactivated += (_, _) => { ViewModel.CommitHotkeyEdit(); SetHotkeyCapture(false); };
@@ -80,7 +80,7 @@ public partial class MainWindow : Window
 
     private void RefreshPresentation()
     {
-        ViewModel.Refresh();
+        ViewModel.RefreshPresentation();
         _gameStatus?.Refresh(DateTimeOffset.UtcNow);
     }
 
@@ -113,22 +113,42 @@ public partial class MainWindow : Window
     }
     private void OnAddTaskGroup(object sender, RoutedEventArgs e)
     {
-        var name = Microsoft.VisualBasic.Interaction.InputBox("输入新任务组名称", "新增任务组");
-        if (!string.IsNullOrWhiteSpace(name) && ViewModel.SwitchTaskGroup(name, create: true) is { } error)
-            MessageBox.Show(this, error, "任务组");
+        AssistantDialog.Input(this, "新增任务组", "请输入任务组名称，最多 6 个汉字或 10 个英文字母。", "", 64,
+            "创建任务组", name => name.Length == 0 ? "请填写任务组名称。" : ViewModel.SwitchTaskGroup(name, create: true));
     }
     private void OnDeleteTaskGroup(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(this, $"删除任务组“{ViewModel.ActiveTaskGroup}”？", "任务组", MessageBoxButton.YesNo) == MessageBoxResult.Yes
+        if (AssistantDialog.Show(this, $"删除任务组“{ViewModel.ActiveTaskGroup}”？", "任务组", MessageBoxButton.YesNo, affirmative: "确认删除", danger: true) == MessageBoxResult.Yes
             && ViewModel.SwitchTaskGroup(AssistantSettings.DefaultTaskGroup, removeCurrent: true) is { } error)
-            MessageBox.Show(this, error, "任务组");
+            AssistantDialog.Show(this, error, "任务组");
+    }
+    private void OnDailyRotation(object sender, RoutedEventArgs e) => EditAccounts(false);
+    private void OnBindJourneyAccount(object sender, RoutedEventArgs e) => EditAccounts(true);
+
+    private void EditAccounts(bool manage)
+    {
+        if (!ViewModel.CanConfigure || !ViewModel.ShowDailyRotation) return;
+        try
+        {
+            var dialog = new DailyRotationWindow(ViewModel.RotationSettings, ViewModel.SaveDailyRotation, manage) { Owner = this };
+            ThemePalette.Apply(dialog, ViewModel.EffectiveDarkMode);
+            dialog.ShowDialog();
+        }
+        catch (Exception ex) { AssistantDialog.Show(this, ex.Message, "多账号轮换", MessageBoxButton.OK, MessageBoxImage.Warning); }
+    }
+    private void OnClearJourneyAccount(object sender, RoutedEventArgs e)
+    {
+        if (AssistantDialog.Show(this, "解除后，定时及单组托管也将使用当前登录账号。已保存的轮换方案不变。确认解除？", "解除旧绑定",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No, affirmative: "解除旧绑定") == MessageBoxResult.Yes
+            && ViewModel.ClearLegacyAccount() is { } error)
+            AssistantDialog.Show(this, error, "解除旧绑定");
     }
     private void OnConnect(object sender, RoutedEventArgs e) => ViewModel.Connect();
     private async void OnStop(object sender, RoutedEventArgs e) => await ViewModel.StopAsync();
     private void OnStartDaily(object sender, RoutedEventArgs e) {
         if (ViewModel.EmptyDailyRouteQueue)
         {
-            MessageBox.Show(this, "自定义路线尚未添加任何路线。请添加路线或取消勾选自定义路线。", "无法开始一条龙", MessageBoxButton.OK, MessageBoxImage.Information);
+            AssistantDialog.Show(this, "自定义路线尚未添加任何路线。请添加路线或取消勾选自定义路线。", "无法开始一条龙", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         if (ViewModel.CanStartDaily) ViewModel.StartDaily();
@@ -168,7 +188,7 @@ public partial class MainWindow : Window
             ViewModel.CombatTemplateName = name;
             RefreshCombatList();
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "高级战斗策略"); }
+        catch (Exception ex) { AssistantDialog.Show(this, ex.Message, "高级战斗策略"); }
     }
 
     private static string? OpenStrategy(Window owner, CombatStrategy? strategy, bool copy = false)
@@ -187,7 +207,7 @@ public partial class MainWindow : Window
             var names = CombatLibrary.CustomNames();
             if (names.Length == 0)
             {
-                MessageBox.Show(this, "当前没有自定义战斗模板。", "删除战斗模板");
+                AssistantDialog.Show(this, "当前没有自定义战斗模板。", "删除战斗模板");
                 return;
             }
 
@@ -197,6 +217,8 @@ public partial class MainWindow : Window
                 Owner = this, Title = "删除战斗模板", Content = page, SizeToContent = SizeToContent.WidthAndHeight,
                 ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false
             };
+            AssistantDialog.Theme(dialog, this);
+            page.Children.Add(AssistantDialog.Heading(dialog.Title));
             page.Children.Add(new TextBlock { Text = "选择要删除的自定义模板" });
             var choices = new ComboBox { ItemsSource = names, Margin = new Thickness(0, 6, 0, 0) };
             AutomationProperties.SetName(choices, "要删除的自定义模板");
@@ -215,9 +237,9 @@ public partial class MainWindow : Window
             remove.Click += (_, _) =>
             {
                 if (choices.SelectedItem is not string name) return;
-                if (ViewModel.TryDeleteCombatTemplate(name, () => MessageBox.Show(dialog,
+                if (ViewModel.TryDeleteCombatTemplate(name, () => AssistantDialog.Show(dialog,
                     $"确定删除自定义战斗模板「{name}」？此操作无法撤销。",
-                    dialog.Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes,
+                    dialog.Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No, affirmative: "确认删除", danger: true) == MessageBoxResult.Yes,
                     out var message))
                 {
                     dialog.DialogResult = true;
@@ -228,14 +250,14 @@ public partial class MainWindow : Window
                     status.Visibility = Visibility.Visible;
                 }
             };
-            actions.Children.Add(remove);
+            actions.Children.Add(AssistantDialog.Primary(remove, danger: true));
             page.Children.Add(actions);
             ThemePalette.Apply(dialog, ViewModel.EffectiveDarkMode);
             if (dialog.ShowDialog() == true) RefreshCombatList();
         }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
         {
-            MessageBox.Show(this, "无法读取自定义战斗模板。" + ex.Message, "删除战斗模板");
+            AssistantDialog.Show(this, "无法读取自定义战斗模板。" + ex.Message, "删除战斗模板");
         }
     }
     private void OnRouteSwitchSettings(object sender, RoutedEventArgs e)
@@ -248,61 +270,64 @@ public partial class MainWindow : Window
 
     private string? PromptRouteNumber(string title, string label, string initial, int maxLength, Func<string, bool> valid)
     {
-        var panel = new StackPanel { Margin = new Thickness(20), MinWidth = 230 };
-        var input = new TextBox { Text = initial, Width = 100, MaxLength = maxLength, HorizontalAlignment = HorizontalAlignment.Left };
-        AutomationProperties.SetName(input, label);
-        panel.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 0, 0, 6) });
-        panel.Children.Add(input);
-        var dialog = new Window
+        string? result = null;
+        AssistantDialog.Input(this, title, label, initial, maxLength, "确定", text =>
         {
-            Owner = this, Title = title, Content = panel, SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            FontFamily = FontFamily, FontSize = FontSize
-        };
-        ThemePalette.Apply(dialog, ViewModel.EffectiveDarkMode);
-        dialog.SetResourceReference(BackgroundProperty, "WindowBackground");
-        dialog.SetResourceReference(ForegroundProperty, "Ink");
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
-        buttons.Children.Add(new Button { Content = "取消", IsCancel = true, MinWidth = 64, Margin = new Thickness(0, 0, 8, 0) });
-        var save = new Button { Content = "确定", IsDefault = true, MinWidth = 64, IsEnabled = valid(input.Text) };
-        input.TextChanged += (_, _) => save.IsEnabled = valid(input.Text);
-        save.Click += (_, _) =>
-        {
-            if (valid(input.Text)) dialog.DialogResult = true;
-        };
-        buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.Loaded += (_, _) => { input.Focus(); input.SelectAll(); };
-        return dialog.ShowDialog() == true ? input.Text.Trim() : null;
+            if (!valid(text)) return "请输入范围内的数值。";
+            result = text;
+            return null;
+        }, valid);
+        return result;
     }
+    private void OnRouteEggSettings(object sender, RoutedEventArgs e)
+    {
+        var eggs = new CheckBox { Content = "允许记录路线标记的蛋", IsChecked = ViewModel.RecordRouteEggs, Margin = new Thickness(0, 10, 0, 0) };
+        eggs.SetResourceReference(StyleProperty, "FeatureOption");
+        AssistantDialog.Create(this, "神秘的蛋设置", "适用于已开启标记神秘的蛋的路线。", eggs, "保存", true, false,
+            () => ViewModel.SaveRouteEggOptions(eggs.IsChecked == true) ? null : ViewModel.SettingsError ?? "设置保存失败。").ShowDialog();
+    }
+
     private void OnSpecialKiboSettings(object sender, RoutedEventArgs e)
     {
-        var screenshot = new CheckBox { Content = "识别到特殊奇波后截图", IsChecked = ViewModel.ScreenshotOnSpecialKibo, Margin = new Thickness(0, 0, 0, 12) };
-        var stop = new CheckBox { Content = "识别到特殊奇波后停止", IsChecked = ViewModel.StopOnSpecialKibo };
-        var panel = new StackPanel { Margin = new Thickness(20), MinWidth = 250 };
-        var dialog = new Window
-        {
-            Owner = this, Title = "特殊奇波设置", Content = panel, SizeToContent = SizeToContent.WidthAndHeight,
-            ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            FontFamily = FontFamily, FontSize = FontSize
-        };
-        ThemePalette.Apply(dialog, ViewModel.EffectiveDarkMode);
-        dialog.SetResourceReference(BackgroundProperty, "WindowBackground");
-        dialog.SetResourceReference(ForegroundProperty, "Ink");
+        var panel = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+        var screenshot = new CheckBox { Content = "发现时保存截图", IsChecked = ViewModel.ScreenshotOnSpecialKibo };
+        screenshot.SetResourceReference(StyleProperty, "FeatureOption");
         panel.Children.Add(screenshot);
-        panel.Children.Add(stop);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
-        var cancel = new Button { Content = "取消", IsCancel = true, MinWidth = 64, Margin = new Thickness(0, 0, 8, 0) };
-        var save = new Button { Content = "保存", IsDefault = true, MinWidth = 64 };
-        save.Click += (_, _) =>
+        panel.Children.Add(new TextBlock { Text = "发现后的操作", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 4) });
+        var nearBoss = new CheckBox { Content = "允许捕捉首领附近 50 米内的特殊奇波", IsChecked = ViewModel.AllowCaptureNearBoss, Margin = new Thickness(0, 8, 0, 0) };
+        nearBoss.SetResourceReference(StyleProperty, "FeatureOption");
+        var hint = new TextBlock { MaxWidth = 370, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
+        var mode = ViewModel.SpecialKiboMode;
+        void Select(SpecialKiboAction action)
         {
-            if (ViewModel.SaveSpecialKiboOptions(screenshot.IsChecked == true, stop.IsChecked == true)) dialog.DialogResult = true;
-            else MessageBox.Show(dialog, ViewModel.SettingsError ?? "设置保存失败。", dialog.Title);
-        };
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(save);
-        panel.Children.Add(buttons);
-        dialog.ShowDialog();
+            mode = action;
+            nearBoss.Visibility = action == SpecialKiboAction.Capture ? Visibility.Visible : Visibility.Collapsed;
+            hint.Text = action switch
+            {
+                SpecialKiboAction.Pause => $"暂停时可以手动操作。回到大世界后按 {ViewModel.EffectivePauseHotkey} 继续，助手将复核坐骑并重新定位。",
+                SpecialKiboAction.Stop => "结束当前任务，不会自动继续跑图。",
+                SpecialKiboAction.Capture => "自动捕捉会消耗金色星结卡。请将银边金色星结卡放在当前页或下一页。已内置新芽山谷和弗利斯城邦的地形数据。",
+                _ => "沿原路线继续，不会停下或消耗星结卡。"
+            };
+        }
+        void Choice(SpecialKiboAction action, string label)
+        {
+            var radio = new RadioButton { Content = label, IsChecked = mode == action, Padding = new Thickness(5, 0, 0, 0),
+                Margin = new Thickness(0, 6, 0, 6), VerticalContentAlignment = VerticalAlignment.Center };
+            radio.SetResourceReference(ForegroundProperty, "Ink");
+            radio.Checked += (_, _) => Select(action);
+            panel.Children.Add(radio);
+        }
+        Choice(SpecialKiboAction.Continue, "继续跑图");
+        Choice(SpecialKiboAction.Pause, "暂停，等待手动继续");
+        Choice(SpecialKiboAction.Stop, "停止任务");
+        Choice(SpecialKiboAction.Capture, "自动捕捉并返航");
+        panel.Children.Add(nearBoss);
+        panel.Children.Add(hint);
+        Select(mode);
+        AssistantDialog.Create(this, "扫描特殊奇波", "路线与一条龙共用，仅对已开启扫描的路线生效。", panel, "保存", true, false,
+            () => ViewModel.SaveSpecialKiboOptions(screenshot.IsChecked == true, mode, nearBoss.IsChecked == true)
+                ? null : ViewModel.SettingsError ?? "设置保存失败。").ShowDialog();
     }
     private void OnRouteCombatSettings(object sender, RoutedEventArgs e)
     {
@@ -321,6 +346,9 @@ public partial class MainWindow : Window
             choices.SelectedIndex = selected is null ? 0 : choices.Items.IndexOf(selected);
         }
         Refresh(ViewModel.DraftCombatTemplateName);
+        AssistantDialog.Theme(dialog, this);
+        page.MinWidth = 330;
+        page.Children.Add(AssistantDialog.Heading(dialog.Title));
         page.Children.Add(new TextBlock { Text = "战斗模板" });
         page.Children.Add(choices);
         var actions = new StackPanel { Orientation = Orientation.Horizontal };
@@ -334,7 +362,8 @@ public partial class MainWindow : Window
         var apply = new Button { Content = "确定", IsDefault = true };
         apply.Click += (_, _) => dialog.DialogResult = true;
         actions.Children.Add(edit);
-        actions.Children.Add(apply);
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
+        actions.Children.Add(AssistantDialog.Primary(apply));
         page.Children.Add(actions);
         ThemePalette.Apply(dialog, ViewModel.EffectiveDarkMode);
         if (dialog.ShowDialog() == true)
@@ -355,6 +384,7 @@ public partial class MainWindow : Window
             var original = existing is null ? null : CombatLibrary.Resolve(existing);
             if (original?.Strategy is { } strategy) return OpenStrategy(owner, strategy);
             var editor = new CombatTemplateWindow(original) { Owner = owner };
+            AssistantDialog.Theme(editor, owner);
             if (editor.ShowDialog() == true && editor.Result is { } result)
             {
                 if (editor.ConvertToStrategy)
@@ -366,7 +396,7 @@ public partial class MainWindow : Window
                 return result.Name;
             }
         }
-        catch (Exception ex) { MessageBox.Show(owner, ex.Message, "战斗模板"); }
+        catch (Exception ex) { AssistantDialog.Show(owner, ex.Message, "战斗模板"); }
         return null;
     }
     private void OnCombatImport(object sender, RoutedEventArgs e)
@@ -374,14 +404,14 @@ public partial class MainWindow : Window
         var dialog = new OpenFileDialog { Filter = "战斗模板 (*.json)|*.json" };
         if (dialog.ShowDialog(this) != true) return;
         try { ViewModel.CombatTemplateName = Runtime.CombatLibrary.Import(dialog.FileName); RefreshCombatList(); }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message,"导入战斗模板"); }
+        catch (Exception ex) { AssistantDialog.Show(this, ex.Message,"导入战斗模板"); }
     }
     private void OnCombatExport(object sender, RoutedEventArgs e)
     {
         var dialog = new SaveFileDialog { Filter = "战斗模板 (*.json)|*.json", FileName = ViewModel.CombatTemplateName == Runtime.CombatTemplates.BuiltInName ? "默认战斗方案" : ViewModel.CombatTemplateName };
         if (dialog.ShowDialog(this) != true) return;
         try { Runtime.CombatLibrary.Export(ViewModel.CombatTemplateName,dialog.FileName); }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message,"导出战斗模板"); }
+        catch (Exception ex) { AssistantDialog.Show(this, ex.Message,"导出战斗模板"); }
     }
     private void OnStartRealtime(object sender, RoutedEventArgs e) => ViewModel.StartRealtime();
     private void OnOpenPickupAllowlist(object sender, RoutedEventArgs e)
@@ -490,15 +520,15 @@ public partial class MainWindow : Window
     }
 
     private bool ConfirmBossStart() => ViewModel.BossFarmWalkOnly ||
-        MessageBox.Show(this, "将自动传送并战斗，可能消耗当日挑战次数。确认开始吗？", "每日 Boss 速刷",
-            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+        AssistantDialog.Show(this, "将自动传送并战斗，可能消耗当日挑战次数。确认开始吗？", "每日 Boss 速刷",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No, affirmative: "开始速刷") == MessageBoxResult.Yes;
 
     private void OnRunBossFarm(object sender, RoutedEventArgs e)
     {
         if (!ConfirmBossStart()) return;
         ViewModel.RunBossFarm();
         if (ViewModel.BossStartRejected is { Length: > 0 } reason)
-            MessageBox.Show(this, reason, "每日 Boss 速刷", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AssistantDialog.Show(this, reason, "每日 Boss 速刷", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
     private void OnStopBossFarm(object sender, RoutedEventArgs e) => ViewModel.StopBossFarm();
     private void OnRecordBossSpot(object sender, RoutedEventArgs e) => ViewModel.RecordBossSpot();
@@ -513,7 +543,7 @@ public partial class MainWindow : Window
             if (!ConfirmBossStart()) return;
             ViewModel.RunBossFarmFrom(id);
             if (ViewModel.BossStartRejected is { Length: > 0 } reason)
-                MessageBox.Show(this, reason, "每日 Boss 速刷", MessageBoxButton.OK, MessageBoxImage.Warning);
+                AssistantDialog.Show(this, reason, "每日 Boss 速刷", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
     private void OnSelectAllBosses(object sender, RoutedEventArgs e) => ViewModel.SelectAllBosses(true);
@@ -540,8 +570,8 @@ public partial class MainWindow : Window
     private void OnClearBossRoute(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: string id } && id.Length > 0) {
-            if (MessageBox.Show(this, "清空所选点位的全部中转点？", "每日 Boss 速刷", MessageBoxButton.YesNo,
-                MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes) ViewModel.ClearBossRoute(id);
+            if (AssistantDialog.Show(this, "清空所选点位的全部中转点？", "每日 Boss 速刷", MessageBoxButton.YesNo,
+                MessageBoxImage.Question, MessageBoxResult.No, affirmative: "确认清空", danger: true) == MessageBoxResult.Yes) ViewModel.ClearBossRoute(id);
         }
     }
     private void OnTestFirstBossWalk(object sender, RoutedEventArgs e) => ViewModel.TestFirstBossWalk();
@@ -560,6 +590,21 @@ public partial class MainWindow : Window
     private async void OnStopBackgroundMill(object sender, RoutedEventArgs e) => await ViewModel.StopBackgroundMillAsync();
     private void OnRunKiboDuel(object sender, RoutedEventArgs e) => ViewModel.RunKiboDuel();
     private async void OnStopKiboDuel(object sender, RoutedEventArgs e) => await ViewModel.StopKiboDuelAsync();
+    private void OnRunCharacterGift(object sender, RoutedEventArgs e) => ViewModel.RunCharacterGift();
+    private async void OnStopCharacterGift(object sender, RoutedEventArgs e) => await ViewModel.StopCharacterGiftAsync();
+    private void OnAddCharacterGiftTarget(object sender, RoutedEventArgs e) => ViewModel.AddCharacterGiftTarget();
+    private void OnMoveCharacterGiftTargetUp(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CharacterGiftTargetRow row }) ViewModel.MoveCharacterGiftTarget(row.Name, -1);
+    }
+    private void OnMoveCharacterGiftTargetDown(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CharacterGiftTargetRow row }) ViewModel.MoveCharacterGiftTarget(row.Name, 1);
+    }
+    private void OnRemoveCharacterGiftTarget(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: CharacterGiftTargetRow row }) ViewModel.RemoveCharacterGiftTarget(row.Name);
+    }
     private void OnRunRoute(object sender, RoutedEventArgs e) => ViewModel.RunSelectedRoute(route =>
         new RouteRunWindow(this, ViewModel.EffectiveDarkMode, route).ShowDialog() == true);
     private async void OnTestRoutePoints(object sender, RoutedEventArgs e) => await ViewModel.TestDraftAsync(route =>
@@ -567,8 +612,14 @@ public partial class MainWindow : Window
     private Task? _routeImportOperation;
     private void OnOnlineRoutes(object sender, RoutedEventArgs e)
     {
-        if (ViewModel.CanBeginRoute) new OnlineRoutesWindow(ViewModel) { Owner = this }.ShowDialog();
+        if (!ViewModel.CanBeginRoute) return;
+        var dialog = new OnlineRoutesWindow(ViewModel) { Owner = this };
+        ThemePalette.Apply(dialog, ViewModel.EffectiveDarkMode);
+        dialog.ShowDialog();
     }
+
+    private void OnImportMenuOpened(object sender, RoutedEventArgs e) =>
+        ThemePalette.Apply((ContextMenu)sender, ViewModel.EffectiveDarkMode);
 
     private void OnRouteImportMenu(object sender, RoutedEventArgs e)
     {
@@ -597,9 +648,9 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) == true) ViewModel.ExportSelectedRoute(dialog.FileName);
     }
     private void OnDeleteRoute(object sender, RoutedEventArgs e) =>
-        ViewModel.DeleteSelectedRoute(route => MessageBox.Show(this,
+        ViewModel.DeleteSelectedRoute(route => AssistantDialog.Show(this,
             $"确定删除本地路线“{route.Name}”？\n{System.IO.Path.GetFileName(route.Path)}\n\n一条龙中引用这条路线的项目也会移除。",
-            "删除路线", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes);
+            "删除路线", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No, affirmative: "确认删除", danger: true) == MessageBoxResult.Yes);
     private void OnNavigate(object sender, RoutedEventArgs e)
     {
         if (_navigating || _closing || sender is not FrameworkElement { Tag: string page }) return;
@@ -681,8 +732,8 @@ public partial class MainWindow : Window
     {
         if (_diagnosticExport is not null) { _diagnosticExport.Cancel(); return; }
         if (ViewModel.DiagnosticDirectory is not { } logs) return;
-        if (MessageBox.Show(this, "是否将最近 24 小时的日志、截图和当前系统环境信息打包到桌面？\n\n仅保存在本机。日志和截图可能包含游戏 UID、路线和本机路径，请检查后再分享。",
-            "问题诊断", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (AssistantDialog.Show(this, "是否将最近 24 小时的日志、截图和当前系统环境信息打包到桌面？\n\n仅保存在本机。日志和截图可能包含游戏 UID、路线和本机路径，请检查后再分享。",
+            "问题诊断", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No, affirmative: "开始打包") != MessageBoxResult.Yes) return;
         var button = (Button)sender;
         using var cancel = new CancellationTokenSource();
         _diagnosticExport = cancel;
@@ -696,10 +747,10 @@ public partial class MainWindow : Window
             var dpi = VisualTreeHelper.GetDpi(this);
             var display = $"主屏 {SystemParameters.PrimaryScreenWidth:0} × {SystemParameters.PrimaryScreenHeight:0} DIP，助手窗口缩放 {dpi.DpiScaleX:P0}，WPF 渲染级别 {RenderCapability.Tier >> 16}";
             var result = await Task.Run(() => DiagnosticBundle.Create(logs, desktop, mode, display, DateTime.Now, cancel.Token));
-            if (IsLoaded) MessageBox.Show(this, $"已保存到桌面\n{Path.GetFileName(result.Path)}\n最近 24 小时共打包 {result.Count} 个文件，跳过 {result.Skipped} 个。", "问题诊断");
+            if (IsLoaded) AssistantDialog.Show(this, $"已保存到桌面\n{Path.GetFileName(result.Path)}\n最近 24 小时共打包 {result.Count} 个文件，跳过 {result.Skipped} 个。", "问题诊断");
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { if (IsLoaded) MessageBox.Show(this, $"打包失败，{ex.Message}", "问题诊断", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex) { if (IsLoaded) AssistantDialog.Show(this, $"打包失败，{ex.Message}", "问题诊断", MessageBoxButton.OK, MessageBoxImage.Warning); }
         finally { Closed -= OnClose; _diagnosticExport = null; button.Content = "问题诊断"; }
     }
 

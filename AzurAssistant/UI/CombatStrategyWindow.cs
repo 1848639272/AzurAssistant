@@ -161,8 +161,8 @@ internal sealed partial class CombatStrategyWindow : Window
         _dirty = true;
         _status.Text = "尚未保存";
     }
-    private bool Discard() => !_dirty || MessageBox.Show(this, "放弃当前未保存的修改？", Title,
-        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+    private bool Discard() => !_dirty || AssistantDialog.Show(this, "放弃当前未保存的修改？", Title,
+        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No, affirmative: "放弃修改", danger: true) == MessageBoxResult.Yes;
 
     internal static CombatStrategy Starter() => new("新战斗策略", [
         new("opener", "开场技能", new(ConditionKind.SkillReady, Skill: CombatSkill.E),

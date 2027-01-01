@@ -76,7 +76,14 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             return new(true, preparation.SkipReason!) { ReportDetail = new(reason, Skipped: true) };
         }
         var cost = preparation.UnitCost;
-        var claims = PriorClaims(null, context);
+        var prior = PriorClaims(null, context);
+        var claims = prior;
+        TaskReportDetail ConfirmedRewards()
+        {
+            var spent = (claims - prior) * cost;
+            var scope = prior > 0 ? "恢复后" : "";
+            return new($"已确认领取 {claims} 份，{scope}消耗 {spent} 体力");
+        }
         if (cloud is not null && SoloClaimLimit is { } priorLimit && claims >= priorLimit)
             return new(true, $"{Name}断开前已领取 {claims} 份，达到上限，跳过")
                 { ReportDetail = new($"断开前已领取 {claims} 份，已达上限", Skipped: true) };
@@ -106,7 +113,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                 await s.ClickAsync(reward, "skip", "资源不足或达到领取上限，不领取并结算", token);
                 var noClaim = await ResultReadyAsync(s, "等待不领取结算", token, CommissionPage.Result);
                 await s.ClickAsync(noClaim, "return", "返回委托菜单", token);
-                await FinishAtBoundaryAsync(s, token, afterWeeklyResult: isWeekly);
+                await FinishAtBoundaryAsync(s, token, afterResult: true);
                 return new(true, $"{Name}完成，已领取 {claims} 次；剩余资源不足")
                     { ReportDetail = new($"已确认领取 {claims} 份，剩余资源不足，本场未领取") };
             }
@@ -117,6 +124,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             await s.ClickAsync(reward, "claim", $"领取并结算（{multiplier} 倍，消耗 {cost * multiplier} 体力）", token);
             var result = await ResultReadyAsync(s, "确认领取结算", token, CommissionPage.Result);
             claims += multiplier;
+            context.ReportProgress?.Invoke(ConfirmedRewards());
             context.Log($"本次消耗 {cost * multiplier} 体力，剩余体力 {remaining}（按领取前 {reward.Ui.Stamina} 计算）；本次已领取 {claims} 份"
                 + (SoloClaimLimit is { } limit ? $" / 上限 {limit} 份" : ""));
             lastRemainingStamina = remaining;
@@ -124,10 +132,11 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             if (isWeekly) weekly.ObserveRemaining(weeklyLeft);
             if (remaining < cost || isWeekly && weeklyLeft == 0 || SoloClaimLimit is { } maximum && claims >= maximum)
             {
+                context.ReportProgress?.Invoke(new($"{ConfirmedRewards().Text}，返回委托菜单未确认"));
                 await s.ClickAsync(result, "return", "返回委托菜单", token);
-                var endpoint = await FinishAtBoundaryAsync(s, token, afterWeeklyResult: isWeekly);
+                var endpoint = await FinishAtBoundaryAsync(s, token, afterResult: true);
                 return new(true, $"{Name}完成，已确认领取 {claims} 次，{endpoint}")
-                    { ReportDetail = new($"已确认领取 {claims} 份") };
+                    { ReportDetail = ConfirmedRewards() };
             }
             await s.ClickAsync(result, "again", "剩余资源可领取，继续挑战", token);
         }
@@ -275,7 +284,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                 if (finished.Ui.Page == CommissionPage.CrisisResult)
                 {
                     await s.ClickAsync(finished, "return", "直接返回讨伐列表，未确认本场钥石消耗", token);
-                    await FinishAtBoundaryAsync(s, token);
+                    await FinishAtBoundaryAsync(s, token, afterResult: true);
                     return new(true, $"危机讨伐直接结算，本场领取未核实，此前已确认领取 {claims} 次，停止继续挑战");
                 }
                 var reward = await RewardAsync(s, resource, false, token);
@@ -294,7 +303,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
                 context.Log($"{typeName}本次消耗 {multiplier} 个{resourceName}，结算后预计剩余 {expectedRemaining} 个；已领取 {typeClaims} 份"
                     + (limit is { } maximumClaims ? $" / 上限 {maximumClaims} 份" : ""));
                 await s.ClickAsync(result, "return", "返回并重新核对资源", token);
-                await FinishAtBoundaryAsync(s, token);
+                await FinishAtBoundaryAsync(s, token, afterResult: true);
                 if (limit is { } completedLimit && typeClaims >= completedLimit) break;
                 if (run == CommissionResourcePlan.MaxRuns - 1) throw new CommissionStepException("达到单类 40 场上限");
             }
@@ -408,7 +417,7 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
             s.Log($"直接结算后已回到「{SoloName}」日常委托列表，继续收尾");
         else
             await s.ClickAsync(result, "return", "返回委托菜单", token);
-        var endpoint = await FinishAtBoundaryAsync(s, token, afterWeeklyResult: kind == CommissionKind.Weekly);
+        var endpoint = await FinishAtBoundaryAsync(s, token, afterResult: true);
         return new(true, $"{Name}已结算并结束，本场领取未核实，此前已确认领取 {previousClaims} 份，{endpoint}")
             { ReportDetail = new($"本场领取未核实，此前已确认领取 {previousClaims} 份") };
     }
@@ -588,8 +597,9 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         await s.ClickAsync(target, NameKey(name), "选择副本「" + name + "」", token);
         return await s.WaitAsync("核对副本名称", u => u.Page == page && Equal(u.Name, name), token);
     }
-    private async Task<string> FinishAtBoundaryAsync(CommissionSession s, CancellationToken token, bool afterWeeklyResult = false)
+    private async Task<string> FinishAtBoundaryAsync(CommissionSession s, CancellationToken token, bool afterResult = false)
     {
+        var afterWeeklyResult = afterResult && kind == CommissionKind.Weekly;
         bool CanFinish(CommissionObservation ui) => ui.Page switch
         {
             CommissionPage.World or CommissionPage.Menu => true,
@@ -602,8 +612,8 @@ public sealed class CommissionTask(CommissionKind kind, CommissionOptions option
         {
             var current = await s.WaitAsync("确认收尾页面及返回按钮", CanFinish, token,
                 read: afterWeeklyResult ? CommissionRead.WeeklyExit : CommissionRead.Details,
-                // The cloud stream shows a long loading screen after every dungeon, not only 往厄残影.
-                timeout: step == 0 && (afterWeeklyResult || cloud?.LongDungeonExit == true) ? loadingTimeout ?? TimeSpan.FromSeconds(90) : null);
+                // 结算离开副本可能经历加载和菜单淡入，仅首个页面使用加载时限，后续逐页返回沿用短时限。
+                timeout: step == 0 && (afterResult || cloud?.LongDungeonExit == true) ? loadingTimeout ?? TimeSpan.FromSeconds(90) : null);
             if (current.Ui.Page == CommissionPage.World) return "已返回大世界";
             if (current.Ui.Page == CommissionPage.Menu && keepMenuOpen) return "已保留主菜单";
             if (current.Ui.Page == CommissionPage.Menu) await s.KeyAsync(current, GameKey.Escape, "关闭主菜单", token);

@@ -8,7 +8,10 @@ using AzurAssistant.Runtime;
 namespace AzurAssistant.Platform;
 
 public sealed record UpdateDownloadProgress(long BytesReceived, long TotalBytes, double BytesPerSecond);
-public sealed record PendingUpdatePackage(AssistantRelease Release, string InstallerPath);
+public sealed record PendingUpdatePackage(AssistantRelease Release, string InstallerPath)
+{
+    public bool Rebuilt { get; init; }
+}
 
 /// <summary>Owns verified installers. Its journal records only locally created package directories.</summary>
 public sealed class UpdatePackageStore
@@ -16,6 +19,7 @@ public sealed class UpdatePackageStore
     private const string Format = "AzurAssistant.UpdatePackages/1";
     private readonly string _root;
     private readonly bool _protected;
+    internal Func<bool> RuntimeReady { get; init; } = DeltaRuntime.Available;
     private string JournalPath => Path.Combine(_root, "package-state.json");
 
     public UpdatePackageStore(string? directory = null, string? installDirectory = null)
@@ -41,28 +45,43 @@ public sealed class UpdatePackageStore
         return Path.Combine(cacheRoot, sid, key);
     }
 
-    private sealed record Entry(Guid Id, AssistantRelease Release, bool Downloading = false);
+    private sealed record Entry(Guid Id, AssistantRelease Release, bool Downloading = false, RebuiltImage? Image = null);
     private sealed record Journal(string Format, Entry? Active, Entry? Incoming, Entry[] Cleanup);
     private static Journal Empty => new(Format, null, null, []);
 
-    public async Task<PendingUpdatePackage?> ReadPendingAsync(CancellationToken token = default)
+    public async Task<PendingUpdatePackage?> ReadPendingAsync(CancellationToken token = default) =>
+        (await InspectAsync(null, token).ConfigureAwait(false)).Package;
+
+    // Only an explicit install of the same unsuitable rebuilt file authorizes a replacement download.
+    // A missing journal entry or a concurrent replacement must never start another download.
+    internal async Task<(PendingUpdatePackage? Package, bool RetryFull)> InspectAsync(
+        PendingUpdatePackage? expected, CancellationToken token)
     {
         using var gate = await LockAsync(false, token).ConfigureAwait(false);
-        if (gate is null) return null;
+        if (gate is null) return default;
         var state = Recover(Load());
-        if (state.Active is not { } active) return null;
-        if (await ValidAsync(active, token).ConfigureAwait(false)) return Package(active);
+        if (state.Active is not { } active) return default;
+        var installingImage = active.Image is not null && Matches(active, expected);
+        if (await ValidAsync(active, token).ConfigureAwait(false) && (!installingImage || RuntimeReady()))
+            return (Package(active), false);
         Retire(state, active);
-        return null;
+        return (null, installingImage);
     }
 
     public Task<PendingUpdatePackage> DownloadAsync(GitHubReleaseClient client, AvailableUpdate update,
         IProgress<UpdateDownloadProgress>? progress, CancellationToken token, PendingUpdatePackage? replace = null)
         => DownloadAsync(update, client.DownloadFileAsync, progress, token, replace);
 
+    internal Task<PendingUpdatePackage> DownloadPreferredAsync(GitHubReleaseClient client, AvailableUpdate update,
+        AssistantRelease installed, string root, IProgress<UpdateDownloadProgress>? progress, IProgress<string>? status,
+        CancellationToken token, PendingUpdatePackage? replace = null)
+        => DownloadAsync(update, client.DownloadFileAsync, progress, token, replace,
+            update.Delta is { } offer ? new DeltaPlan(installed, root, status, _ => Task.FromResult(
+                new DeltaSource(offer, (path, report, ct) => client.DownloadDeltaAsync(update, offer, path, report, ct)))) : null);
+
     internal async Task<PendingUpdatePackage> DownloadAsync(AvailableUpdate update,
         Func<AvailableUpdate, string, Action<UpdateDownloadProgress>?, CancellationToken, Task<string>> download,
-        IProgress<UpdateDownloadProgress>? progress, CancellationToken token, PendingUpdatePackage? replace = null)
+        IProgress<UpdateDownloadProgress>? progress, CancellationToken token, PendingUpdatePackage? replace = null, DeltaPlan? delta = null)
     {
         update.Release.Validate(installer: true);
         using var gate = await LockAsync(true, token).ConfigureAwait(false);
@@ -71,7 +90,7 @@ public sealed class UpdatePackageStore
         {
             if (SameRelease(old.Release, update.Release))
             {
-                if (await ValidAsync(old, token).ConfigureAwait(false))
+                if (await ValidAsync(old, token).ConfigureAwait(false) && (old.Image is null || RuntimeReady()))
                 {
                     progress?.Report(new(old.Release.InstallerSize, old.Release.InstallerSize, 0));
                     return Package(old);
@@ -93,7 +112,11 @@ public sealed class UpdatePackageStore
         try
         {
             Directory.CreateDirectory(folder);
-            await download(update, folder, p => progress?.Report(p), token).ConfigureAwait(false);
+            var image = delta is null ? null : await delta.TryBuildAsync(update.Release, folder, RuntimeReady,
+                p => progress?.Report(p), token).ConfigureAwait(false);
+            if (image is null)
+                await download(update, folder, p => progress?.Report(p), token).ConfigureAwait(false);
+            else added = added with { Image = image };
             token.ThrowIfCancellationRequested();
             var cleanup = state.Active is null ? state.Cleanup : [.. state.Cleanup, state.Active];
             var completed = new Journal(Format, added, null, cleanup);
@@ -145,7 +168,8 @@ public sealed class UpdatePackageStore
     }
 
     private string Folder(Entry entry) => Path.Combine(_root, "package-" + entry.Id.ToString("N"));
-    private PendingUpdatePackage Package(Entry entry) => new(entry.Release, Path.Combine(Folder(entry), entry.Release.InstallerFile));
+    private PendingUpdatePackage Package(Entry entry) => new(entry.Release, Path.Combine(Folder(entry), entry.Release.InstallerFile))
+        { Rebuilt = entry.Image is not null };
     private bool Matches(Entry entry, PendingUpdatePackage? supplied) => supplied is not null
         && string.Equals(Package(entry).InstallerPath, supplied.InstallerPath, StringComparison.OrdinalIgnoreCase)
         && SameRelease(entry.Release, supplied.Release);
@@ -166,9 +190,9 @@ public sealed class UpdatePackageStore
         {
             await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131_072,
                 FileOptions.Asynchronous | FileOptions.SequentialScan);
-            if (file.Length != entry.Release.InstallerSize) return false;
+            if (file.Length != (entry.Image?.Size ?? entry.Release.InstallerSize)) return false;
             var digest = await SHA256.HashDataAsync(file, token).ConfigureAwait(false);
-            return Convert.ToHexString(digest).Equals(entry.Release.InstallerSha256, StringComparison.OrdinalIgnoreCase);
+            return Convert.ToHexString(digest).Equals(entry.Image?.Sha256 ?? entry.Release.InstallerSha256, StringComparison.OrdinalIgnoreCase);
         }
         catch (FileNotFoundException) { return false; }
         catch (DirectoryNotFoundException) { return false; }
@@ -208,6 +232,7 @@ public sealed class UpdatePackageStore
             if (entry.Id == Guid.Empty || !ids.Add(entry.Id) || entry.Release is null)
                 throw new InvalidDataException("更新缓存记录包含无效安装包。");
             entry.Release.Validate(installer: true);
+            if (entry.Image is { } image && !image.Valid) throw new InvalidDataException("重建包记录无效。");
         }
         if (state.Cleanup.Any(entry => entry is null)) throw new InvalidDataException("更新清理记录无效。");
         return state;
@@ -258,6 +283,12 @@ public sealed class UpdatePackageStore
         {
             UpdateCacheDirectory.CheckPath(path + ".part");
             File.Delete(path + ".part");
+            foreach (var name in new[] { "delta.zip.part", "delta.zip" })
+            {
+                var partial = Path.Combine(folder, name);
+                UpdateCacheDirectory.CheckPath(partial);
+                File.Delete(partial);
+            }
         }
         UpdateCacheDirectory.CheckPath(path);
         File.Delete(path);

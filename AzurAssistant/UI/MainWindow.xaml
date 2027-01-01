@@ -46,7 +46,7 @@
           Stroke="{DynamicResource Ink}" StrokeThickness="1.3" StrokeLineJoin="Round" Stretch="Uniform"
           Visibility="{Binding DefaultsToPickup, Converter={StaticResource BoolVisibility}}" ToolTip="已开启自动采集" AutomationProperties.Name="已开启自动采集"/>
    <Path Grid.Column="2" Width="15" Height="15" Margin="5,0,0,0" Data="M8,1 C4,1 1,8 2,12 C3,17 13,17 14,12 C15,8 12,1 8,1 Z" Stroke="{DynamicResource Ink}" StrokeThickness="1.4" Stretch="Uniform" ToolTip="标记神秘的蛋" Visibility="{Binding MarksEggs, Converter={StaticResource BoolVisibility}}"/>
-<Path Grid.Column="3" Width="15" Height="15" Margin="5,0,0,0" Data="M3,6 L2,1 6,4 Q8,3 10,4 L14,1 13,6 C16,17 0,17 3,6 Z" Stroke="{DynamicResource Ink}" StrokeThickness="1.4" Stretch="Uniform" ToolTip="标记特殊奇波" Visibility="{Binding MarksKibo, Converter={StaticResource BoolVisibility}}"/>
+<Path Grid.Column="3" Width="15" Height="15" Margin="5,0,0,0" Data="M3,6 L2,1 6,4 Q8,3 10,4 L14,1 13,6 C16,17 0,17 3,6 Z" Stroke="{DynamicResource Ink}" StrokeThickness="1.4" Stretch="Uniform" ToolTip="扫描特殊奇波" Visibility="{Binding MarksKibo, Converter={StaticResource BoolVisibility}}"/>
 <Path Grid.Column="4" Width="15" Height="15" Margin="5,0,0,0" Data="M8,1 L15,14 1,14 Z M8,5 L8,9 M8,11 L8,12" Stroke="{DynamicResource Ink}" StrokeThickness="1.4" Stretch="Uniform" ToolTip="路线含无效步骤" Visibility="{Binding Invalid, Converter={StaticResource BoolVisibility}}"/>
     <Path Grid.Column="5" Width="15" Height="15" Margin="5,0,0,0" VerticalAlignment="Center"
           Data="M2,2 V13 H14 M5,10 L8,6 L10,8 L14,3 M11,3 H14 V6"
@@ -231,6 +231,49 @@
     </StackPanel>
     <TextBlock Text="配方上限可输入 0 至 99999，默认 1000（磨坊默认 10000）。持有量达到或超过上限时跳过该配方；上限为 0 时本轮不制作。空值、小数或越界不会保存，失焦后回退为上次已保存的值。关闭上级开关只隐藏下级，已保存的开关和上限仍保留。"
                Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,12,0,0" />
+   </StackPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="CharacterGiftSettingsTemplate">
+   <StackPanel Margin="0,12,0,2" IsEnabled="{Binding CanConfigure}">
+    <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,0,0,10" />
+    <TextBlock Text="目标角色优先级列表（按顺序送礼，达上限或满级后自动切下一位）" FontWeight="SemiBold" Margin="0,0,0,6" TextWrapping="Wrap" />
+    <DockPanel Margin="0,0,0,8">
+     <Button DockPanel.Dock="Right" Content="添加角色" Click="OnAddCharacterGiftTarget" IsEnabled="{Binding CanAddCharacterGiftTarget}" Padding="10,5" Margin="8,0,0,0" AutomationProperties.Name="添加送礼目标角色" />
+     <ComboBox ItemsSource="{Binding CharacterGiftCandidates}" SelectedItem="{Binding SelectedCharacterGiftCandidate}" AutomationProperties.Name="选择内置候选角色" />
+    </DockPanel>
+    <TextBlock Text="尚未添加目标角色，请从上方候选列表添加。" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,0,0,8" Visibility="{Binding HasNoCharacterGiftTargets, Converter={StaticResource BoolVisibility}}" />
+    <ItemsControl ItemsSource="{Binding CharacterGiftTargetRows}" Visibility="{Binding HasCharacterGiftTargets, Converter={StaticResource BoolVisibility}}" Margin="0,0,0,8">
+     <ItemsControl.ItemTemplate><DataTemplate>
+      <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,6">
+       <DockPanel LastChildFill="False">
+        <TextBlock Text="{Binding DisplayLabel}" VerticalAlignment="Center" FontWeight="SemiBold" />
+        <Button DockPanel.Dock="Right" Content="移除" Click="OnRemoveCharacterGiftTarget" Padding="8,3" />
+        <Button DockPanel.Dock="Right" Content="下移" Click="OnMoveCharacterGiftTargetDown" IsEnabled="{Binding CanMoveDown}" Padding="8,3" Margin="0,0,6,0" />
+        <Button DockPanel.Dock="Right" Content="上移" Click="OnMoveCharacterGiftTargetUp" IsEnabled="{Binding CanMoveUp}" Padding="8,3" Margin="0,0,6,0" />
+       </DockPanel>
+      </Border>
+     </DataTemplate></ItemsControl.ItemTemplate>
+    </ItemsControl>
+    <TextBlock Text="礼物偏好策略" FontWeight="SemiBold" Margin="0,4,0,4" />
+    <WrapPanel Margin="0,0,0,6">
+     <RadioButton Content="仅喜爱（推荐，防误消耗）" IsChecked="{Binding CharacterGiftPreferenceFavoriteOnly}" Margin="0,0,14,4" />
+     <RadioButton Content="先喜爱后普通" IsChecked="{Binding CharacterGiftPreferenceFavoriteThenNormal}" Margin="0,0,14,4" />
+     <RadioButton Content="仅普通" IsChecked="{Binding CharacterGiftPreferenceNormalOnly}" Margin="0,0,14,4" />
+    </WrapPanel>
+    <WrapPanel Margin="0,4,0,4" VerticalAlignment="Center">
+     <StackPanel Orientation="Horizontal" Margin="0,0,18,6">
+      <TextBlock Text="每角色每日目标" VerticalAlignment="Center" FontSize="12" Margin="0,0,6,0" />
+      <TextBox Style="{StaticResource CompactTextBox}" Width="52" Height="28" Padding="4,2" MaxLength="2" TextAlignment="Center" Text="{Binding CharacterGiftLimitText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="每角色每日送礼目标数" />
+      <TextBlock Text="个（1–10）" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource Muted}" Margin="6,0,0,0" />
+     </StackPanel>
+     <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+      <TextBlock Text="全局库存保留线" VerticalAlignment="Center" FontSize="12" Margin="0,0,6,0" />
+      <TextBox Style="{StaticResource CompactTextBox}" Width="64" Height="28" Padding="4,2" MaxLength="4" TextAlignment="Center" Text="{Binding CharacterGiftReserveText, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="单种礼物全局库存保留线" />
+      <TextBlock Text="个（0–9999，默认 0）" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource Muted}" Margin="6,0,0,0" />
+     </StackPanel>
+    </WrapPanel>
+    <TextBlock Text="每种礼物至少各自保留设定数量不动，只送超出部分；背包全空直接结束，当前角色无可用礼物/已达上限/好感满级则自动跳到下一位。" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" />
+    <TextBlock Text="{Binding CharacterGiftInputError}" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="{Binding HasCharacterGiftInputError, Converter={StaticResource BoolVisibility}}" />
    </StackPanel>
   </DataTemplate>
   <DataTemplate x:Key="DailyCommissionSettingsTemplate">
@@ -443,7 +486,7 @@
     <StackPanel Grid.Row="3" Margin="5,0,0,0">
      <Border Background="{DynamicResource DividerBrush}" Height="1" Margin="0,0,0,16" />
      <TextBlock Text="AZUR ASSISTANT" Foreground="{DynamicResource Subtle}" FontSize="10" FontWeight="SemiBold" />
-     <TextBlock Text="v1.0.12" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
+     <TextBlock Text="v1.0.13" Foreground="{DynamicResource Subtle}" FontSize="11" Margin="0,6,0,0" />
     </StackPanel>
    </Grid>
   </Border>
@@ -508,15 +551,30 @@
        <StackPanel x:Name="DailyPage" Visibility="{Binding IsDailyPage, Converter={StaticResource BoolVisibility}}">
         <Grid Margin="0,0,0,12"><StackPanel Orientation="Horizontal" IsEnabled="{Binding CanConfigure}">
           <ComboBox Width="155" ItemsSource="{Binding TaskGroupNames}" SelectedItem="{Binding ActiveTaskGroup}" AutomationProperties.Name="一条龙任务组"/>
-          <Button Content="新增" Click="OnAddTaskGroup" Margin="8,0"/><Button Content="删除" Click="OnDeleteTaskGroup" Visibility="{Binding CanDeleteTaskGroup, Converter={StaticResource BoolVisibility}}"/>
-         </StackPanel><Button x:Name="DailyPageStartButton" Content="运行一条龙" Click="OnStartDaily" IsEnabled="{Binding CanClickDaily}" Opacity="{Binding DailyStartOpacity}" Style="{StaticResource PrimaryAction}" HorizontalAlignment="Right" /></Grid>
+          <Button Content="新增" Click="OnAddTaskGroup" Margin="8,0" Padding="10,9"/><Button Content="删除" Click="OnDeleteTaskGroup" Padding="10,9" Visibility="{Binding CanDeleteTaskGroup, Converter={StaticResource BoolVisibility}}"/>
+         </StackPanel>
+         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button x:Name="DailyRotationButton" Content="多账号轮换" Click="OnDailyRotation" Margin="0,0,10,0" Padding="12,9"
+                  Visibility="{Binding ShowDailyRotation, Converter={StaticResource BoolVisibility}}" IsEnabled="{Binding CanConfigure}"
+                  ToolTip="为每个账号选择任务组，拖动调整执行顺序"/>
+          <Button x:Name="DailyPageStartButton" Content="运行一条龙" Click="OnStartDaily" IsEnabled="{Binding CanClickDaily}" Opacity="{Binding DailyStartOpacity}" Style="{StaticResource PrimaryAction}" HorizontalAlignment="Right" />
+         </StackPanel></Grid>
         <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,7">
          <CheckBox x:Name="LaunchGameOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding LaunchGame}" AutomationProperties.Name="启动游戏"><StackPanel><TextBlock Text="启动游戏" FontWeight="SemiBold" /><TextBlock Text="{Binding LaunchPathHint}" Foreground="{DynamicResource Muted}" FontSize="10" Margin="0,4,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding LaunchPathHint}" /></StackPanel></CheckBox>
         </Border>
-        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,11" Margin="0,0,0,7"><CheckBox x:Name="EnterGameOption" Content="进入游戏" Style="{StaticResource FeatureOption}" IsChecked="{Binding EnterGame}" /></Border>
+        <Border Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,11" Margin="0,0,0,7">
+         <StackPanel>
+          <DockPanel>
+           <Button x:Name="JourneyAccountButton" DockPanel.Dock="Right" Content="账号管理" Margin="6,0,3,0" Padding="9,4" Click="OnBindJourneyAccount" IsEnabled="{Binding CanConfigure}" Visibility="{Binding ShowDailyRotation, Converter={StaticResource BoolVisibility}}" ToolTip="添加账号、修改备注或拖动排序"/>
+           <CheckBox x:Name="EnterGameOption" DockPanel.Dock="Left" Content="进入游戏" Style="{StaticResource FeatureOption}" IsChecked="{Binding EnterGame}"/>
+          </DockPanel>
+          <DockPanel Visibility="{Binding HasJourneyAccount, Converter={StaticResource BoolVisibility}}" Margin="24,6,0,0">
+           <Button DockPanel.Dock="Right" Content="解除旧绑定" Margin="6,0" Padding="8,3" Click="OnClearJourneyAccount" IsEnabled="{Binding CanConfigure}"/>
+           <TextBlock Text="{Binding JourneyAccountHint}" FontSize="11" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+          </DockPanel>
+         </StackPanel>
+        </Border>
         <DockPanel Margin="0,0,0,7">
-         <Button DockPanel.Dock="Right" Content="执行报告" Click="OnOpenDailyReports" Padding="10,4" FontSize="11"
-                 ToolTip="打开一条龙报告文件夹，查看每次运行的耗时、逐项结果和失败原因。"/>
          <TextBlock Text="拖动右侧手柄调整执行顺序" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" FontSize="11" />
         </DockPanel>
         <ItemsControl x:Name="DailyTaskList" ItemsSource="{Binding OrderedDailyTasks}">
@@ -533,6 +591,7 @@
               <ContentControl Content="{Binding Owner}" Visibility="{Binding IsExpanded, Converter={StaticResource BoolVisibility}}">
                <ContentControl.Style><Style TargetType="ContentControl"><Style.Triggers>
                 <DataTrigger Binding="{Binding Id}" Value="home-center"><Setter Property="ContentTemplate" Value="{StaticResource HomeCenterSettingsTemplate}" /></DataTrigger>
+                <DataTrigger Binding="{Binding Id}" Value="character-gift"><Setter Property="ContentTemplate" Value="{StaticResource CharacterGiftSettingsTemplate}" /></DataTrigger>
                 <DataTrigger Binding="{Binding Id}" Value="daily-commissions"><Setter Property="ContentTemplate" Value="{StaticResource DailyCommissionSettingsTemplate}" /></DataTrigger>
                 <DataTrigger Binding="{Binding Id}" Value="ancestral-war-song"><Setter Property="ContentTemplate" Value="{StaticResource AncestralWarSongSettingsTemplate}" /></DataTrigger>
                 <DataTrigger Binding="{Binding Id}" Value="weekly-echoes"><Setter Property="ContentTemplate" Value="{StaticResource WeeklyCommissionSettingsTemplate}" /></DataTrigger>
@@ -896,6 +955,22 @@
                      Visibility="{Binding HasKiboDuelInputError, Converter={StaticResource BoolVisibility}}" />
          </StackPanel>
         </Border>
+        <Border x:Name="CharacterGiftCard" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
+         <StackPanel>
+          <DockPanel>
+           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="StartCharacterGiftButton" Content="开始" Click="OnRunCharacterGift" IsEnabled="{Binding CanRunCharacterGift}" Style="{StaticResource PrimaryAction}" MinWidth="72" AutomationProperties.Name="开始角色送礼" />
+            <Button x:Name="StopCharacterGiftButton" Content="停止" IsEnabled="{Binding IsCharacterGiftRunning}" Click="OnStopCharacterGift" MinWidth="60" Margin="8,0,0,0" />
+            <ToggleButton x:Name="CharacterGiftSettingsToggle" IsChecked="False" Style="{StaticResource TaskSettingsToggleStyle}" Margin="8,0,0,0" ToolTip="展开或收起角色送礼参数" AutomationProperties.Name="展开或收起角色送礼参数" />
+           </StackPanel>
+           <StackPanel>
+            <TextBlock Text="角色送礼" FontWeight="SemiBold" />
+            <TextBlock Text="{Binding CharacterGiftMessage}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+           </StackPanel>
+          </DockPanel>
+          <ContentControl Content="{Binding}" ContentTemplate="{StaticResource CharacterGiftSettingsTemplate}" Visibility="{Binding IsChecked, ElementName=CharacterGiftSettingsToggle, Converter={StaticResource BoolVisibility}}" />
+         </StackPanel>
+        </Border>
        </StackPanel>
        <ui:CloudGameSettingsCard x:Name="CloudGameSettings" Visibility="{Binding IsCloudPage, Converter={StaticResource BoolVisibility}}" />
        <StackPanel x:Name="SettingsPage" Visibility="{Binding IsSettingsPage, Converter={StaticResource BoolVisibility}}">
@@ -940,10 +1015,10 @@
          <StackPanel><TextBlock Text="随机延迟" FontWeight="SemiBold"/><TextBlock Text="菜单交互前随机等待 0–100 毫秒，导航、战斗及精准操作除外" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0"/></StackPanel>
         </CheckBox>
         <CheckBox x:Name="LowPerformanceModeOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding LowPerformanceMode}" Margin="0,0,0,18">
-         <StackPanel><TextBlock Text="低配模式" FontWeight="SemiBold" /><TextBlock Text="低配设备可开启，降低任务执行速度" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" /></StackPanel>
+         <StackPanel><TextBlock Text="低配模式" FontWeight="SemiBold" /><TextBlock Text="减少预览和界面刷新，延长部分等待时间" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" /></StackPanel>
         </CheckBox>
         <CheckBox x:Name="DisablePreviewOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding DisablePreview}" Margin="0,0,0,18">
-         <StackPanel><TextBlock Text="关闭画面预览" FontWeight="SemiBold" /><TextBlock Text="关闭后隐藏首页画面预览" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" /></StackPanel>
+         <StackPanel><TextBlock Text="关闭画面预览" FontWeight="SemiBold" /><TextBlock Text="{Binding PreviewPreferenceHint}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" /></StackPanel>
         </CheckBox>
         <CheckBox x:Name="DarkModeOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding DarkMode}">
          <StackPanel><TextBlock Text="深色模式" FontWeight="SemiBold" /><TextBlock Text="使用深色背景与浅色文字" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" /></StackPanel>
@@ -1131,7 +1206,7 @@
          <WrapPanel Margin="0,10,0,0">
           <Button x:Name="RouteRecordButton" Content="路线录制" Click="OnBeginRouteRecording" IsEnabled="{Binding CanBeginRoute}" Style="{StaticResource RoutePrimary}" Margin="0,0,8,8"/>
           <Button x:Name="RouteImportButton" Content="{Binding RouteImportLabel}" Click="OnRouteImportMenu" IsEnabled="{Binding CanImportRoute}" Style="{StaticResource RouteAction}" Margin="0,0,8,8">
-          <Button.ContextMenu><ContextMenu>
+          <Button.ContextMenu><ContextMenu Style="{StaticResource RouteImportMenu}" Opened="OnImportMenuOpened">
            <MenuItem Header="选择路线文件…" Click="OnImportRoute"/>
            <MenuItem Header="选择路线文件夹…" Click="OnImportRouteFolder"/>
           </ContextMenu></Button.ContextMenu>
@@ -1240,11 +1315,15 @@
                       IsEnabled="{Binding CanChangeDraft}" ToolTip="选择或编辑战斗模板" AutomationProperties.Name="路线战斗模板设置" Click="OnRouteCombatSettings"/>
               <CheckBox Content="自动战斗" ToolTip="使用所选战斗模板，确认脱战后继续路线" IsChecked="{Binding DraftCombat}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="34"/>
              </DockPanel>
-             <CheckBox Content="标记神秘的蛋" IsChecked="{Binding DraftEggs}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="34" Margin="0,0,0,4"/>
+             <DockPanel Margin="0,0,0,4">
+              <Button x:Name="RouteEggSettings" DockPanel.Dock="Right" Style="{StaticResource PickupSettingsGear}" VerticalAlignment="Center"
+                      IsEnabled="{Binding CanChangeDraft}" ToolTip="神秘的蛋记录设置" AutomationProperties.Name="神秘的蛋设置" Click="OnRouteEggSettings"/>
+              <CheckBox Content="标记神秘的蛋" IsChecked="{Binding DraftEggs}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="34"/>
+             </DockPanel>
              <DockPanel Margin="0,0,0,4">
               <Button x:Name="SpecialKiboSettings" DockPanel.Dock="Right" Style="{StaticResource PickupSettingsGear}" VerticalAlignment="Center"
                       IsEnabled="{Binding CanChangeDraft}" ToolTip="特殊奇波识别后的动作" AutomationProperties.Name="特殊奇波设置" Click="OnSpecialKiboSettings"/>
-              <CheckBox Content="标记特殊奇波" IsChecked="{Binding DraftKibo}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="34"/>
+              <CheckBox Content="扫描特殊奇波" IsChecked="{Binding DraftKibo}" IsEnabled="{Binding CanChangeDraft}" Style="{StaticResource FeatureOption}" MinHeight="34"/>
              </DockPanel>
              <DockPanel>
               <Button x:Name="RouteSwitchSettings" DockPanel.Dock="Right" Style="{StaticResource PickupSettingsGear}" VerticalAlignment="Center"
@@ -1337,15 +1416,18 @@
       </Grid>
 
       </Grid>
-      <Border Grid.Column="2" x:Name="KiboArchivePanel" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="11"
+<Border Grid.Column="2" x:Name="KiboArchivePanel" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="11"
               Visibility="{Binding IsRouteLibraryPage, Converter={StaticResource BoolVisibility}}"
               IsVisibleChanged="OnKiboArchiveVisibilityChanged" Loaded="OnKiboArchiveLoaded" Unloaded="OnKiboArchiveUnloaded">
        <Border.Resources><ui:KiboThumbnailConverter x:Key="KiboThumbnail"/></Border.Resources>
        <Grid>
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
-        <TextBlock Text="特殊奇波扫描记录" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,8"/>
-        <TextBlock Grid.Row="1" x:Name="KiboArchiveStatus" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
-        <ListBox Grid.Row="2" x:Name="KiboArchiveList" Background="Transparent" BorderThickness="0"
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,8">
+         <Button DockPanel.Dock="Right" x:Name="CaptureHistoryToggle" Content="捕捉历史" Click="OnCaptureHistory" Padding="8,3" FontSize="11"/>
+         <TextBlock x:Name="ArchiveHeading" Text="今日扫描记录" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center"/>
+        </DockPanel>
+        <TextBlock Grid.Row="2" x:Name="KiboArchiveStatus" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+        <ListBox Grid.Row="3" x:Name="KiboArchiveList" Background="Transparent" BorderThickness="0"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling">
          <ListBox.ItemContainerStyle>
           <Style TargetType="ListBoxItem">
@@ -1357,9 +1439,22 @@
           <DataTemplate>
            <Border BorderBrush="{DynamicResource DividerBrush}" BorderThickness="1" CornerRadius="8" Padding="8" Margin="0,0,0,7">
             <StackPanel>
-             <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-             <TextBlock Text="{Binding Timestamp}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,3,0,6"/>
-             <ItemsControl ItemsSource="{Binding Pictures}">
+             <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+             <TextBlock Text="{Binding ResultText}" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,3,0,6"/>
+             <ContentControl Content="{Binding Settlement}" HorizontalContentAlignment="Stretch">
+              <ContentControl.ContentTemplate>
+               <DataTemplate>
+                <Button CommandParameter="{Binding Path}" Click="OnOpenKiboPicture" Padding="2" Margin="0,0,0,6"
+                        HorizontalContentAlignment="Stretch" ToolTip="查看捕获结算原图">
+                 <Image MaxHeight="205" Source="{Binding Path, Converter={StaticResource KiboThumbnail}}" Stretch="Uniform"/>
+                </Button>
+               </DataTemplate>
+              </ContentControl.ContentTemplate>
+              <ContentControl.Style><Style TargetType="ContentControl"><Style.Triggers>
+               <DataTrigger Binding="{Binding Settlement}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+              </Style.Triggers></Style></ContentControl.Style>
+             </ContentControl>
+             <ItemsControl ItemsSource="{Binding OtherPictures}">
               <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="2"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                <DataTemplate>
@@ -1413,10 +1508,11 @@
     </Grid.ColumnDefinitions>
     <Border x:Name="LogPanel" Style="{StaticResource Card}" Padding="20,18">
      <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-      <Grid Margin="0,0,0,12"><TextBlock Text="日志" FontSize="15" FontWeight="SemiBold" /><StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+      <DockPanel Margin="0,0,0,12"><TextBlock Text="日志" FontSize="15" FontWeight="SemiBold" Margin="0,0,6,0"/><WrapPanel HorizontalAlignment="Right">
+       <Button Content="执行报告" Click="OnOpenDailyReports" FontSize="10" Padding="8,4" Margin="0,0,6,0" ToolTip="打开一条龙报告文件夹，查看耗时、逐项结果和失败原因。"/>
        <Button x:Name="ExportDiagnosticsButton" Content="问题诊断" Click="OnExportDiagnostics" FontSize="10" Padding="8,4" Margin="0,0,6,0"/>
        <Button Content="打开文件夹" Click="OnOpenLogs" FontSize="10" Padding="8,4" />
-      </StackPanel></Grid>
+      </WrapPanel></DockPanel>
       <Grid Grid.Row="1"><Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
       <TextBlock Text="{Binding LogError}" Visibility="{Binding HasLogError, Converter={StaticResource BoolVisibility}}" Foreground="{DynamicResource Muted}" FontSize="10" Margin="0,0,0,10" TextWrapping="Wrap" />
       <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">

@@ -17,6 +17,37 @@ internal static class BossApproach
     internal static TimeSpan AirStep(double distance) =>
         TimeSpan.FromMilliseconds(Math.Clamp((distance - 30) * 6, 120, 360));
 
+    // 地区地图已确认进入原有降落范围。小地图估算、移动中断或位置跳变不能提前结束靠近。
+    internal static bool CanLandAfterStep(double distance, double remaining, double moved,
+        bool mapVerified, bool interrupted) =>
+        mapVerified && !interrupted && remaining is >= 0 and <= 55 &&
+        moved is >= 0 and <= 48 && (remaining < distance - 1 ||
+            // 两次定位都在降落范围且原地微移时，大图已完成停滞分支所需的复核。
+            distance is >= 0 and <= 55 && moved <= 2.5 && remaining <= distance);
+
+    // 只在上一段实测沿目标方向接近时，减少边界附近难以分辨的微小位移。
+    internal static TimeSpan NextAirStep(double distance, int gains, bool mapOnly, bool corrected,
+        bool retrying, double lastError)
+    {
+        if (retrying) return TimeSpan.FromMilliseconds(220);
+        var duration = AirStep(distance);
+        if (corrected) return duration;
+        if (mapOnly && gains >= 2 && distance >= 65)
+            return TimeSpan.FromMilliseconds(Math.Min(400, duration.TotalMilliseconds + 90));
+        if (gains >= (mapOnly ? 1 : 2) && distance is > 55 and < 65 && Math.Abs(lastError) <= 12)
+            return TimeSpan.FromMilliseconds(300);
+        return duration;
+    }
+
+    internal static int WalkMilliseconds(int step, double distance, GameKey key, double relative,
+        bool headingConfirmed)
+    {
+        if (step != 0) return distance < 22 ? 220 : 400;
+        // 首步仅当地图和当前视野的朝向一致且正对目标时，使用常规步行时长。
+        return headingConfirmed && key == GameKey.Forward && distance is >= 38 and <= 55 &&
+            Math.Abs(relative) <= 18 ? 400 : 220;
+    }
+
     // 第十步起只在连续靠近时延长，计时包含取帧、开图和转向。
     internal const int OriginalStepLimit = 9;
     internal const int AirStepLimit = 15;
@@ -183,7 +214,7 @@ public sealed partial class BossFlyMover
         return outcome == BossStepResult.Relocate;
     }
 
-    private NavigationSession MonitoredSession() => new(context, recognizer) { ObserveFrame = CheckBar };
+    private NavigationSession MonitoredSession() => new(context, recognizer) { ObserveFrame = CheckBar, VerifySlowLocalMap = true };
 
     private void CheckBar(FrameSnapshot frame)
     {
@@ -264,6 +295,7 @@ public sealed partial class BossFlyMover
         FrameSnapshot? missed = null;
         bool confirmed = false, verifying = false, preferMasked = pairedOnly;
         int localMisses = 0;
+        bool primaryExpired = false, retriedPrimary = false;
         var started = context.Execution.Elapsed;
         // 允许使用识别上一帧期间已到达的新帧，导航会话仍要求帧号和时间严格递增。
         var boundary = Stopwatch.GetElapsedTime(0);
@@ -281,12 +313,17 @@ public sealed partial class BossFlyMover
 
         async Task<NavigationObservation> ReadNormal(FrameSnapshot frame, CancellationToken ct)
         {
-            // 遮挡复核失败后回到常规搜索，同样给下一帧留出复核预算。
+            // 首帧给遮挡复核留出预算。若已被截断且下一张新画面仍无遮挡候选，
+            // 只给一次较长的常规搜索机会，仍受整步截止时间限制。
+            var retry = primaryExpired && !retriedPrimary && preferMasked && !pairedOnly && !verifying &&
+                context.Execution.Elapsed - started < TimeSpan.FromMilliseconds(420);
+            retriedPrimary |= retry;
             using var primary = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            primary.CancelAfter(TimeSpan.FromMilliseconds(170));
+            primary.CancelAfter(TimeSpan.FromMilliseconds(retry ? 360 : 170));
             try { return await session.MinimapReader(frame, primary.Token); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && primary.IsCancellationRequested)
             {
+                primaryExpired = true;
                 context.Diagnostic?.Invoke($"{stage}常规定位 #{frame.Id} 超出单帧预算，等待新画面");
                 return new(frame, NavigationPage.Unknown, Diagnostic: "常规定位超出短步预算");
             }
@@ -455,7 +492,8 @@ public sealed partial class BossFlyMover
                 }
                 var frame=await FreshFrameAsync(session,token);
                 CheckBar(frame);
-                var duration = step==0 || distance<22 ? 220 : 400;
+                var duration = BossApproach.WalkMilliseconds(step, distance, key, relative,
+                    step == 0 && anchor.HasConfirmedHeading);
                 context.Log($"落地步行 {step+1}，距离 {distance:F1}，{key} {duration}ms");
                 if (await InterruptedStepAsync(frame, key, TimeSpan.FromMilliseconds(duration), token))
                 {

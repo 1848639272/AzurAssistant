@@ -13,8 +13,10 @@
 #ifndef InstallerName
   #error InstallerName is required
 #endif
-#ifndef VCRedist
-  #error VCRedist must point to the verified Microsoft x64 redistributable
+#ifndef RebuildImage
+  #ifndef VCRedist
+    #error VCRedist must point to the verified Microsoft x64 redistributable
+  #endif
 #endif
 
 [Setup]
@@ -23,7 +25,7 @@ AppName=蔚蓝助手
 AppVersion={#ProductVersion}
 AppVerName=蔚蓝助手 v{#ProductVersion}
 AppPublisher=AzurAssistant
-VersionInfoVersion=1.0.12.0
+VersionInfoVersion=1.0.13.0
 VersionInfoDescription=蔚蓝助手完整安装包（支持应用内更新）
 DefaultDirName={autopf}\AzurAssistant
 DefaultGroupName=蔚蓝助手
@@ -44,8 +46,14 @@ UninstallDisplayIcon={app}\AzurAssistant.exe
 SetupIconFile={#PayloadDir}\assets\branding\app.ico
 OutputDir={#ReleaseOutput}
 OutputBaseFilename={#InstallerName}
+#ifdef RebuildImage
+; The alternate installer keeps identical files and actions, with reusable files stored verbatim.
+Compression=none
+SolidCompression=no
+#else
 Compression=lzma2
 SolidCompression=yes
+#endif
 WizardStyle=modern
 Uninstallable=yes
 CreateUninstallRegKey=CanStart
@@ -57,7 +65,9 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式："; Flags: unchecked
 
 [Files]
+#ifndef RebuildImage
 Source: "{#VCRedist}"; DestName: "vc_redist.x64.exe"; Flags: dontcopy noencryption
+#endif
 #include RuntimeCheckFiles
 Source: "{#PayloadDir}\AzurAssistant.exe"; DestDir: "{tmp}\runtime-check\hosts"; Flags: dontcopy noencryption
 Source: "{#PayloadDir}\AzurAssistant-compat.exe"; DestDir: "{tmp}\runtime-check\hosts"; Flags: dontcopy noencryption
@@ -391,7 +401,11 @@ begin
   Result := MemoDirInfo + NewLine + NewLine + '运行环境：已内置 .NET 桌面运行时。';
   Issues := RuntimeIssues();
   if Issues = '' then Result := Result + NewLine + 'Visual C++ x64 运行库检查通过。'
+#ifdef RebuildImage
+  else Result := Result + NewLine + '需要使用完整安装包补齐 Visual C++ x64 运行库：' + Issues + '。';
+#else
   else Result := Result + NewLine + '安装时将补齐 Visual C++ x64 运行库：' + Issues + '。';
+#endif
   if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
 end;
 
@@ -526,6 +540,9 @@ begin
   end;
   Issues := RuntimeIssues();
   if Issues = '' then Log('Visual C++ x64 运行库检查通过。')
+#ifdef RebuildImage
+  else Result := 'Visual C++ x64 运行库已变化，请使用完整安装包更新。';
+#else
   else if not IsAdminInstallMode() then
     Result := '请使用管理员权限安装包内的 Visual C++ x64 运行库。'
   else begin
@@ -544,6 +561,7 @@ begin
       Result := '无法解压包内的 Visual C++ x64 运行库：' + GetExceptionMessage();
     end;
   end;
+#endif
   if Result = '' then Result := SelectDesktopHost()
   else Result := Result + #13#10 + '检测到：' + Issues;
   if Result = '' then Result := PrepareProgramDirectory();

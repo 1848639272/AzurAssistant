@@ -1,0 +1,138 @@
+<Window x:Class="AzurAssistant.UI.DailyRotationWindow" x:ClassModifier="internal"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:ui="clr-namespace:AzurAssistant.UI" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="多账号轮换" Width="700" Height="654" MinWidth="600" MinHeight="516" UseLayoutRounding="True"
+ ShowInTaskbar="False" WindowStartupLocation="CenterOwner" FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="13"
+ Background="{DynamicResource WindowBackground}" Foreground="{DynamicResource Ink}">
+ <Window.Resources>
+  <Style x:Key="SwitchView" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Padding" Value="16,8"/>
+   <Style.Triggers><Trigger Property="Tag" Value="active">
+    <Setter Property="Background" Value="{DynamicResource SelectedBackground}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+    <Setter Property="Foreground" Value="{DynamicResource NavigationSelectedInk}"/>
+   </Trigger></Style.Triggers>
+  </Style>
+  <DataTemplate x:Key="Handle">
+   <Border Cursor="SizeAll" Background="Transparent" ToolTip="拖动排序" Padding="10,8" Loaded="OnHandleLoaded">
+    <TextBlock Text="☰" FontSize="16" Foreground="{DynamicResource HandleInk}"/>
+   </Border>
+  </DataTemplate>
+  <Style x:Key="AccountList" TargetType="ui:RouteDragList">
+   <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+   <Setter Property="CanReorder" Value="True"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+   <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+   <Setter Property="ItemContainerStyle"><Setter.Value>
+    <Style TargetType="ListBoxItem">
+     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+      <Border x:Name="Row" Padding="10,9" BorderBrush="{DynamicResource DividerBrush}" BorderThickness="0,0,0,1">
+       <ContentPresenter/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource TileBackground}"/></Trigger>
+       <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource HoverBackground}"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate></Setter.Value></Setter>
+    </Style>
+   </Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
+ <Grid Margin="22,18">
+  <Grid.RowDefinitions>
+   <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+  </Grid.RowDefinitions>
+  <StackPanel Margin="0,0,0,12">
+   <DockPanel>
+    <TextBlock x:Name="CountLabel" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="{DynamicResource Accent}" FontWeight="SemiBold"/>
+    <StackPanel Orientation="Horizontal">
+     <Button x:Name="QueueTab" Content="多账号轮换" Style="{StaticResource SwitchView}" Click="OnQueue"/>
+     <Button x:Name="AccountsTab" Content="账号管理" Style="{StaticResource SwitchView}" Click="OnAccounts" Margin="8,0,0,0"/>
+    </StackPanel>
+   </DockPanel>
+   <TextBlock x:Name="Hint" Margin="0,10,0,0" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/>
+  </StackPanel>
+  <Border Grid.Row="1" Style="{StaticResource Card}" Padding="4">
+   <Grid>
+    <ui:RouteDragList x:Name="GroupList" Style="{StaticResource AccountList}" AutomationProperties.Name="轮换顺序">
+     <ListBox.ItemTemplate><DataTemplate>
+      <Grid>
+       <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="34"/><ColumnDefinition Width="*"/><ColumnDefinition Width="184"/><ColumnDefinition Width="42"/>
+       </Grid.ColumnDefinitions>
+       <TextBlock Text="{Binding Number}" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource Accent}"/>
+       <StackPanel Grid.Column="1" Margin="0,0,8,0" VerticalAlignment="Center">
+        <CheckBox IsChecked="{Binding Included, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FeatureOption}">
+         <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}" FontWeight="SemiBold"/>
+        </CheckBox>
+        <TextBlock Margin="24,4,0,0" Text="{Binding Summary}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Summary}" FontSize="11" Foreground="{DynamicResource Muted}"/>
+       </StackPanel>
+       <ComboBox Grid.Column="2" ItemsSource="{Binding Choices}" SelectedItem="{Binding Group, Mode=TwoWay}" DisplayMemberPath="Info.Name" VerticalAlignment="Center" AutomationProperties.Name="执行任务组"/>
+       <ContentControl Grid.Column="3" VerticalAlignment="Center" Content="{Binding}" ContentTemplate="{StaticResource Handle}"/>
+      </Grid>
+     </DataTemplate></ListBox.ItemTemplate>
+    </ui:RouteDragList>
+    <ui:RouteDragList x:Name="AccountList" Style="{StaticResource AccountList}" AutomationProperties.Name="账号列表" Visibility="Collapsed">
+     <ListBox.ItemTemplate><DataTemplate>
+      <DockPanel>
+       <ContentControl DockPanel.Dock="Right" VerticalAlignment="Center" Content="{Binding}" ContentTemplate="{StaticResource Handle}"/>
+       <Button DockPanel.Dock="Right" Content="移除" Padding="13,6" Margin="8,0" Click="OnRemove" VerticalAlignment="Center"/>
+       <Button DockPanel.Dock="Right" Content="修改备注" Padding="13,6" Click="OnRename" VerticalAlignment="Center"/>
+       <StackPanel>
+        <TextBlock Text="{Binding Profile.Alias}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+        <TextBlock Text="{Binding Profile.Mask}" Margin="0,3,0,0" Foreground="{DynamicResource Muted}"/>
+       </StackPanel>
+      </DockPanel>
+     </DataTemplate></ListBox.ItemTemplate>
+    </ui:RouteDragList>
+    <StackPanel x:Name="Empty" HorizontalAlignment="Center" VerticalAlignment="Center">
+     <TextBlock Text="尚未添加账号" HorizontalAlignment="Center" Margin="0,0,0,12" Foreground="{DynamicResource Muted}"/>
+     <Button Content="添加账号" Click="OnAdd"/>
+    </StackPanel>
+   </Grid>
+  </Border>
+  <StackPanel Grid.Row="2" x:Name="AccountActions" Visibility="Collapsed" Margin="0,12,0,0">
+   <DockPanel>
+    <Button x:Name="AddButton" DockPanel.Dock="Right" Content="添加账号" Click="OnAdd" Padding="14,7"/>
+    <TextBlock Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,18,0"
+      Text="仅限本地国服已记住的账号。只保存手机号前三位和后四位。移除助手里的记录不会删除游戏账号。"/>
+   </DockPanel>
+  </StackPanel>
+  <StackPanel Grid.Row="2" x:Name="Policies" Margin="0,12,0,0">
+   <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <StackPanel>
+     <TextBlock Text="单个账号失败时" Margin="0,0,0,5"/>
+     <ComboBox x:Name="OnFailure" AutomationProperties.Name="单个账号失败时">
+      <ComboBoxItem Content="停止全部"/><ComboBoxItem Content="页面恢复后继续下一个账号"/>
+     </ComboBox>
+    </StackPanel>
+    <StackPanel Grid.Column="2">
+     <TextBlock Text="轮换结束后" Margin="0,0,0,5"/>
+     <ComboBox x:Name="FinishAction" AutomationProperties.Name="轮换结束后" SelectionChanged="OnFinishChanged">
+      <ComboBoxItem Content="保留最后一个账号"/><ComboBoxItem Content="切回主号"/><ComboBoxItem Content="退出游戏"/>
+     </ComboBox>
+    </StackPanel>
+   </Grid>
+   <DockPanel x:Name="MainPanel" Margin="0,10,0,0" Visibility="Collapsed">
+    <TextBlock Text="主号" VerticalAlignment="Center" Margin="0,0,12,0"/>
+    <TextBlock DockPanel.Dock="Right" Text="只切回并进入游戏，不再执行日常" VerticalAlignment="Center"
+               Foreground="{DynamicResource Muted}" FontSize="12" Margin="12,0,0,0"/>
+    <ComboBox x:Name="MainAccount" AutomationProperties.Name="主号" DisplayMemberPath="Label" SelectedValuePath="Id"/>
+   </DockPanel>
+   <TextBlock TextWrapping="Wrap" FontSize="12" Margin="0,12,0,0" Foreground="{DynamicResource Muted}" LineHeight="19"
+     Text="轮换时自动进入游戏，仅首个账号执行启动器设置。忽略各组退出设置。需要验证、账号不明确或页面未恢复时会停止整轮。"/>
+   <TextBlock x:Name="WarningLabel" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Ink}" Margin="0,5,0,0"/>
+  </StackPanel>
+  <DockPanel Grid.Row="3" Margin="0,10,0,0">
+   <TextBlock x:Name="FooterHint" Text="按账号分别保存报告" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" FontSize="12"/>
+   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+    <Button Content="取消" IsCancel="True" Padding="15,8"/>
+    <Button x:Name="SaveButton" Content="仅保存" Click="OnSave" Padding="15,8" Margin="8,0"/>
+    <Button x:Name="RunButton" Content="开始轮换" Click="OnRun" Background="{DynamicResource Accent}"
+            BorderBrush="{DynamicResource Accent}" Foreground="{DynamicResource AccentForeground}" Padding="18,8">
+     <Button.ContentTemplate><DataTemplate><TextBlock Text="{Binding}" Foreground="{DynamicResource AccentForeground}"/></DataTemplate></Button.ContentTemplate>
+    </Button>
+   </StackPanel>
+  </DockPanel>
+ </Grid>
+</Window>

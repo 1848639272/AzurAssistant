@@ -1,4 +1,5 @@
 using System.IO;
+using AzurAssistant.Features.CharacterGift;
 using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.KiboFarm;
 using System.Text.Json;
@@ -131,6 +132,9 @@ public sealed class SettingsStore
             groups.Select(g => g.Name).Append(value.ActiveTaskGroup).Distinct(StringComparer.OrdinalIgnoreCase).Count() != groups.Length + 1 ||
             !groups.Select(g => g.Name).Append(value.ActiveTaskGroup).Contains(AssistantSettings.DefaultTaskGroup))
             throw new InvalidDataException("任务组名称或配置无效。");
+        if (groups.Select(g => g.Tasks.JourneyAccount).Append(value.JourneyAccount)
+            .Any(account => account != "" && !Contracts.JourneyPhone.IsMask(account)))
+            throw new InvalidDataException("任务组切换账号格式无效，请仅保存脱敏后的手机号。");
         if (value.GameExecutablePath is null) throw new InvalidDataException("游戏路径不能为空值。");
         if (value.DailyTaskOrder is null || value.DailyTaskOrder.Length > 2048)
             throw new InvalidDataException("一条龙任务顺序格式无效。");
@@ -179,6 +183,7 @@ public sealed class SettingsStore
                 + $"已回落默认值 {ShinyTreasurePreferences.DefaultBalanceThreshold}（原值不入库）");
             balanceThreshold = ShinyTreasurePreferences.DefaultBalanceThreshold;
         }
+        value = NormalizeCharacterGift(value);
         return value with { PauseHotkey = pause.Text, StopHotkey = stop.Text,
             PickupAllowlist = _normalizePickup?.Invoke(value.PickupAllowlist) ?? value.PickupAllowlist,
             RouteTraceFiles = value.RouteTraceFiles is { Count: > 0 } files ? files.WithComparer(StringComparer.OrdinalIgnoreCase) : null,
@@ -200,5 +205,28 @@ public sealed class SettingsStore
 
     private static bool InvalidRecipeKey(string? key) =>
         string.IsNullOrWhiteSpace(key) || key.Length > 80 || key.Any(char.IsControl) || key.Count(c => c == '/') != 1;
+
+    private AssistantSettings NormalizeCharacterGift(AssistantSettings value)
+    {
+        var limit = value.CharacterGiftPerCharacterLimit;
+        if (limit is < CharacterGiftPreferences.MinPerCharacterLimit or > CharacterGiftPreferences.MaxPerCharacterLimit)
+        {
+            _log?.Invoke($"角色送礼每角色目标数 {limit} 超出允许范围 {CharacterGiftPreferences.MinPerCharacterLimit}–{CharacterGiftPreferences.MaxPerCharacterLimit}，已回落默认值 {CharacterGiftPreferences.DefaultPerCharacterLimit}");
+            limit = CharacterGiftPreferences.DefaultPerCharacterLimit;
+        }
+        var reserve = value.CharacterGiftReserveCount;
+        if (reserve is < CharacterGiftPreferences.MinReserveCount or > CharacterGiftPreferences.MaxReserveCount)
+        {
+            _log?.Invoke($"角色送礼全局库存保留线 {reserve} 超出允许范围 {CharacterGiftPreferences.MinReserveCount}–{CharacterGiftPreferences.MaxReserveCount}，已回落默认值 {CharacterGiftPreferences.DefaultReserveCount}");
+            reserve = CharacterGiftPreferences.DefaultReserveCount;
+        }
+        return value with
+        {
+            CharacterGiftTargets = CharacterGiftPreferences.NormalizeTargets(value.CharacterGiftTargets),
+            CharacterGiftPerCharacterLimit = limit,
+            CharacterGiftPreference = CharacterGiftPreferences.NormalizePreference(value.CharacterGiftPreference),
+            CharacterGiftReserveCount = reserve
+        };
+    }
 
 }

@@ -1,6 +1,7 @@
 using System.IO;
 using AzurAssistant.Contracts;
 using AzurAssistant.Features.BossFarm;
+using AzurAssistant.Features.CharacterGift;
 using AzurAssistant.Platform;
 using AzurAssistant.Runtime;
 using AzurAssistant.Features.Commissions;
@@ -16,7 +17,7 @@ using AzurAssistant.Features.Realtime;
 
 namespace AzurAssistant.Composition;
 
-public sealed class AutomationController(
+public sealed partial class AutomationController(
     CapturePreviewService preview, TaskRunner runner, SettingsStore settings, DailyLogStore log,
     Func<AssistantSettings, IGameTask> createDaily, Func<AssistantSettings, IGameTask> createRealtime,
     Func<string, Action<string>, CancellationToken, Task>? launchGame = null, bool enableStartupActions = true,
@@ -39,7 +40,8 @@ public sealed class AutomationController(
     KiboFarmProgressStore? kiboFarmProgressStore = null,
     KiboFarmHistoryStore? kiboFarmHistoryStore = null,
     Func<RouteDefinition, Action<NavigationStatus>, RouteTraceRecording?, int, RouteResumeState?, IGameTask>? createStandaloneRoute = null,
-    Func<AssistantSettings, IGameTask>? createKiboDuel = null, string? startupBossOnce = null)
+    Func<AssistantSettings, IGameTask>? createKiboDuel = null, string? startupBossOnce = null,
+    Func<AssistantSettings, IGameTask>? createCharacterGift = null)
 {
     internal const string DailyRunSource = "daily-sequence";
     internal const string RealtimeRunSource = "realtime-assist";
@@ -71,11 +73,13 @@ public sealed class AutomationController(
     public TaskRunner Runner => runner;
     public AssistantSettings Settings => settings.Current;
     public CommissionSettingsStore? CommissionSettings => commissionSettings;
-    public WeeklyProgressStore? WeeklyProgress => weeklyProgress;
-    public bool ResetWeeklyProgress()
+    public WeeklyProgressStore? WeeklyProgress => WeeklyFor(null);
+    internal WeeklyProgressStore? WeeklyFor(string? account) => weeklyProgress?.ForAccount(account ?? Settings.JourneyAccount);
+    public bool ResetWeeklyProgress() => ResetWeeklyProgress(null);
+    internal bool ResetWeeklyProgress(string? account)
     {
         if (IsBusy || weeklyProgress is null) return false;
-        try { weeklyProgress.Reset(); log.Write("周本本地记录已重置，下次以游戏剩余次数为准"); return true; }
+        try { WeeklyFor(account)!.Reset(); log.Write("周本本地记录已重置，下次以游戏剩余次数为准"); return true; }
         catch (Exception ex) { log.Write("周本记录重置失败：" + ex.Message); return false; }
     }
     public string? SettingsError => settings.Error ?? _orderError ?? ValidateOrder(Settings);
@@ -114,7 +118,8 @@ public sealed class AutomationController(
         Task<TaskResult> completion;
         lock (_completionGate)
         {
-            if (StartDailyCore(groupName, bossOnce)) completion = DailyCompletion;
+            var started = ManagedRotation is null ? StartDailyCore(groupName, bossOnce) : StartManagedRotation();
+            if (started) completion = DailyCompletion;
             else
             {
                 var result = new TaskResult(false, _startError ?? "一条龙未能启动");
@@ -139,7 +144,7 @@ public sealed class AutomationController(
 
     public bool StartDaily()
     {
-        lock (_completionGate) return log.WithTaskSource(DailyRunSource, () => StartDailyCore(null));
+        lock (_completionGate) return log.WithTaskSource(DailyRunSource, () => StartDailyCore(null, manual: true));
     }
 
     internal static string? SingleBattleError(AssistantSettings snapshot, string id)
@@ -163,7 +168,7 @@ public sealed class AutomationController(
             return Task.FromResult(new TaskResult(error is null, error ?? "起点检查通过"));
         });
 
-    private bool StartDailyCore(string? groupName, string? bossOnce = null)
+    private bool StartDailyCore(string? groupName, string? bossOnce = null, bool manual = false)
     {
         _startError = null;
         if (IsBusy) return RejectStart("已有功能正在运行或收尾，请等待完成。");
@@ -175,7 +180,11 @@ public sealed class AutomationController(
             if (group is null) return RejectStart($"找不到一条龙任务组“{groupName}”。");
             snapshot = group.Tasks.ApplyTo(snapshot) with { ActiveTaskGroup = group.Name, ActiveTaskGroupId = group.Id };
         }
+        // 手动运行沿用游戏当前账号。仅修改本次快照，保留定时和单组托管的旧配置。
+        if (manual) snapshot = snapshot with { JourneyAccount = "" };
         if (((groupName is null ? _orderError : null) ?? ValidateOrder(snapshot)) is { } error) return RejectStart(error);
+        if (AccountSwitchTask.ConfigurationError(snapshot.JourneyAccount, snapshot.EnterGame, snapshot.IsCloudMode) is { } accountError)
+            return RejectStart(accountError);
         if (validateStart?.Invoke("daily", snapshot) is { } modeError) return RejectStart(modeError);
         if (bossOnce is not null)
         {
@@ -188,6 +197,8 @@ public sealed class AutomationController(
         if (!(requiresGameInput || snapshot.ExitGame))
         return RejectStart("请先在一条龙页面选择功能。");
         // Cloud mode launches from the web page and needs no launcher path.
+        if (snapshot.LaunchGame && launchGameBudget is null)
+            snapshot = snapshot with { GameExecutablePath = OfficialLauncherInstallation.Resolve(snapshot.GameExecutablePath) };
         if (snapshot.LaunchGame && launchGameBudget is null && (string.IsNullOrWhiteSpace(snapshot.GameExecutablePath)
             || !Path.IsPathFullyQualified(snapshot.GameExecutablePath) || !File.Exists(snapshot.GameExecutablePath)
             || !string.Equals(Path.GetExtension(snapshot.GameExecutablePath), ".exe", StringComparison.OrdinalIgnoreCase)))
@@ -197,6 +208,7 @@ public sealed class AutomationController(
             + TimeSpan.FromSeconds(snapshot.ExitGame ? snapshot.ExitGameDelaySeconds : 0);
         if (snapshot.CustomRoutes) timeout += TimeSpan.FromMinutes(180d * snapshot.DailyRoutes.Count);
         if (snapshot.EnterGame) timeout += StartJourneyTask.UpdateTimeout + StartJourneyTask.RestartTimeout;
+        if (snapshot.JourneyAccount.Length > 0) timeout += AccountSwitchTask.Timeout;
         if (snapshot.LaunchGame && launchGameBudget is { } launchBudget) timeout += launchBudget;
         if (resumeBudget is { } resume) timeout += resume;
         _dailyCompletionPending = true;
@@ -296,7 +308,7 @@ public sealed class AutomationController(
             var report = pending.Report;
             report.Complete(result, result.Success && cleanupError is null ? 0 : 1, cleanupError, cleanupError is null);
             log.Write(report.Summary);
-            if (report.ReadablePath is { } path) log.Write($"一条龙报告：{path}");
+            if (report.ReadablePath is { } path) log.Write(report.IsRotation ? $"多账号轮换总报告：{path}" : $"一条龙报告：{path}");
             else log.Write("一条龙中文报告未能保存，已保留 JSON 报告。", LogLevel.Warning);
         }
         catch (Exception)
@@ -578,6 +590,40 @@ public sealed class AutomationController(
     public Task StopKiboDuelAsync()
     {
         lock (_completionGate) return IsKiboDuelRunning ? runner.StopAsync() : Task.CompletedTask;
+    }
+
+    private Task<TaskResult>? _characterGiftRun;
+    public bool IsCharacterGiftRunning
+    {
+        get { lock (_completionGate) return _characterGiftRun is { IsCompleted: false } && runner.Completion == _characterGiftRun; }
+    }
+
+    public bool StartCharacterGift()
+    {
+        lock (_completionGate)
+        {
+            if (IsBusy) return RejectStart("已有功能正在运行，请先停止当前任务。");
+            if (createCharacterGift is null) return RejectStart("角色送礼未装配。");
+            var snapshot = Settings;
+            if (SettingsError is { } readError) return RejectStart(readError);
+            var giftSettings = CharacterGiftSettings.From(snapshot);
+            if (giftSettings.Targets.Count == 0) return RejectStart("请先至少选择一个目标角色。");
+            if (ModeError("character-gift") is { } modeError) return RejectStart(modeError);
+            var response = ResponseTiming.FromLowPerformanceMode(snapshot.LowPerformanceMode);
+            _startError = null;
+            var budget = TimeSpan.FromMinutes(Math.Clamp(giftSettings.Targets.Count * 3 + 5, 8, 60));
+            if (!Start(() => createCharacterGift(snapshot),
+                new TaskRunOptions(budget, RequiresGameInput: true, ResponseTiming: response,
+                    RecoverForeground: true, RandomInteractionDelay: snapshot.RandomInteractionDelay,
+                    MinimumClickInterval: response.Scale(TimeSpan.FromMilliseconds(180))))) return false;
+            _characterGiftRun = runner.Completion;
+            return true;
+        }
+    }
+
+    public Task StopCharacterGiftAsync()
+    {
+        lock (_completionGate) return IsCharacterGiftRunning ? runner.StopAsync() : Task.CompletedTask;
     }
 
     /// <summary>整轮含所有补跑和云端恢复，暂停时间沿用任务框架的处理。</summary>

@@ -6,7 +6,7 @@ using AzurAssistant.Runtime;
 
 namespace AzurAssistant.Platform;
 
-internal sealed class MirrorChyanReleaseClient(HttpClient api, HttpClient downloads)
+internal sealed class MirrorChyanReleaseClient(HttpClient api, HttpClient downloads, string deltaResource = "")
 {
     private static readonly Uri Endpoint = new("https://mirrorchyan.com/api/resources/AzurAssistant/latest?os=win&arch=x64&channel=stable&user_agent=AzurAssistant_desktop");
 
@@ -17,14 +17,17 @@ internal sealed class MirrorChyanReleaseClient(HttpClient api, HttpClient downlo
         if (string.IsNullOrWhiteSpace(key))
             throw new InvalidDataException("请填写自己的 Mirror酱 CDK 后重新检查更新，或选择 GitHub 下载。");
         var resolved = await QueryAsync(key.Trim(), token);
-        if (resolved.Release.ReleaseId != expected.ReleaseId)
+        if (resolved.Release.ReleaseId != expected.ReleaseId || expected.InstallerSize > 0 &&
+            (expected.InstallerSize != resolved.Release.InstallerSize ||
+             !string.Equals(expected.InstallerSha256, resolved.Release.InstallerSha256, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("Mirror酱 上的最新版本已经变化，请重新检查更新。");
         return resolved;
     }
 
-    private async Task<AvailableUpdate> QueryAsync(string? key, CancellationToken token)
+    private async Task<AvailableUpdate> QueryAsync(string? key, CancellationToken token, Uri? resource = null)
     {
-        var uri = key is null ? Endpoint : new Uri(Endpoint.AbsoluteUri + "&cdk=" + Uri.EscapeDataString(key));
+        var endpoint = resource ?? Endpoint;
+        var uri = key is null ? endpoint : new Uri(endpoint.AbsoluteUri + "&cdk=" + Uri.EscapeDataString(key));
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
@@ -66,8 +69,28 @@ internal sealed class MirrorChyanReleaseClient(HttpClient api, HttpClient downlo
         return new(release, url);
     }
 
+    // A separately configured resource serves our complete delta ZIP. Never interpret a generic diff as this format.
+    private DeltaPlan? Plan(AssistantRelease? installed, AssistantRelease full, string key, IProgress<string>? status, string root)
+    {
+        if (installed is null || string.IsNullOrEmpty(deltaResource) || deltaResource.Length > 64 ||
+            deltaResource.Equals("AzurAssistant", StringComparison.OrdinalIgnoreCase) ||
+            !deltaResource.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) return null;
+        var endpoint = new Uri(Endpoint.AbsoluteUri.Replace("/AzurAssistant/", "/" + deltaResource + "/"));
+        return new(installed, root, status, async ct =>
+        {
+            var package = await QueryAsync(key.Trim(), ct, endpoint);
+            if (package.Release.ReleaseId != full.ReleaseId) throw new InvalidDataException("镜像增量包版本不匹配。");
+            // The mirror only reports the asset hash. The verified recipe must explicitly name this source build.
+            var offer = new DeltaOffer(1, [installed.ReleaseId], full.InstallerFile.Replace("-setup.exe", "-delta.zip"),
+                package.Release.InstallerSize, package.Release.InstallerSha256);
+            return new DeltaSource(offer, (path, report, token) => InstallerDownload.SaveVerifiedAsync(downloads,
+                package.DownloadUri, path, offer.Size, offer.Sha256, report, token));
+        });
+    }
+
     internal async Task<PendingUpdatePackage> DownloadAsync(UpdatePackageStore store, AssistantRelease expected,
-        string key, IProgress<UpdateDownloadProgress> progress, CancellationToken token, PendingUpdatePackage? pending)
+        string key, IProgress<UpdateDownloadProgress> progress, CancellationToken token, PendingUpdatePackage? pending,
+        AssistantRelease? installed = null, IProgress<string>? status = null, string? root = null)
     {
         var package = await ResolveAsync(expected, key, token);
         async Task<string> Save(AvailableUpdate item, string directory, Action<UpdateDownloadProgress>? report, CancellationToken ct)
@@ -82,6 +105,7 @@ internal sealed class MirrorChyanReleaseClient(HttpClient api, HttpClient downlo
                 return await InstallerDownload.SaveAsync(downloads, fresh, directory, report, ct);
             }
         }
-        return await store.DownloadAsync(package, Save, progress, token, pending);
+        return await store.DownloadAsync(package, Save, progress, token, pending,
+            Plan(installed, package.Release, key, status, root ?? AppContext.BaseDirectory));
     }
 }

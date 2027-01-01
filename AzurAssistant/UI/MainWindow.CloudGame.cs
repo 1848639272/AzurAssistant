@@ -119,8 +119,8 @@ public partial class MainWindow
     {
         if (_cloud is null) { ShowCloudMessage("请先切换到云游戏模式并重启助手。"); return; }
         if (ViewModel.IsAnyTaskRunning) { ShowCloudMessage("请先停止正在运行的任务。"); return; }
-        if (MessageBox.Show(this, "将清除内置浏览器的全部数据，包括登录信息。之后需要用手机验证码重新登录。\n\n此操作无法撤销，确定继续吗？",
-            "清除全部数据", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (AssistantDialog.Show(this, "将清除内置浏览器的全部数据，包括登录信息。之后需要用手机验证码重新登录。\n\n此操作无法撤销，确定继续吗？",
+            "清除全部数据", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No, affirmative: "确认清除", danger: true) != MessageBoxResult.Yes) return;
         try { await _cloud.ClearAllDataAsync(); ShowCloudMessage("已清除全部浏览器数据，请在云游戏窗口重新登录。"); }
         catch (Exception ex) when (ex is InvalidOperationException or COMException) { ShowCloudMessage("清除数据失败：" + ex.Message); }
     }
@@ -140,7 +140,7 @@ public partial class MainWindow
     private void ShowCloudMessage(string message)
     {
         LogCloud(message);
-        MessageBox.Show(this, message, "蔚蓝助手", MessageBoxButton.OK, MessageBoxImage.Information);
+        AssistantDialog.Show(this, message, "蔚蓝助手", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     /// <summary>The window's own cloud log lines; <see cref="_cloudLog"/> stays plain for the classes it is passed to.</summary>
@@ -158,10 +158,10 @@ public partial class MainWindow
     {
         if (_cloud is null || _cloudLog is null) return;
         if (ViewModel.IsAnyTaskRunning) { ShowCloudMessage("请先停止正在运行的任务，再运行自检。"); return; }
-        if (_cloud.IsStreaming && MessageBox.Show(this, "自检会离开云游戏页面，正在进行的云游戏会断开。确定继续吗？", "运行自检",
-            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (_cloud.IsStreaming && AssistantDialog.Show(this, "自检会离开云游戏页面，正在进行的云游戏会断开。确定继续吗？", "运行自检",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No, affirmative: "开始自检") != MessageBoxResult.Yes) return;
         var summary = await RunCloudSelfTestCoreAsync();
-        MessageBox.Show(this, summary.Replace(" / ", "\n"), "云游戏自检结果", MessageBoxButton.OK, MessageBoxImage.Information);
+        AssistantDialog.Show(this, summary.Replace(" / ", "\n"), "云游戏自检结果", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private async Task<string> RunCloudSelfTestCoreAsync()
@@ -221,8 +221,8 @@ public partial class MainWindow
     {
         if (_cloud is null || _cloudLog is null) return;
         if (ViewModel.IsAnyTaskRunning) { ShowCloudMessage("请先停止正在运行的任务，再运行操作自检。"); return; }
-        if (_cloud.IsStreaming && MessageBox.Show(this, "操作自检会离开云游戏页面，正在进行的云游戏会断开。确定继续吗？", "操作自检",
-            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (_cloud.IsStreaming && AssistantDialog.Show(this, "操作自检会离开云游戏页面，正在进行的云游戏会断开。确定继续吗？", "操作自检",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No, affirmative: "开始自检") != MessageBoxResult.Yes) return;
         await ViewModel.StopAsync();
         var lab = new CloudPlayLab(_cloud, _cloudLog, _rawMouse, () => VisualTreeHelperDpi(),
             () => BlockedKeyMenuCount, () => ViewModel.CloudHotkeys);
@@ -231,7 +231,7 @@ public partial class MainWindow
         string summary;
         try { summary = await lab.RunAsync(CancellationToken.None); }
         finally { CloudLayoutChanged -= Layout; }
-        MessageBox.Show(this, summary, "云游戏操作自检结果", MessageBoxButton.OK, MessageBoxImage.Information);
+        AssistantDialog.Show(this, summary, "云游戏操作自检结果", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     /// <summary>
@@ -243,8 +243,8 @@ public partial class MainWindow
         if (_cloud is null || _cloudLog is null) return;
         if (ViewModel.IsAnyTaskRunning) { ShowCloudMessage("请先停止正在运行的任务，再做跳跃测试。"); return; }
         if (!_cloud.IsReadyForInput) { ShowCloudMessage("请先进入游戏，让角色站在空旷的平地上，再点「跳跃测试」。"); return; }
-        if (MessageBox.Show(this, "助手会让角色向前走约半秒，途中做一次二段跳（和路线受阻时一样）。\n请确认角色站在空旷的平地上，没有打开任何菜单，然后看角色是跳了两下、一下还是没跳。\n开始吗？",
-            "跳跃测试", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (AssistantDialog.Show(this, "助手会让角色向前走约半秒，途中做一次二段跳（和路线受阻时一样）。\n请确认角色站在空旷的平地上，没有打开任何菜单，然后看角色是跳了两下、一下还是没跳。\n开始吗？",
+            "跳跃测试", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No, affirmative: "开始测试") != MessageBoxResult.Yes) return;
         var source = new CloudFrameSource(_cloud);
         var input = new CloudGameInput(_cloud);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -282,7 +282,7 @@ public partial class MainWindow
             return;
         }
         finally { input.ReleaseAll(); }
-        MessageBox.Show(this, "跳跃测试已完成。角色应该向前走并跳了两下（二段跳）。\n请记下你看到的是两下、一下还是没跳，测试后告诉开发者。",
+        AssistantDialog.Show(this, "跳跃测试已完成。角色应该向前走并跳了两下（二段跳）。\n请记下你看到的是两下、一下还是没跳，测试后告诉开发者。",
             "跳跃测试", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 

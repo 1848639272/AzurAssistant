@@ -311,10 +311,10 @@ public partial class CloudGamePanel : UserControl
     private void OnRealDisconnectTest(object sender, RoutedEventArgs e)
     {
         if (_host is null) return;
-        if (MessageBox.Show(Window.GetWindow(this)!,
+        if (AssistantDialog.Show(Window.GetWindow(this)!,
                 "真实断开测试会真的通过悬浮球「退出游戏」结束本次云游戏，然后由助手重新点「开始游戏」（只点免费按钮，可能要排队）、进入游戏，" +
                 "并从中断的地方接着做。这算 1 次真实的自动重进（每次运行最多 2 次）。\n\n确定要做吗？", "蔚蓝助手 · 真实断开测试",
-                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No, affirmative: "开始测试") != MessageBoxResult.Yes) return;
         if (_host.Simulator.RequestRealDisconnect() is { } refusal) ShowBanner("真实断开测试：" + refusal, error: false);
     }
 
@@ -330,8 +330,8 @@ public partial class CloudGamePanel : UserControl
     private async void OnReload(object sender, RoutedEventArgs e)
     {
         if (_host is null) return;
-        if (_host.IsStreaming && MessageBox.Show(Window.GetWindow(this)!, "刷新页面会断开正在进行的云游戏，确定要刷新吗？", "蔚蓝助手",
-            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (_host.IsStreaming && AssistantDialog.Show(Window.GetWindow(this)!, "刷新页面会断开正在进行的云游戏，确定要刷新吗？", "蔚蓝助手",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No, affirmative: "确认刷新") != MessageBoxResult.Yes) return;
         try { await _host.ReloadAsync(); }
         catch (InvalidOperationException ex) { ShowBanner(ex.Message, error: true); }
     }

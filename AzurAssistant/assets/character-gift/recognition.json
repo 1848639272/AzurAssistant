@@ -1,0 +1,70 @@
+{
+  "SchemaVersion": 2,
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "gift-heart": {
+      "File": "gift-heart.png",
+      "Search": {
+        "X": 330,
+        "Y": 890,
+        "Width": 1220,
+        "Height": 40
+      },
+      "Threshold": 0.72,
+      "Channel": "RedMinusBlue",
+      "Sha256": "590AC0E059046282228483C28C708D8770CD44E75593795323EBD5C41E848164",
+      "Source": "蓝色星原：旅谣 · 赠礼底部礼物栏（2026-12-30 无隐私小块裁图）",
+      "SourceCrop": {
+        "X": 490,
+        "Y": 897,
+        "Width": 20,
+        "Height": 18
+      },
+      "Version": "1.0.0",
+      "Purpose": "识别底部礼物卡片左上角红心偏好标记，配合红色像素占比过滤避免误判"
+    },
+    "gift-confirm": {
+      "File": "gift-confirm.png",
+      "Search": {
+        "X": 200,
+        "Y": 815,
+        "Width": 1520,
+        "Height": 70
+      },
+      "Threshold": 0.78,
+      "Channel": "Gray",
+      "Sha256": "A57B06544DE15C3A890931EC636111679D4FC7C55BE82A9924136DE46426F20F",
+      "Source": "蓝色星原：旅谣 · 赠礼数量条确认按钮（2026-12-30 无隐私小块裁图）",
+      "SourceCrop": {
+        "X": 573,
+        "Y": 831,
+        "Width": 36,
+        "Height": 36
+      },
+      "Version": "1.0.0",
+      "Purpose": "动态定位随选中礼物卡片移动的蓝底白勾确认按钮，用于反推数量条各控件位置"
+    },
+    "gift-quantity-1": {
+      "File": "gift-quantity-1.png",
+      "Search": {
+        "X": 200,
+        "Y": 830,
+        "Width": 1520,
+        "Height": 40
+      },
+      "Threshold": 0.85,
+      "Channel": "Gray",
+      "Sha256": "54BCBCF0ACA55AEB3F063BED688B4692B33FF44C5A40DBF634F18780413F2E35",
+      "Source": "蓝色星原：旅谣 · 赠礼数量条默认数量1（2026-12-30 无隐私小块裁图）",
+      "SourceCrop": {
+        "X": 394,
+        "Y": 838,
+        "Width": 15,
+        "Height": 23
+      },
+      "Version": "1.0.0",
+      "Purpose": "用于赠礼数量栏单字 1 的识别补充（PP-OCRv5 偶尔漏检窄单字 1），配合窄字形宽度校验防止与 10/11 混淆"
+    }
+  }
+}

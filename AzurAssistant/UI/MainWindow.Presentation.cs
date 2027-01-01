@@ -127,6 +127,15 @@ public partial class MainWindow
             ? new System.Drawing.Icon(iconPath, Forms.SystemInformation.SmallIconSize)
             : (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone();
         _tray = new Forms.NotifyIcon { Icon = _trayIcon, Text = "蔚蓝助手", ContextMenuStrip = new Forms.ContextMenuStrip() };
+        var menu = _tray.ContextMenuStrip;
+        menu.ShowImageMargin = false;
+        menu.Padding = new Forms.Padding(5);
+        menu.Renderer = new TrayMenuRenderer(this);
+        menu.Opening += (_, _) =>
+        {
+            foreach (Forms.ToolStripItem item in menu.Items)
+                item.Padding = new Forms.Padding(9, 6, 12, 6);
+        };
         _tray.ContextMenuStrip.Items.Add("打开蔚蓝助手", null, (_, _) => RestoreFromTray());
         if (IsCloudMode)
             _tray.ContextMenuStrip.Items.Add("显示云游戏", null, (_, _) => RestoreCloudGame());
@@ -135,6 +144,38 @@ public partial class MainWindow
         _tray.BalloonTipClicked += (_, _) => { RestoreFromTray(); OpenUpdateSettings(); };
         _tray.BalloonTipClosed += (_, _) => { RemoveUnusedTrayIcon(); };
         return _tray;
+    }
+
+    // 保留 NotifyIcon 的菜单生命周期、键盘焦点与所有动作，仅改绘制。
+    private sealed class TrayMenuRenderer(MainWindow owner) : Forms.ToolStripSystemRenderer
+    {
+        private System.Drawing.Color Color(string key)
+        {
+            var c = ((System.Windows.Media.SolidColorBrush)owner.FindResource(key)).Color;
+            return System.Drawing.Color.FromArgb(c.R, c.G, c.B);
+        }
+
+        protected override void OnRenderToolStripBackground(Forms.ToolStripRenderEventArgs e) =>
+            e.Graphics.Clear(Color("CardBackground"));
+
+        protected override void OnRenderToolStripBorder(Forms.ToolStripRenderEventArgs e)
+        {
+            using var pen = new System.Drawing.Pen(Color("BorderBrush"));
+            e.Graphics.DrawRectangle(pen, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+        }
+
+        protected override void OnRenderMenuItemBackground(Forms.ToolStripItemRenderEventArgs e)
+        {
+            if (!e.Item.Selected) return;
+            using var fill = new System.Drawing.SolidBrush(Color("SelectedBackground"));
+            e.Graphics.FillRectangle(fill, 0, 0, e.Item.Width, e.Item.Height);
+        }
+
+        protected override void OnRenderItemText(Forms.ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = Color(e.Item.Selected ? "NavigationSelectedInk" : "Ink");
+            base.OnRenderItemText(e);
+        }
     }
 
     private void ShowTrayUpdate(string message)

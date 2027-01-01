@@ -36,14 +36,18 @@ public static class OpenCvTemplateMatcher
         search.Validate(frame.Width, frame.Height);
         if (template.Width > search.Width || template.Height > search.Height)
             throw new ArgumentException("模板超出搜索区域。");
-        var pixels = new byte[checked(search.Width * search.Height * 4)];
-        for (var y = 0; y < search.Height; y++)
-            frame.Pixels.Span.Slice(((search.Y + y) * frame.Width + search.X) * 4, search.Width * 4)
-                .CopyTo(pixels.AsSpan(y * search.Width * 4));
-        using var color = new Mat(search.Height, search.Width, MatType.CV_8UC4);
-        Marshal.Copy(pixels, 0, color.Data, pixels.Length);
+        var source = frame.Pixels.Span;
+        if (source.Length < checked(frame.Width * frame.Height * 4)) throw new ArgumentException("画面像素不足。");
         using var gray = new Mat();
-        ConvertChannel(color, gray, template.Channel);
+        unsafe
+        {
+            fixed (byte* first = source)
+            {
+                var offset = (search.Y * frame.Width + search.X) * 4;
+                using var color = Mat.FromPixelData(search.Height, search.Width, MatType.CV_8UC4, (nint)(first + offset), frame.Width * 4L);
+                ConvertChannel(color, gray, template.Channel);
+            }
+        }
         Cv2.MeanStdDev(gray, out _, out var deviation);
         if (deviation.Val0 < 1) return new(0, default);
         using var target = new Mat(template.Height, template.Width, MatType.CV_8UC1);

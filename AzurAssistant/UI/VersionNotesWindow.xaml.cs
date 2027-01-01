@@ -68,7 +68,7 @@ public partial class VersionNotesWindow : Window
         try { Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true }); }
         catch (Win32Exception)
         {
-            MessageBox.Show(this, "无法打开默认浏览器。项目地址为 " + e.Uri.AbsoluteUri, Title);
+            AssistantDialog.Show(this, "无法打开默认浏览器。项目地址为 " + e.Uri.AbsoluteUri, Title);
         }
     }
 }

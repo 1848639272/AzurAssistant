@@ -105,6 +105,7 @@ internal static class BossCentreReturn
     {
         var session = new NavigationSession(fight, recognizer)
         {
+            VerifySlowLocalMap = true,
             ObserveFrame = frame =>
             {
                 if (fight.Execution.IsObservationCurrent(frame) && EnemyHealthBars.BossFrameOnly(frame))

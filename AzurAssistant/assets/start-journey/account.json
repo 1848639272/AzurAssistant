@@ -1,0 +1,202 @@
+{
+  "SchemaVersion": 1,
+  "Version": "1.2.0",
+  "Source": "蓝色星原：旅谣 国服本地客户端界面",
+  "Rights": "游戏图像版权归游戏权利人所有",
+  "ReferenceWidth": 1920,
+  "ReferenceHeight": 1080,
+  "Templates": {
+    "account-menu-exit": {
+      "File": "account-menu-exit.png",
+      "Search": {
+        "X": 541,
+        "Y": 84,
+        "Width": 62,
+        "Height": 62
+      },
+      "Threshold": 0.84,
+      "Sha256": "CAFE3AF799B4A19C17082590F7F695A48C8617F672F4E5B8FF31C56EC0BA3EE3",
+      "Version": "1.0.0"
+    },
+    "account-return-prompt": {
+      "File": "account-return-prompt.png",
+      "Search": {
+        "X": 835,
+        "Y": 508,
+        "Width": 246,
+        "Height": 56
+      },
+      "Threshold": 0.86,
+      "Sha256": "F5AB6C3D57F949A80423174B89B5E33D04CFB1DDE701A24CAF327FFAC609123B",
+      "Version": "1.0.0"
+    },
+    "account-logout-prompt": {
+      "File": "account-logout-prompt.png",
+      "Search": {
+        "X": 845,
+        "Y": 508,
+        "Width": 226,
+        "Height": 56
+      },
+      "Threshold": 0.86,
+      "Sha256": "5560C415851B4F2A5CF85B5571BD7DEAABAEA10E09D2DFA1C8FC1181E2AD843D",
+      "Version": "1.0.0"
+    },
+    "account-confirm": {
+      "File": "account-confirm.png",
+      "Search": {
+        "X": 1218,
+        "Y": 634,
+        "Width": 80,
+        "Height": 54
+      },
+      "Threshold": 0.84,
+      "Sha256": "65F7711178D4BA9EF8030853A78C3DE47211E888CD94094F1D46FAB5F16A969E",
+      "Version": "1.0.0"
+    },
+    "account-logout": {
+      "File": "account-logout.png",
+      "Search": {
+        "X": 1814,
+        "Y": 770,
+        "Width": 60,
+        "Height": 52
+      },
+      "Threshold": 0.82,
+      "Sha256": "619E311EFF503557D1F091287710F0D150BA61FD8CB190C44FF9EA4B951978D5",
+      "Version": "1.1.0"
+    },
+    "account-logout-light": {
+      "File": "account-logout-light.png",
+      "Search": {
+        "X": 1814,
+        "Y": 770,
+        "Width": 60,
+        "Height": 52
+      },
+      "Threshold": 0.82,
+      "Sha256": "36117897F619EF40C215096C5305CE91651F5F5C5711F51381E3FF427D0FCC4B",
+      "Version": "1.1.0"
+    },
+    "account-settings": {
+      "File": "account-settings.png",
+      "Search": {
+        "X": 1812,
+        "Y": 527,
+        "Width": 64,
+        "Height": 62
+      },
+      "Threshold": 0.73,
+      "Sha256": "A466630DCE7C5454F7305DD36E530C298FF5D1624923117ED3DC1E0A21288B37",
+      "Version": "1.0.0"
+    },
+    "account-expand": {
+      "File": "account-expand.png",
+      "Search": {
+        "X": 1232,
+        "Y": 479,
+        "Width": 76,
+        "Height": 70
+      },
+      "Threshold": 0.84,
+      "Sha256": "E08759CE5EF4740330B68179A3D218C9C2FF48CB82C9F75EB670E356877FBA03",
+      "Version": "1.1.0"
+    },
+    "account-collapse": {
+      "File": "account-collapse.png",
+      "Search": {
+        "X": 1232,
+        "Y": 480,
+        "Width": 76,
+        "Height": 70
+      },
+      "Threshold": 0.84,
+      "Sha256": "361B10720915EC68177A4061E4D230AA35D5CB7F609F3AC706BE793C137113DD",
+      "Version": "1.1.0"
+    },
+    "account-enter": {
+      "File": "account-enter.png",
+      "Search": {
+        "X": 840,
+        "Y": 589,
+        "Width": 215,
+        "Height": 97
+      },
+      "Threshold": 0.84,
+      "Sha256": "82445598A20E8465F26C30AF1F036503328D5CF2E1327662BFC9D2950FFF4A20",
+      "Version": "1.1.0"
+    },
+    "account-list-footer": {
+      "File": "account-list-footer.png",
+      "Search": {
+        "X": 831,
+        "Y": 646,
+        "Width": 236,
+        "Height": 319
+      },
+      "Threshold": 0.84,
+      "Sha256": "E7A7719403A807B9928A3DDF03C2BE2335A3AB9A2685E20EA609ACD2F7F5543E",
+      "Version": "1.1.0"
+    },
+    "account-terms-title": {
+      "File": "account-terms-title.png",
+      "Search": {
+        "X": 724,
+        "Y": 207,
+        "Width": 471,
+        "Height": 74
+      },
+      "Threshold": 0.9,
+      "Sha256": "E30F779AA0C6AD89ED60C7205B67832F525355D66DBBE0F26C82C605EA7B5538",
+      "Version": "1.2.0"
+    },
+    "account-terms-accept": {
+      "File": "account-terms-accept.png",
+      "Search": {
+        "X": 1175,
+        "Y": 789,
+        "Width": 124,
+        "Height": 76
+      },
+      "Threshold": 0.9,
+      "Sha256": "9E3C73F2EACD92A72834C6D5BB191D344C430A11EB9576AEA3F19FD7509D5D77",
+      "Version": "1.2.0"
+    },
+    "account-terms-confirm": {
+      "File": "account-terms-confirm.png",
+      "Search": {
+        "X": 717,
+        "Y": 453,
+        "Width": 466,
+        "Height": 67
+      },
+      "Threshold": 0.9,
+      "Sha256": "6705ED72EBDB849A3106E7AA488B022A7876D6B425780E3A064C20391BCE71B7",
+      "Version": "1.2.0"
+    },
+    "account-terms-accept-again": {
+      "File": "account-terms-accept-again.png",
+      "Search": {
+        "X": 1079,
+        "Y": 595,
+        "Width": 124,
+        "Height": 76
+      },
+      "Threshold": 0.9,
+      "Sha256": "39AAC309A3C68E43EFE8C9350F20A9849AB4E91C0CCEB65BAE47A1120728F9E9",
+      "Version": "1.2.0"
+    },
+    "account-list-row-end": {
+      "File": "account-list-row-end.png",
+      "Search": {
+        "X": 1238,
+        "Y": 590,
+        "Width": 64,
+        "Height": 256
+      },
+      "Threshold": 0.84,
+      "Sha256": "F4D1AA0AAD6C9659BE7C1C27D395ADF1DD2D89A4B1A6EC1349A6BF993B2FA54E",
+      "Version": "1.2.0"
+    }
+  }
+}

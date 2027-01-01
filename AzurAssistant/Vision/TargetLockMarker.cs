@@ -33,7 +33,12 @@ internal static class TargetLockMarker
                 var diagonal = 6 * stride;
                 var corners = Glow(pixels, center, -diagonal - 24) + Glow(pixels, center, -diagonal + 24)
                     + Glow(pixels, center, diagonal - 24) + Glow(pixels, center, diagonal + 24);
-                if (corners >= 3 && HasOuterGlow(pixels, center, stride)) return new(x, y);
+                if (corners < 3 || !HasOuterGlow(pixels, center, stride)) continue;
+                // 首领槽的刻度和下方状态图标也有白色亮心和红晕。仅在槽框可见时
+                // 跳过其占用的区域，继续寻找同帧中实际目标上的锁星。
+                if (x is >= 646 and <= 1280 && y is >= 86 and <= 162 && EnemyHealthBars.BossGauge(frame))
+                    continue;
+                return new(x, y);
             }
         }
         return null;

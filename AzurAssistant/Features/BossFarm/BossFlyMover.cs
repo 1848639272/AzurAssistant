@@ -636,10 +636,14 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
             }
             var fix = nearby ?? (await MapFixAsync(session, target, lastFixDistance, token, speed)).Position;
             var distance = fix.DistanceTo(target);
-            var radius = final ? BossApproach.Brake(speed) : DismountDistance;
+            var radius = final
+                ? FlightCourse.RecheckRadius(speed, lastFixDistance, distance, drifting)
+                : DismountDistance;
             context.Log(nearby is null ? $"大地图确认距离 {distance:F1}" : $"松键后小地图双帧确认距离 {distance:F1}");
             if (distance <= radius)
             {
+                if (final && distance > BossApproach.Brake(speed))
+                    context.Log($"已进入飞行制动范围，距离 {distance:F1}，松键复核后转入短步");
                 _brakePosition = fix;
                 return true;
             }
@@ -976,6 +980,7 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
             else if (Math.Abs(error)>15) await TurnStoppedAsync(session,error,token);
         }
         int gains=0;
+        double lastStepError = double.NaN;
         var recovery = new LandingStepRecovery();
         var retrying = false;
         TimeSpan? extraStarted = null;
@@ -996,9 +1001,8 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
             CheckBar(frame);
             // 没有小地图时保留上次已复核的起点，避免每步重复开图两次。
             if (!BossApproach.AllowStep(step, gains, distance, ExtraTime())) break;
-            var duration=retrying ? TimeSpan.FromMilliseconds(220) : BossApproach.AirStep(distance);
-            if(!retrying && airMapOnly && gains>=2 && distance>=65 && !corrected)
-                duration=TimeSpan.FromMilliseconds(Math.Min(400,duration.TotalMilliseconds+90));
+            var duration = BossApproach.NextAirStep(distance, gains, airMapOnly, corrected, retrying, lastStepError);
+            context.Diagnostic?.Invoke($"降落前短步 {step+1} 计划 {duration.TotalMilliseconds:F0}ms，上步开图={airMapOnly}");
             var interrupted = await InterruptedStepAsync(frame, GameKey.Forward, duration, token);
             await context.Execution.DelayAsync(TimeSpan.FromMilliseconds(800),token);
             var to = retrying || interrupted
@@ -1015,7 +1019,13 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
                     throw new LostApproachException("复核补步后仍未靠近，停止前进");
             }
             if (remaining <= 35) return;
-            if (remaining >= distance - 1 || from.DistanceTo(to) > 48)
+            var moved = from.DistanceTo(to);
+            if (BossApproach.CanLandAfterStep(distance, remaining, moved, airMapOnly, interrupted))
+            {
+                context.Log($"大地图已确认进入降落范围，距离 {remaining:F1}，结束空中短步");
+                return;
+            }
+            if (remaining >= distance - 1 || moved > 48)
             {
                 if (remaining>distance+3)
                 {
@@ -1056,8 +1066,8 @@ public sealed partial class BossFlyMover(TaskContext context, INavigationRecogni
             }
             recovery.RecordGain(from);
             gains++;
-            var error=CameraSteering.Difference(CameraSteering.Bearing(to,target),CameraSteering.Bearing(from,to));
-            if (Math.Abs(error)>12) await TurnStoppedAsync(session,error,token);
+            lastStepError=CameraSteering.Difference(CameraSteering.Bearing(to,target),CameraSteering.Bearing(from,to));
+            if (Math.Abs(lastStepError)>12) await TurnStoppedAsync(session,lastStepError,token);
             from=to;
         }
         if (from.DistanceTo(target)>55) throw new LostApproachException("降落前仍未接近目标");

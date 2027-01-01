@@ -139,16 +139,19 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
     internal async Task<MapPosition> MoveRouteAsync(MapPosition target, CancellationToken token, double maximumDistance,
         Action<double>? verifiedMapDistance, FlightPath? path)
     {
+        // 同一目标恢复时重新定位，仅按起跳位置和已用次数判断是否仍是同一个障碍。
+        var obstacle = new ObstacleAttempts();
         var prior = _gainGeneration < 0 ? _lastVerifiedGeneration : _gainGeneration;
         while (true)
         {
             await context.Execution.WaitAsync(token);
             var generation = context.Execution.Generation;
+            session.BeforeTravel?.Invoke();
             session.MovementGeneration = generation;
             session.MovementTarget = target;
             try
             {
-                var result = await MoveInGenerationAsync(target, token, maximumDistance, verifiedMapDistance, generation, prior != generation, path);
+                var result = await MoveInGenerationAsync(target, token, maximumDistance, verifiedMapDistance, generation, prior != generation, path, obstacle);
                 await context.Execution.WaitAsync(token);
                 session.CheckMovementGeneration();
                 return result;
@@ -165,7 +168,7 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
     }
 
     private async Task<MapPosition> MoveInGenerationAsync(MapPosition target, CancellationToken token, double maximumDistance,
-        Action<double>? verifiedMapDistance, int generation, bool resumed, FlightPath? path)
+        Action<double>? verifiedMapDistance, int generation, bool resumed, FlightPath? path, ObstacleAttempts obstacle)
     {
         if (resumed)
         {
@@ -182,7 +185,6 @@ public sealed class CoordinateMover(TaskContext context, NavigationSession sessi
         _gainForFlight = session.Flying;
         _gainGeneration = generation;
         NavigationObservation current;
-        var obstacle = new ObstacleAttempts();
         _passedDuringRecovery = null;
         var previousAnchor = _mapArrival;
         _mapArrival = null;

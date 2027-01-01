@@ -71,8 +71,16 @@ internal sealed class CombatActionExecutor(CombatScheduler scheduler, Action<str
 
     private void Advance(TimeSpan now)
     {
-        _resume = now + Ms(_actions[_index++].AfterMs);
+        var completed = _actions[_index++];
+        _resume = now + Ms(completed.AfterMs);
         ResetStep();
+        // 已换到支援位后，保留明确的单技能回切尾段，避免下一组将支援位当作起点。
+        // 使用实际展开的动作，不按模板名称、规则编号或角色位置判断。
+        if (_expected != _origin && _actions[^1].Kind == InstructionKind.Return &&
+            ((_index == _actions.Length - 2 && completed.Kind == InstructionKind.Switch &&
+              _actions[_index].Kind is InstructionKind.E or InstructionKind.Q or InstructionKind.R) ||
+             (_index == _actions.Length - 1 && completed.Kind is InstructionKind.E or InstructionKind.Q or InstructionKind.R)))
+            scheduler.ProtectSupportReturn(_group);
         if (_index == _actions.Length && now >= _resume) Complete();
     }
 

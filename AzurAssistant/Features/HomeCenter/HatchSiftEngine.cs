@@ -49,7 +49,7 @@ internal static class HatchEggTargetPicker
 }
 
 /// <summary>筛选流程依赖的外部动作，便于离线自检用假实现替换真实导航。
-/// Probe（只点选、判定 busy/非 busy，不读详情）；未提供时退回 SelectAndRead 兼容旧用例。</summary>
+/// 新增 Probe（只点选、判定 busy/非 busy，不读详情）；未提供时退回 SelectAndRead 兼容旧用例。</summary>
 internal sealed record HatchSiftIo(Func<CancellationToken, Task<HatchPileView>> ReadPile,
     Func<HatchEggCard, CancellationToken, Task<HatchEggPick>> SelectAndRead,
     Func<CancellationToken, Task<HatchStartResult>> StartHatch, Action<string> Log,
@@ -117,10 +117,15 @@ internal static class HatchSiftDecisions
     }
 }
 
-/// <summary>按当前桩可见卡位正序筛选。成功入队后重读卡片与槽位，跨轮不继承位置。</summary>
+/// <summary>
+/// 按估算起点正序筛选当前桩可见卡位：同桩入队后从下一卡位继续，跨桩首轮从累计估算偏移开始；
+/// 若起点之后无可用蛋，回绕补扫此前跳过的前段，保证不漏孵且每张待孵蛋仍经实时详情判定。
+/// </summary>
 internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo io, string pileLabel,
     HatchRunState? runState = null, int? pileNumber = null)
 {
+    private enum CandidateOutcome { Continue, Hatched, StageEnded }
+
     public const int MaxRounds = 8;
     public const int ConsecutiveFailureLimit = 2;
     private readonly HatchRunState _run = runState ?? new();
@@ -137,6 +142,9 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
 
     public async Task RunAsync(CancellationToken token)
     {
+        var minIndex = -1;
+        var wrapped = false;
+        int? wrappedEndExclusive = null;
         for (var round = 1; round <= MaxRounds; round++)
         {
             token.ThrowIfCancellationRequested();
@@ -144,55 +152,100 @@ internal sealed class HatchSiftEngine(HatchEggFilterOptions options, HatchSiftIo
             if (pile.CardDepleted) { Finish("星结卡不足，停止孵化并跳过整段", true); return; }
             if (pile.IdleSlots <= 0) { Finish("没有空闲孵化位，正常结束"); return; }
             if (pile.MayHaveHiddenCards) io.Log($"{pileLabel} 本轮只筛选可见蛋卡，未滚动");
-            io.Log($"{pileLabel} 桩号={pileNumber} 第 {round}/{MaxRounds} 轮，可见候选 {pile.Cards.Count}，"
-                + $"空闲 {pile.IdleSlots}，占用 {pile.OccupiedSlots}，从首张候选正序筛选");
-            var started = false;
-            foreach (var card in pile.Cards.OrderBy(card => card.Index))
-            {
-                token.ThrowIfCancellationRequested();
-                var detail = await ReadCandidateAsync(card, token);
-                if (detail is null) continue;
-                var decision = HatchEggClassifier.Judge(detail, options);
-                var traits = detail.Traits;
-                io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 详情OCR标签=[{traits.LabelText}] "
-                    + $"说明=[{traits.DescriptionText}] 最低置信={traits.MinConfidence:F2} "
-                    + $"判定={(decision.Pass ? "通过" : "不通过")}({decision.Reason})");
-                if (!decision.Pass)
-                {
-                    _run.RecordMismatchSkip();
-                    Skip(decision.SkipKey);
-                    continue;
-                }
 
-                Passed++;
-                token.ThrowIfCancellationRequested();
-                var result = await io.StartHatch(token);
-                if (result.StageEnded) { Finish("星结卡不足，停止孵化并跳过整段", true); return; }
-                if (!result.Started)
+            var ordered = pile.Cards.OrderBy(card => card.Index).ToArray();
+            if (minIndex < 0)
+                minIndex = Math.Max(0, pile.OccupiedSlots + _run.EstimatedSkipOffset);
+            var startIndex = minIndex;
+            var candidates = ordered.Where(card => card.Index >= startIndex
+                && (wrappedEndExclusive is null || card.Index < wrappedEndExclusive.Value)).ToArray();
+            var skippedPrefix = ordered.Count(card => card.Index < startIndex);
+
+            io.Log($"{pileLabel} 桩号={pileNumber} 第 {round}/{MaxRounds} 轮，可见候选 {ordered.Length}，"
+                + $"空闲 {pile.IdleSlots}，占用 {pile.OccupiedSlots}，"
+                + (skippedPrefix > 0
+                    ? $"从估算起点卡位={startIndex} 起正序筛选（跳过前 {skippedPrefix} 张）"
+                    : "从首张候选正序筛选"));
+
+            var started = false;
+            foreach (var card in candidates)
+            {
+                var outcome = await TryProcessCandidateAsync(card, countTowardsOffset: !wrapped, token);
+                minIndex = card.Index + 1;
+                if (outcome == CandidateOutcome.StageEnded) return;
+                if (outcome == CandidateOutcome.Hatched)
                 {
-                    if (HatchSiftDecisions.IsBusySkipReason(result.SkipReason))
-                    {
-                        BusySkipped++;
-                        Skip(result.SkipReason);
-                        continue;
-                    }
-                    if (result.NotSent)
-                    {
-                        Skip(result.SkipReason);
-                        continue;
-                    }
-                    throw new HatchStageFatalException($"{pileLabel} 卡位={card.Index} 开始孵化未确认，停止孵化阶段，"
-                        + $"请核对队列。{result.SkipReason}");
+                    started = true;
+                    break;
                 }
-                Hatched++;
-                _run.RecordHatch();
-                io.Log($"{pileLabel} 卡位={card.Index} 已确认入队，刷新槽位和候选");
-                started = true;
-                break;
             }
+
+            if (!started && !wrapped && skippedPrefix > 0)
+            {
+                wrapped = true;
+                wrappedEndExclusive = startIndex;
+                io.Log($"{pileLabel} 估算起点卡位={startIndex} 之后无可用蛋，回绕检查前 {skippedPrefix} 张候选");
+                foreach (var card in ordered.Where(card => card.Index < startIndex))
+                {
+                    var outcome = await TryProcessCandidateAsync(card, countTowardsOffset: false, token);
+                    if (outcome == CandidateOutcome.StageEnded) return;
+                    if (outcome == CandidateOutcome.Hatched)
+                    {
+                        minIndex = card.Index + 1;
+                        _run.ResetEstimatedOffset();
+                        started = true;
+                        break;
+                    }
+                }
+            }
+
             if (!started) { Finish("已检查本屏可见候选，没有可继续孵化的蛋"); return; }
         }
         Finish("单桩重扫达到上限");
+    }
+
+    private async Task<CandidateOutcome> TryProcessCandidateAsync(HatchEggCard card, bool countTowardsOffset,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var detail = await ReadCandidateAsync(card, token);
+        if (detail is null) return CandidateOutcome.Continue;
+        var decision = HatchEggClassifier.Judge(detail, options);
+        var traits = detail.Traits;
+        io.Log($"{pileLabel} 卡位={card.Index} 蛋名=[{detail.Name}] 详情OCR标签=[{traits.LabelText}] "
+            + $"说明=[{traits.DescriptionText}] 最低置信={traits.MinConfidence:F2} "
+            + $"判定={(decision.Pass ? "通过" : "不通过")}({decision.Reason})");
+        if (!decision.Pass)
+        {
+            _run.RecordMismatchSkip(countTowardsOffset);
+            Skip(decision.SkipKey);
+            return CandidateOutcome.Continue;
+        }
+
+        Passed++;
+        token.ThrowIfCancellationRequested();
+        var result = await io.StartHatch(token);
+        if (result.StageEnded) { Finish("星结卡不足，停止孵化并跳过整段", true); return CandidateOutcome.StageEnded; }
+        if (!result.Started)
+        {
+            if (HatchSiftDecisions.IsBusySkipReason(result.SkipReason))
+            {
+                BusySkipped++;
+                Skip(result.SkipReason);
+                return CandidateOutcome.Continue;
+            }
+            if (result.NotSent)
+            {
+                Skip(result.SkipReason);
+                return CandidateOutcome.Continue;
+            }
+            throw new HatchStageFatalException($"{pileLabel} 卡位={card.Index} 开始孵化未确认，停止孵化阶段，"
+                + $"请核对队列。{result.SkipReason}");
+        }
+        Hatched++;
+        _run.RecordHatch(countTowardsOffset);
+        io.Log($"{pileLabel} 卡位={card.Index} 已确认入队，刷新槽位和候选");
+        return CandidateOutcome.Hatched;
     }
 
     // 只有选卡和读取可以在同一轮重试。每次重新探测按钮，绝不沿用上次的详情闭包。

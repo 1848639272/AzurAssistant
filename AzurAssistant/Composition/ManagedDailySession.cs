@@ -13,8 +13,11 @@ public sealed class ManagedDailySession
     private bool _closing;
     private int? _published;
 
-    internal ManagedDailySession(string userDirectory)
+    internal bool Rotation { get; }
+
+    internal ManagedDailySession(string userDirectory, bool rotation = false)
     {
+        Rotation = rotation;
         Report = DailyRunReport.Create(userDirectory);
         _signal = new DailyStopSignal(Report.RunId);
         StandardOutputLog.Shared.WriteLine("AZAS_RUN " + JsonSerializer.Serialize(new

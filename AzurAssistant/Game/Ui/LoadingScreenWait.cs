@@ -30,7 +30,20 @@ internal sealed class LoadingScreenWait(TaskExecution execution, TimeSpan origin
         if (Elapsed >= Budget) throw new OperationCanceledException("已达到本次加载的有效等待时限。");
     }
 
-    internal void ResetEvidence() => _previous = null;
+    private int? _loadingGeneration;
+    internal void ResetEvidence()
+    {
+        _previous = null;
+        _loadingGeneration = null;
+    }
+
+    internal IDisposable? BeginNextRead()
+    {
+        var generation = _loadingGeneration;
+        _loadingGeneration = null;
+        return generation == execution.Generation && Remaining > Window
+            ? execution.ObserveAtInterval?.Invoke(450) : null;
+    }
     internal void SawWorld() => _world ??= Elapsed;
     internal string Timing => $"大世界{(_world is { } world ? $"{world.TotalSeconds:F1}秒" : "未确认")}，实际等待{Elapsed.TotalSeconds:F1}秒";
 
@@ -38,6 +51,8 @@ internal sealed class LoadingScreenWait(TaskExecution execution, TimeSpan origin
     internal void Observe(FrameSnapshot frame, TaskExecutionDeadline deadline, Action<string> log, string stage)
     {
         var elapsed = Elapsed;
+        if (execution.ObserveAtInterval != null && Remaining > Window && execution.IsObservationCurrent(frame) && IsLoading(frame))
+            _loadingGeneration = execution.Generation;
         if (Budget >= Limit || elapsed < Budget - Window || elapsed >= Budget)
             return;
         var generation = execution.Generation;

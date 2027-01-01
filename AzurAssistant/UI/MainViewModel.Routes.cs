@@ -231,9 +231,18 @@ public sealed partial class MainViewModel
     public string RouteTraceStatus => automation?.RouteTraceStatus ?? "";
     public bool HasRouteTraceStatus => !string.IsNullOrEmpty(RouteTraceStatus);
     internal bool ScreenshotOnSpecialKibo => Settings.ScreenshotOnSpecialKibo;
-    internal bool StopOnSpecialKibo => Settings.StopOnSpecialKibo;
-    internal bool SaveSpecialKiboOptions(bool screenshot, bool stop)
-        => SaveSettings(Settings with { ScreenshotOnSpecialKibo = screenshot, StopOnSpecialKibo = stop });
+    internal SpecialKiboAction SpecialKiboMode => RouteTask.ResolveAction(true, Settings.StopOnSpecialKibo,
+        Settings.PauseOnSpecialKibo, Settings.AutoCatchSpecialKibo);
+    internal bool AllowCaptureNearBoss => Settings.AllowCaptureNearBoss;
+    internal bool RecordRouteEggs => Settings.RecordRouteEggs;
+    internal bool SaveSpecialKiboOptions(bool screenshot, SpecialKiboAction mode, bool nearBoss)
+        => CanConfigure && SaveSettings(Settings with
+        {
+            ScreenshotOnSpecialKibo = screenshot, StopOnSpecialKibo = mode == SpecialKiboAction.Stop,
+            PauseOnSpecialKibo = mode == SpecialKiboAction.Pause, AutoCatchSpecialKibo = mode == SpecialKiboAction.Capture,
+            AllowCaptureNearBoss = nearBoss
+        });
+    internal bool SaveRouteEggOptions(bool record) => CanConfigure && SaveSettings(Settings with { RecordRouteEggs = record });
     public bool RetryStandaloneRoute
     {
         get => Settings.RetryStandaloneRoute;

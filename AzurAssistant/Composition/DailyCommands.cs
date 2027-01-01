@@ -50,7 +50,7 @@ internal static class DailyCommands
             var settings = SettingsStore.ReadOnly(path);
             if (settings == null && paths.Installed)
                 settings = SettingsStore.ReadOnly(Path.Combine(paths.ProgramDirectory, "settings.json"));
-            return settings == null ? GroupsResult([], "configuration_required") : GroupsResult(Groups(settings), null);
+            return settings == null ? GroupsResult([], "configuration_required") : GroupsResult(Groups(settings), null, RotationCount(settings));
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException
             or ArgumentException or InvalidOperationException)
@@ -59,9 +59,18 @@ internal static class DailyCommands
         }
     }
 
-    internal static int GroupsResult(DailyGroupInfo[] groups, string? error)
+    // 只公布可用数量。方案无效时仍可读取普通任务组，不能隐式转换旧绑定来启动整轮。
+    internal static int RotationCount(AssistantSettings settings)
     {
-        StandardOutputLog.Shared.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, groups, error }, Json));
+        if (settings.DailyRotation is null || settings.IsCloudMode) return 0;
+        try { return DailyRotationPlan.Create(settings, DailyRotationOptions.Read(settings)).Groups.Length; }
+        catch (Exception ex) when (ex is InvalidDataException or ArgumentException or InvalidOperationException)
+        { return 0; }
+    }
+
+    internal static int GroupsResult(DailyGroupInfo[] groups, string? error, int rotationCount = 0)
+    {
+        StandardOutputLog.Shared.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, groups, error, rotationCount }, Json));
         return error == null ? 0 : 2;
     }
 }

@@ -6,6 +6,7 @@ using AzurAssistant.Features.Shop;
 using AzurAssistant.Features.Commissions;
 using AzurAssistant.Features.ActivityClaims;
 using AzurAssistant.Features.BattlePass;
+using AzurAssistant.Features.CharacterGift;
 using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.Realtime;
 using AzurAssistant.Features.StartJourney;
@@ -37,6 +38,8 @@ public sealed class FeatureCatalog : IDisposable
     private readonly PpOcrReader _ocr = new();
     private readonly Lazy<TemplateCatalog> _dailyTemplates = new(() =>
         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "daily")));
+    private readonly Lazy<TemplateCatalog> _characterGiftTemplates = new(() =>
+        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "character-gift")));
     private readonly Lazy<DailyUiRecognizer> _daily;
     private readonly Lazy<SpecialDungeonNoticeReader> _specialDungeonNotice;
     private readonly Lazy<ShopRecognizer> _shop;
@@ -87,7 +90,7 @@ public sealed class FeatureCatalog : IDisposable
         _specialDungeonNotice = new(() => new SpecialDungeonNoticeReader(_dailyTemplates.Value));
         _daily = new(() => new DailyUiRecognizer(_dailyTemplates.Value,
             new WorldHudReader(_ocr)));
-        _journey = new(() => JourneyAssets.CreateRecognizer(_ocr, _daily.Value));
+        _journey = new(() => JourneyAssets.CreateRecognizer(_ocr, _daily.Value, _dailyTemplates.Value));
         _shop = new(() => new ShopRecognizer(_daily.Value, new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "shop"))));
         _pickupPreferences = pickupPreferences;
         _navigation = new(() => new NavigationRecognizer(_daily.Value, _ocr));
@@ -130,6 +133,16 @@ public sealed class FeatureCatalog : IDisposable
         return new BackgroundMillTask(recognizer, _buildingReader.Value, _ocr, timing, combat, options);
     }
 
+    public IGameTask CreateCharacterGift(AssistantSettings settings, DailyUiTiming? timing = null, bool keepMenuOpen = false,
+        CombatMenuRecovery? combat = null)
+    {
+        var resolvedTiming = timing ?? DailyTiming(ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode));
+        var resolvedCombat = combat ?? CombatMenuRecovery.ForVillage(new CombatRestrictionReader(_ocr), _daily.Value, resolvedTiming, () => Navigation);
+        var recognizer = new CharacterGiftRecognizer(_daily.Value, _characterGiftTemplates.Value, _ocr);
+        return new CharacterGiftTask(_daily.Value, recognizer, CharacterGiftSettings.From(settings),
+            resolvedTiming, keepMenuOpen, resolvedCombat, _logDirectory);
+    }
+
     private static DailyUiTiming DailyTiming(ResponseTiming response)
     {
         var defaults = DailyUiTiming.Default;
@@ -144,6 +157,8 @@ public sealed class FeatureCatalog : IDisposable
 
     public IGameTask CreateDaily(AssistantSettings settings)
     {
+        if (AccountSwitchTask.ConfigurationError(settings.JourneyAccount, settings.EnterGame, settings.IsCloudMode || _cloud is not null) is { } accountError)
+            throw new InvalidOperationException(accountError);
         var response = ResponseTiming.FromLowPerformanceMode(settings.LowPerformanceMode);
         var timing = DailyTiming(response);
         var tasks = new List<IGameTask>();
@@ -158,7 +173,13 @@ public sealed class FeatureCatalog : IDisposable
         if (settings.EnterGame) tasks.Add(new StartJourneyTask(_journey.Value,
             recognitionTimeout: response.Scale(StartJourneyTask.InitialPageTimeout), entryTimeout: response.Scale(_cloud?.EnterGameTimeout ?? TimeSpan.FromSeconds(60)),
             timing: timing, updateTimeout: StartJourneyTask.UpdateTimeout, reconnect: _reconnect?.Invoke(settings), windowClosed: WindowClosed)
-            { LocalLoading = _cloud is null && !settings.IsCloudMode });
+            {
+                LocalLoading = _cloud is null && !settings.IsCloudMode,
+                AccountSwitch = settings.JourneyAccount.Length == 0 ? null :
+                    new AccountSwitchTask(settings.JourneyAccount, timing, new AccountSwitchRecognizer(
+                        new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "start-journey"), "account.json"),
+                        _journey.Value, _ocr).ObserveAsync)
+            });
         var menuTasks = DailyFeatureOrder.Resolve(settings.DailyTaskOrder).Where(c => c.Selected(settings))
             .SelectMany(c => c.Id == "daily-commissions"
                 ? commissionOptions.DailyEntries.Select((entry, index) => (Id: c.Id, Entry: (DailyCommissionEntry?)entry, Index: index))
@@ -179,6 +200,7 @@ public sealed class FeatureCatalog : IDisposable
                 "claim-mail" => new ClaimMailTask(_daily.Value, timing, keepMenuOpen, combat.Value, _ocr),
                 "shop" => new ShopTask(_shop.Value, timing, keepMenuOpen, combat.Value),
                 "home-center" => CreateHomeCenter(settings, timing, keepMenuOpen, combat.Value),
+                "character-gift" => CreateCharacterGift(settings, timing, keepMenuOpen, combat.Value),
                 "ancestral-war-song" => new AncestralWarSongTask(
                     new AncestralWarSongRecognizer(_commissions.Value, _commissionTemplates.Value, _ocr, _commissionLayout.Value),
                     _commissionLayout.Value, timing, actionTiming, loadingTimeout, battleTimeout, keepMenuOpen, combat.Value,
@@ -210,7 +232,10 @@ public sealed class FeatureCatalog : IDisposable
                     definition.AutoPickup == true ? new PickupRecognizer(_ocr, _realtimeAssets.Value, _pickupPreferences ?? (() => settings.PickupAllowlist)) : null,
                     definition.AutoPickup == true, settings.RetryDailyRoute ? Math.Clamp(settings.DailyRouteRetries, 1, 99) : 0, logDirectory: _logDirectory ?? Path.Combine(Path.GetDirectoryName(_routesDirectory)!, "logs"),
                     combat: CombatTemplateSelection.Route(definition.AutoCombat, definition.CombatTemplateName, settings.CombatTemplateName))
-                { FlightCalibration = _flightCalibration, ScreenshotOnSpecialKibo = settings.ScreenshotOnSpecialKibo, StopOnSpecialKibo = settings.StopOnSpecialKibo });
+                { FlightCalibration = _flightCalibration, ScreenshotOnSpecialKibo = settings.ScreenshotOnSpecialKibo,
+                    AutoCatchSpecialKibo = settings.AutoCatchSpecialKibo, AllowCaptureNearBoss = settings.AllowCaptureNearBoss,
+                    RecordRouteEggs = settings.RecordRouteEggs, PauseOnSpecialKibo = settings.PauseOnSpecialKibo,
+                    StopOnSpecialKibo = settings.StopOnSpecialKibo });
             }
         }
         var recovery = tasks.Count == 0 ? null : new MenuRecovery(_daily.Value,
@@ -219,7 +244,7 @@ public sealed class FeatureCatalog : IDisposable
             ?? throw new InvalidOperationException("关闭游戏能力未装配。"))(response.Scale(TimeSpan.FromSeconds(5)), token),
             settings.ExitGameDelaySeconds, settings.CloseAssistantAfterExitGame, _exitGameMessage) : null;
         return new TaskSequence(tasks,
-            (task, context, token) => task.Id == "start-journey"
+            (task, context, token) => task.Id == "start-journey" && !settings.RecoverBeforeAccountSwitch
                 ? Task.FromResult(new TaskResult(true, "进入游戏自行确认登录起点"))
                 : task is RouteTask ? Task.FromResult(new TaskResult(true, "路线自行确认导航起点")) : recovery!.EnsureAsync(context, token),
             recovery is null ? null : (context, token) => recovery.EnsureAsync(context, token, acceptHomeCenter: true),
@@ -228,7 +253,7 @@ public sealed class FeatureCatalog : IDisposable
 
         CommissionTask CreateCommission(CommissionKind kind, bool keepMenuOpen, DailyCommissionEntry? dailyEntry = null,
             int dailyIndex = 0) => new(kind, commissionOptions, _commissions.Value,
-            _commissionLayout.Value, _weekly, timing, battleTimeout, loadingTimeout, actionTiming, keepMenuOpen: keepMenuOpen,
+            _commissionLayout.Value, _weekly.ForAccount(settings.JourneyAccount), timing, battleTimeout, loadingTimeout, actionTiming, keepMenuOpen: keepMenuOpen,
             combat: combat.Value, cloud: _cloud, dailyEntry: dailyEntry, dailyIndex: dailyIndex);
     }
 
@@ -316,7 +341,11 @@ public sealed class FeatureCatalog : IDisposable
             combat: CombatTemplateSelection.Route(route.AutoCombat, route.CombatTemplateName, combatTemplateName))
         {
             FlightCalibration = _flightCalibration,
+            AutoCatchSpecialKibo = markerSettings?.AutoCatchSpecialKibo ?? false,
+            AllowCaptureNearBoss = markerSettings?.AllowCaptureNearBoss ?? false,
+            RecordRouteEggs = markerSettings?.RecordRouteEggs ?? true,
             ScreenshotOnSpecialKibo = markerSettings?.ScreenshotOnSpecialKibo ?? true,
+            PauseOnSpecialKibo = markerSettings?.PauseOnSpecialKibo ?? false,
             StopOnSpecialKibo = markerSettings?.StopOnSpecialKibo ?? false,
             Trace = trace,
             TracePointOffset = tracePointOffset,

@@ -160,6 +160,7 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         deadline.CancelAfter(limit);
         ObservedUi? previous = null;
         var stableSince = TimeSpan.Zero;
+        var pendingSlow = false;
         var actionAt = origin is null ? context.Execution.Elapsed : _sentAt;
         var readyAt = origin is null ? actionAt : actionAt + settleFor;
         var generation = context.Execution.Generation;
@@ -217,6 +218,29 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                     canRetry = false;
                     retryReason = $"页面/锚点/视口改变或识别过期（{ui.Page}），不沿用原坐标补点";
                 }
+                // A slow static observation may seed stability, never authorize a click or retry.
+                // The next independent recognition must match every anchor, not just the requested one.
+                if (context.Execution.LowPerformance && !watchCombat && accept is null &&
+                    CanRecheckStatic(current, Now) && pages.Contains(ui.Page) && context.Execution.Elapsed >= readyAt &&
+                    (target is null || ui.Has(target)) && context.Input.HasObservationFocus(frame) != false)
+                {
+                    canRetry = false;
+                    previous = current;
+                    stableSince = frame.SystemTimestamp;
+                    pendingSlow = true;
+                    _after = Now;
+                    context.Diagnostic?.Invoke($"{step} 静止菜单识别耗时较长，等待独立新帧确认 {ui.Page}");
+                    continue;
+                }
+                if (pendingSlow)
+                {
+                    pendingSlow = false;
+                    if (previous is null || !Same(previous, current) || context.Input.HasObservationFocus(frame) == false)
+                    {
+                        previous = null;
+                        continue;
+                    }
+                }
                 if (Fresh(frame) && (ui.Page != DailyPage.Unknown || pages.Contains(DailyPage.Unknown)) && context.Execution.Elapsed >= readyAt)
                 {
                     var reuseMenu = origin is null && accept is null && ui.Page == DailyPage.Menu && pages.Contains(ui.Page)
@@ -257,6 +281,10 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
                 }
                 else previous = null;
                 var delay = early && timing.PollInterval > TimeSpan.FromMilliseconds(60) ? TimeSpan.FromMilliseconds(60) : timing.PollInterval;
+                using var stableMenu = previous is not null && !watchCombat && !canRetry && origin is null &&
+                    accept is null && pages.Contains(ui.Page) && Fresh(frame) && delay.TotalMilliseconds >= 300 &&
+                    ui.Page is DailyPage.Menu or DailyPage.HomeCenter or DailyPage.Buildings
+                    ? context.Execution.ObserveAtInterval?.Invoke(300) : null;
                 await context.Execution.DelayAsync(delay, deadline.Token);
             }
         }
@@ -281,7 +309,8 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
         while (true)
         {
             await context.Execution.WaitAsync(token);
-            if (!context.Execution.IsObservationCurrent(source.Frame))
+            if (!context.Execution.IsObservationCurrent(source.Frame) ||
+                permitRefresh && context.Execution.LowPerformance && CanRecheckStatic(source, Now))
             {
                 if (!permitRefresh) throw new ObservationInvalidatedException();
                 var expected = source;
@@ -522,6 +551,11 @@ internal sealed class UiNavigator(TaskContext context, IDailyUiRecognizer recogn
     }
 
     private static bool Near(ClientPoint left, ClientPoint right) => Math.Abs(left.X - right.X) <= 6 && Math.Abs(left.Y - right.Y) <= 6;
+    internal static bool CanRecheckStatic(ObservedUi observed, TimeSpan now) =>
+        observed.Ui.Page is DailyPage.Menu or DailyPage.HomeCenter or DailyPage.Buildings &&
+        now - observed.Frame.SystemTimestamp >= TimeSpan.FromSeconds(1) &&
+        now - observed.Frame.SystemTimestamp < TimeSpan.FromSeconds(2);
+
     private static bool SameWindow(ObservedUi left, ObservedUi right) => left.Ui.Page == right.Ui.Page
         && left.Frame.SameViewport(right.Frame);
 

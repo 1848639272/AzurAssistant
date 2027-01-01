@@ -34,6 +34,7 @@ internal sealed class CombatScheduler
         public readonly long Id = id;
         public TimeSpan Deadline = deadline;
         public bool ReturningAfterTimeout;
+        public bool FinishingSupport;
         public int Sequence;
         public CombatReceipt? Pending;
     }
@@ -151,7 +152,7 @@ internal sealed class CombatScheduler
         }
         if (_active is { } group)
         {
-            if (!group.ReturningAfterTimeout && tick.Boundary && group.Pending == null &&
+            if (!group.ReturningAfterTimeout && !group.FinishingSupport && tick.Boundary && group.Pending == null &&
                 group.Rule.Interruption == CombatInterruption.BetweenActions &&
                 CombatSimulation.HigherPriorityReady(_rules, group.Rule, view, _served))
                 return Interrupt(CombatDecisionKind.Cancel, "更高优先级的规则已就绪");
@@ -179,6 +180,14 @@ internal sealed class CombatScheduler
             throw new InvalidOperationException("本次战斗动作与调度回执不一致。");
         if (confirmedReturn && receipt.Outcome == CombatOutcome.Confirmed && receipt.Slot == _slot)
             _returnedAt = _now;
+    }
+
+    // 仅推迟普通规则抢占，破韧、超时与外部中断仍按原流程处理。
+    internal void ProtectSupportReturn(long groupId)
+    {
+        if (_active is not { } group || group.Id != groupId || group.Pending != null)
+            throw new InvalidOperationException("当前支援动作组已失效。");
+        group.FinishingSupport = true;
     }
 
     // 技能确认超时后只保留原组的回切权限。丢失目标、失焦、代次变化等仍按原路径撤销。

@@ -5,7 +5,10 @@ param(
     [string]$VCRedistPath,
     [string]$PackageCacheDirectory,
     [long]$BuildNumber = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(),
-    [string]$GitHubRepository = ''
+    [string]$GitHubRepository = '',
+    [string[]]$DeltaBaseDirectory = @(),
+    [string]$MirrorDeltaResource = '',
+    [string]$ReleaseHistoryDirectory = $env:AZURASSISTANT_RELEASE_HISTORY
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -14,12 +17,18 @@ if (!$PSBoundParameters.ContainsKey('GitHubRepository')) {
 }
 $productVersion = (Get-Content -LiteralPath (Join-Path $projectRoot 'AzurAssistant/release.json') -Raw | ConvertFrom-Json).ProductVersion
 if ($productVersion -notmatch '^\d+\.\d+\.\d+(?:[-_]?(?:alpha|beta|rc)\d+(?:[_-]\d{8})?)?$') { throw 'Invalid product version.' }
+if ($MirrorDeltaResource -and ($MirrorDeltaResource -notmatch '^[a-zA-Z0-9_-]{1,64}$' -or $MirrorDeltaResource -eq 'AzurAssistant')) { throw 'A separate Mirror delta resource is required.' }
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $projectRoot "out/v$productVersion" }
 if (!$CompilerPath) { $CompilerPath = Join-Path $projectRoot '.tools/installer/inno/ISCC.exe' }
 if (!$VCRedistPath) { $VCRedistPath = Join-Path $projectRoot '.tools/installer/vc_redist.x64.exe' }
 if (!$PackageCacheDirectory) { $PackageCacheDirectory = Join-Path $projectRoot '.packages' }
 $outputRoot = [IO.Path]::GetFullPath($OutputDirectory)
 if ($BuildNumber -le 0) { throw 'BuildNumber must be a positive, increasing release identifier.' }
+if (!$PSBoundParameters.ContainsKey('DeltaBaseDirectory')) {
+    if (!$ReleaseHistoryDirectory) { $ReleaseHistoryDirectory = Join-Path (Split-Path $outputRoot -Parent) 'published' }
+    $DeltaBaseDirectory = @(& (Join-Path $PSScriptRoot 'Get-DeltaBases.ps1') -History $ReleaseHistoryDirectory -TargetVersion $productVersion -BuildNumber $BuildNumber)
+    if (!$DeltaBaseDirectory.Count) { Write-Warning 'No verified prior releases. Building the full installer only.' }
+}
 if ($GitHubRepository -and $GitHubRepository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') { throw 'Invalid GitHub repository.' }
 if ((Test-Path -LiteralPath $outputRoot) -and (Get-ChildItem -LiteralPath $outputRoot -Force | Select-Object -First 1)) {
     throw "Output directory must be empty; existing files are protected: $outputRoot"
@@ -49,7 +58,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'global.json') -Destination $source
     Copy-Item -LiteralPath (Join-Path $projectRoot 'LICENSE') -Destination $source
     $buildSource = Join-Path $source 'AzurAssistant'
-    @{ SchemaVersion = 1; GitHubRepository = $GitHubRepository } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $buildSource 'update-source.json') -Encoding utf8
+    $sourceConfig = @{ SchemaVersion = 1; GitHubRepository = $GitHubRepository }
+    if ($MirrorDeltaResource) { $sourceConfig.MirrorDeltaResource = $MirrorDeltaResource }
+    $sourceConfig | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $buildSource 'update-source.json') -Encoding utf8
 $releaseId = "v$productVersion.$BuildNumber"
 $metadata = [ordered]@{ SchemaVersion=1; Product='AzurAssistant'; ProductVersion=$productVersion; BuildNumber=$BuildNumber; ReleaseId=$releaseId; Architecture='win-x64' }
 $metadata | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $buildSource 'release.json') -Encoding utf8
@@ -118,13 +129,24 @@ $exe = Get-Item -LiteralPath (Join-Path $releaseDirectory "$installerName.exe")
 $metadata.InstallerFile = $exe.Name
 $metadata.InstallerSha256 = (Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 $metadata.InstallerSize = $exe.Length
-$metadata | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $releaseDirectory 'release-manifest.json') -Encoding utf8
+if ($DeltaBaseDirectory.Count) {
+    $image = Join-Path $stage 'rebuild'
+    $null = New-Item -ItemType Directory -Path $image
+    & $CompilerPath '/DRebuildImage=1' "/DProductVersion=$productVersion" "/DPayloadDir=$program" "/DRuntimeCheckFiles=$probeList" "/DReleaseOutput=$image" "/DBuildNumber=$BuildNumber" "/DInstallerName=$installerName" (Join-Path $projectRoot 'installer/AzurAssistant.iss')
+    if ($LASTEXITCODE -ne 0) { throw 'Rebuild image compilation failed.' }
+    $offer = & (Join-Path $PSScriptRoot 'New-DeltaPackage.ps1') -Program $program -Base $DeltaBaseDirectory -Image (Join-Path $image $exe.Name) -ReleaseDirectory $releaseDirectory -Full $metadata
+    if ($offer) { $metadata.Delta = $offer }
+}
+$metadata | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $releaseDirectory 'release-manifest.json') -Encoding utf8
 "$($metadata.InstallerSha256)  $($exe.Name)" | Set-Content -LiteralPath (Join-Path $releaseDirectory 'SHA256SUMS.txt') -Encoding utf8
+if ($metadata.Delta) {
+    "$($metadata.Delta.Sha256)  $($metadata.Delta.File)" | Add-Content -LiteralPath (Join-Path $releaseDirectory 'SHA256SUMS.txt') -Encoding utf8
+}
 @"
 蔚蓝助手 v$productVersion · 构建 $BuildNumber
 program/：自包含完整程序；识别资源、地图与模型为运行必需。
 release/：完整 EXE 安装包、GitHub 发布清单和 SHA256。
-GitHub Release 标签：$releaseId。上传 release 中 EXE 和 release-manifest.json。
+GitHub Release 标签：$releaseId。上传 release 中的完整 EXE、release-manifest.json、SHA256SUMS.txt 及生成的增量 ZIP。
 GitHub 仓库：$(if ($GitHubRepository) {$GitHubRepository} else {'尚未配置'})。
 不要将 program、out、个人配置或开发工作区上传到源码仓库。
 "@ | Set-Content -LiteralPath (Join-Path $stage '发布说明.txt') -Encoding utf8

@@ -25,12 +25,33 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
 {
     private FrameSnapshot? _displayedFrame;
     private bool _previewWindowVisible = true;
+    private bool _sessionPreview, _lastImageVisible;
+    private long _nextPresentation;
+    private (bool Busy, bool Paused, string Status, PreviewState State, string Message, long Error, string Page) _lastPresentation;
+
+    // Keep the fast control clock. Rendering and collection notifications have a separate cadence.
+    internal void RefreshPresentation()
+    {
+        if (!LowPerformanceMode) { _nextPresentation = 0; Refresh(); return; }
+        var current = preview.Current;
+        var key = (IsBusy, IsPaused, TaskStatus, current.State, current.Message, log?.LatestErrorId ?? 0, SelectedPage);
+        var now = Environment.TickCount64;
+        if (key == _lastPresentation && now < _nextPresentation &&
+            !(_previewWindowVisible && IsHomePage && ShowPreview && current.Frame is not null &&
+              !ReferenceEquals(_displayedFrame, current.Frame) && Stopwatch.GetElapsedTime(0) - _lastPreviewUpdate >= TimeSpan.FromMilliseconds(400))) return;
+        _lastPresentation = key;
+        _nextPresentation = now + (_previewWindowVisible ? 280 : 950);
+        if (_previewWindowVisible && IsDailyPage)
+            foreach (var group in AllHomeBuildings()) group.Refresh();
+        Refresh(DateTimeOffset.UtcNow, periodic: true);
+    }
 
     internal void SetPreviewWindowVisible(bool visible)
     {
         if (_previewWindowVisible == visible) return;
         _previewWindowVisible = visible;
         if (!visible) ClearPreview();
+        else if (LowPerformanceMode) { _nextPresentation = 0; RefreshPresentation(); }
     }
 
     private void ClearPreview()
@@ -396,7 +417,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     {
         get
         {
-            try { return $"本周刷取次数：{automation?.WeeklyProgress?.Claimed ?? 0}/3 次"; }
+            try { return $"本周刷取次数：{automation?.WeeklyFor("")?.Claimed ?? 0}/3 次"; }
             catch (System.IO.IOException) { return "周本记录暂时无法读取"; }
             catch (UnauthorizedAccessException) { return "周本记录暂时无法读取"; }
         }
@@ -496,7 +517,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         }
         catch (System.IO.InvalidDataException ex) { _commissionError = ex.Message; Notify(string.Empty); return false; }
     }
-    public void ResetWeeklyProgress() { automation?.ResetWeeklyProgress(); Notify(string.Empty); }
+    public void ResetWeeklyProgress() { automation?.ResetWeeklyProgress(""); Notify(string.Empty); }
     public string DailySelectionText => SelectionText(new[] { (LaunchGame, "启动游戏"), (EnterGame, "进入游戏") }
         .Concat(OrderedDailyTasks.Select(c => (c.IsSelected, c.Name))).Append((CustomRoutes, "自定义路线")).Append((ExitGame, "关闭游戏")).ToArray());
     public string RealtimeSelectionText => RealtimeNames(Settings);
@@ -679,8 +700,21 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         return true;
     }
     public void ShowHotkeyValidationError(string error) { HotkeyError = error; Notify(string.Empty); }
-    public bool DisablePreview { get => !Settings.ShowPreview; set => SaveSettings(Settings with { ShowPreview = !value }); }
-    public bool ShowPreview => Settings.ShowPreview;
+    public bool DisablePreview
+    {
+        get => !ShowPreview;
+        set
+        {
+            if (!LowPerformanceMode) { SaveSettings(Settings with { ShowPreview = !value }); return; }
+            if (value == !_sessionPreview) return;
+            _sessionPreview = !value;
+            if (value) ClearPreview();
+            Notify(nameof(ShowPreview)); Notify(nameof(DisablePreview)); Notify(nameof(ShowPreviewFootnote));
+            Refresh();
+        }
+    }
+    public bool ShowPreview => LowPerformanceMode ? _sessionPreview : Settings.ShowPreview;
+    public string PreviewPreferenceHint => LowPerformanceMode ? "低配模式默认隐藏预览，可在本次运行中开启" : "关闭后隐藏首页画面预览";
     public bool ShowPreviewFootnote => IsHomePage && ShowPreview;
     public bool ExitGame { get => Settings.ExitGame; set => SaveSettings(Settings with { ExitGame = value }); }
     public bool ExitGameSettingsExpanded
@@ -716,6 +750,23 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     }
     public bool LaunchGame { get => Settings.LaunchGame; set => SaveSettings(Settings with { LaunchGame = value }); }
     public bool EnterGame { get => Settings.EnterGame; set => SaveSettings(Settings with { EnterGame = value }); }
+    public bool HasJourneyAccount => Settings.JourneyAccount.Length > 0;
+    public string JourneyAccountHint => HasJourneyAccount
+        ? $"手动运行使用当前登录账号。定时及单组托管仍使用旧绑定 {Settings.JourneyAccount}。" : "默认使用当前登录账号。";
+
+    internal string? ClearLegacyAccount()
+    {
+        if (!CanConfigure || !HasJourneyAccount) return "请先结束当前任务。";
+        try
+        {
+            // 先迁移旧账号和队列，解除定时及托管目标时不能把轮换记录一并丢掉。
+            var options = DailyRotationOptions.Read(Settings);
+            if (!SaveSettings(Settings with { JourneyAccount = "", DailyRotation = JsonSerializer.SerializeToElement(options) }))
+                return "设置保存失败。";
+            return null;
+        }
+        catch (InvalidDataException ex) { return ex.Message; }
+    }
     public bool ClaimMail { get => Settings.ClaimMail; set => SaveSettings(Settings with { ClaimMail = value }); }
     public bool HomeDining { get => Settings.HomeDining; set => SaveSettings(Settings with { HomeDining = value }); }
     public bool HomeCakesOnly { get => Settings.HomeCakesOnly; set => SaveSettings(Settings with { HomeCakesOnly = value }); }
@@ -866,6 +917,24 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         automation?.StartConfigured(runDailyFromCommandLine);
         Refresh();
     }
+    public bool ShowDailyRotation => automation?.RotationAvailable == true;
+    internal AssistantSettings RotationSettings => Settings;
+    internal string? SaveDailyRotation(DailyRotationOptions options, bool start)
+    {
+        if (automation is null || !ShowDailyRotation || !CanConfigure) return "当前无法设置多账号轮换。";
+        if (HasSettingsError) return automation.SettingsError ?? "请先检查助手设置。";
+        if (start && _commissionDraft is not null && !SaveCommissionSettings())
+            return CommissionError ?? "请先检查当前组的委托设置。";
+        try { options.Check(); }
+        catch (InvalidDataException ex) { return ex.Message; }
+        if (!SaveSettings(Settings with { DailyRotation = JsonSerializer.SerializeToElement(options) }))
+            return "轮换方案保存失败，请检查设置文件。";
+        if (!start) return null;
+        var error = automation.StartRotation(options);
+        Refresh();
+        return error;
+    }
+
     public void StartDaily()
     {
         if (IsRestarting || IsBusy || IsUpdateBusy) return;
@@ -891,9 +960,16 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     private bool SaveSettings(AssistantSettings settings)
     {
         if (Settings == settings && !HasSettingsError) return true;
+        var wasLow = LowPerformanceMode;
         var saved = true;
         if (automation is not null) saved = automation.SaveSettings(settings);
         else _localSettings = settings;
+        if (LowPerformanceMode != wasLow)
+        {
+            _sessionPreview = false;
+            _nextPresentation = 0;
+            preview.RefreshIdleMode(LowPerformanceMode);
+        }
         Refresh();
         Notify(string.Empty);
         return saved;
@@ -913,7 +989,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     public bool RequiresElevation => Runner?.RequiresElevation == true;
     public void RestartElevated() => restartElevated?.Invoke();
     public void Report(string message) { log?.Write(message); Refresh(); }
-    public string TaskStatus => IsPaused ? $"功能已暂停；按 {EffectivePauseHotkey} 继续" : Runner?.Status ?? "等待开始";
+    public string TaskStatus => IsPaused ? $"{Runner?.PauseReason ?? "功能已暂停"}，按 {EffectivePauseHotkey} 继续" : Runner?.Status ?? "等待开始";
     public string? LogError => log?.StorageError;
     public bool HasLogError => !string.IsNullOrEmpty(LogError);
     public void StartTask() { if (!IsRestarting && !IsBusy && task is not null) Runner?.Start(task); Refresh(); }
@@ -953,7 +1029,9 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         Refresh(DateTimeOffset.UtcNow);
     }
 
-    internal void Refresh(DateTimeOffset statusTime)
+    internal void Refresh(DateTimeOffset statusTime) => Refresh(statusTime, periodic: false);
+
+    private void Refresh(DateTimeOffset statusTime, bool periodic)
     {
         if (_displayedDailyOrder != Settings.DailyTaskOrder)
         {
@@ -964,9 +1042,11 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
             catch (System.IO.InvalidDataException) { /* SettingsError reports the invalid order; execution stays disabled. */ }
             Notify(nameof(DailySelectionText));
         }
-        foreach (var choice in OrderedDailyTasks) choice.Refresh();
+        if (!periodic || (_previewWindowVisible && IsDailyPage))
+            foreach (var choice in OrderedDailyTasks) choice.Refresh();
         RefreshBackgroundMill();
         RefreshKiboDuel();
+        RefreshCharacterGift();
         var current = preview.Current;
         // A busy UI must not show a previously received frame as live after it ages out.
         var now = TimeSpan.FromSeconds((double)System.Diagnostics.Stopwatch.GetTimestamp() / System.Diagnostics.Stopwatch.Frequency);
@@ -997,11 +1077,14 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
                 _lastPreviewUpdate = now;
             }
         }
-        FrameInfo = frame is null ? "等待画面"
+        if (!periodic || displayFrame is not null)
+        {
+            FrameInfo = frame is null ? "等待画面"
             : frame.IsNormalized
                 ? $"{frame.ContentWidth} × {frame.ContentHeight} → {frame.Width} × {frame.Height}  ·  帧 #{frame.Id}"
                 : $"{frame.Width} × {frame.Height}  ·  帧 #{frame.Id}";
-        FrameTime = frame is null ? "—" : $"更新于 {frame.CapturedAt:HH:mm:ss}";
+            FrameTime = frame is null ? "—" : $"更新于 {frame.CapturedAt:HH:mm:ss}";
+        }
         if (log is not null)
         {
             log.Maintain(onlyIfDue: true);
@@ -1033,11 +1116,15 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
         _lastSnapshot = current;
         _lastLogError = LogError;
         // IME composition defers text source updates; polling must not push old editable values back into controls.
-        Notify(nameof(PreviewImage));
+        if (!periodic || displayFrame is not null || _lastImageVisible)
+        {
+            Notify(nameof(PreviewImage));
+            Notify(nameof(FrameInfo));
+            Notify(nameof(FrameTime));
+        }
+        _lastImageVisible = displayFrame is not null;
         Notify(nameof(StateText));
         Notify(nameof(Message));
-        Notify(nameof(FrameInfo));
-        Notify(nameof(FrameTime));
         Notify(nameof(IsLive));
         Notify(nameof(CanConnect));
         Notify(nameof(CanStop));

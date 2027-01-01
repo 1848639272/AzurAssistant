@@ -37,7 +37,7 @@
      <ListBox x:Name="SearchResults" AutomationProperties.Name="匹配物品" MaxHeight="150" Padding="0" BorderThickness="0"
               Background="Transparent" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
               PreviewMouseLeftButtonUp="ChooseSuggestion" PreviewKeyDown="OnSuggestionKey">
-      <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Height" Value="30"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style></ListBox.ItemContainerStyle>
+      <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource DialogListItem}"><Setter Property="Height" Value="30"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style></ListBox.ItemContainerStyle>
       <ListBox.ItemTemplate><DataTemplate><StackPanel Orientation="Horizontal"><TextBlock Text="{Binding Name}"/><TextBlock Margin="12,0,0,0" Foreground="{DynamicResource Muted}" Text="{Binding Category}"/></StackPanel></DataTemplate></ListBox.ItemTemplate>
      </ListBox>
     </Border>

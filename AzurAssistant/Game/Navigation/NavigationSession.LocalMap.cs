@@ -4,12 +4,46 @@ namespace AzurAssistant.Game.Navigation;
 
 public sealed record LocalMapAnchor(MapPosition Position, FrameSnapshot MapFrame, NavigationObservation World, double? FacingDegrees = null, int Generation = 0)
 {
+
+
+    internal NavigationObservation ConfirmWorldPose(MapPosition target, int generation)
+    {
+        if (Generation != generation || !MapFrame.SameViewport(World.Frame)
+            || World.Frame.SystemTimestamp <= MapFrame.SystemTimestamp || !NavigationSession.Fresh(MapFrame,15000)
+            || !NavigationSession.Fresh(World.Frame) || World.Page != NavigationPage.World || World.IsInHome
+            || World.HasPendingPosition || World.IsAnchorRelative || World.Frame.IsJapaneseClient)
+            throw new ObservationInvalidatedException();
+        if (!Position.SameMap(target) || !double.IsFinite(Position.X) || !double.IsFinite(Position.Y)
+            || World.Position is {} seen && (!Position.SameMap(seen) || !(Position.DistanceTo(seen) <= 8)))
+            throw new MinimapUnavailableException("关图后位置与地区地图矛盾");
+        return World with { Position = Position, FacingDegrees = World.FacingDegrees ?? FacingDegrees,
+            Diagnostic = "采用地区地图独立定位" };
+    }
+
     internal bool HasConfirmedHeading => FacingDegrees is { } map && World.FacingDegrees is { } hud
         && Math.Abs(CameraSteering.Difference(map, hud)) <= 12;
 }
 
 public sealed partial class NavigationSession
 {
+    internal async Task ReturnFromCruiseMapAsync(CancellationToken token)
+    {
+        var generation = context.Execution.Generation;
+        var page = await RecoveryPageAsync("巡航定位超时后确认页面", 3, 120, token);
+        CheckMapEpoch(page.Frame, generation);
+        if (page.Page == NavigationPage.World) return;
+        if (page.Page != NavigationPage.LocalMap)
+            throw new NavigationWaitTimeoutException("地区地图尚有其他面板，保留断点");
+        bool PlainMap(NavigationObservation o) => o.Page == NavigationPage.LocalMap && page.Frame.SameViewport(o.Frame)
+            && context.Input.HasObservationFocus(o.Frame) != false && !o.Frame.DeferIfObscured(30,95,1750,855);
+        var fresh = await WaitAsync(PlainMap,"退出前复核地区地图",token,2,0,requestFreshFrame:true,observe:recognizer.ObserveMarkerPageAsync);
+        CheckMapEpoch(page.Frame,generation,fresh.Frame);
+        await context.Input.PressKeyAsync(fresh.Frame,GameKey.Escape,token);
+        _after = Now;
+        var world = await WaitAsync(o => o.Page == NavigationPage.World && HasTravelHud(o.Frame),
+            "巡航超时后确认大世界",token,4,200,NavigationStability.Page,requestFreshFrame:true,observe:recognizer.ObserveWorldPageAsync);
+        CheckMapEpoch(page.Frame,generation,world.Frame);
+    }
     public async Task<NavigationObservation> LocateNearAnchorAsync(LocalMapAnchor anchor, CancellationToken token)
     {
         var generation = context.Execution.Generation;
@@ -92,6 +126,7 @@ public sealed partial class NavigationSession
         bool requireHeading = false, bool confirmCurrentPage = false)
     {
         const int recoveryLimit = 3;
+        var limit = context.Execution.Elapsed + TimeSpan.FromSeconds(30);
         var reobserve = confirmCurrentPage || requireHeading || !context.Execution.IsObservationCurrent(referenceFrame);
         for (var recoveries = 0; ; recoveries++)
         {
@@ -99,7 +134,34 @@ public sealed partial class NavigationSession
             try
             {
                 return await ReadLocalAnchorAsync(null, referenceFrame, 0, reobserve, token, expectedMapId: mapId,
-                    requireHeading: requireHeading);
+                    requireHeading: requireHeading, relocationEnd: limit);
+            }
+            catch (NavigationWaitTimeoutException) when (VerifySlowLocalMap && recoveries == 0 && !token.IsCancellationRequested)
+            {
+                context.Input.ReleaseAll();
+                using var retry = context.Execution.CreateDeadline(token);
+                if (context.Execution.LowPerformance)
+                {
+                    var remaining = limit - context.Execution.Elapsed;
+                    if (remaining <= TimeSpan.Zero) throw;
+                    retry.CancelAfter(remaining);
+                }
+                FrameSnapshot? latest;
+                var stillOpen = false;
+                try
+                {
+                    latest = await context.Frames.ReadForInputCheckAsync(Now, retry.Token);
+                    stillOpen = latest != null && latest.SameViewport(referenceFrame) &&
+                        (await recognizer.ObserveMarkerPageAsync(latest, retry.Token)).Page == NavigationPage.LocalMap;
+                }
+                catch (OperationCanceledException) when (retry.Token.IsCancellationRequested && !token.IsCancellationRequested)
+                {
+                    throw new NavigationException("本次地区地图重定位已达到 30 秒时限。");
+                }
+                if (!stillOpen || latest == null || !Fresh(latest) || !context.Execution.IsObservationCurrent(latest)) throw;
+                context.Log("定位超时，地图仍打开，原地重新读取一次角色位置");
+                referenceFrame = latest;
+                reobserve = true;
             }
             catch (ObservationInvalidatedException) when (recoveries < recoveryLimit)
             {
@@ -130,6 +192,7 @@ public sealed partial class NavigationSession
     internal async Task<LocalMapAnchor> RecoverLocalAnchorAsync(MapPosition origin, FrameSnapshot referenceFrame,
         double maximumDistance, int referenceGeneration, CancellationToken token, bool independentMapFix = false)
     {
+        var limit = context.Execution.Elapsed + TimeSpan.FromSeconds(30);
         while (true)
         {
             await context.Execution.WaitAsync(token);
@@ -139,7 +202,7 @@ public sealed partial class NavigationSession
                 // A gliding mount can travel past the release estimate while the minimap is blank.
                 // Use the registered map and its stable player arrow to establish the new position.
                 return await ReadLocalAnchorAsync(independentMapFix || Flying ? null : origin, referenceFrame, maximumDistance,
-                    generation != referenceGeneration, token, expectedMapId: origin.MapId);
+                    generation != referenceGeneration, token, expectedMapId: origin.MapId, relocationEnd: limit);
             }
             catch (ObservationInvalidatedException)
             {
@@ -174,7 +237,7 @@ public sealed partial class NavigationSession
     private async Task<LocalMapAnchor> ReadLocalAnchorAsync(MapPosition? origin, FrameSnapshot referenceFrame,
         double maximumDistance, bool resumed, CancellationToken token, string? expectedMapId = null,
         Action<FrameSnapshot>? onMapShown = null, bool requireHeading = false, TimeSpan mapShownSettle = default,
-        NavigationObservation? resumedMarkerPage = null)
+        NavigationObservation? resumedMarkerPage = null, TimeSpan? relocationEnd = null)
     {
         using var suspended = SuspendAmbientInput is { } suspend ? await suspend(token) : null;
         LocalizationInterrupted?.Invoke();
@@ -192,7 +255,11 @@ public sealed partial class NavigationSession
         _after = Now;
         var markerMapId = onMapShown is not null ? map.Id : null;
         using var budget = context.Execution.CreateDeadline(token);
-        budget.CancelAfter(TimeSpan.FromSeconds(18));
+        var low = context.Execution.LowPerformance && markerMapId is null;
+        var remaining = low ? (relocationEnd ?? context.Execution.Elapsed + TimeSpan.FromSeconds(30)) - context.Execution.Elapsed
+            : TimeSpan.FromSeconds(VerifySlowLocalMap ? 28 : 18);
+        if (remaining <= TimeSpan.Zero) throw new NavigationException("本次地区地图重定位已达到 30 秒时限。");
+        budget.CancelAfter(remaining);
         var ct = budget.Token;
         NavigationObservation? headingStart = null;
         double? stableHeading = null;
@@ -310,8 +377,10 @@ public sealed partial class NavigationSession
 
             // This window belongs only to the released, stationary local-map read. No frame here authorizes input.
             using var window = context.Execution.CreateDeadline(ct);
-            var end = context.Execution.Elapsed + TimeSpan.FromSeconds(7);
-            window.CancelAfter(TimeSpan.FromSeconds(7));
+            var readBudget = TimeSpan.FromSeconds(low ? 12 : VerifySlowLocalMap ? 10 : 7);
+            var maxAge = low ? 5000 : 3500;
+            var end = context.Execution.Elapsed + readBudget;
+            window.CancelAfter(readBudget);
             var readToken = window.Token;
             NavigationObservation? first = null;
             var last = "尚无有效画面";
@@ -369,11 +438,39 @@ public sealed partial class NavigationSession
                         continue;
                     }
                     var slow = !Fresh(f, 2000);
-                    if (slow && (!Fresh(f, 3500) || o.Position is null || !Registered(o)))
+                    if (slow && (!Fresh(f, maxAge) || o.Position is null || !Registered(o)))
                     {
                         Record("慢帧超龄或缺少同图配准及唯一箭头");
                         ResetReadings();
                         continue;
+                    }
+                    if (slow && (VerifySlowLocalMap || low))
+                    {
+                        var latest = await context.Frames.ReadForInputCheckAsync(Now, readToken);
+                        if (latest == null || !SameStationaryMap(f, latest)
+                            || (await recognizer.ObserveMarkerPageAsync(latest, readToken)).Page != o.Page
+                            || low && (!Fresh(latest) || latest.DeferIfObscured(30, 95, 1750, 855) ||
+                                recognizer is not NavigationRecognizer real || !real.ConfirmStationaryPlayer(o, latest))
+                            || !Fresh(latest) || !Fresh(f, maxAge) || !context.Execution.IsObservationCurrent(latest)
+                            || context.Input.HasObservationFocus(latest) == false || latest.DeferIfObscured(30,95,1750,855))
+                        {
+                            Record("静止地图复核失败");
+                            ResetReadings();
+                            continue;
+                        }
+                        CheckMapEpoch(referenceFrame,generation,latest);
+                        if (low)
+                        {
+                            readToken.ThrowIfCancellationRequested();
+                            if (context.Execution.Elapsed >= end || !AcceptFrame(latest))
+                            {
+                                Record("复核超时或帧已变化");
+                                ResetReadings();
+                                continue;
+                            }
+                            ObserveFrame?.Invoke(latest);
+                        }
+                        context.Log($"静止地图已通过新帧复核，定位帧龄 {Age(f).TotalMilliseconds:F0}ms");
                     }
                     report?.Invoke(o);
                     if (!slow && (ConfirmedAcrossGap(o) || !afterFilter && Obscured(o)))
@@ -405,7 +502,7 @@ public sealed partial class NavigationSession
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested && readToken.IsCancellationRequested) { }
             context.Input.ReleaseAll();
-            throw new NavigationWaitTimeoutException($"{step}：7 秒内未确认（{last}）");
+            throw new NavigationWaitTimeoutException($"{step}：{readBudget.TotalSeconds:0} 秒内未确认（{last}）");
 
             NavigationObservation Confirm(NavigationObservation o)
             {
@@ -419,8 +516,18 @@ public sealed partial class NavigationSession
                 && (o.Position is not null || o.FilterButton is not null);
             bool Panel(NavigationObservation o) => Registered(o, filter: true) && SameViewport(source, o) &&
                 o.FilterSelection != MapFilterSelection.Unknown;
-            var fresh = await WaitAsync(Player, "重新确认角色箭头及地图筛选入口", ct, 3, 450,
-                NavigationStability.MapPlayer, requestFreshFrame: true, observe: ReadPanelAsync,
+            // The slow anchor reader already confirmed an obscured arrow on a stationary map.
+            // Re-register terrain and find the filter button again on the actual input frame.
+            async Task<NavigationObservation> FilterEntry(FrameSnapshot f, CancellationToken t)
+            {
+                if (!VerifySlowLocalMap) return await ReadPanelAsync(f,t);
+                CheckMapEpoch(referenceFrame,generation,f);
+                if (context.Input.HasObservationFocus(f)==false || f.DeferIfObscured(30,95,1750,855))
+                    throw new ObservationInvalidatedException();
+                return await recognizer.ObserveTeleportAsync(f,t);
+            }
+            var fresh = await WaitAsync(Player, "重新确认角色箭头及地图筛选入口", ct, VerifySlowLocalMap ? 5 : 3, 450,
+                NavigationStability.MapPlayer, requestFreshFrame: true, observe: FilterEntry,
                 acceptImmediately: o => CanOpen(o) && (o.Position is null || !SameViewport(source, o)));
             if (fresh.Position is not null || !SameViewport(source, fresh)) return;
             var opened = false;
@@ -429,7 +536,7 @@ public sealed partial class NavigationSession
                 if (o.Position is not null || !SameViewport(source, o)) return;
                 await context.Input.ClickAsync(o.Frame, o.FilterButton!.Value, t);
                 opened = true;
-            }, "打开地图筛选", ct, observeForInput: ReadPanelAsync);
+            }, "打开地图筛选", ct, observeForInput: FilterEntry);
             if (!opened) return;
             context.Log("地区地图上的角色箭头持续无法辨认，打开筛选以隐藏标记");
             var panel = await WaitAsync(Panel, "确认筛选面板与全选状态", ct, 4, 200,
@@ -481,7 +588,8 @@ public sealed partial class NavigationSession
             }
             if (!mapAlreadyOpen)
             {
-                var world = await WaitAsync(World, "松开移动键后确认大世界", ct, 4, 350, NavigationStability.Page,
+                // A short cutscene can interrupt the approach. Wait without pressing M or skipping it.
+                var world = await WaitAsync(World, "松开移动键后确认大世界", ct, VerifySlowLocalMap ? 12 : 4, 350, NavigationStability.Page,
                     observationOnly: true, observe: recognizer.ObserveMapAnchorAsync);
                 await ActAsync(world, World, (o, t) => Press(o, GameKey.Map, t), "打开地区地图重新定位", ct,
                     NavigationStability.Page, observeForInput: recognizer.ObserveWorldPageAsync);
@@ -490,7 +598,7 @@ public sealed partial class NavigationSession
             var anchor = await ReadPlayerAsync(false);
             if (anchor.Position is null)
             {
-                budget.CancelAfter(TimeSpan.FromSeconds(22));
+                if (!low) budget.CancelAfter(TimeSpan.FromSeconds(22));
                 await ClearMapMarkersAsync(anchor);
                 headingStart = null;
                 stableHeading = null;

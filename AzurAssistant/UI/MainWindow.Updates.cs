@@ -40,11 +40,11 @@ public partial class MainWindow
         _packages = packages;
         _mirror = mirror;
         _installed = installed;
-        _updateDialog = dialog ?? ((message, title, buttons, icon) => MessageBox.Show(this, message,
+        _updateDialog = dialog ?? ((message, title, buttons, icon) => AssistantDialog.Show(this, message,
             $"蔚蓝助手 · {title}", buttons, icon, buttons == MessageBoxButton.YesNo ? MessageBoxResult.No : MessageBoxResult.OK));
         _startInstaller = startInstaller ?? (path => AssistantInstaller.TryStart(path, AppContext.BaseDirectory,
             message => ViewModel.SetUpdateStatus(true, message)));
-        ViewModel.SetUpdateStatus(false, !_downloadsEnabled ? "前瞻版检查公开版本，通过本地开发目录更新。" :
+        ViewModel.SetUpdateStatus(false, !_downloadsEnabled ? "源码版检查公开版本，通过本地开发目录更新。" :
             ViewModel.UseMirrorChyan ? $"Mirror酱 · 当前构建 {installed.BuildNumber}" : status);
         _loadingMirrorKey = true;
         try
@@ -63,7 +63,7 @@ public partial class MainWindow
     {
         const string address = "https://mirrorchyan.com/zh/get-start";
         try { Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }); }
-        catch (Win32Exception) { MessageBox.Show(this, "无法打开默认浏览器。获取 CDK 的地址为 " + address, "蔚蓝助手"); }
+        catch (Win32Exception) { AssistantDialog.Show(this, "无法打开默认浏览器。获取 CDK 的地址为 " + address, "蔚蓝助手"); }
     }
 
     private void OnMirrorKeyChanged(object sender, RoutedEventArgs e)
@@ -96,7 +96,7 @@ public partial class MainWindow
     {
         if (!File.Exists(InstallNoticePath)) return false;
         if (SystemVersionWarning(Environment.OSVersion.Version) is { } warning)
-            MessageBox.Show(this, warning, "系统兼容性提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AssistantDialog.Show(this, warning, "系统兼容性提示", MessageBoxButton.OK, MessageBoxImage.Warning);
         ShowNotice(NoticePage.Usage);
         try { File.Delete(InstallNoticePath); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -214,7 +214,7 @@ public partial class MainWindow
     {
         if (_updates is null)
         {
-            if (!automatic && !_closing) MessageBox.Show(this, ViewModel.UpdateStatus, "蔚蓝助手 · 程序更新");
+            if (!automatic && !_closing) AssistantDialog.Show(this, ViewModel.UpdateStatus, "蔚蓝助手 · 程序更新");
             return Task.CompletedTask;
         }
         if (automatic && !ViewModel.EffectiveAutoUpdate) return Task.CompletedTask;
@@ -225,7 +225,7 @@ public partial class MainWindow
             token.ThrowIfCancellationRequested();
             if (automatic && !ViewModel.EffectiveAutoUpdate) return;
             var message = result.Update is { } available
-                ? $"发现新版本 v{available.Release.ProductVersion}。" + (_downloadsEnabled ? "" : "前瞻版通过本地开发目录更新。")
+                ? $"发现新版本 v{available.Release.ProductVersion}。" + (_downloadsEnabled ? "" : "源码版通过本地开发目录更新。")
                 : result.Message;
             ViewModel.SetUpdateStatus(!automatic, message);
             if (automatic)
@@ -278,8 +278,16 @@ public partial class MainWindow
                 : $"v{version} 有新安装包。是否下载，并在校验成功后删除未安装的 v{priorVersion} 安装包？\n\n选择“否”会保留原安装包。";
             if (comparison == 0)
                 prompt = $"v{version} 的同一构建重新发布了安装包。是否下载，并在校验成功后删除未安装的旧包？\n\n选择“否”会保留原安装包。";
+            if (update.Delta?.From.Contains(_installed!.ReleaseId) == true)
+                prompt += _packages.RuntimeReady()
+                    ? $"\n\n优先下载增量包（{update.Delta.Size / 1048576d:F1} MiB），校验或重建失败时自动下载完整包（{update.Release.InstallerSize / 1048576d:F1} MiB）。"
+                    : $"\n\nVisual C++ x64 运行库缺失、版本过低或无法核实，将下载完整包（{update.Release.InstallerSize / 1048576d:F1} MiB）。";
             if (!ConfirmUpdate(prompt, "发现更新")) return;
             var downloading = true;
+            var status = new Progress<string>(text =>
+            {
+                if (downloading && !token.IsCancellationRequested && !_closing) ViewModel.SetUpdateStatus(true, text);
+            });
             var progress = new Progress<UpdateDownloadProgress>(value =>
             {
                 if (downloading && !token.IsCancellationRequested && !_closing)
@@ -290,8 +298,8 @@ public partial class MainWindow
                 if (mirror is null) ViewModel.SetDownloadProgress(new(0, update.Release.InstallerSize, 0));
                 else ViewModel.SetUpdateStatus(true, "正在向 Mirror酱 获取下载地址…");
                 SetPending(mirror is null
-                    ? await _packages.DownloadAsync(_releaseClient!, update, progress, token, replace: pending)
-                    : await mirror.DownloadAsync(_packages, update.Release, MirrorKeyBox.Password, progress, token, pending));
+                    ? await _packages.DownloadPreferredAsync(_releaseClient!, update, _installed!, AppContext.BaseDirectory, progress, status, token, pending)
+                    : await mirror.DownloadAsync(_packages, update.Release, MirrorKeyBox.Password, progress, token, pending, _installed, status));
             }
             finally { downloading = false; ViewModel.SetDownloadProgress(null); }
             token.ThrowIfCancellationRequested();
@@ -299,7 +307,8 @@ public partial class MainWindow
             var installHint = AssistantInstaller.SupportsAutomaticInstall(_pending!.InstallerPath)
                 ? "安装会停止当前任务并显示安装进度，完成后自动重新打开助手。"
                 : "安装会停止当前任务并打开安装向导。";
-            if (ConfirmUpdate($"v{update.Release.ProductVersion} 安装包已下载并校验通过。是否立即安装？\n\n{installHint}\n选择“否”可稍后在设置中点击“安装更新”。", "下载完成"))
+            var kind = _pending.Rebuilt ? "增量包已还原为安装包" : "完整安装包已下载";
+            if (ConfirmUpdate($"v{update.Release.ProductVersion} {kind}并校验通过。是否立即安装？\n\n{installHint}\n选择“否”可稍后在设置中点击“安装更新”。", "下载完成"))
                 await InstallPendingAsync(token);
         }, reportDialog: !automatic, background: automatic);
     }
@@ -308,7 +317,30 @@ public partial class MainWindow
     {
         var expected = _pending;
         PendingUpdatePackage? verified;
-        try { verified = await _packages!.ReadPendingAsync(token); }
+        try
+        {
+            var read = await _packages!.InspectAsync(expected, token);
+            if (read.RetryFull && expected is not null && _updates!.IsNewer(expected.Release))
+            {
+                SetPending(null);
+                ViewModel.SetUpdateStatus(true, "增量包不再适用，正在下载完整包…");
+                var downloading = true;
+                var progress = new Progress<UpdateDownloadProgress>(value =>
+                {
+                    if (downloading && !token.IsCancellationRequested && !_closing) ViewModel.SetDownloadProgress(value);
+                });
+                try
+                {
+                    var full = ViewModel.UseMirrorChyan && _mirror is not null
+                        ? await _mirror.DownloadAsync(_packages, expected.Release, MirrorKeyBox.Password, progress, token, null)
+                        : await _packages.DownloadAsync(_releaseClient!, _releaseClient!.FullPackage(expected.Release), progress, token);
+                    SetPending(full);
+                    read = await _packages.InspectAsync(full, token);
+                }
+                finally { downloading = false; ViewModel.SetDownloadProgress(null); }
+            }
+            verified = read.Package;
+        }
         catch (InvalidDataException) { SetPending(null); throw; }
         SetPending(verified);
         if (verified is null || expected?.Release != verified.Release || !_updates!.IsNewer(verified.Release))

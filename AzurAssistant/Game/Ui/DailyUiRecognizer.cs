@@ -60,6 +60,8 @@ public sealed class DailyUiRecognizer(TemplateCatalog templates, WorldHudReader 
             if (journeyContrast && esc.Point is null)
                 esc = await hudReader.RetryJourneyEscAsync(frame, esc, token);
         }
+        if (secondary.Point is not null && esc.Point is null)
+            esc = await hudReader.RetryEscTextAsync(frame, esc, token);
         token.ThrowIfCancellationRequested();
         return observed with
         {

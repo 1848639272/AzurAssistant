@@ -423,7 +423,7 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
                 else iconDiagnostic = "；目标尚未进入可点击范围";
             }
             return new(frame, NavigationPage.LocalMap, position, match, TeleportIcon: icon, FacingDegrees: facing, Diagnostic: Describe(match) + iconDiagnostic,
-                DisplayedMapId: map.Id, WorldMapButton: world, FilterButton: playerRead == MapPlayerRead.GroundAnchor && position is null
+                DisplayedMapId: map.Id, WorldMapButton: world, FilterButton: playerRead is MapPlayerRead.GroundAnchor or MapPlayerRead.None && position is null
                     ? _templates.Match(frame, "map-filter-button")?.Center : null) { CoveredNode = covered };
         }
         var daily = confirmLanding || playerRead == MapPlayerRead.GroundAnchor
@@ -966,6 +966,20 @@ public sealed class NavigationRecognizer : INavigationRecognizer, IDisposable
 
     private Task<TeleportOverlap?> ReadOverlapAsync(FrameSnapshot frame, CancellationToken token) =>
         TeleportOverlap.ReadAsync(frame, _templates, _ocr, Maps.Single(m => m.Id == _targetMap).Teleports, token);
+
+    // Reuse only a stationary transform. Detect the arrow independently on the new image.
+    internal bool ConfirmStationaryPlayer(NavigationObservation basis, FrameSnapshot frame)
+    {
+        if (basis.Registration is not { } match || basis.Position is not { } origin ||
+            basis.FacingDegrees is not { } heading || !double.IsFinite(heading) ||
+            Maps.SingleOrDefault(m => m.Id == basis.DisplayedMapId) is not { } map ||
+            ScanPlayerMarker(frame, MapPlayerRead.GroundAnchor) is not { ImageAngle: { } angle } arrow)
+            return false;
+        var facing = ArrowOrientation.NorthClockwise((angle + Math.Atan2(match.B, match.A) * 180 / Math.PI) % 360);
+        var position = GroundAnchor(map, match.Project(arrow.Point.X, arrow.Point.Y), match.Scale, facing);
+        return position is not null && origin.SameMap(position) && origin.DistanceTo(position) < 2.5 &&
+            Math.Abs(CameraSteering.Difference(facing, heading)) <= 6;
+    }
 
     private (ClientPoint Point, double? ImageAngle)? FindPlayerMarker(FrameSnapshot frame) =>
         ScanPlayerMarker(frame, MapPlayerRead.Marker);

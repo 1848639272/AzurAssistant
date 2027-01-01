@@ -46,6 +46,17 @@ public sealed class WorldHudReader
         return ReadAsync(frame, _settings.Esc with { Region = compact, Region900 = null }, "Esc", token);
     }
 
+    // 半透明键帽边缘会和场景亮纹连在一起。只在同帧已确认另一枚快捷键时补读文字内区。
+    internal async Task<WorldHudEvidence> RetryEscTextAsync(FrameSnapshot frame, WorldHudEvidence previous, CancellationToken token)
+    {
+        if (previous.Point is not null || _settings.Esc.Region900 is not { Width: >= 36, Height: >= 24 } compact)
+            return previous;
+        var text = new PixelRegion(compact.X + 2, compact.Y + 4, compact.Width - 4, compact.Height - 9);
+        var retry = await ReadAsync(frame, _settings.Esc with { Region = text, Region900 = null, Scales = [3] },
+            "Esc", token, [OcrPreprocessing.Original]);
+        return retry.Point is null ? previous : retry with { Diagnostic = retry.Diagnostic + "，键帽内区复核" };
+    }
+
     // 登录淡入时半透明底色变化大。仅在同帧已有辅助键证据后，补读一次完整 Esc。
     internal Task<WorldHudEvidence> RetryJourneyEscAsync(FrameSnapshot frame, WorldHudEvidence previous, CancellationToken token)
     {

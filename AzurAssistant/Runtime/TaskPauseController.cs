@@ -8,6 +8,26 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
 {
     // Lives with one run, including reconstructed observation contexts after a stream restart.
     internal DailyRunReport? DailyReport { get; init; }
+    internal DailyRunReport? GroupReport { get; private set; }
+
+    // 串行子任务在同一输入租约中独立收集明细。不得替换宿主已登记的整轮报告。
+    internal async Task<TaskResult> ExecuteReportedAsync(IGameTask task, DailyRunReport report,
+        TaskContext context, CancellationToken token)
+    {
+        if (context.ExecutionControl != this || DailyReport is not null || GroupReport is not null)
+            throw new InvalidOperationException("当前执行会话已有报告，不能重复登记。");
+        GroupReport = report;
+        try { return await task.ExecuteAsync(context, token); }
+        finally { GroupReport = null; }
+    }
+    private int _resumeGeneration = -1;
+    private string? _pauseReason;
+    internal string? PauseReason { get { lock (_gate) return _paused && !_ended ? _pauseReason : null; } }
+    internal int ResumeGeneration { get { lock (_gate) return _resumeGeneration; } }
+    internal bool ResumedSince(int generation)
+    {
+        lock (_gate) return !_paused && _generation == _resumeGeneration && generation == _generation - 1;
+    }
     private readonly object _gate = new();
     private readonly SemaphoreSlim _action = new(1, 1);
     private readonly SemaphoreSlim _transition = new(1, 1);
@@ -19,6 +39,11 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
     private bool _frameInterrupted;
     private bool _pauseRequested, _paused, _finishing, _ended;
     private int _generation;
+
+    internal bool CanSlowObservation
+    {
+        get { lock (_gate) return _action.CurrentCount != 0 && !_pauseRequested && !_frameInterrupted && !_recoveringFocus && !_ended && !_finishing; }
+    }
 
     public bool IsPaused { get { lock (_gate) return _paused && !_ended; } }
     public override TimeSpan Elapsed { get { lock (_gate) return ElapsedLocked(); } }
@@ -37,9 +62,12 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
             _frameInterrupted = active;
             if (!active) _generation++;
             PulseLocked();
-            return true;
         }
+        if (active) ObservationInterrupted?.Invoke();
+        return true;
     }
+
+    internal event Action? ObservationInterrupted;
 
     internal async Task ReleaseForInterruptionAsync(Action releaseInput, CancellationToken token)
     {
@@ -138,8 +166,15 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
         }
     }
 
-    internal async Task<PauseToggleResult> ToggleAsync(Action releaseInput,
-        Func<CancellationToken, Task> activateOnResume, CancellationToken token)
+    internal Task<PauseToggleResult> PauseOnlyAsync(Action releaseInput, CancellationToken token, string? reason = null) =>
+        TransitionAsync(releaseInput, null, token, reason);
+
+    internal Task<PauseToggleResult> ToggleAsync(Action releaseInput,
+        Func<CancellationToken, Task> activateOnResume, CancellationToken token) =>
+        TransitionAsync(releaseInput, activateOnResume, token);
+
+    private async Task<PauseToggleResult> TransitionAsync(Action releaseInput,
+        Func<CancellationToken, Task>? activateOnResume, CancellationToken token, string? reason = null)
     {
         await _transition.WaitAsync(token).ConfigureAwait(false);
         try
@@ -150,6 +185,7 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
                 token.ThrowIfCancellationRequested();
                 if (_ended || _finishing) return PauseToggleResult.None;
                 resume = _pauseRequested;
+                if (resume && activateOnResume is null) return PauseToggleResult.Paused;
                 if (!resume)
                 {
                     _activeTime = ElapsedLocked();
@@ -167,17 +203,20 @@ public sealed class TaskPauseController : TaskExecution, IDisposable
                     lock (_gate)
                     {
                         if (_ended || _finishing) return PauseToggleResult.None;
+                        _pauseReason = reason;
                         _paused = true;
                     }
+                    ObservationInterrupted?.Invoke();
                     return PauseToggleResult.Paused;
                 }
-                await activateOnResume(token).ConfigureAwait(false);
+                await activateOnResume!(token).ConfigureAwait(false);
                 lock (_gate)
                 {
                     token.ThrowIfCancellationRequested();
                     if (_ended || _finishing) return PauseToggleResult.None;
                     _observationBoundary = TimeSpan.FromSeconds((double)Stopwatch.GetTimestamp() / Stopwatch.Frequency);
                     _generation++;
+                    _resumeGeneration = _generation;
                     _activeSince = Stopwatch.GetTimestamp();
                     _pauseRequested = _paused = false;
                     PulseLocked();

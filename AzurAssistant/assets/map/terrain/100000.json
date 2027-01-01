@@ -1,0 +1,2491 @@
+{
+  "format": "azur-terrain-heightfield-v2",
+  "mapId": "100000",
+  "dataFile": "100000.f32.gz",
+  "encoding": "gzip-f32-grid-u32-cell-f32x4-le",
+  "missing": "NaN",
+  "cellOverrideCount": 261,
+  "width": 513,
+  "height": 513,
+  "originX": -1024.0,
+  "originZ": -1024.0,
+  "triangleDiagonal": "x+z=1",
+  "queryInterpolation": "native-triangles",
+  "cellMeters": 4.0,
+  "worldBounds": [
+    -1024.0,
+    -1024.0,
+    1024.0,
+    1024.0
+  ],
+  "terrainBoundsXYZ": [
+    [
+      -1024.0,
+      65.89999389648438,
+      -1024.0
+    ],
+    [
+      1024.0,
+      491.187255859375,
+      1024.0
+    ]
+  ],
+  "canvasTransform": {
+    "xScale": 3.900952380952381,
+    "xOffset": 4053.0895238095236,
+    "yScale": -3.900952380952381,
+    "yOffset": 3924.3580952380953
+  },
+  "canvasBounds": [
+    58.514285714285506,
+    -70.21714285714279,
+    8047.664761904762,
+    7918.933333333333
+  ],
+  "source": {
+    "file": "unity_forestfield_art-complete.glb",
+    "bytes": 556299148,
+    "sha256": "fbd1897931392b17f9dcc31217f633d9cf853142f3d8480bcb6f6d14fd3ca658",
+    "counts": {
+      "nodes": 139184,
+      "meshes": 2951
+    },
+    "coordinateConversion": "Unity XYZ = (-GLB.x, GLB.y, GLB.z)",
+    "selection": "exact node name regex ^terrain_[0-9]+_[0-9]+$; no node/ancestor transforms"
+  },
+  "dataSha256": "cc0d01b91ca3a929ab3487b72af82951969dadaae778441c48cb436aee42eba4",
+  "rawSha256": "f7a704734d52aa790004c683e0c160b893d4f9dafe4212311e8f6223564075c9",
+  "statistics": {
+    "terrainBlocks": 64,
+    "vertices": 270400,
+    "triangles": 524288,
+    "degenerateProjectedTriangles": 0,
+    "nativeMinSpacingMeters": 4.0,
+    "samples": 263169,
+    "validSamples": 263169,
+    "missingSamples": 0,
+    "validBilinearCells": 262144,
+    "multipleTriangleHits": 263167,
+    "maxTriangleHits": 6,
+    "minHeight": 65.89999389648438,
+    "maxHeight": 491.187255859375,
+    "rawBytes": 1057896,
+    "gzipBytes": 689121,
+    "referenceProbes": 64,
+    "referenceMaxErrorMeters": 14.798904418945312,
+    "sharedVertexMaxTopDifferenceMeters": 32.391845703125,
+    "cellOverrideRecords": 261,
+    "cellOverrideCells": 261,
+    "overlappingInteriorCells": 0,
+    "gridBytes": 1052676,
+    "randomProbeSeed": 20261223,
+    "randomInteriorAndEdgeProbes": 1792,
+    "bilinearComparisonProbes": 1792,
+    "bilinearMissingEdgeProbes": 0,
+    "triangleQueryMaxErrorMeters": 20.22972949982774,
+    "bilinearRandomMaxErrorMeters": 9.076641252895115,
+    "bilinearRandomRmsErrorMeters": 0.2492004437231854,
+    "bilinearMaxCellTwistQuarterMeters": 81.3733139038086,
+    "bilinearWorstTwistProbeDeviationMeters": 81.3733139038086,
+    "nonplanarCells": 237751
+  },
+  "interpolation": "triangle barycentric at samples; maximum height on overlaps; native x+z=1 triangles for queries; all four samples must be finite even for bilinear comparisons",
+  "transformFormula": "canvas=((unityX+1039)*8192/2100,(1006-unityZ)*8192/2100)",
+  "probes": [
+    {
+      "unityXZ": [
+        -886.0058677060069,
+        -814.0715764274244
+      ],
+      "height": 306.47755362975346,
+      "triangleHeight": 306.47755362975346,
+      "bilinearHeight": 306.55237561519266
+    },
+    {
+      "unityXZ": [
+        -779.2012708539505,
+        -860.4338908073289
+      ],
+      "height": 282.8392215919865,
+      "triangleHeight": 282.8392215919865,
+      "bilinearHeight": 282.8201465523782
+    },
+    {
+      "unityXZ": [
+        -817.1820000646145,
+        -830.6170496553613
+      ],
+      "height": 298.8075723285321,
+      "triangleHeight": 298.80757232853216,
+      "bilinearHeight": 298.73323103890147
+    },
+    {
+      "unityXZ": [
+        -1001.4767388075979,
+        -895.2445541816232
+      ],
+      "height": 240.08239849763208,
+      "triangleHeight": 240.08239849763208,
+      "bilinearHeight": 240.1063945360093
+    },
+    {
+      "unityXZ": [
+        -840.3024349666094,
+        -1004.8322113709011
+      ],
+      "height": 188.6591212512508,
+      "triangleHeight": 188.6591212512508,
+      "bilinearHeight": 188.666610430878
+    },
+    {
+      "unityXZ": [
+        -795.07707259461,
+        -976.2629365092736
+      ],
+      "height": 214.83025437238237,
+      "triangleHeight": 214.83025437238237,
+      "bilinearHeight": 214.8311802849268
+    },
+    {
+      "unityXZ": [
+        -1016.0866694450464,
+        -841.5852758097493
+      ],
+      "height": 236.99292191764053,
+      "triangleHeight": 236.99292191764053,
+      "bilinearHeight": 236.9924502094297
+    },
+    {
+      "unityXZ": [
+        -991.9835987859726,
+        -831.0818943973329
+      ],
+      "height": 275.75658171895026,
+      "triangleHeight": 275.75658171895026,
+      "bilinearHeight": 275.75620260248434
+    }
+  ],
+  "worstBilinearDeviationProbe": {
+    "unityXZ": [
+      294.0,
+      126.0
+    ],
+    "height": 228.64662170410156,
+    "triangleHeight": 228.64662170410156,
+    "bilinearHeight": 147.27330780029297
+  },
+  "vertexProbes": [
+    {
+      "unityXZ": [
+        -896.0,
+        -896.0
+      ],
+      "height": 275.22021484375,
+      "storedHeight": 275.22021484375
+    },
+    {
+      "unityXZ": [
+        -896.0,
+        -640.0
+      ],
+      "height": 318.96478271484375,
+      "storedHeight": 318.96478271484375
+    },
+    {
+      "unityXZ": [
+        -896.0,
+        -384.0
+      ],
+      "height": 264.71893310546875,
+      "storedHeight": 264.71893310546875
+    },
+    {
+      "unityXZ": [
+        -896.0,
+        -128.0
+      ],
+      "height": 252.066162109375,
+      "storedHeight": 252.066162109375
+    },
+    {
+      "unityXZ": [
+        -896.0,
+        128.0
+      ],
+      "height": 286.3348693847656,
+      "storedHeight": 286.3348693847656
+    },
+    {
+      "unityXZ": [
+        -896.0,
+        384.0
+      ],
+      "height": 288.62371826171875,
+      "storedHeight": 288.62371826171875
+    },
+    {
+      "unityXZ": [
+        -896.0,
+        640.0
+      ],
+      "height": 252.63380432128906,
+      "storedHeight": 252.63380432128906
+    },
+    {
+      "unityXZ": [
+        -896.0,
+        896.0
+      ],
+      "height": 224.32525634765625,
+      "storedHeight": 224.32525634765625
+    }
+  ],
+  "blocks": [
+    {
+      "nodeIndex": 139120,
+      "nodeName": "terrain_0_0",
+      "meshIndex": 2887,
+      "meshName": "terrain_0_0",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -1024.0,
+          151.1918182373047,
+          -1024.0
+        ],
+        [
+          -768.0,
+          326.8384094238281,
+          -768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -1024.0,
+        151.1918182373047,
+        -1024.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139121,
+      "nodeName": "terrain_0_1",
+      "meshIndex": 2888,
+      "meshName": "terrain_0_1",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -1024.0,
+          213.35707092285156,
+          -768.0
+        ],
+        [
+          -768.0,
+          375.21563720703125,
+          -512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -1024.0,
+        239.87115478515625,
+        -768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139122,
+      "nodeName": "terrain_0_2",
+      "meshIndex": 2889,
+      "meshName": "terrain_0_2",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -1024.0,
+          116.30970001220703,
+          -512.0
+        ],
+        [
+          -768.0,
+          299.1158447265625,
+          -256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -1024.0,
+        213.35707092285156,
+        -512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139123,
+      "nodeName": "terrain_0_3",
+      "meshIndex": 2890,
+      "meshName": "terrain_0_3",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -1024.0,
+          116.30970001220703,
+          -256.0
+        ],
+        [
+          -768.0,
+          304.64569091796875,
+          0.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -1024.0,
+        116.30970001220703,
+        -256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139124,
+      "nodeName": "terrain_0_4",
+      "meshIndex": 2891,
+      "meshName": "terrain_0_4",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -1024.0,
+          102.17374420166016,
+          0.0
+        ],
+        [
+          -768.0,
+          343.22662353515625,
+          256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -1024.0,
+        211.8922119140625,
+        0.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139125,
+      "nodeName": "terrain_0_5",
+      "meshIndex": 2892,
+      "meshName": "terrain_0_5",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -1024.0,
+          100.28772735595703,
+          256.0
+        ],
+        [
+          -768.0,
+          325.9045715332031,
+          512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -1024.0,
+        315.9251708984375,
+        256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139126,
+      "nodeName": "terrain_0_6",
+      "meshIndex": 2893,
+      "meshName": "terrain_0_6",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -1024.0,
+          164.2840576171875,
+          512.0
+        ],
+        [
+          -768.0,
+          293.9521789550781,
+          768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -1024.0,
+        266.4859313964844,
+        512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139127,
+      "nodeName": "terrain_0_7",
+      "meshIndex": 2894,
+      "meshName": "terrain_0_7",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -1024.0,
+          112.94050598144531,
+          768.0
+        ],
+        [
+          -768.0,
+          278.99224853515625,
+          1024.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -1024.0,
+        221.39552307128906,
+        768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139128,
+      "nodeName": "terrain_1_0",
+      "meshIndex": 2895,
+      "meshName": "terrain_1_0",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -768.0,
+          133.06410217285156,
+          -1024.0
+        ],
+        [
+          -512.0,
+          299.6834716796875,
+          -768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -768.0,
+        157.60061645507812,
+        -1024.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139129,
+      "nodeName": "terrain_1_1",
+      "meshIndex": 2896,
+      "meshName": "terrain_1_1",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -768.0,
+          105.61617279052734,
+          -768.0
+        ],
+        [
+          -512.0,
+          311.34747314453125,
+          -512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -768.0,
+        299.6834716796875,
+        -768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139130,
+      "nodeName": "terrain_1_2",
+      "meshIndex": 2897,
+      "meshName": "terrain_1_2",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -768.0,
+          91.919677734375,
+          -512.0
+        ],
+        [
+          -512.0,
+          218.53904724121094,
+          -256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -768.0,
+        218.53904724121094,
+        -512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139131,
+      "nodeName": "terrain_1_3",
+      "meshIndex": 2898,
+      "meshName": "terrain_1_3",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -768.0,
+          97.66928100585938,
+          -256.0
+        ],
+        [
+          -512.0,
+          168.38568115234375,
+          0.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -768.0,
+        143.81256103515625,
+        -256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139132,
+      "nodeName": "terrain_1_4",
+      "meshIndex": 2899,
+      "meshName": "terrain_1_4",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -768.0,
+          99.39049530029297,
+          0.0
+        ],
+        [
+          -512.0,
+          185.85421752929688,
+          256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -768.0,
+        123.17626190185547,
+        0.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139133,
+      "nodeName": "terrain_1_5",
+      "meshIndex": 2900,
+      "meshName": "terrain_1_5",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -768.0,
+          99.39049530029297,
+          256.0
+        ],
+        [
+          -512.0,
+          244.0643310546875,
+          512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -768.0,
+        102.17374420166016,
+        256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139134,
+      "nodeName": "terrain_1_6",
+      "meshIndex": 2901,
+      "meshName": "terrain_1_6",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -768.0,
+          105.89083862304688,
+          512.0
+        ],
+        [
+          -512.0,
+          211.8189697265625,
+          768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -768.0,
+        211.8189697265625,
+        512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139135,
+      "nodeName": "terrain_1_7",
+      "meshIndex": 2902,
+      "meshName": "terrain_1_7",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -768.0,
+          107.19091033935547,
+          768.0
+        ],
+        [
+          -512.0,
+          278.1133117675781,
+          1024.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -768.0,
+        210.72032165527344,
+        768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139136,
+      "nodeName": "terrain_2_0",
+      "meshIndex": 2903,
+      "meshName": "terrain_2_0",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -512.0,
+          155.934326171875,
+          -1024.0
+        ],
+        [
+          -256.0,
+          298.3284606933594,
+          -768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -512.0,
+        155.934326171875,
+        -1024.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139137,
+      "nodeName": "terrain_2_1",
+      "meshIndex": 2904,
+      "meshName": "terrain_2_1",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -512.0,
+          91.681640625,
+          -768.0
+        ],
+        [
+          -256.0,
+          193.94760131835938,
+          -512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -512.0,
+        193.94760131835938,
+        -768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139138,
+      "nodeName": "terrain_2_2",
+      "meshIndex": 2905,
+      "meshName": "terrain_2_2",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -512.0,
+          90.89427185058594,
+          -512.0
+        ],
+        [
+          -256.0,
+          134.05288696289062,
+          -256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -512.0,
+        105.61617279052734,
+        -512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139139,
+      "nodeName": "terrain_2_3",
+      "meshIndex": 2906,
+      "meshName": "terrain_2_3",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -512.0,
+          96.36920928955078,
+          -256.0
+        ],
+        [
+          -256.0,
+          173.54934692382812,
+          0.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -512.0,
+        101.71597290039062,
+        -256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139140,
+      "nodeName": "terrain_2_4",
+      "meshIndex": 2907,
+      "meshName": "terrain_2_4",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -512.0,
+          97.54109954833984,
+          0.0
+        ],
+        [
+          -256.0,
+          205.53836059570312,
+          256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -512.0,
+        165.36439514160156,
+        0.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139141,
+      "nodeName": "terrain_2_5",
+      "meshIndex": 2908,
+      "meshName": "terrain_2_5",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -512.0,
+          97.59603118896484,
+          256.0
+        ],
+        [
+          -256.0,
+          194.69834899902344,
+          512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -512.0,
+        99.9947509765625,
+        256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139142,
+      "nodeName": "terrain_2_6",
+      "meshIndex": 2909,
+      "meshName": "terrain_2_6",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -512.0,
+          98.5665054321289,
+          512.0
+        ],
+        [
+          -256.0,
+          178.45664978027344,
+          768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -512.0,
+        105.89083862304688,
+        512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139143,
+      "nodeName": "terrain_2_7",
+      "meshIndex": 2910,
+      "meshName": "terrain_2_7",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -512.0,
+          108.80226135253906,
+          768.0
+        ],
+        [
+          -256.0,
+          236.97804260253906,
+          1024.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -512.0,
+        153.86520385742188,
+        768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139144,
+      "nodeName": "terrain_3_0",
+      "meshIndex": 2911,
+      "meshName": "terrain_3_0",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -256.0,
+          162.70933532714844,
+          -1024.0
+        ],
+        [
+          0.0,
+          277.6189270019531,
+          -768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -256.0,
+        220.53492736816406,
+        -1024.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139145,
+      "nodeName": "terrain_3_1",
+      "meshIndex": 2912,
+      "meshName": "terrain_3_1",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -256.0,
+          100.56238555908203,
+          -768.0
+        ],
+        [
+          0.0,
+          171.49853515625,
+          -512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -256.0,
+        170.18014526367188,
+        -768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139146,
+      "nodeName": "terrain_3_2",
+      "meshIndex": 2913,
+      "meshName": "terrain_3_2",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -256.0,
+          97.32137298583984,
+          -512.0
+        ],
+        [
+          0.0,
+          138.55735778808594,
+          -256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -256.0,
+        126.01443481445312,
+        -512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139147,
+      "nodeName": "terrain_3_3",
+      "meshIndex": 2914,
+      "meshName": "terrain_3_3",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -256.0,
+          88.91670227050781,
+          -256.0
+        ],
+        [
+          0.0,
+          173.54934692382812,
+          0.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -256.0,
+        103.60198211669922,
+        -256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139148,
+      "nodeName": "terrain_3_4",
+      "meshIndex": 2915,
+      "meshName": "terrain_3_4",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -256.0,
+          95.50859832763672,
+          0.0
+        ],
+        [
+          0.0,
+          254.8127899169922,
+          256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -256.0,
+        144.17877197265625,
+        0.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139149,
+      "nodeName": "terrain_3_5",
+      "meshIndex": 2916,
+      "meshName": "terrain_3_5",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -256.0,
+          98.4749526977539,
+          256.0
+        ],
+        [
+          0.0,
+          254.8127899169922,
+          512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -256.0,
+        187.721923828125,
+        256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139150,
+      "nodeName": "terrain_3_6",
+      "meshIndex": 2917,
+      "meshName": "terrain_3_6",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -256.0,
+          97.81576538085938,
+          512.0
+        ],
+        [
+          0.0,
+          131.6724853515625,
+          768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -256.0,
+        98.82286071777344,
+        512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139151,
+      "nodeName": "terrain_3_7",
+      "meshIndex": 2918,
+      "meshName": "terrain_3_7",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          -256.0,
+          102.90617370605469,
+          768.0
+        ],
+        [
+          0.0,
+          223.73931884765625,
+          1024.0
+        ]
+      ],
+      "firstPositionUnity": [
+        -256.0,
+        124.05517578125,
+        768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139152,
+      "nodeName": "terrain_4_0",
+      "meshIndex": 2919,
+      "meshName": "terrain_4_0",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          0.0,
+          142.6040496826172,
+          -1024.0
+        ],
+        [
+          256.0,
+          324.677734375,
+          -768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        0.0,
+        218.20944213867188,
+        -1024.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139153,
+      "nodeName": "terrain_4_1",
+      "meshIndex": 2920,
+      "meshName": "terrain_4_1",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          0.0,
+          100.15955352783203,
+          -768.0
+        ],
+        [
+          256.0,
+          224.03228759765625,
+          -512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        0.0,
+        167.2321014404297,
+        -768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139154,
+      "nodeName": "terrain_4_2",
+      "meshIndex": 2921,
+      "meshName": "terrain_4_2",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          0.0,
+          65.89999389648438,
+          -512.0
+        ],
+        [
+          256.0,
+          185.56124877929688,
+          -256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        0.0,
+        121.50997161865234,
+        -512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139155,
+      "nodeName": "terrain_4_3",
+      "meshIndex": 2922,
+      "meshName": "terrain_4_3",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          0.0,
+          95.72833251953125,
+          -256.0
+        ],
+        [
+          256.0,
+          224.39849853515625,
+          0.0
+        ]
+      ],
+      "firstPositionUnity": [
+        0.0,
+        137.51364135742188,
+        -256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139156,
+      "nodeName": "terrain_4_4",
+      "meshIndex": 2923,
+      "meshName": "terrain_4_4",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          0.0,
+          98.1819839477539,
+          0.0
+        ],
+        [
+          256.0,
+          289.2279968261719,
+          256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        0.0,
+        98.91441345214844,
+        0.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139157,
+      "nodeName": "terrain_4_5",
+      "meshIndex": 2924,
+      "meshName": "terrain_4_5",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          0.0,
+          99.04258728027344,
+          256.0
+        ],
+        [
+          256.0,
+          231.66790771484375,
+          512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        0.0,
+        226.22958374023438,
+        256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139158,
+      "nodeName": "terrain_4_6",
+      "meshIndex": 2925,
+      "meshName": "terrain_4_6",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          0.0,
+          101.4229965209961,
+          512.0
+        ],
+        [
+          256.0,
+          142.14627075195312,
+          768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        0.0,
+        102.21036529541016,
+        512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139159,
+      "nodeName": "terrain_4_7",
+      "meshIndex": 2926,
+      "meshName": "terrain_4_7",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          0.0,
+          102.41178131103516,
+          768.0
+        ],
+        [
+          256.0,
+          162.72764587402344,
+          1024.0
+        ]
+      ],
+      "firstPositionUnity": [
+        0.0,
+        114.5884780883789,
+        768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139160,
+      "nodeName": "terrain_5_0",
+      "meshIndex": 2927,
+      "meshName": "terrain_5_0",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          256.0,
+          139.05174255371094,
+          -1024.0
+        ],
+        [
+          512.0,
+          378.8960876464844,
+          -768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        256.0,
+        225.64364624023438,
+        -1024.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139161,
+      "nodeName": "terrain_5_1",
+      "meshIndex": 2928,
+      "meshName": "terrain_5_1",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          256.0,
+          96.55231475830078,
+          -768.0
+        ],
+        [
+          512.0,
+          300.8004150390625,
+          -512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        256.0,
+        223.81256103515625,
+        -768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139162,
+      "nodeName": "terrain_5_2",
+      "meshIndex": 2929,
+      "meshName": "terrain_5_2",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          256.0,
+          90.80271911621094,
+          -512.0
+        ],
+        [
+          512.0,
+          171.773193359375,
+          -256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        256.0,
+        107.37401580810547,
+        -512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139163,
+      "nodeName": "terrain_5_3",
+      "meshIndex": 2930,
+      "meshName": "terrain_5_3",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          256.0,
+          65.89999389648438,
+          -256.0
+        ],
+        [
+          512.0,
+          223.94073486328125,
+          0.0
+        ]
+      ],
+      "firstPositionUnity": [
+        256.0,
+        149.19593811035156,
+        -256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139164,
+      "nodeName": "terrain_5_4",
+      "meshIndex": 2931,
+      "meshName": "terrain_5_4",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          256.0,
+          65.89999389648438,
+          0.0
+        ],
+        [
+          512.0,
+          282.8741149902344,
+          256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        256.0,
+        221.12086486816406,
+        0.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139165,
+      "nodeName": "terrain_5_5",
+      "meshIndex": 2932,
+      "meshName": "terrain_5_5",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          256.0,
+          98.2735366821289,
+          256.0
+        ],
+        [
+          512.0,
+          262.94281005859375,
+          512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        256.0,
+        200.02679443359375,
+        256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139166,
+      "nodeName": "terrain_5_6",
+      "meshIndex": 2933,
+      "meshName": "terrain_5_6",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          256.0,
+          116.74916076660156,
+          512.0
+        ],
+        [
+          512.0,
+          298.5848083496094,
+          768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        256.0,
+        119.80706787109375,
+        512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139167,
+      "nodeName": "terrain_5_7",
+      "meshIndex": 2934,
+      "meshName": "terrain_5_7",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          256.0,
+          131.8372802734375,
+          768.0
+        ],
+        [
+          512.0,
+          291.040771484375,
+          1024.0
+        ]
+      ],
+      "firstPositionUnity": [
+        256.0,
+        131.8372802734375,
+        768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139168,
+      "nodeName": "terrain_6_0",
+      "meshIndex": 2935,
+      "meshName": "terrain_6_0",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          512.0,
+          157.54568481445312,
+          -1024.0
+        ],
+        [
+          768.0,
+          460.8553466796875,
+          -768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        512.0,
+        216.6164093017578,
+        -1024.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139169,
+      "nodeName": "terrain_6_1",
+      "meshIndex": 2936,
+      "meshName": "terrain_6_1",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          512.0,
+          134.7120819091797,
+          -768.0
+        ],
+        [
+          768.0,
+          432.65667724609375,
+          -512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        512.0,
+        292.08447265625,
+        -768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139170,
+      "nodeName": "terrain_6_2",
+      "meshIndex": 2937,
+      "meshName": "terrain_6_2",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          512.0,
+          85.71231079101562,
+          -512.0
+        ],
+        [
+          768.0,
+          281.3360290527344,
+          -256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        512.0,
+        171.773193359375,
+        -512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139171,
+      "nodeName": "terrain_6_3",
+      "meshIndex": 2938,
+      "meshName": "terrain_6_3",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          512.0,
+          65.89999389648438,
+          -256.0
+        ],
+        [
+          768.0,
+          283.8812255859375,
+          0.0
+        ]
+      ],
+      "firstPositionUnity": [
+        512.0,
+        165.25453186035156,
+        -256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139172,
+      "nodeName": "terrain_6_4",
+      "meshIndex": 2939,
+      "meshName": "terrain_6_4",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          512.0,
+          102.68644714355469,
+          0.0
+        ],
+        [
+          768.0,
+          297.7425231933594,
+          256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        512.0,
+        107.48387908935547,
+        0.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139173,
+      "nodeName": "terrain_6_5",
+      "meshIndex": 2940,
+      "meshName": "terrain_6_5",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          512.0,
+          101.3680648803711,
+          256.0
+        ],
+        [
+          768.0,
+          349.8185119628906,
+          512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        512.0,
+        102.74137878417969,
+        256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139174,
+      "nodeName": "terrain_6_6",
+      "meshIndex": 2941,
+      "meshName": "terrain_6_6",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          512.0,
+          262.94281005859375,
+          512.0
+        ],
+        [
+          768.0,
+          382.5948791503906,
+          768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        512.0,
+        262.94281005859375,
+        512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139175,
+      "nodeName": "terrain_6_7",
+      "meshIndex": 2942,
+      "meshName": "terrain_6_7",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          512.0,
+          209.80477905273438,
+          768.0
+        ],
+        [
+          768.0,
+          434.6159362792969,
+          1024.0
+        ]
+      ],
+      "firstPositionUnity": [
+        512.0,
+        291.040771484375,
+        768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139176,
+      "nodeName": "terrain_7_0",
+      "meshIndex": 2943,
+      "meshName": "terrain_7_0",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          768.0,
+          143.2998504638672,
+          -1024.0
+        ],
+        [
+          1024.0,
+          491.187255859375,
+          -768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        768.0,
+        350.6607971191406,
+        -1024.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139177,
+      "nodeName": "terrain_7_1",
+      "meshIndex": 2944,
+      "meshName": "terrain_7_1",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          768.0,
+          120.28314971923828,
+          -768.0
+        ],
+        [
+          1024.0,
+          404.6044921875,
+          -512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        768.0,
+        384.29779052734375,
+        -768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139178,
+      "nodeName": "terrain_7_2",
+      "meshIndex": 2945,
+      "meshName": "terrain_7_2",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          768.0,
+          65.89999389648438,
+          -512.0
+        ],
+        [
+          1024.0,
+          288.9899597167969,
+          -256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        768.0,
+        169.83224487304688,
+        -512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139179,
+      "nodeName": "terrain_7_3",
+      "meshIndex": 2946,
+      "meshName": "terrain_7_3",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          768.0,
+          169.3195343017578,
+          -256.0
+        ],
+        [
+          1024.0,
+          364.0826416015625,
+          0.0
+        ]
+      ],
+      "firstPositionUnity": [
+        768.0,
+        281.3360290527344,
+        -256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139180,
+      "nodeName": "terrain_7_4",
+      "meshIndex": 2947,
+      "meshName": "terrain_7_4",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          768.0,
+          211.8006591796875,
+          0.0
+        ],
+        [
+          1024.0,
+          347.4930419921875,
+          256.0
+        ]
+      ],
+      "firstPositionUnity": [
+        768.0,
+        271.63128662109375,
+        0.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139181,
+      "nodeName": "terrain_7_5",
+      "meshIndex": 2948,
+      "meshName": "terrain_7_5",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          768.0,
+          195.5772705078125,
+          256.0
+        ],
+        [
+          1024.0,
+          394.8997497558594,
+          512.0
+        ]
+      ],
+      "firstPositionUnity": [
+        768.0,
+        297.7425231933594,
+        256.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139182,
+      "nodeName": "terrain_7_6",
+      "meshIndex": 2949,
+      "meshName": "terrain_7_6",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          768.0,
+          212.84437561035156,
+          512.0
+        ],
+        [
+          1024.0,
+          476.6484375,
+          768.0
+        ]
+      ],
+      "firstPositionUnity": [
+        768.0,
+        349.8185119628906,
+        512.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    },
+    {
+      "nodeIndex": 139183,
+      "nodeName": "terrain_7_7",
+      "meshIndex": 2950,
+      "meshName": "terrain_7_7",
+      "vertexCount": 4225,
+      "triangleCount": 8192,
+      "nativeSpacingMeters": [
+        4.0,
+        4.0
+      ],
+      "triangleDiagonal": "x+z=1",
+      "boundsXYZ": [
+        [
+          768.0,
+          304.18792724609375,
+          768.0
+        ],
+        [
+          1024.0,
+          479.10211181640625,
+          1024.0
+        ]
+      ],
+      "firstPositionUnity": [
+        768.0,
+        382.5948791503906,
+        768.0
+      ],
+      "firstTriangleIndices": [
+        0,
+        1,
+        65
+      ]
+    }
+  ],
+  "postprocessing": {
+    "method": "Raise interior vertices and corresponding override corners to estimated levels. Retain mixed shoreline triangles. Source blocks describe original GLB. Reference errors compare baked heights with pre-bake grid. Bilinear errors compare baked queries.",
+    "raisedSamples": 12459,
+    "raisedOverrideCorners": 2,
+    "originalRawSha256": "38a7f69eda85c67a9829c5942d3ed92b54db0a3b9024bda6ae1f9102605ddc4e"
+  }
+}

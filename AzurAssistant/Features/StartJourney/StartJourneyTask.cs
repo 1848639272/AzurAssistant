@@ -15,11 +15,17 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
     public TimeSpan EntryWorldStableDuration { get; init; } = TimeSpan.FromSeconds(5);
     internal TimeSpan GiftClaimStableDuration { get; init; } = TimeSpan.FromSeconds(1);
     internal bool LocalLoading { get; init; } = true;
+    internal AccountSwitchTask? AccountSwitch { get; init; }
     public string Id => "start-journey";
     public string Name => "进入游戏";
 
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
+        if (AccountSwitch is not null)
+        {
+            var check = await AccountSwitch.ExecuteAsync(context, token);
+            if (!check.Success) return check;
+        }
         var recognitionBudget = recognitionTimeout ?? InitialPageTimeout;
         var entryBudget = entryTimeout ?? TimeSpan.FromSeconds(60);
         var updateBudget = updateTimeout ?? UpdateTimeout;
@@ -66,6 +72,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
         var monthlyRewardObserved = false;
         var rewardClosed = false;
         var menuDismissed = false;
+        var mailNoticeClicked = false;
 
         async Task ReconnectAsync(FrameSnapshot oldWindow)
         {
@@ -87,8 +94,12 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                 try
                 {
                     deadline.Token.ThrowIfCancellationRequested();
-                    await context.Execution.DelayAsync(pace.PollInterval, deadline.Token);
-                    var frame = await context.Frames.ReadAfterAsync(after, deadline.Token);
+                    FrameSnapshot frame;
+                    using (loading?.BeginNextRead())
+                    {
+                        await context.Execution.DelayAsync(pace.PollInterval, deadline.Token);
+                        frame = await context.Frames.ReadAfterAsync(after, deadline.Token);
+                    }
                     await context.Execution.WaitAsync(deadline.Token);
                     if (generation != context.Execution.Generation)
                     { generation = context.Execution.Generation; previous = null; canRetry = false; loading?.ResetEvidence(); }
@@ -203,6 +214,18 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                         deadline.CancelAfter(entryBudget);
                     }
     
+                    if (observed.Page == JourneyPage.MailNotice)
+                    {
+                        // 只关闭通知。既不绕过邮件任务的开关，也不在弹窗消失前重复点击。
+                        if (!mailNoticeClicked && observed.ClosePoint is { } closeNotice)
+                        {
+                            await ClickAsync(closeNotice, "关闭收到新邮件提示");
+                            mailNoticeClicked = true;
+                            canRetry = false;
+                        }
+                        continue;
+                    }
+
                     var newItems = observed.Page == JourneyPage.Reward && dismissedPopup is not null
                         && RewardLayers.ItemCardsChanged(dismissedPopup, frame);
                     if (newItems) canRetry = false;
@@ -361,6 +384,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
             var reason = waitingUpdate && restartConfirmed ? "重启后未确认新的游戏窗口和开始旅程页面"
                 : waitingUpdate ? "资源更新后未确认开始旅程页面"
                 : updateClicks > 0 && !entering ? "已点击资源更新，未确认开始更新"
+                : lastPage == JourneyPage.MailNotice ? "新邮件提示仍在，请手动核对"
                 : batch is not null && cardVerifiedAt is null ? "批量登录奖励未确认全部勾选或展示结束后返回稳定大世界"
                 : selectedCard is not null && cardVerifiedAt is null ? "登录奖励未确认同一卡片勾选"
                 : selectedCard is not null && !giftDismissed ? "已确认卡片勾选，未等到登录奖励展示，已保留当前面板"

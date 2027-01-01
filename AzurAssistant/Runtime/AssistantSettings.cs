@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AzurAssistant.Features.CharacterGift;
 using AzurAssistant.Features.HomeCenter;
 using AzurAssistant.Features.KiboFarm;
 
@@ -45,6 +46,7 @@ public static class GameModes
 public record DailyTaskSettings
 {
     public bool LaunchGame { get; init; }
+    public string JourneyAccount { get; init; } = "";
     public bool EnterGame { get; init; } = true;
     public bool RetryDailyRoute { get; init; }
     public int DailyRouteRetries { get; init; } = 1;
@@ -53,6 +55,12 @@ public record DailyTaskSettings
     public bool ExitGame { get; init; }
     public int ExitGameDelaySeconds { get; init; }
     public bool CloseAssistantAfterExitGame { get; init; }
+    /// <summary>一条龙「角色送礼」任务总开关，默认关闭。</summary>
+    public bool CharacterGift { get; init; }
+    public IReadOnlyList<string> CharacterGiftTargets { get; init; } = [];
+    public int CharacterGiftPerCharacterLimit { get; init; } = CharacterGiftPreferences.DefaultPerCharacterLimit;
+    public string CharacterGiftPreference { get; init; } = CharacterGiftPreferences.PreferenceFavoriteOnly;
+    public int CharacterGiftReserveCount { get; init; } = CharacterGiftPreferences.DefaultReserveCount;
     public bool ClaimMail { get; init; }
     public bool Shop { get; init; }
     public bool HomeDining { get; init; } = true;
@@ -106,6 +114,7 @@ public record DailyTaskSettings
     {
         LaunchGame = LaunchGame,
         EnterGame = EnterGame,
+        JourneyAccount = JourneyAccount,
         RetryDailyRoute = RetryDailyRoute,
         DailyRouteRetries = DailyRouteRetries,
         CustomRoutes = CustomRoutes,
@@ -137,6 +146,11 @@ public record DailyTaskSettings
         HomeDisabledRecipes = HomeDisabledRecipes,
         HomeRecipeLimits = HomeRecipeLimits,
         HomeCenter = HomeCenter,
+        CharacterGift = CharacterGift,
+        CharacterGiftTargets = [.. CharacterGiftTargets ?? []],
+        CharacterGiftPerCharacterLimit = CharacterGiftPerCharacterLimit,
+        CharacterGiftPreference = CharacterGiftPreference,
+        CharacterGiftReserveCount = CharacterGiftReserveCount,
         AncestralWarSong = AncestralWarSong,
         HomeOrderBoard = HomeOrderBoard,
         HomeOrderRefreshInsufficient = HomeOrderRefreshInsufficient,
@@ -167,6 +181,11 @@ public sealed record AssistantSettings : DailyTaskSettings
     public string? ActiveTaskGroupId { get; init; }
     public string ActiveTaskGroup { get; init; } = DefaultTaskGroup;
     public DailyTaskGroup[] InactiveTaskGroups { get; init; } = [];
+    // 轮换是手动入口的独立配置。按需解析，旧设置和单组启动不依赖轮换方案。
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? DailyRotation { get; init; }
+    // 仅后续组的运行快照使用。首组仍可从启动器、标题或账号面板开始。
+    [JsonIgnore] internal bool RecoverBeforeAccountSwitch { get; init; }
 
     public int SchemaVersion { get; init; } = 1;
     public string GameExecutablePath { get; init; } = "";
@@ -205,6 +224,10 @@ public sealed record AssistantSettings : DailyTaskSettings
     public bool HideUid { get; init; }
     public bool ScreenshotOnSpecialKibo { get; init; } = true;
     public bool StopOnSpecialKibo { get; init; }
+    public bool PauseOnSpecialKibo { get; init; }
+    public bool RecordRouteEggs { get; init; } = true;
+    public bool AutoCatchSpecialKibo { get; init; }
+    public bool AllowCaptureNearBoss { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImmutableHashSet<string>? RouteTraceFiles { get; init; }
     public DailyRouteList RouteQueue { get; init; } = new([]);

@@ -74,6 +74,45 @@
 <details>
 <summary>从源码构建和打包</summary>
 
+### 角色送礼与特殊奇波
+
+- 角色送礼默认关闭。开启前请指定角色、每人送礼上限和库存保留量。默认只送喜爱礼物。
+- 在路线中勾选「扫描特殊奇波」后，打开特殊奇波设置选择继续、暂停、停止或自动捕捉并返航。截图和记录蛋可单独设置。暂停时可以手动下骑，继续执行时助手会检查坐骑和当前位置。
+- 自动捕捉默认关闭，开启后会消耗金色星结卡。请将银边金色星结卡放在当前页或下一页。默认跳过地区首领周围 50 米内的目标。
+- 自动捕捉已内置新芽山谷和弗利斯城邦的地形高度和障碍数据。当前区域缺少可用数据时只记录目标，不投卡。
+
+### 一条龙多账号轮换
+
+在本地国服打开「一条龙 → 账号管理」，添加游戏已记住的账号。进入「多账号轮换」，勾选 2 至 10 个账号，为每个账号选择任务组。多个账号可以使用同一个任务组。按住右侧手柄拖动排序，账号列表顺序和轮换顺序分别保存。
+
+「仅保存」记住账号和方案。「开始轮换」按勾选顺序切换账号、进入游戏并运行对应日常。手动「运行一条龙」始终使用当前登录账号。定时和托管默认仍只运行一个任务组。
+
+只按首组设置启动游戏。轮换时暂时忽略各组的关闭游戏和退出助手设置。默认遇到失败就停止整轮，可改为页面恢复后跳过本组剩余任务并继续下一组。需要人工验证、无法确认账号或无法恢复页面时都会停止，已执行的任务不会自动重跑。从首页日志栏的「执行报告」查看轮换总报告和每个已开始账号的分组报告。总报告按执行顺序列出账号备注、任务组、结果、耗时和分组报告文件名，另列收尾动作。
+
+跑完可保留最后一个账号、切回主号或退出游戏。主号可以选择未参与轮换的账号。切回时只登录并进入游戏，已在主号则省略这一步。停止或异常中断时不会执行结束动作。
+
+- `AzurAssistant/UI/DailyRotationWindow.xaml` 和 `DailyRotationWindow.xaml.cs` 管理账号、选择任务组、显示任务摘要，处理拖动排序和结束选项。
+- `AzurAssistant/Composition/DailyRotationPlan.cs` 读取账号和轮换顺序，兼容旧方案，根据账号和任务组生成本轮配置及结束动作。
+- `AzurAssistant/Composition/AutomationController.Rotation.cs` 检查本地手动与托管轮换入口、首组启动准备及运行状态。`DailyRotationTask.cs` 串行运行、分组保存报告并处理失败和收尾。
+- `AzurAssistant/UI/AssistantDialog.cs` 提供消息、确认和表单窗口，复用 `UI/Theme.xaml` 及 `UI/ThemePalette.cs` 的样式和颜色。
+
+支持轮换的 AUTO-MAS 插件可以在「一条龙任务组」中选择「多账号轮换」。启动前会核对助手已保存的方案。也可通过 `--run-daily --unattended --rotation` 明确启动整轮，此时不能同时指定单个任务组。方案失效时停止启动。
+
+### 一条龙账号切换
+
+「进入游戏」旁可打开「账号管理」。添加账号时输入 11 位手机号，助手只保存前三位和后四位。请用简短备注区分账号。手机号脱敏后相同的账号无法自动区分。
+
+旧版绑定仅在自动启动、定时和单组托管时继续使用，手动运行无需选择账号。确认不再需要时可点「解除旧绑定」。旧账号及轮换顺序在首次保存方案时迁移。
+
+切换会登出当前账号。请先阅读并接受游戏的用户协议和隐私政策，切换过程中如遇到对应提示，助手会依次点击两层「同意」。账号超过一屏时，助手会滚动查找，选中后再次核对号码。请勿在切换时移动鼠标或手动滚动。遇到重复掩码、验证要求或无法核对的画面时，本组会停止。
+
+- `AzurAssistant/Contracts/JourneyPhone.cs` 处理手机号校验和掩码。
+- `AzurAssistant/Features/StartJourney/AccountSwitchRecognizer.cs` 识别菜单、确认框、标题及账号面板。`AccountSwitchTask.cs` 控制返回、登出、选中复核及登录交接。
+- `AzurAssistant/Features/StartJourney/AccountListSearch.cs` 判断滚动位置，按行核对列表覆盖范围、顺序与目标唯一性。
+- `AzurAssistant/assets/start-journey/account.json` 登记 `account-menu-exit.png`、`account-return-prompt.png`、`account-logout-prompt.png`、`account-confirm.png`、`account-logout.png`、`account-logout-light.png` 和 `account-settings.png` 的识别范围与校验值。
+- 标题页的 `account-logout.png` 和 `account-logout-light.png` 分别匹配深浅背景下最下方的 MJ 账号入口。账号面板使用 `account-expand.png`、`account-collapse.png` 区分列表开合，`account-enter.png` 定位「进入游戏」，`account-list-footer.png` 只用于识别底部「登录其他账号」区域。
+- `account-list-row-end.png` 用于核对可见行数，禁止作为点击目标。协议提示使用 `account-terms-title.png`、`account-terms-accept.png` 核对标题与首层按钮，使用 `account-terms-confirm.png`、`account-terms-accept-again.png` 核对二次提示正文与上层按钮。
+
 ### 从源码构建
 
 安装 .NET SDK 10.0.400（或同系列更新补丁），在仓库根目录运行：
@@ -93,6 +132,15 @@ pwsh -File scripts/Build-Release.ps1 -CompilerPath C:/Tools/Inno/ISCC.exe -VCRed
 ```
 
 Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅在打包时使用。完整安装包内置 .NET 和 VC++ 依赖。脚本默认按 `AzurAssistant/release.json` 中的产品版本在 `out/` 下创建对应的 `v` 前缀子目录，也可用 `-OutputDirectory` 指定新的空目录。输出内容包括 `program/`、`release/` 和发布说明。再次发布使用递增 BuildNumber（默认 UTC 秒），GitHub Release 标签使用清单中的 ReleaseId，附件上传 `release/` 内的 EXE、`release-manifest.json` 和 `SHA256SUMS.txt`。
+
+### 程序更新
+
+安装版在「设置 → 检查更新」中自动选择下载方式。增量包默认覆盖前七个正式版本，实际支持范围以发布清单为准。助手在更新缓存中复用本机未变的程序文件，还原并校验独立安装包。旧版不匹配、VC++ x64 运行库缺失或版本过低、校验或重建失败时自动下载完整包。用户取消后停止下载。可立即安装或稍后再装。
+
+1.0.12 及更早的客户端首次升级仍下载完整安装包。请为重建和安装预留磁盘空间。首次安装、修复和手动覆盖安装仍使用完整 EXE。源码启动的助手保持只检查公开版本，避免覆盖本地开发目录。
+
+- `AzurAssistant/Platform/DeltaInstaller.cs` 只读核对受管程序文件，在独立缓存中重建安装包。`UpdatePackageStore.cs` 管理待安装包、临时文件清理及安装前复核。
+- `scripts/Get-DeltaBases.ps1` 从正式发布记录选择来源版本，`scripts/New-DeltaPackage.ps1` 为这些版本生成一份直达目标版本的增量 ZIP。参数、下载渠道和校验方式见 [安装包构建](installer/README.md)。
 
 ### 更新源
 
@@ -208,6 +256,7 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 | `AzurAssistant/assets/` | 程序图标、裁剪识别模板及导航特征索引 |
 | `AzurAssistant/models/` | 本地 OCR 模型、清单和字典 |
 | `LICENSE` | 蔚蓝助手程序代码与构建脚本的 GNU GPL 第 3 版许可全文 |
+| [NOTICE](NOTICE) · [THIRD_PARTY.md](THIRD_PARTY.md) | 地图组件的版权说明、兼容格式与参考来源。自动捕捉使用内置地形和障碍数据，不随包分发外部点位和分类表。 |
 | `AzurAssistant/licenses/` | 第三方许可与通知 |
 | `AzurAssistant/Platform/MirrorChyanReleaseClient.cs` | 查询 Mirror酱 版本，取得用户授权的完整安装包 |
 | `AzurAssistant/Platform/InstallerDownload.cs` | 更新响应限长、安装包下载进度和 SHA-256 校验 |
@@ -223,6 +272,8 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 从源码构建或安装时需保留识别模板、导航特征索引和 OCR 模型。助手用索引匹配当前游戏画面，得到地图坐标。
 
 小游戏、日常委托的源码入口与模块说明见对应目录。[实时辅助小游戏](AzurAssistant/Features/Realtime/README.md) · [日常委托列表](AzurAssistant/Features/Commissions/README.md)
+
+本次新增的账号、送礼、扫描、捕捉及返航模块见[程序源码索引](AzurAssistant/README.md)。
 
 ### 路线执行模块
 
@@ -319,6 +370,15 @@ Inno Setup 6.7.3 和微软签名的 x64 Visual C++ v14 完整离线运行库仅�
 - **kiloveice** 改进祖赞卡之梯的识别与投放预测，贡献自动奇波对决。[#77](https://github.com/1848639272/AzurAssistant/pull/77) [#80](https://github.com/1848639272/AzurAssistant/pull/80)
 - **jiahexy** 提供新芽山谷每日随机宝箱路线，并贡献弗利斯城邦宝箱路线的多个路段和点位。[路线 #1](https://github.com/1848639272/AzurAssistant-Routes/pull/1) [路线 #3](https://github.com/1848639272/AzurAssistant-Routes/pull/3) [路线 #4](https://github.com/1848639272/AzurAssistant-Routes/pull/4)
 - **qhuwa** 补充邮件附件已全部领取时的提示识别。[#49](https://github.com/1848639272/AzurAssistant/pull/49)
+
+### 角色送礼、捕捉和运行优化
+
+- **RedContritio** 改进多桩孵化时的选蛋顺序和跨桩回绕。[#106](https://github.com/1848639272/AzurAssistant/pull/106)
+- **CCND214** 提供角色送礼的偏好、数量设置和执行流程。[#112](https://github.com/1848639272/AzurAssistant/pull/112)
+- **Nero12-hs** 贡献首领速刷慢图复核、超时重试和旧帧保护。[#85](https://github.com/1848639272/AzurAssistant/pull/85)
+- **guluoshen** 贡献自动捕捉、接近和返航、结算记录、记录蛋设置及取帧和 OCR 优化。[#107](https://github.com/1848639272/AzurAssistant/pull/107) · [#108](https://github.com/1848639272/AzurAssistant/pull/108) · [#109](https://github.com/1848639272/AzurAssistant/pull/109) · [#110](https://github.com/1848639272/AzurAssistant/pull/110) · [#111](https://github.com/1848639272/AzurAssistant/pull/111)
+  - 捕捉分支使用的部分飞行、地形解析与恢复能力来自 [#81](https://github.com/1848639272/AzurAssistant/pull/81) · [#83](https://github.com/1848639272/AzurAssistant/pull/83) · [#84](https://github.com/1848639272/AzurAssistant/pull/84) · [#86](https://github.com/1848639272/AzurAssistant/pull/86) · [#87](https://github.com/1848639272/AzurAssistant/pull/87) · [#88](https://github.com/1848639272/AzurAssistant/pull/88) · [#89](https://github.com/1848639272/AzurAssistant/pull/89)。
+  - 点位读取、扫描记录和避障复用了部分地图组件。[#91](https://github.com/1848639272/AzurAssistant/pull/91) · [#92](https://github.com/1848639272/AzurAssistant/pull/92) · [#93](https://github.com/1848639272/AzurAssistant/pull/93) · [#94](https://github.com/1848639272/AzurAssistant/pull/94) · [#95](https://github.com/1848639272/AzurAssistant/pull/95) · [#96](https://github.com/1848639272/AzurAssistant/pull/96) · [#97](https://github.com/1848639272/AzurAssistant/pull/97) · [#98](https://github.com/1848639272/AzurAssistant/pull/98) · [#103](https://github.com/1848639272/AzurAssistant/pull/103)
 
 ## 许可
 

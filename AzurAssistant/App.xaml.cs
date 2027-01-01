@@ -41,7 +41,7 @@ public partial class App : Application
             var error = $"最终结果：失败；启动未完成，未执行任务：{message}";
             if (_log is not null) _log.Write(error, LogLevel.Error);
             else StandardOutputLog.Shared.WriteLine(error);
-            if (!automatic) MessageBox.Show(message, "蔚蓝助手");
+            if (!automatic) AzurAssistant.UI.AssistantDialog.Show(null, message, "蔚蓝助手");
             Shutdown(2);
         }
         StartupOptions options;
@@ -56,7 +56,7 @@ public partial class App : Application
         {
             if (options.ListTaskGroups) { Shutdown(DailyCommands.ListGroups(AssistantPaths.Current)); return; }
             if (options.StopRun is { } runId) { Shutdown(DailyStopSignal.Request(runId)); return; }
-            if (options.Unattended) _managed = new(AssistantPaths.Current.UserDirectory);
+            if (options.Unattended) _managed = new(AssistantPaths.Current.UserDirectory, options.Rotation);
         }
         catch (Exception) { FailStartup("无法准备命令行任务。", "command_unavailable"); return; }
         if (options.WaitForProcess is { } previous)
@@ -118,10 +118,13 @@ public partial class App : Application
                     FailStartup("配置无效，未运行一条龙。", "invalid_configuration");
                     return;
                 }
-                var group = DailyCommands.Resolve(startup.Settings.Current, options);
-                if (group == null) { FailStartup("没有匹配的任务组。", "group_not_found"); return; }
-                _managed?.Report.SetGroup(group.Id, group.Name);
-                taskGroup = group.Name;
+                if (!options.Rotation)
+                {
+                    var group = DailyCommands.Resolve(startup.Settings.Current, options);
+                    if (group == null) { FailStartup("没有匹配的任务组。", "group_not_found"); return; }
+                    _managed?.Report.SetGroup(group.Id, group.Name);
+                    taskGroup = group.Name;
+                }
             }
             MainWindow = Bootstrapper.CreateWindow(options.RunDaily, enableStartupActions: !options.SkipStartupActions,
                 exitAfterDaily: options.ExitAfterDaily, startupLog: _log, startupTaskGroup: taskGroup, startupSettings: startup.Settings, managed: _managed,

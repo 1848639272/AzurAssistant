@@ -12,7 +12,8 @@ public sealed class TaskSequence(IReadOnlyList<IGameTask> tasks,
     public string Name => "日常一条龙";
     public async Task<TaskResult> ExecuteAsync(TaskContext context, CancellationToken token)
     {
-        var report = (context.ExecutionControl as TaskPauseController)?.DailyReport;
+        var clock = context.ExecutionControl as TaskPauseController;
+        var report = clock?.GroupReport ?? clock?.DailyReport;
         var initial = requireInitialGameFrame ? report?.Add(Id + "-initial-frame", "启动游戏画面") : null;
         var steps = report is null ? null : tasks.Select(task => report.Add(task.Id, task.Name)).ToArray();
         var closing = afterTasks is null ? null : report?.Add(Id + "-after-tasks", afterTaskName ?? "收尾");
@@ -29,6 +30,7 @@ public sealed class TaskSequence(IReadOnlyList<IGameTask> tasks,
         {
             var step = steps?[index++];
             var child = context.ForTask(task.Name);
+            if (step is not null) child = child with { ReportProgress = step.RecordProgress };
             await context.Execution.WaitAsync(token);
             step?.Start();
             context.Failures?.SetTask(task.Id, task.Name);
@@ -66,6 +68,7 @@ public sealed class TaskSequence(IReadOnlyList<IGameTask> tasks,
                 result.Success ? null : result.Stopped ? "stopped" : "task_failed", result.ReportDetail);
             child.Log($"{(result.Success ? "完成" : "未完成")}：{result.Message}");
             if (result.Success) continue;
+            if (clock?.GroupReport is not null && result.Stopped) return result;
             await ReportAsync(result);
             incomplete.Add(task.Name);
             if (recoverFailure is null || !result.AllowPageRecovery)
@@ -91,6 +94,8 @@ public sealed class TaskSequence(IReadOnlyList<IGameTask> tasks,
                 return new(false, $"一条龙停止于{task.Name}：{result.Message}；{recovery.Message}{PriorFailures()}", context.Failures is not null);
             }
             step?.Finish("skipped", "recovered_after_failure");
+            if (clock?.GroupReport is not null)
+                return new(false, $"{task.Name}未完成，页面已恢复，跳过本组剩余任务。", true);
             child.Log("已恢复，跳过此项并继续后续任务");
         }
         if (afterTasks is not null)

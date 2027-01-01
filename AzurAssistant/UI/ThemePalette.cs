@@ -28,6 +28,7 @@ public sealed class ThemePalette : ResourceDictionary
         AddBrush("HoverBackground", dark ? "#2C3D43" : "#E4EEEF");
         AddBrush("SelectedBackground", dark ? "#234740" : "#DCEDEB");
         AddBrush("HandleInk", dark ? "#A1B5BF" : "#82959D");
+        AddBrush("Danger", dark ? "#FF999A" : "#BA3E45");
         AddBrush("WarningInk", dark ? "#F3B679" : "#B06F40");
         AddBrush("SuccessInk", dark ? "#68D6AE" : "#1C9C84");
         AddBrush("InactiveInk", dark ? "#91A0A8" : "#A6B1B9");

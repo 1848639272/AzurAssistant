@@ -12,6 +12,9 @@ public class TaskExecution
     public static TaskExecution Uncontrolled { get; } = new();
     public virtual TimeSpan Elapsed => Stopwatch.GetElapsedTime(_started);
     public virtual int Generation => 0;
+    // Per-run policy. Consumers opt in only for a bounded observation with no held input.
+    internal bool LowPerformance { get; init; }
+    internal Func<int, IDisposable?>? ObserveAtInterval { get; init; }
     public virtual bool IsObservationCurrent(FrameSnapshot observation) => true;
     public virtual Task WaitAsync(CancellationToken token)
     {

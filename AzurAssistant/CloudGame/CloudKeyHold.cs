@@ -86,16 +86,24 @@ internal sealed partial class CloudGameInput
             await TapJumpAsync(observation, cancellation);
         }
 
-        private async Task<long> TapJumpAsync(FrameSnapshot observation, CancellationToken cancellation)
+        public Task TapAsync(FrameSnapshot observation, GameKey key, CancellationToken cancellation, TimeSpan? hold = null)
+            => key is GameKey.Left or GameKey.Right
+                ? TapLateralAsync(observation, key, cancellation, hold)
+                : TapKeyAsync(observation, key, hold ?? TimeSpan.FromMilliseconds(120), cancellation);
+
+        private Task<long> TapJumpAsync(FrameSnapshot observation, CancellationToken cancellation)
+            => TapKeyAsync(observation, GameKey.Jump, JumpPress, cancellation);
+
+        private async Task<long> TapKeyAsync(FrameSnapshot observation, GameKey tapKey, TimeSpan duration, CancellationToken cancellation)
         {
+            if (duration < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(duration));
             cancellation.ThrowIfCancellationRequested();
             token.ThrowIfCancellationRequested();
             if (!Current || !_frame.SameViewport(observation)) throw new ObservationInvalidatedException();
             owner.ValidateHoldFrame(observation);
-            var space = CloudKeyMap.For(GameKey.Jump);
+            var mapped = CloudKeyMap.For(tapKey);
             var registered = false;
             long pressedAt;
-            // No keyboard re-focus here: the input layer was focused when W went down and must keep W held.
             try
             {
                 Task press;
@@ -103,28 +111,28 @@ internal sealed partial class CloudGameInput
                 {
                     cancellation.ThrowIfCancellationRequested();
                     token.ThrowIfCancellationRequested();
-                    if (_stopped || owner._continuous != this || owner._heldKeys.Contains(GameKey.Jump))
-                        throw new InvalidOperationException("云游戏拒绝向前跳跃：长按已结束或空格仍未松开。");
-                    registered = owner._heldKeys.Add(GameKey.Jump);
-                    press = owner.Host.KeyAsync("keyDown", space);
+                    if (_stopped || owner._continuous != this || owner._heldKeys.Contains(tapKey))
+                        throw new InvalidOperationException($"云游戏拒绝补按 {mapped.Code}：长按已结束或按键仍未松开。");
+                    registered = owner._heldKeys.Add(tapKey);
+                    press = owner.Host.KeyAsync("keyDown", mapped);
                 }
                 await press;
                 pressedAt = System.Diagnostics.Stopwatch.GetTimestamp();
                 owner.Host.NoteInput();
-                await Task.Delay(JumpPress, cancellation);
+                await Task.Delay(duration, cancellation);
             }
             finally
             {
                 bool release;
-                lock (owner._gate) release = registered && owner._continuous == this && owner._heldKeys.Remove(GameKey.Jump);
+                lock (owner._gate) release = registered && owner._continuous == this && owner._heldKeys.Remove(tapKey);
                 // After ReleaseAll the key-up was already posted together with W.
-                if (release) await owner.Host.KeyAsync("keyUp", space);
+                if (release) await owner.Host.KeyAsync("keyUp", mapped);
             }
             return pressedAt;
         }
 
         /// <summary>Keep W (and Space when climbing) down while tapping a single lateral key.</summary>
-        public async Task TapAsync(FrameSnapshot observation, GameKey key, CancellationToken cancellation, TimeSpan? hold = null)
+        private async Task TapLateralAsync(FrameSnapshot observation, GameKey key, CancellationToken cancellation, TimeSpan? hold = null)
         {
             if (key is not (GameKey.Left or GameKey.Right))
                 throw new NotSupportedException("云游戏持续前进期间仅支持短按 A/D。");
@@ -258,6 +266,123 @@ internal sealed partial class CloudGameInput
             catch { if (Current) owner.ReleaseAll(); throw; }
         }
 
+        /// <summary>按住前进键期间长按另一个键（飞行受阻抬升）：按住期间每 60 ms 取新帧续期，到时长再松开。</summary>
+        public async Task LongPressAsync(FrameSnapshot observation, GameKey key, TimeSpan hold,
+            Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken cancellation)
+        {
+            try
+            {
+                cancellation.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                if (!Current || !_frame.SameViewport(observation)) throw new ObservationInvalidatedException();
+                owner.ValidateHoldFrame(observation);
+                if (Key != GameKey.Forward) throw new InvalidOperationException("需要保持向前移动才能长按抬升。");
+                if (key == GameKey.Forward) throw new InvalidOperationException("长按补键不能是前进键。");
+                var mapped = CloudKeyMap.For(key);
+                Task press;
+                lock (owner._gate)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    token.ThrowIfCancellationRequested();
+                    if (_stopped || owner._continuous != this || owner._heldKeys.Contains(key))
+                        throw new InvalidOperationException($"云游戏拒绝长按 {mapped.Code}：长按已结束或按键仍未松开。");
+                    owner._heldKeys.Add(key);
+                    press = owner.Host.KeyAsync("keyDown", mapped);
+                }
+                await press;
+                _ = owner.Host.ArmKeyWatchdogAsync(mapped, PageHoldWatchdog);
+                owner.Host.NoteInput();
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                var current = observation;
+                while (System.Diagnostics.Stopwatch.GetElapsedTime(started) < hold)
+                {
+                    await Task.Delay(60, cancellation);
+                    if (System.Diagnostics.Stopwatch.GetElapsedTime(started) >= hold) break;
+                    current = await renew(current, cancellation);
+                    await RefreshAsync(current, cancellation);
+                }
+                cancellation.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                Task up;
+                lock (owner._gate)
+                {
+                    if (_stopped || owner._continuous != this) throw new ObservationInvalidatedException();
+                    up = owner.Host.KeyAsync("keyUp", mapped);
+                }
+                await up;
+                lock (owner._gate)
+                {
+                    if (_stopped || owner._continuous != this) throw new ObservationInvalidatedException();
+                    owner._heldKeys.Remove(key);
+                }
+                await owner.Host.DisarmKeyWatchdogAsync(mapped);
+            }
+            catch { if (Current) owner.ReleaseAll(); throw; }
+        }
+
+        /// <summary>松开 W、单独按住 S 后退一段时间再恢复 W（卡在拐角时抬升/侧移都过不去，必须先退出来）。</summary>
+        public async Task BackpedalAsync(FrameSnapshot observation, TimeSpan hold,
+            Func<FrameSnapshot, CancellationToken, Task<FrameSnapshot>> renew, CancellationToken cancellation)
+        {
+            try
+            {
+                cancellation.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                if (!Current || !_frame.SameViewport(observation)) throw new ObservationInvalidatedException();
+                owner.ValidateHoldFrame(observation);
+                if (key != GameKey.Forward) throw new InvalidOperationException("后退脱离需要前进键长按。");
+                var forward = CloudKeyMap.For(GameKey.Forward);
+                var backward = CloudKeyMap.For(GameKey.Backward);
+                Task release, press;
+                lock (owner._gate)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    token.ThrowIfCancellationRequested();
+                    if (_stopped || owner._continuous != this || !owner._heldKeys.Contains(GameKey.Forward)
+                        || owner._heldKeys.Contains(GameKey.Backward))
+                        throw new InvalidOperationException("云游戏拒绝后退脱离：长按已结束或按键状态异常。");
+                    owner._heldKeys.Remove(GameKey.Forward);
+                    owner._heldKeys.Add(GameKey.Backward);
+                    release = owner.Host.KeyAsync("keyUp", forward);
+                    press = owner.Host.KeyAsync("keyDown", backward);
+                }
+                await release;
+                // 后退期间只续期 S。已松开的 W 若仍在网页计时，会把正常后退误判为断帧。
+                await owner.Host.DisarmKeyWatchdogAsync(forward);
+                await owner.Host.ArmKeyWatchdogAsync(backward, PageHoldWatchdog);
+                await press;
+                owner.Host.NoteInput();
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                var current = observation;
+                while (System.Diagnostics.Stopwatch.GetElapsedTime(started) < hold)
+                {
+                    await Task.Delay(60, cancellation);
+                    if (System.Diagnostics.Stopwatch.GetElapsedTime(started) >= hold) break;
+                    current = await renew(current, cancellation);
+                    await RefreshAsync(current, cancellation);
+                }
+                lock (owner._gate)
+                {
+                    if (_stopped || owner._continuous != this) throw new ObservationInvalidatedException();
+                    release = owner.Host.KeyAsync("keyUp", backward);
+                }
+                await release;
+                await owner.Host.DisarmKeyWatchdogAsync(backward);
+                lock (owner._gate)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    token.ThrowIfCancellationRequested();
+                    if (_stopped || owner._continuous != this) throw new ObservationInvalidatedException();
+                    owner._heldKeys.Remove(GameKey.Backward);
+                    if (!owner._heldKeys.Add(GameKey.Forward)) throw new ObservationInvalidatedException();
+                    _ = owner.Host.ArmKeyWatchdogAsync(forward, PageHoldWatchdog);
+                    press = owner.Host.KeyAsync("keyDown", forward);
+                }
+                await press;
+            }
+            catch { if (Current) owner.ReleaseAll(); throw; }
+        }
+
         public Task RefreshAsync(FrameSnapshot observation, CancellationToken cancellation)
         {
             try
@@ -270,9 +395,10 @@ internal sealed partial class CloudGameInput
                 if (!Current) throw new ObservationInvalidatedException();
                 owner.ValidateHoldFrame(observation);
                 if (observation.WindowHandle != _frame.WindowHandle || observation.ProcessId != _frame.ProcessId
-                    || observation.ViewportVersion != _frame.ViewportVersion || observation.SystemTimestamp <= _frame.SystemTimestamp)
+                    || observation.ViewportVersion != _frame.ViewportVersion || observation.SystemTimestamp < _frame.SystemTimestamp)
                     throw new InputUnavailableException("持续移动必须由同一视口的新定位帧续期。");
-                _frame = observation;
+                // 同一帧（时间戳相等）是合法续期（另一路续期方已把水位推到这一帧），只有更旧的帧才算失效。
+                if (observation.SystemTimestamp > _frame.SystemTimestamp) _frame = observation;
                 _renewals++;
                 // Renew the page's own watchdog too (fire and forget; a stalled UI thread is exactly what it guards).
                 lock (owner._gate)

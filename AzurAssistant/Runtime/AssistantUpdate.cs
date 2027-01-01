@@ -7,6 +7,7 @@ namespace AzurAssistant.Runtime;
 
 public sealed record UpdateSource(int SchemaVersion = 1, string GitHubRepository = "")
 {
+    public string MirrorDeltaResource { get; init; } = "";
     public bool IsConfigured => !string.IsNullOrEmpty(GitHubRepository);
     public void Validate()
     {
@@ -20,7 +21,7 @@ public sealed record AssistantRelease : IComparable<AssistantRelease>
 {
     public int SchemaVersion { get; init; } = 1;
     public string Product { get; init; } = "AzurAssistant";
-    public string ProductVersion { get; init; } = "1.0.12";
+    public string ProductVersion { get; init; } = "1.0.13";
     public long BuildNumber { get; init; }
     public string ReleaseId { get; init; } = "development";
     public string Architecture { get; init; } = "win-x64";
@@ -67,7 +68,22 @@ public sealed record AssistantRelease : IComparable<AssistantRelease>
     }
 }
 
-public sealed record AvailableUpdate(AssistantRelease Release, Uri DownloadUri);
+public sealed record AvailableUpdate(AssistantRelease Release, Uri DownloadUri)
+{
+    internal DeltaOffer? Delta { get; init; }
+}
+
+internal sealed record DeltaOffer(int Format, string[] From, string File, long Size, string Sha256)
+{
+    internal bool ValidFor(AssistantRelease target) =>
+        Format == 1 && From is { Length: > 0 and <= 16 } &&
+        From.All(tag => tag is { Length: > 0 and <= 100 } && AssistantRelease.FromReleaseTag(tag) is { } prior &&
+            prior.ReleaseId == $"v{prior.ProductVersion}.{prior.BuildNumber}" && prior.CompareTo(target) < 0) &&
+        Size > 0 && Size < target.InstallerSize && File == target.InstallerFile.Replace("-setup.exe", "-delta.zip") &&
+        ValidHash(Sha256);
+
+    internal static bool ValidHash(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
+}
 public enum UpdateCheckStatus { NotConfigured, Skipped, Current, Available, Failed }
 public sealed record UpdateCheckResult(UpdateCheckStatus Status, string Message, AvailableUpdate? Update = null);
 

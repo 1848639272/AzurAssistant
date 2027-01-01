@@ -36,6 +36,8 @@ public sealed class DailyLogStore
         @"\A(?<stamp>[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-[0-9]{3})(?:-[\p{L}\p{Nd}_.-]{1,40}){3}\.png(?:\.tmp)?\z",
         System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
     private long _sequence;
+    private long _latestErrorId;
+    internal long LatestErrorId => Interlocked.Read(ref _latestErrorId);
     public string DirectoryPath { get; }
     internal string? LocationWarning { get; init; }
     public int RetentionDays { get; }
@@ -82,6 +84,7 @@ public sealed class DailyLogStore
             if (!diagnosticOnly)
             {
                 _recent.Enqueue(entry);
+                if (entry.Level == LogLevel.Error) Interlocked.Exchange(ref _latestErrorId, entry.Id);
                 while (_recent.Count > 200) _recent.Dequeue();
             }
             var line = $"{now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz", CultureInfo.InvariantCulture)} [PID {Environment.ProcessId}] [{entry.LevelText}] {entry.Message}";

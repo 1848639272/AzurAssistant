@@ -595,6 +595,8 @@ public sealed class BossFarmTask(
             }
             // 走位本身要几十秒，这段时间不算"看不到血条"的等待窗口，否则会被误判成今天刷完了。
             progress.Rearmed();
+            // 同一战位连续刷新时保留各号位的失败次数。重新走位或复苏后重新观察。
+            var switches = new SwitchMonitor();
             BossMobCounter? counter = null;
             Progress(index, point, priorKills + progress.Kills, "已到达战位");
             var reportAt = arrivedAt;
@@ -643,7 +645,8 @@ public sealed class BossFarmTask(
                     continue;
                 }
                 if (progress.RespawnDeadline.HasValue) fight.Log("Boss 血条又出现了 → 继续打");
-                var switches = new SwitchMonitor();
+                // 每场都从新画面开始确认，上一场未完成的换人不计为失败。
+                switches.Interrupt();
                 var outcome = await FightAsync(frame!, fight, assets,
                     point.Color == "blue" ? BlueFightLimit : FightLimit, token, switches);
                 if (outcome == FightOutcome.Killed)

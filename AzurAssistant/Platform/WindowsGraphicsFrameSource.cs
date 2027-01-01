@@ -72,16 +72,16 @@ public sealed class WindowsGraphicsFrameSource : IWindowFrameSource
     Task<FrameSnapshot> IWindowFrameSource.ReadClientAsync(WindowFrameRead read, CancellationToken token) =>
         ReadCoreAsync(read, token);
 
-    TimeoutException IWindowFrameSource.ReadExpired(string stage) => ReadExpired(stage);
+    TimeoutException IWindowFrameSource.ReadExpired(string stage, TimeSpan limit) => ReadExpired(stage, limit);
 
-    private TimeoutException ReadExpired(string stage)
+    private TimeoutException ReadExpired(string stage, TimeSpan limit)
     {
         // A missing window must remain a hard failure even if the read deadline also expired.
         _window.Observe();
         _clientPixels.Clear();
         _recreate = true;
         var foreground = NativeMethods.GetForegroundWindow() == _window.Handle ? "是" : "否";
-        return new TimeoutException($"{WindowFrameRead.Budget.TotalSeconds:0} 秒内未取得新的游戏画面（阶段：{stage}，游戏前台：{foreground}）。");
+        return new TimeoutException($"{limit.TotalSeconds:0} 秒内未取得新的游戏画面（阶段：{stage}，游戏前台：{foreground}）。");
     }
 
     private async Task<FrameSnapshot> ReadCoreAsync(WindowFrameRead? read, CancellationToken cancellationToken)
@@ -92,7 +92,7 @@ public sealed class WindowsGraphicsFrameSource : IWindowFrameSource
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         var remaining = read?.Remaining ?? WindowFrameRead.Budget;
-        if (remaining <= TimeSpan.Zero) throw ReadExpired("开始取帧");
+        if (remaining <= TimeSpan.Zero) throw ReadExpired("开始取帧", read?.Limit ?? WindowFrameRead.Budget);
         timeout.CancelAfter(remaining);
         var waitingFrom = Stopwatch.GetTimestamp();
         var received = 0;
@@ -179,11 +179,23 @@ public sealed class WindowsGraphicsFrameSource : IWindowFrameSource
                 if (read is null)
                 {
                     // Launcher capture keeps its original client dimensions.
-                    var full = new byte[checked(software.PixelWidth * software.PixelHeight * 4)];
-                    software.CopyToBuffer(full.AsBuffer());
-                    pixels = new byte[checked(before.Width * before.Height * 4)];
-                    for (var row = 0; row < before.Height; row++)
-                        Buffer.BlockCopy(full, ((row + y) * software.PixelWidth + x) * 4, pixels, row * before.Width * 4, before.Width * 4);
+                    pixels = GC.AllocateUninitializedArray<byte>(checked(before.Width * before.Height * 4));
+                    if (x == 0 && y == 0 && software.PixelWidth == before.Width && software.PixelHeight == before.Height)
+                    {
+                        software.CopyToBuffer(pixels.AsBuffer());
+                    }
+                    else
+                    {
+                        var size = checked(software.PixelWidth * software.PixelHeight * 4);
+                        var scratch = System.Buffers.ArrayPool<byte>.Shared.Rent(size);
+                        try
+                        {
+                            software.CopyToBuffer(scratch.AsBuffer(0, size));
+                            for (var row = 0; row < before.Height; row++)
+                                Buffer.BlockCopy(scratch, ((row + y) * software.PixelWidth + x) * 4, pixels, row * before.Width * 4, before.Width * 4);
+                        }
+                        finally { System.Buffers.ArrayPool<byte>.Shared.Return(scratch); }
+                    }
                     if (SystemNow - timestamp > TimeSpan.FromSeconds(1)) { stale++; continue; }
                 }
                 else
@@ -227,7 +239,7 @@ public sealed class WindowsGraphicsFrameSource : IWindowFrameSource
                 if (stage == "复制捕获表面") read.Readback += Stopwatch.GetElapsedTime(waitingFrom);
                 else if (stage is not ("客户区缩放" or "客户区复制")) read.Waiting += Stopwatch.GetElapsedTime(waitingFrom);
             }
-            throw ReadExpired($"{stage}，收到帧 {received}，过期帧 {stale}，重复时间戳 {duplicateTimestamps}，几何不一致 {geometryChanges}，表面尺寸不一致 {surfaceChanges}");
+            throw ReadExpired($"{stage}，收到帧 {received}，过期帧 {stale}，重复时间戳 {duplicateTimestamps}，几何不一致 {geometryChanges}，表面尺寸不一致 {surfaceChanges}", read?.Limit ?? WindowFrameRead.Budget);
         }
     }
 

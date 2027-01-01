@@ -20,6 +20,7 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
     private Task<TaskResult> _run = Task.FromResult(new TaskResult(false, "尚未运行"));
     private bool _running;
     public bool IsRunning { get { lock (_gate) return _running; } }
+    internal string? PauseReason { get { lock (_gate) return _session?.Execution.PauseReason; } }
     public bool IsPaused { get { lock (_gate) return _running && _session?.Execution.IsPaused == true; } }
     public string Status { get; private set; } = "等待开始";
     public TaskResult? LastResult { get; private set; }
@@ -42,8 +43,9 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
             report?.BeginRun();
             _session?.Cancellation.Dispose();
             DailyReport = null;
-            var session = _session = new RunSession(report);
+            var session = _session = new RunSession(report, options.ResponseTiming?.LowPerformanceMode == true, preview);
             _running = true;
+            preview.SetTaskActive(true, session.Execution);
             LastResult = null;
             RequiresElevation = false;
             _run = RunAsync(task, options, session);
@@ -88,6 +90,7 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
         }
         try
         {
+            if (session.Execution.LowPerformance) preview.EndObservation();
             var result = await session.Execution.ToggleAsync(
                 () => session.Lease?.ReleaseAll(),
                 token => session.HasActivated && (!session.HasStartedPreview || preview.IsRunning) && session.Lease is { } lease
@@ -156,7 +159,7 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
                 }
                 await execution.WaitAsync(token);
                 var preparation = options.PrepareWithExecutionAsync != null || options.PrepareAsync != null
-                    ? execution.DailyReport?.Add("run-preparation", "运行准备") : null;
+                    ? session.Report?.Preparation() : null;
                 preparation?.Start();
                 if (options.PrepareWithExecutionAsync is { } controlledPrepare)
                 {
@@ -242,11 +245,12 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
             {
                 if (token.IsCancellationRequested) LastResult = CancellationResult();
                 completedResult = LastResult ?? new TaskResult(false, "未取得任务结果");
-                execution.DailyReport?.FinishRun(completedResult, deadline.Token.IsCancellationRequested, released, taskError);
+                session.Report?.FinishRun(completedResult, deadline.Token.IsCancellationRequested, released, taskError);
                 log.Write($"最终结果：{(completedResult.Success ? "成功" : "失败")}；任务={task.Name} ({task.Id})；{completedResult.Message}",
                     completedResult.Success ? LogLevel.Info : LogLevel.Error,
                     isUserCancellation: session.Cancellation.IsCancellationRequested && !deadline.Token.IsCancellationRequested
                         && session.PauseFailure is null && session.InterruptionFailure is null);
+                preview.SetTaskActive(false);
                 _running = false;
             }
         }
@@ -281,10 +285,16 @@ public sealed class TaskRunner(CapturePreviewService preview, InputCoordinator i
 
     private void SetStatus(string message, LogLevel level = LogLevel.Info) { Status = message; log.Write(message, level); }
 
-    private sealed class RunSession(DailyRunReport? report)
+    private sealed class RunSession(DailyRunReport? report, bool low, CapturePreviewService preview)
     {
         public readonly CancellationTokenSource Cancellation = new();
-        public readonly TaskPauseController Execution = new() { DailyReport = report };
+        // 汇总只记录准备与各组结果。子任务自行绑定各自的明细，收尾动作不混入最后一组。
+        public readonly DailyRunReport? Report = report;
+        public readonly TaskPauseController Execution = new()
+        {
+            DailyReport = report?.IsRotation == true ? null : report, LowPerformance = low,
+            ObserveAtInterval = low ? preview.BeginObservation : null
+        };
         public volatile InputCoordinator.Lease? Lease;
         public volatile bool HasActivated;
         public volatile bool HasStartedPreview;

@@ -17,6 +17,7 @@ internal sealed class CloudGameComposition
         "claim-activity",
         "shop",
         "home-center",
+        "character-gift",
         "claim-battle-pass",
         "ancestral-war-song",
         "weekly-echoes",
@@ -172,6 +173,8 @@ internal sealed class CloudGameComposition
                 return ValidateNavigation(kind);
             case "boss-farm":
                 return ValidateFixedDisplayTool("每日 Boss 速刷");
+            case "character-gift":
+                return ValidateFixedDisplayTool("角色送礼");
             case "background-mill":
                 return ValidateFixedDisplayTool("自动磨坊");
             case "kibo-farm" or "kibo-atlas":
@@ -223,6 +226,7 @@ internal sealed class CloudGameComposition
     {
         (bool Selected, string Id, string Name)[] wanted = kind switch
         {
+            "character-gift" => [(true, kind, "角色送礼")],
             "realtime" => [(true, kind, "实时辅助")],
             "navigation" => [(true, kind, "导航测试")],
             "route" => [(true, kind, "运行路线")],

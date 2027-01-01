@@ -9,6 +9,14 @@ public sealed record WeeklyProgress(int SchemaVersion, string Week, int Claimed)
 public sealed class WeeklyProgressStore(string path, Func<DateTimeOffset>? clock = null)
 {
     private readonly object _gate = new();
+    internal WeeklyProgressStore ForAccount(string account)
+    {
+        if (account.Length == 0) return this;
+        if (!Contracts.JourneyPhone.IsMask(account)) throw new ArgumentException("任务组账号格式无效。");
+        var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.ASCII.GetBytes(account)))[..24];
+        return new(Path.Combine(Path.GetDirectoryName(path)!, $"{Path.GetFileNameWithoutExtension(path)}-{key}.json"), clock);
+    }
     private DateTimeOffset Now => (clock ?? (() => DateTimeOffset.UtcNow))();
     public static string WeekKey(DateTimeOffset now)
     {

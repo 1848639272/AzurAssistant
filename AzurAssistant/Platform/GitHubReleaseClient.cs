@@ -5,7 +5,7 @@ using AzurAssistant.Runtime;
 
 namespace AzurAssistant.Platform;
 
-/// <summary>Reads published releases including beta releases, and downloads only validated full installers.</summary>
+/// <summary>Reads releases, validates the mandatory full installer and any optional delta asset.</summary>
 public sealed class GitHubReleaseClient(UpdateSource source)
 {
     private readonly HttpClient? _sharedClient;
@@ -44,7 +44,7 @@ public sealed class GitHubReleaseClient(UpdateSource source)
     private HttpRequestMessage Request(Uri uri)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.UserAgent.ParseAdd("AzurAssistant/1.0.12");
+        request.Headers.UserAgent.ParseAdd("AzurAssistant/1.0.13");
         if (uri.Host == "api.github.com")
         {
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
@@ -86,7 +86,8 @@ public sealed class GitHubReleaseClient(UpdateSource source)
             using var manifestRequest = Request(manifestUri);
             using var manifestResponse = await http.SendAsync(manifestRequest, HttpCompletionOption.ResponseHeadersRead, token);
             manifestResponse.EnsureSuccessStatusCode();
-            var manifest = JsonSerializer.Deserialize<AssistantRelease>(await InstallerDownload.ReadLimitedAsync(manifestResponse, 64_000, token), JsonOptions)
+            using var metadata = JsonDocument.Parse(await InstallerDownload.ReadLimitedAsync(manifestResponse, 64_000, token));
+            var manifest = metadata.RootElement.Deserialize<AssistantRelease>(JsonOptions)
                 ?? throw new InvalidDataException("发布清单为空。");
             manifest.Validate(installer: true);
             if (manifest.ReleaseId != tag || ranked is not null && manifest.CompareTo(ranked) != 0) throw new InvalidDataException("发布标签与清单不匹配。");
@@ -94,9 +95,38 @@ public sealed class GitHubReleaseClient(UpdateSource source)
             if (installer.ValueKind == JsonValueKind.Undefined || installer.GetProperty("size").GetInt64() != manifest.InstallerSize)
                 throw new InvalidDataException("发布安装包缺失或大小不匹配。");
             if (latest is null || manifest.CompareTo(latest.Release) > 0)
-                latest = new(manifest, AssetUri(installer, tag));
+                latest = new(manifest, AssetUri(installer, tag)) { Delta = ReadDelta(metadata.RootElement, assets, manifest) };
         }
         return latest;
+    }
+
+    private DeltaOffer? ReadDelta(JsonElement metadata, JsonElement[] assets, AssistantRelease target)
+    {
+        if (!metadata.TryGetProperty("Delta", out var element)) return null;
+        try
+        {
+            var offer = element.Deserialize<DeltaOffer>(JsonOptions);
+            if (offer is null || !offer.ValidFor(target)) return null;
+            var asset = assets.Single(a => a.GetProperty("name").GetString() == offer.File);
+            if (asset.GetProperty("size").GetInt64() != offer.Size) return null;
+            _ = AssetUri(asset, target.ReleaseId);
+            return offer;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or InvalidOperationException
+            or FormatException or ArgumentException or KeyNotFoundException or OverflowException)
+        { return null; }
+    }
+
+    internal async Task DownloadDeltaAsync(AvailableUpdate update, DeltaOffer offer, string path,
+        Action<UpdateDownloadProgress> progress, CancellationToken token)
+    {
+        source.Validate();
+        if (!source.IsConfigured || update.Delta != offer || !offer.ValidFor(update.Release))
+            throw new InvalidDataException("增量包与发布清单不符。");
+        var tag = Uri.EscapeDataString(update.Release.ReleaseId);
+        var uri = new Uri($"https://github.com/{source.GitHubRepository}/releases/download/{tag}/{offer.File}");
+        using var owned = _sharedClient is null ? await OpenNetworkAsync(uri, token) : null;
+        await InstallerDownload.SaveVerifiedAsync(_sharedClient ?? owned!, uri, path, offer.Size, offer.Sha256, progress, token);
     }
 
     private Uri AssetUri(JsonElement asset, string tag)
@@ -107,6 +137,16 @@ public sealed class GitHubReleaseClient(UpdateSource source)
             || !string.IsNullOrEmpty(uri.Fragment) || !string.IsNullOrEmpty(uri.UserInfo))
             throw new InvalidDataException("发布文件地址不属于已配置的 GitHub 仓库。");
         return uri;
+    }
+
+    internal AvailableUpdate FullPackage(AssistantRelease target)
+    {
+        source.Validate();
+        target.Validate(installer: true);
+        if (!source.IsConfigured || target.ReleaseId != $"v{target.ProductVersion}.{target.BuildNumber}")
+            throw new InvalidDataException("完整包来源不匹配，请重新检查更新。");
+        var tag = Uri.EscapeDataString(target.ReleaseId);
+        return new(target, new Uri($"https://github.com/{source.GitHubRepository}/releases/download/{tag}/{target.InstallerFile}"));
     }
 
     public Task<string> DownloadAsync(AvailableUpdate update, string directory, IProgress<double>? progress, CancellationToken token)

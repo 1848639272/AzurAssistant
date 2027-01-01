@@ -31,4 +31,22 @@
 | `ChineseSimplified.isl` | Inno Setup `is-6_7_3/Files/Languages/Unofficial/ChineseSimplified.isl` 原样中文翻译；保留上游作者和许可注释 |
 | `README.md` | 构建工具、安装职责和验证说明 |
 
-调用 `scripts/Build-Release.ps1`，指定可信 ISCC.exe 和微软签名的 vc_redist.x64.exe。工具只用于构建，不随源码目录或程序包分发。首次/升级均使用同一完整 EXE；未配置 GitHub 时可手动运行。
+调用 `scripts/Build-Release.ps1`，指定可信 ISCC.exe 和微软签名的 vc_redist.x64.exe。工具只用于构建，不随源码目录或程序包分发。每次构建均保留完整 EXE，可直接用于首装、升级和修复。
+
+## 可选的增量包
+
+构建时始终生成包含 Visual C++ x64 运行库安装程序的完整包。`scripts/Get-DeltaBases.ps1` 默认按版本号倒序选择目标版本之前的七个正式版。每个版本只取一个已发布构建。窗口内记录校验失败或缺少归档时跳过该项，没有可用来源时仅生成完整包。
+
+在 PowerShell 7.2 及以上版本调用构建脚本，通过 `-ReleaseHistoryDirectory` 指定可信的发布索引目录。未指定时读取环境变量 `AZURASSISTANT_RELEASE_HISTORY`，再依次回退到与输出目录同级的 `published` 目录。每个正式版保留一份 `vX.Y.Z.json`，写入 `ReleaseId`、`ReleaseDirectory`、`InstallerFile`、`Sha256` 和 `Bytes`。`ReleaseDirectory` 为包含 release-manifest.json 的绝对目录，与留存的原始 program 目录同级。仅在发布成功后登记索引。
+
+传入 `-DeltaBaseDirectory @('...\上版\program','...\更早版本\program')` 可手动覆盖自动选择，最多指定 16 个较早构建的干净程序目录。传入 `-DeltaBaseDirectory @()` 只生成完整包。来源越多，能共同复用的文件可能越少。
+
+增量包省去运行库安装程序。下载和确认安装时会检查系统目录中的 msvcp140.dll、msvcp140_1.dll、vcruntime140.dll 和 vcruntime140_1.dll，均需达到 14.44.0.0。缺失、无法读取或版本过低时自动改用完整包。启动后的增量安装程序写入前会再次检查，条件已变化时停止并提示使用完整包。
+
+`scripts/New-DeltaPackage.ps1` 比较所有来源与目标文件，完整字节一致才标为可复用。脚本使用相同安装脚本和载荷另编译一份无压缩安装程序，将可复用区段的偏移、长度、路径和 SHA-256 写入 recipe.json，其余数据写入 data.bin。ZIP 不小于完整 EXE 时只保留完整包。无压缩安装程序仅用于生成增量包，构建结束后移除。
+
+将 release 目录内的完整 EXE、release-manifest.json、SHA256SUMS.txt 和可选的 ZIP 放在同一 GitHub Release。清单沿用版本 1，新增可选的 Delta 对象，From 列出可直接升级的完整发布标签。旧客户端可忽略该对象，继续下载完整安装包。只有已经集成增量逻辑的安装版才能自动选择 ZIP。
+
+Mirror 酱默认仍使用原有完整安装包资源。只有已另行配置独立 ZIP 资源时才传入 `-MirrorDeltaResource`。独立资源须提供同一标签、同一平台的完整 ZIP 以及大小与 SHA-256。客户端不会把镜像服务自行生成的其他差分格式作为本格式解读。独立资源不可用时使用原完整包资源。构建脚本不会上传或注册资源。
+
+安装版先校验下载长度及 SHA-256，再验证目标、来源标签、受管文件清单和重建结果。重建包与压缩完整包的文件哈希不同，缓存记录分别保留发布身份和重建包校验值。重建时需为 ZIP 和无压缩安装包同时预留空间。下载安装和用户确认仍为两个步骤。自动回退仅发生在交接安装器之前，启动安装器后沿用现有安装保护流程。

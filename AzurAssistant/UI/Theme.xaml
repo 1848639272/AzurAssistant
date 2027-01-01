@@ -251,4 +251,46 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+ <DataTemplate x:Key="DialogActionText">
+  <TextBlock Text="{Binding}" Foreground="{DynamicResource AccentForeground}"/>
+ </DataTemplate>
+ <Style x:Key="DialogListItem" TargetType="ListBoxItem">
+  <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+  <Setter Property="Template"><Setter.Value>
+   <ControlTemplate TargetType="ListBoxItem">
+    <Border x:Name="Item" CornerRadius="6" Padding="6,2" Margin="0,1" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
+     <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Stretch"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource HoverBackground}"/></Trigger>
+     <Trigger Property="IsSelected" Value="True">
+      <Setter TargetName="Item" Property="Background" Value="{DynamicResource SelectedBackground}"/>
+      <Setter TargetName="Item" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+     </Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate>
+  </Setter.Value></Setter>
+ </Style>
+ <Style x:Key="RouteImportMenu" TargetType="ContextMenu">
+  <Setter Property="OverridesDefaultStyle" Value="True"/>
+  <Setter Property="HasDropShadow" Value="False"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
+   <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderBrush}" Padding="5" BorderThickness="1" CornerRadius="10">
+    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+   </Border>
+  </ControlTemplate></Setter.Value></Setter>
+  <Setter Property="ItemContainerStyle"><Setter.Value>
+   <Style TargetType="MenuItem">
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+     <Border x:Name="Option" Background="Transparent" CornerRadius="6" Padding="14,9" MinWidth="174">
+      <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Option" Property="Background" Value="{DynamicResource SelectedBackground}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Option" Property="Opacity" Value=".5"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+   </Style>
+  </Setter.Value></Setter>
+ </Style>
 </ResourceDictionary>

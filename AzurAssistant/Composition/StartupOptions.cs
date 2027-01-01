@@ -2,7 +2,7 @@ namespace AzurAssistant.Composition;
 
 public sealed record StartupOptions(bool RunDaily = false, int? WaitForProcess = null, bool ExitAfterDaily = false,
     bool SkipStartupActions = false, string? TaskGroup = null, string? TaskGroupId = null,
-    bool Unattended = false, bool ListTaskGroups = false, string? StopRun = null, string? BossOnce = null)
+    bool Unattended = false, bool ListTaskGroups = false, string? StopRun = null, string? BossOnce = null, bool Rotation = false)
 {
     public static StartupOptions Parse(string[] args)
     {
@@ -13,6 +13,7 @@ public sealed record StartupOptions(bool RunDaily = false, int? WaitForProcess =
         string? groupId = null;
         string? bossOnce = null;
         var unattended = false;
+        var rotation = false;
         var exitAfterDaily = false;
         var skipStartupActions = false;
         string? taskGroup = null;
@@ -27,6 +28,7 @@ public sealed record StartupOptions(bool RunDaily = false, int? WaitForProcess =
                         throw new ArgumentException("--boss-once 只接受一个明确的 Boss 点位 ID。");
                     bossOnce = args[i];
                     break;
+                case "--rotation" when !rotation: rotation = true; break;
                 case "--unattended": unattended = true; break;
                 case string key when key == "--task-group-id" || key.StartsWith("--task-group-id=", StringComparison.Ordinal):
                     if (groupId != null) throw new ArgumentException("--task-group-id 只能指定一次。");
@@ -56,11 +58,13 @@ public sealed record StartupOptions(bool RunDaily = false, int? WaitForProcess =
             throw new ArgumentException("--task-group-id 仅用于一条龙，且与 --task-group 互斥。");
         if (unattended && (!runDaily || previous != null))
             throw new ArgumentException("--unattended 只能用于独立启动一条龙。");
+        if (rotation && (!unattended || taskGroup != null || groupId != null || bossOnce != null))
+            throw new ArgumentException("--rotation 仅与 --run-daily --unattended 一起使用，不能指定单组或 Boss。");
         if (bossOnce != null && (!runDaily || !exitAfterDaily || unattended || previous != null ||
             (taskGroup is null && groupId is null)))
             throw new ArgumentException("单场 Boss 需显式指定一条龙任务组、--run-daily 与 --exit-after-daily，不能与托管或更新启动混用。");
         return new(runDaily, previous, exitAfterDaily || unattended, skipStartupActions, taskGroup, groupId, unattended,
-            BossOnce: bossOnce);
+            BossOnce: bossOnce, Rotation: rotation);
     }
 
     internal static bool IsPointId(string? id) =>

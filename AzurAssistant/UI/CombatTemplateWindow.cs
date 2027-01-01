@@ -43,6 +43,7 @@ internal sealed class CombatTemplateWindow : Window
         }
         var panel = new DockPanel();
         var header = new StackPanel();
+        header.Children.Add(AssistantDialog.Heading(Title));
         header.Children.Add(new TextBlock { Text = template is null ? "模板名称" : "模板名称（改名后另存为新模板）" });
         AutomationProperties.SetName(_name, "模板名称");
         _name.Text = template?.Name ?? "";
@@ -83,11 +84,15 @@ internal sealed class CombatTemplateWindow : Window
         };
         footer.Children.Add(new Button { Content = "取消", IsCancel = true, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(2) });
         footer.Children.Add(Button("另存为高级策略", () => { ConvertToStrategy = true; Save(); }));
-        footer.Children.Add(Button("保存模板", () => { ConvertToStrategy = false; Save(); }));
+        footer.Children.Add(AssistantDialog.Primary(Button("保存模板", () => { ConvertToStrategy = false; Save(); })));
         DockPanel.SetDock(footer, Dock.Bottom);
         panel.Children.Add(footer);
         panel.Children.Add(_steps);
         _steps.SetResourceReference(StyleProperty, typeof(ListBox));
+        _steps.SetResourceReference(ItemsControl.ItemContainerStyleProperty, "DialogListItem");
+        _steps.SetResourceReference(BackgroundProperty, "CardBackground");
+        _steps.SetResourceReference(BorderBrushProperty, "BorderBrush");
+        _steps.Padding = new Thickness(4);
         _steps.SelectionDropped += MoveSelection;
         _steps.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         ScrollViewer.SetHorizontalScrollBarVisibility(_steps, ScrollBarVisibility.Disabled);
@@ -152,7 +157,7 @@ internal sealed class CombatTemplateWindow : Window
     {
         if (_moves.Count + moves.Count > CombatTemplates.MaxSteps)
         {
-            MessageBox.Show(this, $"每个模板最多 {CombatTemplates.MaxSteps} 步。", Title);
+            AssistantDialog.Show(this, $"每个模板最多 {CombatTemplates.MaxSteps} 步。", Title);
             return;
         }
         _moves.InsertRange(index, moves);
@@ -256,7 +261,7 @@ internal sealed class CombatTemplateWindow : Window
             Result = result;
             DialogResult = true;
         }
-        catch (System.IO.InvalidDataException ex) { MessageBox.Show(this, ex.Message, Title); }
+        catch (System.IO.InvalidDataException ex) { AssistantDialog.Show(this, ex.Message, Title); }
     }
 }
 

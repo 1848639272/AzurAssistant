@@ -16,7 +16,31 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
     internal bool Riding(FrameSnapshot frame) => _hud.IsRiding(frame);
     internal bool OnFoot(FrameSnapshot frame) => _hud.IsOnFoot(frame);
 
-    internal async Task ConfirmAfterTeleportAsync(RouteAction? expected, CancellationToken token)
+    internal Task ConfirmAfterTeleportAsync(RouteAction? expected, CancellationToken token)
+        => ConfirmMountAsync(expected, "传送", token);
+
+    internal async Task<bool> RestoreAfterPauseAsync(RouteAction? expected, string map, CancellationToken token)
+    {
+        await ConfirmMountAsync(null, "暂停", token);
+        if (expected is null)
+        {
+            if (session.Mounted) throw new NavigationException("路线当前需要步行，请下坐骑后继续。");
+            return false;
+        }
+        if (session.Mounted)
+        {
+            if (session.Flying != (expected.MountType == "flying"))
+                throw new NavigationException("暂停后坐骑类型不符，无法安全继续。");
+            return false;
+        }
+        var world = await session.PrepareRouteAsync(token, map, recoveringStep: true);
+        context.Log($"暂停后确认已下坐骑，重新选择路线的 {expected.Slot} 号坐骑");
+        await ExecuteAsync(expected, map, token, world, mountSelected: true);
+        await ConfirmMountAsync(expected, "补骑", token);
+        return true;
+    }
+
+    private async Task ConfirmMountAsync(RouteAction? expected, string stage, CancellationToken token)
     {
         MountHud.State? first = null;
         var start = TimeSpan.Zero;
@@ -32,9 +56,9 @@ internal sealed class RouteMount(TaskContext context, NavigationSession session)
             return o.Frame.SystemTimestamp - start >= TimeSpan.FromMilliseconds(200);
         }, "视口恢复后复核骑乘状态", token, 5, 0, requestFreshFrame: true, observe: session.WorldPageReader);
         if (expected is not null && first != (expected.MountType == "flying" ? MountHud.State.Flying : MountHud.State.Ground))
-            throw new TeleportRecoveryException("传送后骑乘类型与当前路线不一致，已停止移动。");
+            throw new TeleportRecoveryException(stage + "后骑乘类型与当前路线不一致，已停止移动。");
         session.SetMount(first != MountHud.State.OnFoot, first == MountHud.State.Flying);
-        context.Log("已复核传送后的骑乘状态：" + (session.Flying ? "飞行坐骑" : session.Mounted ? "地面坐骑" : "步行"));
+        context.Log($"已复核{stage}后的骑乘状态：" + (session.Flying ? "飞行坐骑" : session.Mounted ? "地面坐骑" : "步行"));
     }
 
     internal async Task<NavigationObservation> EnsureOnFootAsync(NavigationObservation start, CancellationToken token)

@@ -42,13 +42,14 @@ public static class Bootstrapper
         var paths = AssistantPaths.Current with { UserDirectory = dataDirectory };
         var (settings, log) = startupSettings is not null && startupLog is not null
             ? (startupSettings, startupLog) : OpenStores(paths, settingsPath, startupLog);
-        log.Write("蔚蓝助手 v1.0.12 已就绪");
+        log.Write("蔚蓝助手 v1.0.13 已就绪");
         // The game mode is fixed at start-up; the local client path is unchanged.
         var cloud = settings.Current.IsCloudMode ? new CloudGameHost(dataDirectory, log.Write) : null;
         if (cloud is not null) log.Write("运行模式：云游戏（官方网页）");
         Func<IFrameSource> frameSource = cloud is not null ? () => new CloudFrameSource(cloud)
             : () => new ReferenceSpaceFrameSource(new WindowsGraphicsFrameSource(GameWindow.FindGame(), log.Write));
         var preview = new CapturePreviewService(frameSource, log.Write, log.WriteDiagnostic);
+        if (cloud is null) preview.RefreshIdleMode(settings.Current.LowPerformanceMode);
         var launcher = new LauncherPreparation();
         InputCoordinator input;
         if (cloud is not null) input = new InputCoordinator(new CloudGameInput(cloud));
@@ -94,7 +95,7 @@ public static class Bootstrapper
             await GameCloser.CloseAsync(log.Write, timeout, token);
         }, cloudDaily is not null ? cloudDaily.CreateReconnect : options => new JourneyRestartConnection(preview, () => GameWindow.FindGameIfPresent(), async (context, token) =>
         {
-            var path = options.GameExecutablePath;
+            var path = OfficialLauncherInstallation.Resolve(options.GameExecutablePath);
             if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path) || !File.Exists(path)
                 || !string.Equals(Path.GetFileName(path), "launcher.exe", StringComparison.OrdinalIgnoreCase))
             {
@@ -173,6 +174,7 @@ public static class Bootstrapper
                 return cloudDaily is null ? mill : cloudDaily.SuperviseFeature(mill, () => mill, createDaily, enterAfterRelaunch: true);
             },
             createKiboDuel: snapshot => features.CreateKiboDuel(snapshot),
+            createCharacterGift: snapshot => features.CreateCharacterGift(snapshot),
             navigationMaps: Game.Navigation.NavigationMapCatalog.Load(verifyFiles: false, availableOnly: true).Maps, launcherPreparation: launcher,
             dailyCompleted: async result =>
             {
@@ -200,7 +202,8 @@ public static class Bootstrapper
             launchGame: cloudDaily is null ? null : cloudDaily.LaunchAsync, launchGameBudget: cloudDaily is null ? null : CloudGameComposition.LaunchBudget,
             resumeBudget: cloudDaily is null ? null : CloudGameComposition.ResumeBudget)
         {
-            DailyReportRoot = managed is null ? dataDirectory : null,
+            DailyReportRoot = managed is null || managed.Rotation ? dataDirectory : null,
+            ManagedRotation = managed?.Rotation == true ? managed.Report : null,
             FinishDailySession = managed is null && cloudDaily is not null ? cloudDaily.OnDailyCompletedAsync : null
         };
         TaskHotkeys? hotkeys = null;
@@ -227,14 +230,14 @@ public static class Bootstrapper
             var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
             var client = new GitHubReleaseClient(source);
             var mirrorApi = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
-            var mirror = new MirrorChyanReleaseClient(mirrorApi, http);
+            var mirror = new MirrorChyanReleaseClient(mirrorApi, http, source.MirrorDeltaResource);
             window.Closed += (_, _) => mirrorApi.Dispose();
             var updates = new AssistantUpdate(source, release, client.CheckAsync, Path.Combine(dataDirectory, "update-state.json"), log.Write);
             var packages = new UpdatePackageStore(settingsPath is null ? null : Path.Combine(dataDirectory, "update-packages"),
                 installDirectory: AppContext.BaseDirectory);
             window.AttachUpdates(updates, client, packages, release, http, source.IsConfigured
                 ? $"GitHub · 当前构建 {release.BuildNumber}" : "GitHub 更新仓库尚未配置",
-                mirror: mirror);
+                mirror: mirror, downloadsEnabled: release.BuildNumber > 0);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidDataException or NullReferenceException)
         { log.Write($"更新配置读取失败：{ex.Message}"); window.ViewModel.SetUpdateStatus(false, "更新配置读取失败，请重新安装完整包。"); }

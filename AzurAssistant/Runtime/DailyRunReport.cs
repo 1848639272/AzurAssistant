@@ -21,6 +21,9 @@ public sealed class DailyRunReport
     public string ReportPath { get; }
     public string Summary { get; private set; } = "";
     public string? ReadablePath { get; private set; }
+    internal bool RecoveredAllFailures => _finished && _released && _error is null &&
+        _tasks.Any(t => t.Status == "skipped" && t.ReasonCode == "recovered_after_failure") &&
+        _tasks.All(t => t.Status is "success" or "skipped" or "not_started");
 
     private DailyRunReport(string userDirectory)
     {
@@ -53,11 +56,37 @@ public sealed class DailyRunReport
         return path;
     }
 
-    public void SetGroup(string id, string name)
+    private string? _accountLabel;
+    internal void SetAccountLabel(string name) => _accountLabel = Label(name);
+
+    internal const string RotationId = "daily-rotation";
+    internal bool IsRotation => _groupId == RotationId;
+    private Step? _preparation;
+    private string? _finishPlan;
+
+    internal Step Preparation() => _preparation ??= Add("run-preparation", "运行准备");
+
+    internal void SetRotation(bool prepare, string finishPlan)
+    {
+        SetGroupCore(RotationId, "多账号轮换");
+        if (prepare) Preparation();
+        _finishPlan = finishPlan;
+    }
+
+    internal Step AddAccount(int index, string account, string group)
+    {
+        var alias = Label(account);
+        if (alias == "[已隐藏]") alias = $"第 {index} 位";
+        return Add("rotation-account", $"{alias} · {Label(group)}");
+    }
+
+    public void SetGroup(string id, string name) => SetGroupCore(id, Label(name));
+
+    private void SetGroupCore(string id, string displayName)
     {
         if (_started || _groupId != null || _published != null) throw new InvalidOperationException("本轮任务组已确定。");
         _groupId = Identifier(id);
-        _groupName = Label(name);
+        _groupName = displayName;
     }
 
     internal void BeginRun()
@@ -95,7 +124,7 @@ public sealed class DailyRunReport
     // Never export raw exceptions, task messages, command lines, screenshot contents or settings.
     private static string Label(string value) =>
         value.Length > 128 || value.Any(char.IsControl) ||
-        Regex.IsMatch(value, @"(?i)uid|token|cookie|password|secret|bearer|登录|账号|密码|凭据|密钥|验证码|[\\/@=]|\d{6,}",
+        Regex.IsMatch(value, @"(?i)uid|token|cookie|password|secret|bearer|登录|账号|密码|凭据|密钥|验证码|[\\/@=]|\d{3}\*{4}\d{4}|\d{6,}",
             RegexOptions.CultureInvariant) ? "[已隐藏]" : value;
 
     private static string Identifier(string value) =>
@@ -117,7 +146,7 @@ public sealed class DailyRunReport
                 : result is null ? "unknown"
                 : !clean ? "failed"
                 : result.Success && failure == null && _tasks.Count > 0 && exitCode == 0 ? "success"
-                : failure != null && (_tasks.Any(t => t.Status == "success") || failure.Status == "skipped") ? "partial_failed"
+                : failure != null && (_tasks.Any(t => t.Status == "success") || failure.Status is "skipped" or "partial_failed") ? "partial_failed"
                 : "failed";
             if (status != "success" && exitCode == 0) exitCode = 1;
             var reason = reasonCode is not null && Regex.IsMatch(reasonCode, @"\A[a-z][a-z_]{0,62}\z")
@@ -149,6 +178,13 @@ public sealed class DailyRunReport
                 var completed = _tasks.Count(t => t.Status == "success") - skipped;
                 var note = skipped > 0 ? $"，按条件跳过 {skipped} 步" : "";
                 Summary = $"一条龙{StatusText(status)}，完成 {completed}/{_tasks.Count} 步{note}，耗时 {Duration(document.endedAt - _startedAt)}";
+                if (IsRotation)
+                {
+                    var accounts = _tasks.Where(t => t.TaskId == "rotation-account").ToArray();
+                    var done = accounts.Count(t => t.Status == "success");
+                    var waiting = accounts.Count(t => t.Status == "not_started");
+                    Summary = $"多账号轮换{StatusText(status)}，共 {accounts.Length} 个账号，成功 {done}，未完成 {accounts.Length - done - waiting}，未开始 {waiting}，总耗时 {Duration(document.endedAt - _startedAt)}";
+                }
                 try { WriteReadable(document.endedAt, status, document.reasonCode, clean); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or
                     ArgumentException or NotSupportedException or System.Security.SecurityException) { ReadablePath = null; }
@@ -172,6 +208,8 @@ public sealed class DailyRunReport
     private static string ReasonText(string reason) => reason switch
     {
         "precondition_failed" => "起点检查未通过",
+        "report_failed" => "分组报告保存失败，重试前请核对游戏内进度",
+        "partial_failed" => "部分任务未完成，请查看分组报告",
         "task_failed" => "任务未成功，请按执行时间查看助手日志",
         "recovered_after_failure" => "本项失败，已恢复页面并继续后续任务",
         "recovery_failed" => "失败后未能恢复页面",
@@ -195,9 +233,10 @@ public sealed class DailyRunReport
     {
         var start = _startedAt.ToLocalTime();
         var text = new System.Text.StringBuilder()
-            .AppendLine("蔚蓝助手 · 一条龙执行报告")
+            .AppendLine(IsRotation ? "蔚蓝助手 · 多账号轮换总报告" : "蔚蓝助手 · 一条龙执行报告")
             .AppendLine(Summary)
-            .AppendLine($"任务组　{_groupName ?? "未选择"}")
+            .Append(_accountLabel is null ? "" : $"账号　{_accountLabel}{Environment.NewLine}")
+            .AppendLine(IsRotation ? $"结束设置　{_finishPlan}" : $"任务组　{_groupName ?? "未选择"}")
             .AppendLine($"时间　{start:yyyy-MM-dd HH:mm:ss} 至 {ended.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
         if (reason != null && !_tasks.Any(step => step.ReasonCode == reason)) text.AppendLine("原因　" + ReasonText(reason));
         if (!clean && reason is not ("cloud_cleanup_failed" or "cloud_cleanup_timeout" or "cleanup_failed"))
@@ -206,8 +245,15 @@ public sealed class DailyRunReport
         foreach (var step in _tasks)
         {
             var duration = step.DurationMs is long ms ? "　" + Duration(TimeSpan.FromMilliseconds(ms)) : "";
-            var state = step.Detail?.Skipped == true ? "按条件跳过" : StatusText(step.Status);
+            var state = step.Detail?.Skipped == true ? "按条件跳过"
+                : step.ReasonCode == "recovered_after_failure" && step.Detail != null ? "失败后已恢复"
+                : StatusText(step.Status);
             text.AppendLine($"{step.Order:00}　{step.Name}　{state}{duration}");
+            if (step.Group is { } group)
+            {
+                text.AppendLine("　　" + group.Summary);
+                text.AppendLine("　　分组报告　" + (step.ReadableFile ?? group.RunId + ".json"));
+            }
             if (step.Detail is { } detail) text.AppendLine("　　" + detail.Text);
             if (step.ReasonCode is { } code) text.AppendLine("　　" + ReasonText(code));
         }
@@ -215,7 +261,8 @@ public sealed class DailyRunReport
         if (_started && status != "success") text.AppendLine().AppendLine("重试前请核对已完成的操作和奖励，避免重复执行。");
         text.AppendLine().AppendLine("运行编号　" + RunId);
 
-        var path = Path.Combine(ReadableDirectory(_root), $"{start:yyyy-MM-dd_HH-mm-ss}_{RunId}.txt");
+        var title = IsRotation ? "多账号轮换总报告_" : "";
+        var path = Path.Combine(ReadableDirectory(_root), $"{start:yyyy-MM-dd_HH-mm-ss}_{title}{RunId}.txt");
         var pending = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -226,6 +273,8 @@ public sealed class DailyRunReport
         }
         finally { if (File.Exists(pending)) File.Delete(pending); }
     }
+
+    internal sealed record GroupResult(string RunId, string? TaskGroupId, string Summary, IReadOnlyList<Step> Tasks);
 
     internal sealed class Step(int order, string taskId, string name)
     {
@@ -242,6 +291,24 @@ public sealed class DailyRunReport
         public DateTimeOffset? EndedAt { get; private set; }
         public long? DurationMs { get; private set; }
 
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public GroupResult? Group { get; private set; }
+        internal string? ReadableFile { get; private set; }
+
+        internal void FinishGroup(DailyRunReport report)
+        {
+            if (report._published is not { } status)
+            {
+                Finish("failed", "report_failed");
+                return;
+            }
+            Group = new(report.RunId, report._groupId, report.Summary, report._tasks);
+            ReadableFile = Path.GetFileName(report.ReadablePath);
+            var issue = report._tasks.FirstOrDefault(t => t.Status != "success");
+            Finish(status, status == "success" ? null : report._error ?? issue?.ReasonCode ??
+                (status == "failed" ? "task_failed" : status));
+        }
+
         internal void Start()
         {
             StartedAt = DateTimeOffset.UtcNow;
@@ -249,9 +316,17 @@ public sealed class DailyRunReport
             Status = "running";
         }
 
+        internal void RecordProgress(TaskReportDetail detail)
+        {
+            if (Status == "running" && !detail.Skipped)
+                Detail = detail with { Text = Label(detail.Text) };
+        }
+
         internal void Finish(string status, string? reasonCode = null, TaskReportDetail? detail = null)
         {
-            Detail = status == "success" && detail is not null ? detail with { Text = Label(detail.Text) } : null;
+            // 恢复只修正状态。失败消息和跳过提示不能覆盖已经确认的阶段性结果。
+            if (status == "success" && detail is not null)
+                Detail = detail with { Text = Label(detail.Text) };
             Status = status;
             ReasonCode = reasonCode;
             EndedAt = DateTimeOffset.UtcNow;

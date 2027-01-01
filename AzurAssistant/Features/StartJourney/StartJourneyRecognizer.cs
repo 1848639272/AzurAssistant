@@ -3,7 +3,7 @@ using AzurAssistant.Vision;
 
 namespace AzurAssistant.Features.StartJourney;
 
-public enum JourneyPage { Unknown, Start, InGame, LoginReward, MonthlyPending, Reward, Menu, UpdatePrompt, Updating, RestartPrompt, PossibleGiftReward, HardwareWarning }
+public enum JourneyPage { Unknown, Start, InGame, LoginReward, MonthlyPending, Reward, Menu, UpdatePrompt, Updating, RestartPrompt, PossibleGiftReward, HardwareWarning, MailNotice }
 public sealed record JourneyObservation(JourneyPage Page, ClientPoint? StartPoint = null,
     ClientPoint? ClaimPoint = null, int? ClaimCardIndex = null, IReadOnlyList<int>? ClaimedCards = null,
     bool LoginRewardComplete = false, ClientPoint? ClosePoint = null, ClientPoint? ConfirmPoint = null,
@@ -15,7 +15,8 @@ public interface IJourneyRecognizer
 
 public sealed class StartJourneyRecognizer(ImageTemplate ageRating, JourneySettings settings,
     Func<FrameSnapshot, CancellationToken, Task<JourneyPage>> readGamePage, JourneyRewardRecognizer? rewards = null,
-    JourneyUpdateRecognizer? updates = null, PpOcrReader? ocr = null) : IJourneyRecognizer, IDisposable
+    JourneyUpdateRecognizer? updates = null, PpOcrReader? ocr = null,
+    TemplateCatalog? dailyTemplates = null) : IJourneyRecognizer, IDisposable
 {
     public void Dispose() { }
     public async Task<JourneyObservation> ObserveAsync(FrameSnapshot frame, CancellationToken token, FrameSnapshot? giftPanel = null)
@@ -32,6 +33,15 @@ public sealed class StartJourneyRecognizer(ImageTemplate ageRating, JourneySetti
             if (title || button) return new(JourneyPage.Unknown);
         }
         if (updates is not null && await updates.ObserveAsync(frame, token) is { } update) return update;
+        // 重要邮件通知会遮住登录奖励和大世界。只复用圆形关闭图标，限定通知区域并核对两处文案。
+        if (!frame.IsJapaneseClient && ocr is not null &&
+            dailyTemplates?.Match(frame, "home-reward-close", new PixelRegion(1440, 280, 80, 80)) is { } close &&
+            await HasLabelAsync(new(797, 356, 195, 47), "收到新邮件", mailNotice: true))
+        {
+            return await HasLabelAsync(new(1122, 603, 109, 41), "前往查看", mailNotice: true)
+                ? new(JourneyPage.MailNotice, ClosePoint: close.Center)
+                : new(JourneyPage.Unknown);
+        }
         var reward = rewards?.Observe(frame);
         if (reward is not null && (giftPanel is null || reward.Page != JourneyPage.Unknown)) return reward;
         var roi = settings.AgeSearch;
@@ -45,11 +55,16 @@ public sealed class StartJourneyRecognizer(ImageTemplate ageRating, JourneySetti
             return new(JourneyPage.PossibleGiftReward, ClosePoint: blank);
         return reward ?? new(JourneyPage.Unknown, InitialPageScore: match.Score);
 
-        async Task<bool> HasLabelAsync(PixelRegion region, string text)
+        async Task<bool> HasLabelAsync(PixelRegion region, string text, bool mailNotice = false)
         {
-            var lines = await ocr!.ReadAsync(frame, token, region);
-            return lines.Any(line => line.Confidence >= 0.85 &&
-                string.Concat(line.Text.Where(c => !char.IsWhiteSpace(c))) == text);
+            var lines = await ocr!.ReadAsync(frame, token, region, scale: mailNotice ? 2 : 1);
+            foreach (var line in lines)
+            {
+                var label = string.Concat(line.Text.Where(c => !char.IsWhiteSpace(c)));
+                if (mailNotice) label = label.TrimEnd('!', '！');
+                if (line.Confidence >= (mailNotice ? 0.90 : 0.85) && label == text) return true;
+            }
+            return false;
         }
     }
 

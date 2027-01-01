@@ -12,7 +12,8 @@ namespace AzurAssistant.Composition;
 
 public static class JourneyAssets
 {
-    public static StartJourneyRecognizer CreateRecognizer(PpOcrReader ocr, IDailyUiRecognizer? daily = null)
+    public static StartJourneyRecognizer CreateRecognizer(PpOcrReader ocr, IDailyUiRecognizer? daily = null,
+        TemplateCatalog? dailyTemplates = null)
     {
         var settings = JsonSerializer.Deserialize<JourneySettings>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "assets", "start-journey", "recognition.json")))
             ?? throw new InvalidOperationException("开始旅程识别配置为空。");
@@ -21,7 +22,8 @@ public static class JourneyAssets
         using (var stream = File.OpenRead(Path.Combine(directory, "age-rating.png")))
             if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(settings.AgeSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("适龄标识模板校验失败。");
-        daily ??= new DailyUiRecognizer(new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "daily")), new WorldHudReader(ocr));
+        dailyTemplates ??= new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "daily"));
+        daily ??= new DailyUiRecognizer(dailyTemplates, new WorldHudReader(ocr));
         async Task<JourneyPage> ReadGamePage(FrameSnapshot frame, CancellationToken token) =>
             (await daily.ObserveJourneyAsync(frame, token)).Page switch
         {
@@ -30,7 +32,7 @@ public static class JourneyAssets
             _ => JourneyPage.Unknown
         };
         return new StartJourneyRecognizer(Load("age-rating.png"), settings, ReadGamePage,
-            new JourneyRewardRecognizer(directory), new JourneyUpdateRecognizer(new TemplateCatalog(directory, "update.json"), ocr), ocr);
+            new JourneyRewardRecognizer(directory), new JourneyUpdateRecognizer(new TemplateCatalog(directory, "update.json"), ocr), ocr, dailyTemplates);
     }
     public static ImageTemplate Load(string name)
     {

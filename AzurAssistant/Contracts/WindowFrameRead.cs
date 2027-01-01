@@ -9,7 +9,7 @@ internal delegate byte[] ScaleClientFrame(ReadOnlySpan<byte> client, int width, 
 internal interface IWindowFrameSource : IFrameSource
 {
     Task<FrameSnapshot> ReadClientAsync(WindowFrameRead read, CancellationToken token);
-    TimeoutException ReadExpired(string stage);
+    TimeoutException ReadExpired(string stage, TimeSpan limit);
 }
 
 internal sealed class WindowFrameRead(int width, int height, ScaleClientFrame scale)
@@ -19,7 +19,8 @@ internal sealed class WindowFrameRead(int width, int height, ScaleClientFrame sc
     internal int Height { get; } = height;
     internal ScaleClientFrame Scale { get; } = scale;
     internal long Started { get; private set; }
-    internal TimeSpan Remaining => Budget - Stopwatch.GetElapsedTime(Started);
+    internal TimeSpan Limit { get; set; } = Budget;
+    internal TimeSpan Remaining => Limit - Stopwatch.GetElapsedTime(Started);
     internal TimeSpan Waiting, Readback, Crop, Resize, Delivery;
     internal int LateDrops, SourceDrops;
     internal long Ready;

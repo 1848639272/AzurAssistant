@@ -31,14 +31,14 @@ public sealed class ReferenceSpaceFrameSource(IFrameSource inner) : IFrameSource
         return ReadNextAsync(cancellationToken);
     }
 
-    internal TimeoutException DeliveryExpired() => ((IWindowFrameSource)inner).ReadExpired("交付画面");
+    internal TimeoutException DeliveryExpired() => ((IWindowFrameSource)inner).ReadExpired("交付画面", LocalRead!.Limit);
 
     internal Task<FrameSnapshot> ReadNextAsync(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var source = (IWindowFrameSource)inner;
         var read = LocalRead!;
-        if (read.Remaining <= TimeSpan.Zero) throw source.ReadExpired("等待交付新帧");
+        if (read.Remaining <= TimeSpan.Zero) throw source.ReadExpired("等待交付新帧", read.Limit);
         read.ResetCandidate();
         return source.ReadClientAsync(read, token);
     }

@@ -16,10 +16,17 @@ internal sealed class FlightCourse
         return true;
     }
 
+    private static double BudgetSpeed(double speed) => Math.Max(50, speed);
+
+    // 松键后重新定位，若已明显靠近且进入读帧预算预留的制动区，交给短步继续核实。
+    // 这里只结束连续长按，不确认到达或直接降落。
+    internal static double RecheckRadius(double speed, double previous, double distance, bool drifting) =>
+        BossApproach.Brake(!drifting && distance < previous - 5 ? BudgetSpeed(speed) : speed);
+
     // 保留惯性距离和取帧时间。只用于松 W，不能用估算值判定到达。
     internal static TimeSpan ReadBudget(double distance, double speed, TimeSpan age)
     {
-        var rate = Math.Max(50, speed);
+        var rate = BudgetSpeed(speed);
         var remaining = Math.Max(.45, (distance - BossApproach.Brake(rate) - 15) / rate) - age.TotalSeconds;
         var cap = distance <= 320 ? .45 : 3.5;
         return TimeSpan.FromSeconds(Math.Clamp(remaining, 0, cap));

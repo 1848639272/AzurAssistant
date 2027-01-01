@@ -151,10 +151,12 @@ public sealed class PpOcrReader(string? modelDirectory = null) : IDisposable
         string Asset(string role) => Path.Combine(_modelDirectory, manifest.Files.Single(f => f.Role == role).File);
         using var options = new SessionOptions
         {
-            IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4),
+            IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 4, 1, 2),
             InterOpNumThreads = 1, GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
             ExecutionMode = ExecutionMode.ORT_SEQUENTIAL
         };
+        options.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
+        options.AddSessionConfigEntry("session.inter_op.allow_spinning", "0");
         var engine = new RapidOcr();
         try
         {

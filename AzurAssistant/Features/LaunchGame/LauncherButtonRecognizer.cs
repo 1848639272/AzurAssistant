@@ -8,6 +8,34 @@ public sealed class LauncherButtonRecognizer(PpOcrReader reader)
     public async Task<ClientPoint?> FindAsync(FrameSnapshot frame, CancellationToken token) =>
         (await FindButtonAsync(frame, token))?.Point;
 
+    internal async Task<ClientPoint?> FindUpdateAsync(FrameSnapshot frame, CancellationToken token)
+    {
+        // 只接受官方启动器自身的双按钮更新框，不能按游戏资源下载或公告中的“更新”文字行动。
+        int X(int x) => (int)Math.Round(x * frame.Width / 1920.0);
+        int Y(int y) => (int)Math.Round(y * frame.Height / 1158.0);
+        bool Blue(int x)
+        {
+            var pixel = frame.Pixels.Span.Slice(Y(795) * frame.Stride + X(x) * 4, 3);
+            return pixel[0] >= 160 && pixel[1] >= 120 && pixel[0] - pixel[2] >= 80;
+        }
+        if (frame.Width < 480 || frame.Height < 290 || !Blue(1206) || !Blue(1346)) return null;
+        var scale = frame.Width < 1600 ? 2 : 1;
+        var actions = await reader.ReadAsync(frame, token, new PixelRegion(X(930), Y(724), X(471), Y(136)), scale);
+        ClientPoint? Label(IEnumerable<TextRegion> lines, string text, int x, int y)
+        {
+            var matches = lines.Where(line => line.Confidence >= 0.85 &&
+                string.Concat(line.Text.Where(c => !char.IsWhiteSpace(c))) == text).ToArray();
+            if (matches.Length != 1) return null;
+            var line = matches[0];
+            var center = new ClientPoint((int)Math.Round(line.X + line.Width / 2), (int)Math.Round(line.Y + line.Height / 2));
+            return Math.Abs(center.X - X(x)) <= X(36) && Math.Abs(center.Y - Y(y)) <= Y(18) ? center : null;
+        }
+        if (Label(actions, "退出启动器", 1062, 795) is null ||
+            Label(actions, "立即更新", 1272, 795) is not { } update) return null;
+        var title = await reader.ReadAsync(frame, token, new PixelRegion(X(525), Y(375), X(250), Y(103)), scale);
+        return Label(title, "更新提示", 618, 426) is not null ? update : null;
+    }
+
     internal async Task<(ClientPoint Point, bool Hovered)?> FindButtonAsync(FrameSnapshot frame, CancellationToken token)
     {
         var area = new PixelRegion(frame.Width * 68 / 100, frame.Height * 80 / 100,
