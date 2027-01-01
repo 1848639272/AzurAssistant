@@ -826,8 +826,19 @@
           </DockPanel>
           <TextBlock Text="{Binding KiboAtlasSummary}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
                      Visibility="{Binding HasKiboAtlasResult, Converter={StaticResource BoolVisibility}}" />
-          <TextBlock Text="{Binding KiboAtlasMissingText}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"
+          <TextBlock x:Name="KiboAtlasMissingText" Text="{Binding KiboAtlasMissingText}" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"
                      Visibility="{Binding HasKiboAtlasMissing, Converter={StaticResource BoolVisibility}}" />
+          <StackPanel Orientation="Horizontal" Margin="0,8,0,0"
+                      Visibility="{Binding HasKiboAtlasResult, Converter={StaticResource BoolVisibility}}">
+           <Button x:Name="JumpToMapButton" Content="跳到地图" Click="OnAtlasJumpToMap" MinWidth="76"
+                   ToolTip="跳到地图页查看追踪点位" AutomationProperties.Name="跳到地图页" />
+           <Button x:Name="TrackMissingKiboButton" Content="一键追踪未完成奇波" Click="OnTrackMissingKibo" IsEnabled="{Binding CanTrackMissingKibo}"
+                   Style="{StaticResource PrimaryAction}" MinWidth="132" Margin="8,0,0,0"
+                   ToolTip="把未完成奇波的刷新点加入地图追踪队列（每张地图就近保留 1 个点，优先单独刷新点，没有单独刷新点的才用多奇波共用点位，剧情专用刷新点不选），并打开「只看追踪」和「追踪单个」逐个追；到达一个自动移出列表并换下一个，到达或手动移出追踪时另一张地图上的同种点位一并清掉"
+                   AutomationProperties.Name="一键追踪未完成奇波" />
+           <TextBlock x:Name="KiboAtlasTrackStatus" Text="{Binding KiboAtlasTrackMessage}" Foreground="{DynamicResource Muted}" FontSize="11"
+                      Margin="10,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="520" />
+          </StackPanel>
          </StackPanel>
         </Border>
         <Border x:Name="BackgroundMillCard" Background="{DynamicResource TileBackground}" CornerRadius="8" Padding="14,10" Margin="0,0,0,8">
