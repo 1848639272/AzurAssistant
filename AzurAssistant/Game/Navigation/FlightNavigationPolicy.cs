@@ -2,8 +2,11 @@ using AzurAssistant.Contracts;
 
 namespace AzurAssistant.Game.Navigation;
 
+// Exhausting the obstacle budget must not fall through to a new per-point or task retry.
+internal sealed class WallStuckException(string message) : NavigationException(message);
+
 /// <summary>Route-owned recovery state, retained when positioning or a viewport change rebuilds the mover.</summary>
-public sealed class OfficialFlightObstacleMemo
+public sealed class FlightObstacleMemo
 {
     internal const int MaxAttempts = 3;
     internal static readonly TimeSpan Lift = TimeSpan.FromSeconds(5);

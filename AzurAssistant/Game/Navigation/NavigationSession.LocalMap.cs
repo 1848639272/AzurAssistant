@@ -4,6 +4,20 @@ namespace AzurAssistant.Game.Navigation;
 
 public sealed record LocalMapAnchor(MapPosition Position, FrameSnapshot MapFrame, NavigationObservation World, double? FacingDegrees = null, int Generation = 0)
 {
+    internal NavigationObservation ConfirmWorldPose(MapPosition target, int generation)
+    {
+        if (Generation != generation || !MapFrame.SameViewport(World.Frame)
+            || World.Frame.SystemTimestamp <= MapFrame.SystemTimestamp || !NavigationSession.Fresh(MapFrame,15000)
+            || !NavigationSession.Fresh(World.Frame) || World.Page != NavigationPage.World || World.IsInHome
+            || World.HasPendingPosition || World.IsAnchorRelative || World.Frame.IsJapaneseClient)
+            throw new ObservationInvalidatedException();
+        if (!Position.SameMap(target) || !double.IsFinite(Position.X) || !double.IsFinite(Position.Y)
+            || World.Position is {} seen && (!Position.SameMap(seen) || !(Position.DistanceTo(seen) <= 8)))
+            throw new MinimapUnavailableException("关图后位置与地区地图矛盾");
+        return World with { Position = Position, FacingDegrees = World.FacingDegrees ?? FacingDegrees,
+            Diagnostic = "采用地区地图独立定位" };
+    }
+
     internal bool HasConfirmedHeading => FacingDegrees is { } map && World.FacingDegrees is { } hud
         && Math.Abs(CameraSteering.Difference(map, hud)) <= 12;
 }

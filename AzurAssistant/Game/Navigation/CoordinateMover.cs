@@ -7,10 +7,6 @@ namespace AzurAssistant.Game.Navigation;
 internal sealed class CruiseStopUnconfirmedException(string message) : NavigationException(message);
 internal sealed class HomeTurnRecoveryException(string message) : NavigationException(message);
 
-/// <summary>同一处连续 3 次后退+抬升仍在原地，判定卡墙。独立类型：必须直接停+记断点，
-/// 不能被路线任务的通用恢复重试（stepRetries / daily retryCount）吞掉再重跑点位。</summary>
-internal sealed class WallStuckException(string message) : NavigationException(message);
-
 /// <summary>飞行卡墙后已离开受阻点（确认脱离）：把控制权交回上层（路线任务）下坐骑落地重置高度、重新起飞，
 /// 再继续本次点位移动。不继承 NavigationException，避免被当作普通移动失败吞掉重试计数。</summary>
 public sealed class FlightHeightResetRequested(string message, int step = -1, MapPosition? target = null)
@@ -111,7 +107,7 @@ public sealed class FlightHeightBudget
 /// <summary>卡墙进度记忆（点位级）：由路线任务持有，跨 RunPointAsync 重入 / mover 重建（3 分钟超时恢复、
 /// 重置高度后重建）沿用「卡的是哪个点位、最后受阻点、下一步该走第几步、脱离判定起点」。
 /// 之前这些只在单次 MoveAsync 的 ObstacleAttempts 里，重建即清零 → 又回第 1 步抬升（真机 20:51 循环）。</summary>
-public sealed class FlightObstacleMemo
+public sealed class CruiseObstacleMemo
 {
     private string? _key;
     public MapPosition? Target { get; private set; }
@@ -209,7 +205,7 @@ public sealed class FlightObstacleMemo
 public sealed partial class CoordinateMover(TaskContext context, NavigationSession session, NavigationObservation? prepared = null,
     Func<FrameSnapshot, bool>? confirmOnFoot = null, bool gatherAtPoint = false,
     FlightHeightBudget? flightHeight = null, Action<MapPosition, int>? onFlightEscape = null,
-    OfficialFlightObstacleMemo? obstacleMemo = null)
+    FlightObstacleMemo? obstacleMemo = null)
 {
     // Position and heading belong to this mover. A flight profile holds only the input scale.
     internal const double JumpRadius = 50;
@@ -218,7 +214,7 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
     private const double LiftHeadingLimit = 35;
     public CoordinateMover(TaskContext context, NavigationSession session, NavigationObservation? prepared,
         Func<FrameSnapshot, bool>? confirmOnFoot, bool gatherAtPoint, FlightHeightBudget? flightHeight,
-        OfficialFlightObstacleMemo recovery) : this(context, session, prepared, confirmOnFoot, gatherAtPoint, flightHeight, null, recovery) { }
+        FlightObstacleMemo recovery) : this(context, session, prepared, confirmOnFoot, gatherAtPoint, flightHeight, null, recovery) { }
 
     /// <summary>飞行受阻后离开受阻点这么远（画布 px）才允许判定脱离。</summary>
     internal const double EscapeConfirmPixels = 15;
@@ -275,7 +271,7 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
     // This belongs to the interrupted move only. Never carry a brake into another task or client.
     private (nint Window, int Process, TimeSpan LastFrame)? _interruptedFlight;
     /// <summary>当前移动的卡墙进度记忆（由 MoveAsync 传入，TravelAsync 受阻分支读写）。</summary>
-    private FlightObstacleMemo? _obstacleMemo;
+    private CruiseObstacleMemo? _obstacleMemo;
     private bool _allowFlightHeightReset;
 
     private void TrackObstacle(NavigationObservation observation, MapPosition target)
@@ -383,7 +379,7 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
 
     public Task<MapPosition> MoveAsync(MapPosition target, CancellationToken token, double maximumDistance = 250,
         Action<double>? verifiedMapDistance = null, int bendSide = 0, int preferredFlightStep = -1,
-        FlightObstacleMemo? obstacleMemo = null, string? obstacleKey = null, bool allowFlightHeightReset = false) =>
+        CruiseObstacleMemo? obstacleMemo = null, string? obstacleKey = null, bool allowFlightHeightReset = false) =>
         MoveRouteAsync(target, token, maximumDistance, verifiedMapDistance, null, bendSide, preferredFlightStep,
             obstacleMemo, obstacleKey, allowFlightHeightReset);
 
@@ -414,7 +410,7 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
 
     internal async Task<MapPosition> MoveRouteAsync(MapPosition target, CancellationToken token, double maximumDistance,
         Action<double>? verifiedMapDistance, FlightPath? path, int bendSide = 0, int preferredFlightStep = -1,
-        FlightObstacleMemo? obstacleMemo = null, string? obstacleKey = null, bool allowFlightHeightReset = false)
+        CruiseObstacleMemo? obstacleMemo = null, string? obstacleKey = null, bool allowFlightHeightReset = false)
     {
         _allowFlightHeightReset = allowFlightHeightReset;
         var prior = _gainGeneration < 0 ? _lastVerifiedGeneration : _gainGeneration;
@@ -498,14 +494,14 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
     /// 退出（完成/异常/取消/暂停）时短按 W 取消自动巡航，避免角色继续自动向前飞。
     /// 暂停恢复/观察代际变化时与 MoveAsync 一样自动重试（从最近一个已开始的点位继续，不回头）；遇敌（RouteEncounter）照常上抛。</summary>
     public async Task<MapPosition> CruiseAsync(IReadOnlyList<MapPosition> targets, Action<int> onPointStarted,
-        CancellationToken token, FlightObstacleMemo? obstacleMemo = null, Func<int, string>? obstacleKey = null)
+        CancellationToken token, CruiseObstacleMemo? obstacleMemo = null, Func<int, string>? obstacleKey = null)
     {
         if (targets.Count == 0) throw new ArgumentOutOfRangeException(nameof(targets));
         _allowFlightHeightReset = true;
         // started：最近一次已开始巡航的点位下标（回调时更新）；代际变化恢复后从当前点继续，不回头飞已过的点。
         var started = 0;
         var prior = _gainGeneration < 0 ? _lastVerifiedGeneration : _gainGeneration;
-        obstacleMemo ??= new FlightObstacleMemo();
+        obstacleMemo ??= new CruiseObstacleMemo();
         var recoverWithMap = _departure is not null || _mapArrival is not null;
         var announce = true;
         while (true)
@@ -625,7 +621,7 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
 
     private async Task<MapPosition> CruiseInGenerationAsync(IReadOnlyList<MapPosition> targets, int startIndex,
         Action<int> onStarted, Action<int> onPointStarted, CancellationToken token, int generation, bool resumed,
-        FlightObstacleMemo? obstacleMemo, Func<int, string>? obstacleKey, NavigationObservation? seed, bool announce)
+        CruiseObstacleMemo? obstacleMemo, Func<int, string>? obstacleKey, NavigationObservation? seed, bool announce)
     {
         if (resumed)
         {
@@ -727,7 +723,7 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
             var stallAt = current.Frame.SystemTimestamp;
             var checkingForward = false;
             var nextBypass = TimeSpan.Zero;
-            var cruiseMemo = obstacleMemo ?? new FlightObstacleMemo();
+            var cruiseMemo = obstacleMemo ?? new CruiseObstacleMemo();
             // 用可空而不是 TimeSpan.MinValue：stamp（秒表时间）− MinValue 会抛 OverflowException。
             TimeSpan? loggedAt = null;
             TimeSpan? steerLoggedAt = null;
@@ -1070,7 +1066,7 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
 
     private async Task<MapPosition> MoveInGenerationAsync(MapPosition target, CancellationToken token, double maximumDistance,
         Action<double>? verifiedMapDistance, int generation, bool resumed, int bendSide, int preferredFlightStep,
-        FlightObstacleMemo? obstacleMemo, string? obstacleKey, FlightPath? path)
+        CruiseObstacleMemo? obstacleMemo, string? obstacleKey, FlightPath? path)
     {
         if (resumed)
         {
@@ -1563,25 +1559,12 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
     }
 
     internal static bool ClearedCruiseObstacle(MapPosition blocked, MapPosition target, MapPosition fix, out bool passed)
-    {
-        passed = false;
-        if (!blocked.SameMap(fix) || !blocked.SameMap(target)) return false;
-        var initial = blocked.DistanceTo(target);
-        if (initial <= FlightCruiseArrivalRadius) return false;
-        var dx = (target.X - blocked.X) / initial;
-        var dy = (target.Y - blocked.Y) / initial;
-        var progress = (fix.X - blocked.X) * dx + (fix.Y - blocked.Y) * dy;
-        var lateral = Math.Abs((fix.X - blocked.X) * dy - (fix.Y - blocked.Y) * dx);
-        var distance = fix.DistanceTo(target);
-        passed = progress >= initial && lateral <= FlightCruiseArrivalRadius;
-        return passed || progress >= FlightCruiseStallPixels && distance <= FlightCruiseArrivalRadius
-            || blocked.DistanceTo(fix) >= EscapeConfirmPixels && initial - distance >= EscapeProgressPixels;
-    }
+        => CruiseAltitude.ClearedCruiseObstacle(blocked, target, fix, out passed);
 
     private sealed class EndObstacleLift : Exception;
 
     internal async Task<(NavigationObservation Observation, TimeSpan ForwardStarted, bool Passed)> EscapeDuringCruiseAsync(
-        IContinuousKeyHold forward, NavigationObservation blocked, MapPosition target, FlightObstacleMemo memo, CancellationToken token)
+        IContinuousKeyHold forward, NavigationObservation blocked, MapPosition target, CruiseObstacleMemo memo, CancellationToken token)
     {
         using var suspended = await session.SuspendAmbientAsync(token);
         var origin = blocked.Position!;
@@ -1862,9 +1845,9 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
     {
         /// <summary>用户口径（2026-12-21）：同一处后退+抬升重试这么多次后仍在原地，才判定卡墙停下记断点（不再侧偏救）。</summary>
         internal const int FlightLiftAttempts = 3;
-        /// <summary>连续后退+抬升次数（无 memo 时的本地兜底，如地图辅助移动/探针）。路线任务传了 <see cref="FlightObstacleMemo"/> 时以 memo 为准。</summary>
+        /// <summary>连续后退+抬升次数（无 memo 时的本地兜底，如地图辅助移动/探针）。路线任务传了 <see cref="CruiseObstacleMemo"/> 时以 memo 为准。</summary>
         private int _liftAttempts;
-        private readonly FlightObstacleMemo? _memo;
+        private readonly CruiseObstacleMemo? _memo;
         /// <summary>当前卡墙事件内已连续抬升次数（跨 mover 重建保留）：有 memo 时读写 memo，否则用本地计数。</summary>
         public int LiftAttempts => _memo?.LiftAttempts ?? _liftAttempts;
         /// <summary>仅「后退+抬升」卡墙重试调用：记一次连续抬升。近点越障/步行跳不走这里，不污染卡墙计数。</summary>
@@ -1884,7 +1867,7 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
 
         /// <summary>startStep 由调用方按 max(自动修正步, 卡墙进度记忆步) 算好，初始化时直接生效，
         /// 不再依赖首次 NextIsDouble 的「换目标」分支赋值（之前 Restore 预置 _target 导致首次受阻把计数清零，自动修正失效）。</summary>
-        public ObstacleAttempts(int bendSide = 0, int preferredStep = -1, int startStep = -1, FlightObstacleMemo? memo = null)
+        public ObstacleAttempts(int bendSide = 0, int preferredStep = -1, int startStep = -1, CruiseObstacleMemo? memo = null)
         {
             _bendSide = bendSide;
             _memo = memo;
@@ -1899,7 +1882,7 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
         public int NextStep => _count;
 
         /// <summary>跨 mover 重建恢复点位级卡墙进度：上次的受阻点、脱离判定起点。计数已由构造函数传入，这里不再动 _count / _target。</summary>
-        public void Restore(FlightObstacleMemo memo)
+        public void Restore(CruiseObstacleMemo memo)
         {
             if (memo.Target is { } target) _target = target;
             if (memo.BlockedAt is { } blocked) _lastBlockedAt = blocked;
@@ -3123,8 +3106,8 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
                             recovery.StartLift();
                             phase = RecoveryPhase.Lift;
                             climbStarted = context.Execution.Elapsed;
-                            phaseUntil = climbStarted.Value + OfficialFlightObstacleMemo.Lift;
-                            context.Log($"飞行脱困：恢复前进后朝向误差 {headingError:F1}°，保持 W 开始抬升约 {OfficialFlightObstacleMemo.Lift.TotalSeconds:0} 秒");
+                            phaseUntil = climbStarted.Value + FlightObstacleMemo.Lift;
+                            context.Log($"飞行脱困：恢复前进后朝向误差 {headingError:F1}°，保持 W 开始抬升约 {FlightObstacleMemo.Lift.TotalSeconds:0} 秒");
                         }
                         else
                         {
@@ -3255,7 +3238,7 @@ public sealed partial class CoordinateMover(TaskContext context, NavigationSessi
                         phase = RecoveryPhase.Backpedal;
                         heldSince = null;
                         phaseUntil = context.Execution.Elapsed + backpedal;
-                        context.Log($"飞行受阻：在 ({current.Position.X:F1}, {current.Position.Y:F1}) 松开 W 后退 {backpedal.TotalSeconds:0.#} 秒（第 {recovery.Attempts}/{OfficialFlightObstacleMemo.MaxAttempts} 次）");
+                        context.Log($"飞行受阻：在 ({current.Position.X:F1}, {current.Position.Y:F1}) 松开 W 后退 {backpedal.TotalSeconds:0.#} 秒（第 {recovery.Attempts}/{FlightObstacleMemo.MaxAttempts} 次）");
                         inputAt = Stopwatch.GetElapsedTime(0);
                         checkpoint = previous = current;
                         pendingTurn = null;
