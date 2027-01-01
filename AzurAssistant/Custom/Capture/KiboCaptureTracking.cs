@@ -118,14 +118,14 @@ internal static partial class KiboCapture
             ((hits>=2 && latest>30) || now-first>=TimeSpan.FromSeconds(2));
         internal void Observe(double? meters,TimeSpan stamp,bool locked)
         {
-            if(locked || meters is >0 and <=CaptureTurn.EntryMeters)
+            if(locked || meters is >0 and <=KiboHover.HoldRange)
             {
                 farSince=null;
                 hits=0;
                 last=stamp;
                 return;
             }
-            if(stamp<=last || meters is not (>CaptureTurn.EntryMeters and <=100)) return;
+            if(stamp<=last || meters is not (>KiboHover.HoldRange and <=100)) return;
             farSince??=stamp;
             latest=meters.Value;
             last=stamp;

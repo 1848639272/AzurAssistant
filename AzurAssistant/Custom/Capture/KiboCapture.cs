@@ -144,7 +144,7 @@ internal static partial class KiboCapture
             if (pose is null || pose.Page != NavigationPage.World || pose.IsAnchorRelative || pose.HasPendingPosition
                 || pose.Position is not { } here || !here.SameMap(target)
                 || !(here.DistanceTo(target) * CoordinateMover.MetersPerPixel(here) <=
-                    (aim?.RouteVisit == true ? CaptureTurn.EntryMeters + 1e-6 : KiboHover.HoldRange)))
+                    (aim?.RouteVisit == true ? KiboHover.HoldRange + 1e-6 : KiboHover.HoldRange)))
                 return Miss("未确认在目标附近");
             Validate(start,ct);
             if (!session.HasTravelHud(start) || !CanEnter(flying,mount.Read(start))) return Miss("骑乘状态已变化");
