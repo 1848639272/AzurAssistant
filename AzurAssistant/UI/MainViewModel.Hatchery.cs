@@ -43,6 +43,12 @@ public sealed partial class MainViewModel
         set { if (value) SetHatchTrait(HatchTraitType.Quality, HatchTraitRequirement.Certain); }
     }
 
+    public bool HatchQualityNone
+    {
+        get => HatchTraitIs(HatchTraitType.Quality, HatchTraitRequirement.None);
+        set { if (value) SetHatchTrait(HatchTraitType.Quality, HatchTraitRequirement.None); }
+    }
+
     public bool HatchSunburstUnlimited
     {
         get => HatchTraitIs(HatchTraitType.Sunburst, HatchTraitRequirement.Unlimited);
@@ -61,6 +67,12 @@ public sealed partial class MainViewModel
         set { if (value) SetHatchTrait(HatchTraitType.Sunburst, HatchTraitRequirement.Certain); }
     }
 
+    public bool HatchSunburstNone
+    {
+        get => HatchTraitIs(HatchTraitType.Sunburst, HatchTraitRequirement.None);
+        set { if (value) SetHatchTrait(HatchTraitType.Sunburst, HatchTraitRequirement.None); }
+    }
+
     public bool HatchShineUnlimited
     {
         get => HatchTraitIs(HatchTraitType.Shine, HatchTraitRequirement.Unlimited);
@@ -77,6 +89,12 @@ public sealed partial class MainViewModel
     {
         get => HatchTraitIs(HatchTraitType.Shine, HatchTraitRequirement.Certain);
         set { if (value) SetHatchTrait(HatchTraitType.Shine, HatchTraitRequirement.Certain); }
+    }
+
+    public bool HatchShineNone
+    {
+        get => HatchTraitIs(HatchTraitType.Shine, HatchTraitRequirement.None);
+        set { if (value) SetHatchTrait(HatchTraitType.Shine, HatchTraitRequirement.None); }
     }
 
     public bool HomeHatchExcludeNoTrait
