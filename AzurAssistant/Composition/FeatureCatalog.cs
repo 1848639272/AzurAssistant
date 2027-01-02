@@ -175,6 +175,7 @@ public sealed class FeatureCatalog : IDisposable
             timing: timing, updateTimeout: StartJourneyTask.UpdateTimeout, reconnect: _reconnect?.Invoke(settings), windowClosed: WindowClosed)
             {
                 LocalLoading = _cloud is null && !settings.IsCloudMode,
+                AutoContinueHardwareWarning = settings.AutoContinueHardwareWarning,
                 AccountSwitch = settings.JourneyAccount.Length == 0 ? null :
                     new AccountSwitchTask(settings.JourneyAccount, timing, new AccountSwitchRecognizer(
                         new TemplateCatalog(Path.Combine(AppContext.BaseDirectory, "assets", "start-journey"), "account.json"),

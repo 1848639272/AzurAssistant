@@ -623,6 +623,7 @@ public sealed partial class MainViewModel(CapturePreviewService preview, DailyLo
     }
 
     public bool AutoRunDaily { get => Settings.AutoRunDaily; set => SaveSettings(Settings with { AutoRunDaily = value }); }
+    public bool AutoContinueHardwareWarning { get => Settings.AutoContinueHardwareWarning; set => SaveSettings(Settings with { AutoContinueHardwareWarning = value }); }
     public bool RandomInteractionDelay { get => Settings.RandomInteractionDelay; set => SaveSettings(Settings with { RandomInteractionDelay = value }); }
     public bool LowPerformanceMode { get => Settings.LowPerformanceMode; set => SaveSettings(Settings with { LowPerformanceMode = value }); }
     public bool DarkMode
