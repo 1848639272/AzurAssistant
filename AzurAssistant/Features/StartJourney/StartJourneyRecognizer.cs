@@ -26,19 +26,19 @@ public sealed class StartJourneyRecognizer(ImageTemplate ageRating, JourneySetti
         token.ThrowIfCancellationRequested();
         if (ocr is not null && MayShowHardwareWarning(frame))
         {
-            // 硬件提示的正文也会提及更新和重启。只核对标题及按钮文案，绝不把它们作为点击目标。
-            var title = await HasLabelAsync(new(539, 411, 173, 68), "硬件兼容性提示");
-            var button = await HasLabelAsync(new(1180, 625, 136, 93), "继续游戏");
-            if (title && button) return new(JourneyPage.HardwareWarning);
-            if (title || button) return new(JourneyPage.Unknown);
+            // 硬件提示的正文也会提及更新和重启。必须同时核对标题和“继续游戏”按钮文案，仅在两者均确认后才返回按钮位置。
+            var title = await FindLabelAsync(new(539, 411, 173, 68), "硬件兼容性提示");
+            var button = await FindLabelAsync(new(1180, 625, 136, 93), "继续游戏");
+            if (title is not null && button is { } continuePoint) return new(JourneyPage.HardwareWarning, ConfirmPoint: continuePoint);
+            if (title is not null || button is not null) return new(JourneyPage.Unknown);
         }
         if (updates is not null && await updates.ObserveAsync(frame, token) is { } update) return update;
         // 重要邮件通知会遮住登录奖励和大世界。只复用圆形关闭图标，限定通知区域并核对两处文案。
         if (!frame.IsJapaneseClient && ocr is not null &&
             dailyTemplates?.Match(frame, "home-reward-close", new PixelRegion(1440, 280, 80, 80)) is { } close &&
-            await HasLabelAsync(new(797, 356, 195, 47), "收到新邮件", mailNotice: true))
+            await FindLabelAsync(new(797, 356, 195, 47), "收到新邮件", mailNotice: true) is not null)
         {
-            return await HasLabelAsync(new(1122, 603, 109, 41), "前往查看", mailNotice: true)
+            return await FindLabelAsync(new(1122, 603, 109, 41), "前往查看", mailNotice: true) is not null
                 ? new(JourneyPage.MailNotice, ClosePoint: close.Center)
                 : new(JourneyPage.Unknown);
         }
@@ -55,16 +55,17 @@ public sealed class StartJourneyRecognizer(ImageTemplate ageRating, JourneySetti
             return new(JourneyPage.PossibleGiftReward, ClosePoint: blank);
         return reward ?? new(JourneyPage.Unknown, InitialPageScore: match.Score);
 
-        async Task<bool> HasLabelAsync(PixelRegion region, string text, bool mailNotice = false)
+        async Task<ClientPoint?> FindLabelAsync(PixelRegion region, string text, bool mailNotice = false)
         {
             var lines = await ocr!.ReadAsync(frame, token, region, scale: mailNotice ? 2 : 1);
             foreach (var line in lines)
             {
                 var label = string.Concat(line.Text.Where(c => !char.IsWhiteSpace(c)));
                 if (mailNotice) label = label.TrimEnd('!', '！');
-                if (line.Confidence >= (mailNotice ? 0.90 : 0.85) && label == text) return true;
+                if (line.Confidence >= (mailNotice ? 0.90 : 0.85) && label == text)
+                    return new ClientPoint((int)Math.Round(line.X + line.Width / 2), (int)Math.Round(line.Y + line.Height / 2));
             }
-            return false;
+            return null;
         }
     }
 

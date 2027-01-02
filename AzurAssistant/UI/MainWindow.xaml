@@ -988,6 +988,9 @@
         </StackPanel>
         <CheckBox x:Name="AutoConnectOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoConnect}" Content="启动助手后自动连接游戏画面" Margin="0,0,0,18" />
         <CheckBox x:Name="AutoRunDailyOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoRunDaily}" Content="启动助手后自动运行一条龙" Margin="0,0,0,18" />
+        <CheckBox x:Name="AutoContinueHardwareWarningOption" Style="{StaticResource FeatureOption}" IsChecked="{Binding AutoContinueHardwareWarning}" Margin="0,0,0,18">
+         <StackPanel><TextBlock Text="自动确认硬件兼容性提示" FontWeight="SemiBold" /><TextBlock Text="进入游戏时若出现「硬件兼容性提示」，自动点击「继续游戏」。请先确认设备已完成 BIOS 微码等硬件检查。" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="11" Margin="0,5,0,0" /></StackPanel>
+        </CheckBox>
         <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,4,0,20" />
         <TextBlock Text="日志保存位置" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
         <WrapPanel IsEnabled="{Binding CanChangeLogLocation}">

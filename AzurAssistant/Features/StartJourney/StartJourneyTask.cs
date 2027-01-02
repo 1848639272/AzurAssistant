@@ -15,6 +15,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
     public TimeSpan EntryWorldStableDuration { get; init; } = TimeSpan.FromSeconds(5);
     internal TimeSpan GiftClaimStableDuration { get; init; } = TimeSpan.FromSeconds(1);
     internal bool LocalLoading { get; init; } = true;
+    internal bool AutoContinueHardwareWarning { get; init; }
     internal AccountSwitchTask? AccountSwitch { get; init; }
     public string Id => "start-journey";
     public string Name => "进入游戏";
@@ -73,6 +74,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
         var rewardClosed = false;
         var menuDismissed = false;
         var mailNoticeClicked = false;
+        var hardwareWarningClicks = 0;
 
         async Task ReconnectAsync(FrameSnapshot oldWindow)
         {
@@ -164,7 +166,29 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                     if (stableFor < pace.StableDuration || (observed is { Page: JourneyPage.LoginReward, ClaimPoint: not null }
                         && stableFor < GiftClaimStableDuration)) continue;
                     if (observed.Page == JourneyPage.HardwareWarning)
-                        return new(false, "检测到游戏的“硬件兼容性提示”，请手动查看并处理提示后重新运行。") { AllowPageRecovery = false };
+                    {
+                        if (!AutoContinueHardwareWarning)
+                            return new(false, "检测到游戏的“硬件兼容性提示”，请手动查看并处理提示后重新运行。") { AllowPageRecovery = false };
+                        if (observed.ConfirmPoint is not { } continuePoint) continue;
+                        if (hardwareWarningClicks > 0)
+                        {
+                            if (context.Execution.Elapsed - actionAt < pace.RetryDelay) continue;
+                            if (hardwareWarningClicks >= 2)
+                                return new(false, "已尝试点击“硬件兼容性提示”的“继续游戏”，但提示仍存在，请手动处理。") { AllowPageRecovery = false };
+                            context.Log("硬件兼容性提示仍在，重新点击一次“继续游戏”");
+                        }
+                        await ClickAsync(continuePoint, "确认硬件兼容性提示，点击继续游戏", retry: hardwareWarningClicks > 0);
+                        hardwareWarningClicks++;
+                        canRetry = false;
+                        if (entering)
+                        {
+                            if (LocalLoading && entryBudget.TotalSeconds is 60 or 90)
+                                loading = new(context.Execution, entryBudget);
+                            if (startClicked && loading is not null) awaitingLoad = true;
+                            deadline.CancelAfter(entryBudget);
+                        }
+                        continue;
+                    }
                     if (observed.Page is JourneyPage.UpdatePrompt or JourneyPage.Updating or JourneyPage.RestartPrompt)
                     {
                         if (entering || restartConfirmed) continue;
@@ -385,6 +409,7 @@ public sealed class StartJourneyTask(IJourneyRecognizer recognizer, TimeSpan? re
                 : waitingUpdate ? "资源更新后未确认开始旅程页面"
                 : updateClicks > 0 && !entering ? "已点击资源更新，未确认开始更新"
                 : lastPage == JourneyPage.MailNotice ? "新邮件提示仍在，请手动核对"
+                : lastPage == JourneyPage.HardwareWarning ? "硬件兼容性提示仍在，请手动核对"
                 : batch is not null && cardVerifiedAt is null ? "批量登录奖励未确认全部勾选或展示结束后返回稳定大世界"
                 : selectedCard is not null && cardVerifiedAt is null ? "登录奖励未确认同一卡片勾选"
                 : selectedCard is not null && !giftDismissed ? "已确认卡片勾选，未等到登录奖励展示，已保留当前面板"
