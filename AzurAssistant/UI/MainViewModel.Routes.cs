@@ -379,6 +379,12 @@ public sealed partial class MainViewModel
     {
         if (!CanChangeDraft || index == destination || (uint)index >= RecordedPoints.Count
             || (uint)destination >= RecordedPoints.Count) return;
+        if (_visibleDraft is { } rows)
+        {
+            if ((uint)index >= rows.Count || (uint)destination >= rows.Count) return;
+            index = rows[index].Number - 1;
+            destination = rows[destination].Number - 1;
+        }
         RecordedPoints.Move(index, destination);
         for (var i = Math.Min(index, destination); i <= Math.Max(index, destination); i++)
             RecordedPoints[i].SetNumber(i + 1);
@@ -448,11 +454,53 @@ public sealed partial class MainViewModel
     {
         if (!_updatingPointSelection && args.PropertyName == nameof(RoutePointDraft.EnabledForRun))
         {
+            SyncSampleSelection();
             Notify(nameof(AllRoutePointsEnabled));
             Notify(nameof(CanTestDraft));
         }
     }
-    public IEnumerable<RoutePointDraft> VisibleRoutePoints => IsRouteDraftOpen ? RecordedPoints : SelectedRoutePoints;
+    // Keep the complete collection for saving, validation and runtime indices.
+    private IReadOnlyList<RoutePointDraft>? _visibleDraft;
+    internal static IReadOnlyList<RoutePointDraft> DisplayRows(IReadOnlyList<RoutePointDraft> rows)
+    {
+        if (!rows.Any(row => row.Point.Terrain is not null)) return rows;
+        return rows.Where((row, i) => i + 1 == rows.Count ||
+            !RoutePreviewGeometry.IsHeightSample(row.Point, rows[i + 1].Point)).ToArray();
+    }
+    public IEnumerable<RoutePointDraft> VisibleRoutePoints => IsRouteDraftOpen
+        ? _visibleDraft ?? RecordedPoints : DisplayRows(SelectedRoutePoints);
+
+    private void RefreshTerrainRows()
+    {
+        if (_editing?.Route.SchemaVersion != RouteDefinition.TerrainFlightSchema)
+        {
+            _visibleDraft = null;
+            return;
+        }
+        var rows = DisplayRows(RecordedPoints);
+        if (_visibleDraft is null || !_visibleDraft.SequenceEqual(rows))
+        {
+            _visibleDraft = rows;
+            Notify(nameof(VisibleRoutePoints));
+        }
+        SyncSampleSelection();
+    }
+
+    private void SyncSampleSelection()
+    {
+        if (_visibleDraft is null) return;
+        _updatingPointSelection = true;
+        try { SyncSampleSelection(RecordedPoints); }
+        finally { _updatingPointSelection = false; }
+    }
+
+    internal static void SyncSampleSelection(IReadOnlyList<RoutePointDraft> rows)
+    {
+        // Hidden samples belong to the incoming leg of the next visible destination.
+        for (var i = rows.Count - 2; i >= 0; i--)
+            if (RoutePreviewGeometry.IsHeightSample(rows[i].Point, rows[i + 1].Point))
+                rows[i].EnabledForRun = rows[i + 1].EnabledForRun;
+    }
     private RoutePointDraft MakeDraft(RoutePoint point, RouteMap owner, int number) =>
         new(point, MapName((point.Map ?? owner).Id), point.Landing is { } l ? MapName(l.Map.Id) : null, number);
     private void AddDraftPoint(RoutePoint point, RouteMap owner, RoutePointDraft? anchor = null)
@@ -698,6 +746,7 @@ public sealed partial class MainViewModel
     }
     private void DraftChanged()
     {
+        RefreshTerrainRows();
         Notify(nameof(DraftDescription)); Notify(nameof(DraftSaveTrace)); Notify(nameof(IsRecordingRoute));
         Notify(nameof(IsEditingSavedRoute)); Notify(nameof(IsRouteDraftOpen)); Notify(nameof(VisibleRoutePoints)); RefreshRouteState();
     }
@@ -875,6 +924,7 @@ public sealed partial class MainViewModel
     private void RefreshRouteState()
     {
         RefreshResume();
+        RefreshTerrainRows();
         if (IsRouteDraftOpen && RecordedPoints.Count > 0 && (RecordedPoints[0].Point.Map ?? _editing?.Route.Map) is { } map)
         {
             var errors = new RouteDefinition(4, RouteName, map, null, RecordedPoints.Select(p => p.Point).ToArray(),

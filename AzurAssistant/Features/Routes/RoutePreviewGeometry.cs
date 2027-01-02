@@ -6,6 +6,23 @@ internal sealed record RoutePreviewVertex(int Index, RouteMap Map, double X, dou
 internal sealed record RoutePreviewGeometry(IReadOnlyList<RoutePreviewVertex> Vertices,
     IReadOnlyList<IReadOnlyList<RoutePreviewVertex>> Strokes)
 {
+    // Schema 6 stores the incoming leg even for the first sample after a teleport.
+    // Only collapse continuous forward legs; a reversal is a real corner.
+    internal static bool IsHeightSample(RoutePoint point, RoutePoint? next)
+    {
+        if (point is not { Terrain: { } leg, X: { } x, Y: { } y, Action: null, TeleportId: null,
+                Landing: null, EscapeStep: null, PreciseLanding: false }
+            || next is not { Terrain: { } outgoing, X: { } nx, Y: { } ny, Action: null, TeleportId: null }
+            || point.Map != next.Map || DistanceSquared(x, y, outgoing.FromX, outgoing.FromY) > 1e-12)
+            return false;
+        var ax = x - leg.FromX;
+        var ay = y - leg.FromY;
+        var bx = nx - x;
+        var by = ny - y;
+        var dot = ax * bx + ay * by;
+        return dot > 0 && Math.Abs(ax * by - ay * bx) <= 1e-8 * dot;
+    }
+
     internal static RoutePreviewGeometry Build(IReadOnlyList<RoutePoint> points, RouteMap? fallback,
         IReadOnlyList<NavigationMap> maps)
     {
@@ -30,6 +47,7 @@ internal sealed record RoutePreviewGeometry(IReadOnlyList<RoutePreviewVertex> Ve
         for (var index = 0; index < points.Count; index++)
         {
             var point = points[index];
+            if (index + 1 < points.Count && IsHeightSample(point, points[index + 1])) continue;
             var owner = point.Map ?? fallback;
             if (point.TeleportId is not null)
             {

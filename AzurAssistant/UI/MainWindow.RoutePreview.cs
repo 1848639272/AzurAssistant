@@ -25,6 +25,12 @@ public partial class MainWindow
             if (ViewModel.IsRouteDraftOpen && ViewModel.CanChangeDraft && (uint)index < ViewModel.RecordedPoints.Count)
                 ViewModel.SelectedDraftPoint = ViewModel.RecordedPoints[index];
         };
+        RouteDraftPreview.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount != 2) return;
+            RouteDraftPreview.FitMap();
+            e.Handled = true;
+        };
         Loaded += (_, _) => QueueRoutePreview(true);
         Closed += (_, _) =>
         {
@@ -100,7 +106,7 @@ public partial class MainWindow
         var count = map is null ? 0 : _previewGeometry.Vertices.Count(v => (v.Map.Id, v.Map.Floor, v.Map.CoordinateVersion) ==
             (map.Id, map.Floor, map.CoordinateVersion));
         RoutePreviewInfo.Text = map is null ? "选择路线或记录点位后显示预览" :
-            $"{count} 个点位 · {(RouteDraftPreview.HasBackground ? "路线底图" : "坐标网格（暂无底图）")} · 滚轮缩放、拖动平移、双击适配";
+            $"{count} 个点位 · {(RouteDraftPreview.HasBackground ? "路线底图" : "坐标网格（暂无底图）")} · 滚轮缩放、拖动平移、双击看全图";
     }
     private void OnRoutePreviewMapChanged(object sender, SelectionChangedEventArgs e)
     {
